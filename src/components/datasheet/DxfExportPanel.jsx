@@ -1,0 +1,1527 @@
+import React, { useState, useMemo, useRef, useCallback, useEffect } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Trash2, Scissors, Move, Undo2, Redo2, Copy, MousePointer, Wand2, ChevronDown } from "lucide-react";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { getPreviewData, generateHoles } from "@/lib/dxfHoles";
+import SplitLineButtons from "./SplitLineButtons";
+import EmailSendPanel from "./EmailSendPanel";
+import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon } from "@/lib/dxfSplit";
+import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
+
+let lineSeq = 0;
+
+export const DEFAULT_EXPORT_STATE = {
+  addHoles: false,
+  edgeOffset: 4,
+  step: 50,
+  diameter: 2,
+  split: false,
+  cutLines: [],
+  cutLinesPast: [],
+  cutLinesFuture: [],
+  gap: 20,
+  jointEnabled: false,
+  jointShape: "circle",
+  jointSize: 10,
+  jointHandle: 5,
+  jointCount: 1,
+  jointRatio: 0.5,
+  useLayoutForExport: false,
+  symMode: "vertices",
+  symSegments: 4,
+  pieceTransforms: [],
+  hiddenPieces: [],
+  optimizeHoles: false,
+  optEdgeMargin: 3,
+  optAddInset: 4,
+  pltPens: "flat",
+};
+
+function distToSeg(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy || 1;
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function evalExpr(s) {
+  const str = String(s ?? "").trim();
+  if (!str) return 0;
+  if (!/^[-+/*().\d\s]+$/.test(str)) {
+    const n = Number(str);
+    return isFinite(n) ? n : 0;
+  }
+  try {
+    const v = Function('"use strict"; return (' + str + ')')();
+    return isFinite(v) ? v : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function bboxOf(pts) {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  if (!isFinite(minX)) return { minX: 0, maxX: 0, minY: 0, maxY: 0 };
+  return { minX, maxX, minY, maxY };
+}
+
+const SIDE_LABELS = {
+  left: "Слева", right: "Справа", center: "Центр",
+  top: "Сверху", bottom: "Снизу",
+};
+
+export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange }) {
+  const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
+  const set = useCallback((patch) => onChange?.(patch), [onChange]);
+
+  const addHoles = es.addHoles;
+  const edgeOffset = es.edgeOffset;
+  const step = es.step;
+  const diameter = es.diameter;
+  const split = es.split;
+  const cutLines = es.cutLines || [];
+  const gap = es.gap;
+  const jointEnabled = es.jointEnabled;
+  const jointSize = es.jointSize;
+  const useLayoutForExport = es.useLayoutForExport;
+  const symMode = es.symMode;
+
+  // transient UI state (not persisted per figure)
+  const [selectedPieces, setSelectedPieces] = useState([]);
+  const [selectedLineId, setSelectedLineId] = useState(null);
+  const [pieceTransforms, setPieceTransforms] = useState(() => es.pieceTransforms || []);
+  const [orthoMode, setOrthoMode] = useState(false);
+  const [selectedPieceIndex, setSelectedPieceIndex] = useState(null);
+  // interactionMode + copy params are controlled from DatasheetConstructor so the
+  // mobile tool rail can drive them on the workspace; setters alias the prop callbacks.
+  const setInteractionMode = onInteractionModeChange || (() => {});
+  const setCopyCount = onCopyCountChange || (() => {});
+  const setCopyStep = onCopyStepChange || (() => {});
+  const setCopyDirX = onCopyDirXChange || (() => {});
+  const setCopyDirY = onCopyDirYChange || (() => {});
+  const [pieceTransformsPast, setPieceTransformsPast] = useState([]);
+  const [pieceTransformsFuture, setPieceTransformsFuture] = useState([]);
+  const pieceTransformsRef = useRef(pieceTransforms);
+  pieceTransformsRef.current = pieceTransforms;
+  // Auto-copy batch: the source piece is fixed when a direction is activated so
+  // selecting another piece doesn't regenerate (and wipe) the copies. Each batch
+  // is one undo step (snapshot at activation); count/step tweaks replace the
+  // current batch without adding undo steps.
+  const autoSrcIdxRef = useRef(null);
+  const batchIdRef = useRef(0);
+
+  const snapshotPieceTransforms = useCallback(() => {
+    setPieceTransformsPast((prev) => [...prev, pieceTransformsRef.current]);
+    setPieceTransformsFuture([]);
+  }, []);
+
+  const undoPieceTransforms = useCallback(() => {
+    if (!pieceTransformsPast.length) return;
+    const previous = pieceTransformsPast[pieceTransformsPast.length - 1];
+    setPieceTransformsFuture((prev) => [pieceTransformsRef.current, ...prev]);
+    setPieceTransformsPast((prev) => prev.slice(0, -1));
+    pieceTransformsRef.current = previous;
+    setPieceTransforms(previous);
+    set({ pieceTransforms: previous });
+  }, [pieceTransformsPast, set]);
+
+  const redoPieceTransforms = useCallback(() => {
+    if (!pieceTransformsFuture.length) return;
+    const next = pieceTransformsFuture[0];
+    setPieceTransformsPast((prev) => [...prev, pieceTransformsRef.current]);
+    setPieceTransformsFuture((prev) => prev.slice(1));
+    pieceTransformsRef.current = next;
+    setPieceTransforms(next);
+    set({ pieceTransforms: next });
+  }, [pieceTransformsFuture, set]);
+
+  const snapshotCutLines = useCallback(() => {
+    set({ cutLinesPast: [...(es.cutLinesPast || []), es.cutLines || []], cutLinesFuture: [] });
+  }, [es.cutLines, es.cutLinesPast, set]);
+  const setCutLinesLive = useCallback((updater) => {
+    const present = es.cutLines || [];
+    const next = typeof updater === "function" ? updater(present) : updater;
+    if (next === present) return;
+    set({ cutLines: next });
+  }, [es.cutLines, set]);
+  const commitCutLines = useCallback((updater) => {
+    const present = es.cutLines || [];
+    const next = typeof updater === "function" ? updater(present) : updater;
+    if (next === present) return;
+    set({ cutLines: next, cutLinesPast: [...(es.cutLinesPast || []), present], cutLinesFuture: [] });
+  }, [es.cutLines, es.cutLinesPast, set]);
+  const undoCutLines = useCallback(() => {
+    const past = es.cutLinesPast || [];
+    if (!past.length) return;
+    const previous = past[past.length - 1];
+    set({ cutLines: previous, cutLinesPast: past.slice(0, -1), cutLinesFuture: [(es.cutLines || []), ...(es.cutLinesFuture || [])] });
+  }, [es.cutLines, es.cutLinesPast, es.cutLinesFuture, set]);
+  const redoCutLines = useCallback(() => {
+    const future = es.cutLinesFuture || [];
+    if (!future.length) return;
+    const next = future[0];
+    set({ cutLines: next, cutLinesPast: [...(es.cutLinesPast || []), es.cutLines || []], cutLinesFuture: future.slice(1) });
+  }, [es.cutLines, es.cutLinesPast, es.cutLinesFuture, set]);
+
+  // reset cut lines when construction_type changes within the SAME figure (not on figure switch)
+  const lastFigRef = useRef(figureId);
+  const lastCtRef = useRef(data.construction_type);
+  useEffect(() => {
+    if (lastFigRef.current === figureId && lastCtRef.current !== data.construction_type) {
+      set({ cutLines: [], cutLinesPast: [], cutLinesFuture: [] });
+      setSelectedLineId(null);
+    }
+    lastFigRef.current = figureId;
+    lastCtRef.current = data.construction_type;
+     
+  }, [figureId, data.construction_type]);
+
+  // clear transient selection on figure switch — reset pieceTransforms from the
+  // newly active figure's persisted exportState so stale transforms/copies from the
+  // previous figure don't bleed into the new one (caused "stacking at origin" ghosting).
+  useEffect(() => {
+    setSelectedLineId(null);
+    setSelectedPieceIndex(null);
+    setInteractionMode("select");
+    setPieceTransformsPast([]);
+    setPieceTransformsFuture([]);
+    autoSrcIdxRef.current = null;
+    const raw = Array.isArray(es.pieceTransforms) ? es.pieceTransforms : [];
+    pieceTransformsRef.current = raw;
+    setPieceTransforms(raw);
+    setCopyDirX(null);
+    setCopyDirY(null);
+    setSelectedPieces([]);
+     
+  }, [figureId]);
+
+  const params = useMemo(() => addHoles
+    ? { edgeOffset: Number(edgeOffset) || 0, step: Number(step) || 0, diameter: Number(diameter) || 0 }
+    : null, [addHoles, edgeOffset, step, diameter]);
+
+  const preview = useMemo(() => getPreviewData(data, params), [data, params]);
+  const { holes, bbox } = preview;
+
+  const geomW = Math.max(bbox.maxX - bbox.minX, 1);
+  const geomH = Math.max(bbox.maxY - bbox.minY, 1);
+  const midX = (bbox.minX + bbox.maxX) / 2;
+  const midY = (bbox.minY + bbox.maxY) / 2;
+
+  const splittable = useMemo(() => getSplittablePolygon(data), [data]);
+
+  const lineValue = useCallback((l) => {
+    const s = evalExpr(l.shiftInput);
+    if (l.side === "left") return bbox.minX + s;
+    if (l.side === "right") return bbox.maxX - s;
+    if (l.side === "top") return bbox.maxY - s;
+    if (l.side === "bottom") return bbox.minY + s;
+    return (l.axis === "y" ? midY : midX) + s;
+  }, [bbox, midX, midY]);
+
+  const shiftFromValue = useCallback((l, value) => {
+    if (l.side === "left") return value - bbox.minX;
+    if (l.side === "right") return bbox.maxX - value;
+    if (l.side === "top") return bbox.maxY - value;
+    if (l.side === "bottom") return value - bbox.minY;
+    return value - (l.axis === "y" ? midY : midX);
+  }, [bbox, midX, midY]);
+
+  const lineGeom = useCallback((l) => {
+    const val = lineValue(l);
+    const ang = (Number(l.angle) || 0) * Math.PI / 180;
+    const cos = Math.cos(ang), sin = Math.sin(ang);
+    let mx, my, d0x, d0y;
+    if (l.axis === "y") { mx = midX; my = val; d0x = 1; d0y = 0; }
+    else { mx = val; my = midY; d0x = 0; d0y = 1; }
+    const dx = d0x * cos - d0y * sin;
+    const dy = d0x * sin + d0y * cos;
+    const e1 = evalExpr(l.end1), e2 = evalExpr(l.end2);
+    const p1 = { x: mx + e1 * dx, y: my + e1 * dy };
+    const p2 = { x: mx + e2 * dx, y: my + e2 * dy };
+    return { mx, my, dx, dy, nx: -dy, ny: dx, p1, p2 };
+  }, [lineValue, midX, midY]);
+
+  const cutLineForSplit = useCallback((l) => {
+    const g = lineGeom(l);
+    return { p1: g.p1, p2: g.p2 };
+  }, [lineGeom]);
+
+  // Отрезок линии деления: у симметричных линий это «вершина → центр», у остальных —
+  // сама линия. По нему видно, совпадают ли две линии.
+  const lineSeg = useCallback((l) => {
+    if (l.symVertex && l.symCentroid) return { p1: l.symVertex, p2: l.symCentroid };
+    return cutLineForSplit(l);
+  }, [cutLineForSplit]);
+
+  const sameSeg = (a, b) => {
+    const near = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) < 0.5;
+    return (near(a.p1, b.p1) && near(a.p2, b.p2)) || (near(a.p1, b.p2) && near(a.p2, b.p1));
+  };
+
+  // Повторное деление не клонирует разделители: линия, совпадающая с уже
+  // проведённой, не добавляется — иначе разделители ложатся друг на друга.
+  const addCutLines = useCallback((added) => {
+    commitCutLines((prev) => {
+      const next = prev.slice();
+      for (const l of added) {
+        const seg = lineSeg(l);
+        if (next.some((e) => sameSeg(lineSeg(e), seg))) continue;
+        next.push(l);
+      }
+      return next.length === prev.length ? prev : next;
+    });
+  }, [commitCutLines, lineSeg]);
+
+  const segments = useMemo(() => cutLines.map((l) => lineSeg(l)), [cutLines, lineSeg]);
+
+  const piecesBase = useMemo(() => {
+    if (!split || !splittable || !cutLines.length) return [];
+    return splitBySegments(splittable, segments);
+  }, [split, splittable, cutLines, segments]);
+
+  const piecesPreview = useMemo(() => {
+    if (!piecesBase.length) return [];
+    const hArr = addHoles ? generateHoles(data, { edgeOffset: Number(edgeOffset) || 0, step: Number(step) || 0, diameter: Number(diameter) || 0 }) : [];
+    const optimizeOpts = es.optimizeHoles
+      ? { enabled: true, edgeMargin: Number(es.optEdgeMargin) || 3, addInset: Number(es.optAddInset) || 4, holeDiameter: Number(diameter) || 0 }
+      : null;
+    const built = buildSplitPieces(data, segments, hArr, Number(gap) || 0, {
+      enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1,
+    }, optimizeOpts);
+    return built || [];
+  }, [piecesBase, data, segments, gap, addHoles, edgeOffset, step, diameter, jointEnabled, jointSize, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset]);
+
+  useEffect(() => {
+    setSelectedPieces(piecesPreview.map((_, i) => i));
+    const prev = pieceTransformsRef.current;
+    const originals = piecesPreview.map((_, i) => prev[i] || { offsetX: 0, offsetY: 0, angle: 0 });
+    const copies = prev.slice(piecesPreview.length).filter((t) => t && t.copyOf != null && t.copyOf < piecesPreview.length);
+    const next = [...originals, ...copies];
+    pieceTransformsRef.current = next;
+    setPieceTransforms(next);
+    setSelectedPieceIndex(null);
+  }, [piecesPreview]);
+
+  // Resolve a valid source piece index: if the selected index is a copy, fall
+  // back to the original it was copied from; otherwise clamp to originals range.
+  const resolveSrcIdx = useCallback(() => {
+    let srcIdx = selectedPieceIndex != null ? selectedPieceIndex : 0;
+    if (srcIdx >= piecesPreview.length) {
+      const t = pieceTransformsRef.current[srcIdx];
+      srcIdx = t && t.copyOf != null ? t.copyOf : 0;
+    }
+    if (srcIdx >= piecesPreview.length) srcIdx = 0;
+    return srcIdx;
+  }, [selectedPieceIndex, piecesPreview.length]);
+
+  // Direction toggles are mutually exclusive: only one of ±X/±Y can be active at
+  // a time. Pressing the active button again turns it off; pressing another
+  // button turns the previous one off and activates the new one.
+  // The source piece is captured when a batch is STARTED (no live batch yet),
+  // so selecting another piece later doesn't regenerate/wipe the copies.
+  const setDir = useCallback((axis, sign) => {
+    const cur = axis === "x" ? copyDirX : copyDirY;
+    const newSign = cur === sign ? null : sign;
+    const otherNull = (axis === "x" ? copyDirY : copyDirX) == null;
+    if (newSign != null && autoSrcIdxRef.current == null) {
+      // starting a fresh batch → fix source + one undo snapshot
+      autoSrcIdxRef.current = resolveSrcIdx();
+      batchIdRef.current = batchIdRef.current + 1;
+      snapshotPieceTransforms();
+    }
+    if (newSign == null && otherNull) {
+      // both directions off → lock the batch (copies stay permanent)
+      autoSrcIdxRef.current = null;
+    }
+    if (axis === "x") { setCopyDirX(newSign); setCopyDirY(null); }
+    else { setCopyDirY(newSign); setCopyDirX(null); }
+  }, [copyDirX, copyDirY, resolveSrcIdx, snapshotPieceTransforms]);
+
+  // Live batch regeneration: while a batch is live (autoSrcIdxRef set) and a
+  // direction is active, copies are regenerated from the FIXED source using
+  // copyCount + copyStep. Count/step tweaks replace the current batch without
+  // adding undo steps (the snapshot was taken at activation). Copies are clamped
+  // to the work plane frame.
+  useEffect(() => {
+    if (interactionMode !== "copy" || !piecesPreview.length) return;
+    const srcIdx = autoSrcIdxRef.current;
+    if (srcIdx == null || srcIdx >= piecesPreview.length) return;
+    const dirActive = copyDirX != null || copyDirY != null;
+    if (!dirActive) return;
+    const bid = batchIdRef.current;
+    const base = pieceTransformsRef.current.filter((t) => !(t && t.batch === bid));
+    const srcT = base[srcIdx] || { offsetX: 0, offsetY: 0, angle: 0 };
+    const n = Math.max(1, Number(copyCount) || 1);
+    const stepVal = Math.max(1, Number(copyStep) || 100);
+    const signX = copyDirX === "+" ? 1 : copyDirX === "-" ? -1 : 0;
+    const signY = copyDirY === "+" ? 1 : copyDirY === "-" ? -1 : 0;
+
+    // Source piece bbox in figure-local mm space (after its own transform).
+    const srcPiece = piecesPreview[srcIdx];
+    const srcTransformed = transformPiece(srcPiece, srcT);
+    const sb = bboxOf(srcTransformed.points);
+
+    // Work plane bounds in figure-local mm (angle≈0 mapping). Copies must keep
+    // their bbox inside [localMin, localMax] so they don't cross the frame.
+    const wp = workPlane || {};
+    const wpW = Number(wp.width) || 0;
+    const wpH = Number(wp.height) || 0;
+    const ft = figureTransform || {};
+    const fOffX = Number(ft.offsetX) || 0;
+    const fOffY = Number(ft.offsetY) || 0;
+    let maxI = Infinity;
+    if (wpW > 0 && wpH > 0) {
+      const localMaxX = wpW / 2 - fOffX;
+      const localMinX = -wpW / 2 - fOffX;
+      const localMaxY = wpH / 2 - fOffY;
+      const localMinY = -wpH / 2 - fOffY;
+      if (signX > 0) maxI = Math.min(maxI, Math.floor((localMaxX - sb.maxX) / stepVal));
+      else if (signX < 0) maxI = Math.min(maxI, Math.floor((sb.minX - localMinX) / stepVal));
+      if (signY > 0) maxI = Math.min(maxI, Math.floor((localMaxY - sb.maxY) / stepVal));
+      else if (signY < 0) maxI = Math.min(maxI, Math.floor((sb.minY - localMinY) / stepVal));
+    }
+    const limit = Math.max(0, Math.min(n, isFinite(maxI) && maxI >= 0 ? maxI : 0));
+
+    const newCopies = [];
+    for (let i = 1; i <= limit; i++) {
+      newCopies.push({
+        ...srcT,
+        batch: bid,
+        copyOf: srcIdx,
+        offsetX: (srcT.offsetX || 0) + signX * stepVal * i,
+        offsetY: (srcT.offsetY || 0) + signY * stepVal * i,
+      });
+    }
+    const next = [...base, ...newCopies];
+    pieceTransformsRef.current = next;
+    setPieceTransforms(next);
+    set({ pieceTransforms: next });
+  }, [interactionMode, copyDirX, copyDirY, copyCount, copyStep, piecesPreview, workPlane, figureTransform, set]);
+
+  // Leaving copy mode: lock any live batch (copies stay permanent) and reset
+  // direction toggles so re-entering copy mode starts a fresh batch.
+  useEffect(() => {
+    if (interactionMode === "copy") return;
+    setCopyDirX(null);
+    setCopyDirY(null);
+    autoSrcIdxRef.current = null;
+  }, [interactionMode]);
+
+  const updatePieceTransform = useCallback((idx, patch) => {
+    const next = pieceTransformsRef.current.map((t, i) => (i === idx ? { ...t, ...patch } : t));
+    pieceTransformsRef.current = next;
+    setPieceTransforms(next);
+    set({ pieceTransforms: next });
+  }, [set]);
+
+  const addFreeCopy = useCallback(() => {
+    const srcIdx = resolveSrcIdx();
+    if (srcIdx >= piecesPreview.length) return;
+    const srcT = pieceTransformsRef.current[srcIdx] || { offsetX: 0, offsetY: 0, angle: 0 };
+    snapshotPieceTransforms();
+    const newCopy = { ...srcT, copyOf: srcIdx, offsetX: (srcT.offsetX || 0) + 10, offsetY: (srcT.offsetY || 0) + 10 };
+    const newIdx = pieceTransformsRef.current.length;
+    const next = [...pieceTransformsRef.current, newCopy];
+    pieceTransformsRef.current = next;
+    setPieceTransforms(next);
+    set({ pieceTransforms: next });
+    setSelectedPieces((prev) => [...prev, newIdx]);
+    setSelectedPieceIndex(newIdx);
+  }, [resolveSrcIdx, piecesPreview.length, set, snapshotPieceTransforms]);
+
+  const deleteCopy = useCallback((idx) => {
+    if (idx < piecesPreview.length) return;
+    snapshotPieceTransforms();
+    const next = pieceTransformsRef.current.filter((_, i) => i !== idx);
+    for (let i = piecesPreview.length; i < next.length; i++) {
+      if (next[i].copyOf != null && next[i].copyOf >= idx) {
+        next[i] = { ...next[i], copyOf: next[i].copyOf - 1 };
+      }
+    }
+    pieceTransformsRef.current = next;
+    setPieceTransforms(next);
+    set({ pieceTransforms: next });
+    setSelectedPieces((prev) => prev.filter((x) => x !== idx).map((x) => (x > idx ? x - 1 : x)));
+    setSelectedPieceIndex(null);
+  }, [piecesPreview.length, set, snapshotPieceTransforms]);
+
+  // Hide/show an original piece (persists in exportState.hiddenPieces).
+  const toggleHidePiece = useCallback((idx) => {
+    const cur = es.hiddenPieces || [];
+    const next = cur.includes(idx) ? cur.filter((x) => x !== idx) : [...cur, idx];
+    set({ hiddenPieces: next });
+    setSelectedPieces((prev) => prev.filter((x) => x !== idx));
+    setSelectedPieceIndex(null);
+  }, [es.hiddenPieces, set]);
+
+  // Delete any piece: copies are removed, originals are hidden.
+  const deletePiece = useCallback((idx) => {
+    if (idx == null) return;
+    if (idx >= piecesPreview.length) deleteCopy(idx);
+    else toggleHidePiece(idx);
+  }, [piecesPreview.length, deleteCopy, toggleHidePiece]);
+
+  useEffect(() => {
+    const handler = (e) => {
+      if (e.key === "F8") {
+        e.preventDefault();
+        setOrthoMode((v) => !v);
+        return;
+      }
+      if (e.key !== "Delete") return;
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+      if (selectedPieceIndex != null) {
+        e.preventDefault();
+        deletePiece(selectedPieceIndex);
+        return;
+      }
+      if (!selectedLineId) return;
+      e.preventDefault();
+      commitCutLines((prev) => prev.filter((l) => l.id !== selectedLineId));
+      setSelectedLineId(null);
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [selectedLineId, commitCutLines, selectedPieceIndex, piecesPreview.length, deletePiece]);
+
+  const transformedPieces = useMemo(() => {
+    const base = piecesPreview.map((p, i) => (pieceTransforms[i] ? transformPiece(p, pieceTransforms[i]) : p));
+    // copies: pieceTransforms entries beyond piecesPreview.length with copyOf field
+    const copies = [];
+    for (let i = piecesPreview.length; i < pieceTransforms.length; i++) {
+      const t = pieceTransforms[i];
+      if (t && t.copyOf != null && t.copyOf < piecesPreview.length) {
+        copies.push(transformPiece(piecesPreview[t.copyOf], t));
+      }
+    }
+    return [...base, ...copies];
+  }, [piecesPreview, pieceTransforms]);
+
+  const selectedPieceAngle =
+    selectedPieceIndex != null && pieceTransforms[selectedPieceIndex]
+      ? pieceTransforms[selectedPieceIndex].angle
+      : null;
+
+  useEffect(() => {
+    const hParams = addHoles
+      ? { edgeOffset: Number(edgeOffset) || 0, step: Number(step) || 0, diameter: Number(diameter) || 0 }
+      : null;
+    const holesArr = hParams ? generateHoles(data, hParams) : [];
+    const linesArr = (split && splittable && cutLines.length) ? cutLines.map(cutLineForSplit) : [];
+    const piecesArr = (split && splittable && cutLines.length) ? transformedPieces : [];
+    const selLine = cutLines.find((l) => l.id === selectedLineId);
+    onVizChange?.({
+      holes: holesArr, cutLines: linesArr, pieces: piecesArr, selectedPieces,
+      selectedLineIndex: cutLines.findIndex((l) => l.id === selectedLineId),
+      selectedLineAngle: selLine ? selLine.angle : null,
+      selectedLineLength: selLine ? Math.round(Math.abs(evalExpr(selLine.end2) - evalExpr(selLine.end1)) * 100) / 100 : null,
+      selectedPieceIndex: interactionMode !== "select" ? selectedPieceIndex : null,
+      interactionMode,
+      pieceTransforms,
+      hiddenPieces: es.hiddenPieces || [],
+      selectedPieceAngle: interactionMode !== "select" ? selectedPieceAngle : null,
+      orthoMode,
+    });
+  }, [addHoles, edgeOffset, step, diameter, split, splittable, cutLines, data, onVizChange, cutLineForSplit, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
+
+  const togglePiece = (i) => {
+    setSelectedPieces((prev) =>
+      prev.includes(i) ? prev.filter((x) => x !== i) : [...prev, i]
+    );
+  };
+
+  const addLine = (axis, side) => {
+    const half = (axis === "y" ? geomW : geomH) / 2;
+    const line = {
+      id: ++lineSeq, axis, side, shiftInput: "0", angle: 0,
+      end1: String(Math.round(-half * 100) / 100),
+      end2: String(Math.round(half * 100) / 100),
+    };
+    addCutLines([line]);
+    setSelectedLineId(line.id);
+  };
+
+  const removeLine = (id) => {
+    commitCutLines((prev) => prev.filter((l) => l.id !== id));
+    if (selectedLineId === id) setSelectedLineId(null);
+  };
+
+  const updateLine = (id, patch) => {
+    commitCutLines((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  };
+  const updateLineLive = useCallback((id, patch) => {
+    setCutLinesLive((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  }, [setCutLinesLive]);
+
+  const selectedLine = cutLines.find((l) => l.id === selectedLineId) || null;
+
+  const symRecommendation = useMemo(() => {
+    if (!splittable || !splittable.outer || splittable.outer.length < 3) return null;
+    const n = splittable.outer.length;
+    if (["circle", "ring", "ellipse", "ovoid"].includes(data.construction_type) || n >= 24) return { mode: "vertices", label: `на ${Number(es.symSegments) || 4} частей` };
+    if (n === 3) return { mode: "vertices", label: "по вершинам на 3 части" };
+    return { mode: "vertices", label: `по вершинам на ${n} частей` };
+  }, [splittable, data.construction_type, es.symSegments]);
+
+  const makeLineThrough = useCallback((px, py, angleDeg) => {
+    const ang = angleDeg * Math.PI / 180;
+    const cosA = Math.cos(ang), sinA = Math.sin(ang);
+    let axis, side, shift, mx, my, lineAngle;
+    if (Math.abs(cosA) >= Math.abs(sinA)) {
+      axis = "y"; side = "center"; lineAngle = angleDeg;
+      shift = py - midY - (px - midX) * Math.tan(ang);
+      mx = midX; my = midY + shift;
+    } else {
+      axis = "x"; side = "center"; lineAngle = angleDeg - 90;
+      shift = px - midX - (py - midY) / Math.tan(ang);
+      mx = midX + shift; my = midY;
+    }
+    const corners = [
+      { x: bbox.minX, y: bbox.minY }, { x: bbox.maxX, y: bbox.minY },
+      { x: bbox.minX, y: bbox.maxY }, { x: bbox.maxX, y: bbox.maxY },
+    ];
+    let minE = Infinity, maxE = -Infinity;
+    for (const c of corners) {
+      const e = (c.x - mx) * cosA + (c.y - my) * sinA;
+      if (e < minE) minE = e;
+      if (e > maxE) maxE = e;
+    }
+    const pad = Math.max(geomW, geomH) * 0.05;
+    return {
+      axis, side,
+      shiftInput: String(Math.round(shift * 100) / 100),
+      angle: Math.round(lineAngle * 100) / 100,
+      end1: String(Math.round((minE - pad) * 100) / 100),
+      end2: String(Math.round((maxE + pad) * 100) / 100),
+    };
+  }, [midX, midY, bbox, geomW, geomH]);
+
+  const makeLineFromTo = useCallback((ax, ay, bx, by) => {
+    const angleDeg = Math.atan2(by - ay, bx - ax) * 180 / Math.PI;
+    const base = makeLineThrough(ax, ay, angleDeg);
+    const ang = base.angle * Math.PI / 180;
+    const cos = Math.cos(ang), sin = Math.sin(ang);
+    const shift = evalExpr(base.shiftInput);
+    let mx, my, d0x, d0y;
+    if (base.axis === "y") { mx = midX; my = midY + shift; d0x = 1; d0y = 0; }
+    else { mx = midX + shift; my = midY; d0x = 0; d0y = 1; }
+    const dx = d0x * cos - d0y * sin;
+    const dy = d0x * sin + d0y * cos;
+    const e1 = (ax - mx) * dx + (ay - my) * dy;
+    const e2 = (bx - mx) * dx + (by - my) * dy;
+    return {
+      axis: base.axis,
+      side: base.side,
+      shiftInput: base.shiftInput,
+      angle: base.angle,
+      end1: String(Math.round(e1 * 100) / 100),
+      end2: String(Math.round(e2 * 100) / 100),
+    };
+  }, [makeLineThrough, midX, midY]);
+
+  const applySymmetric = () => {
+    const newLines = [];
+    if (splittable && splittable.outer && splittable.outer.length >= 3) {
+      const pts = splittable.outer;
+      const n = pts.length;
+      const ccx = pts.reduce((s, p) => s + p.x, 0) / n;
+      const ccy = pts.reduce((s, p) => s + p.y, 0) / n;
+      const ext = Math.max(geomW, geomH) * 0.08;
+      const centroid = { x: ccx, y: ccy };
+      // Контур из точек кривой (ломаная окружность, дуга) делим веером на заданное
+      // число частей: иначе разделители строились бы на каждую точку и ложились
+      // друг на друга.
+      if (["circle", "ring", "ellipse", "ovoid"].includes(data.construction_type) || n >= 24) {
+        const segCount = Math.max(2, Math.min(20, Number(es.symSegments) || 4));
+        const angleStep = 360 / segCount;
+        const r = Math.max(geomW, geomH) * 0.55;
+        for (let i = 0; i < segCount; i++) {
+          const angleDeg = angleStep * i;
+          const ang = angleDeg * Math.PI / 180;
+          const ex = ccx + Math.cos(ang) * r;
+          const ey = ccy + Math.sin(ang) * r;
+          newLines.push({ id: ++lineSeq, ...makeLineFromTo(ccx, ccy, ex, ey) });
+        }
+      } else if (symMode === "vertices") {
+        for (let i = 0; i < n; i++) {
+          const curr = pts[i];
+          const dirX = curr.x - ccx, dirY = curr.y - ccy;
+          const dist = Math.hypot(dirX, dirY) || 1;
+          const ux = dirX / dist, uy = dirY / dist;
+          const ax = curr.x - ux * ext, ay = curr.y - uy * ext;
+          const bx = curr.x + ux * ext, by = curr.y + uy * ext;
+          newLines.push({ id: ++lineSeq, ...makeLineFromTo(ax, ay, bx, by), symVertex: { x: curr.x, y: curr.y }, symCentroid: centroid });
+        }
+      } else {
+        for (let i = 0; i < n; i++) {
+          const p1 = pts[i], p2 = pts[(i + 1) % n];
+          const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+          const dirX = mx - ccx, dirY = my - ccy;
+          const dist = Math.hypot(dirX, dirY) || 1;
+          const ux = dirX / dist, uy = dirY / dist;
+          const ax = mx - ux * ext, ay = my - uy * ext;
+          const bx = mx + ux * ext, by = my + uy * ext;
+          newLines.push({ id: ++lineSeq, ...makeLineFromTo(ax, ay, bx, by), symVertex: { x: mx, y: my }, symCentroid: centroid });
+        }
+      }
+    }
+    if (newLines.length === 0) return;
+    if (!split) set({ split: true });
+    addCutLines(newLines);
+    setSelectedLineId(null);
+  };
+
+  const exportHoles = useMemo(() => (addHoles ? generateHoles(data, params) : []), [addHoles, data, params]);
+  const exportSplitOpts = useMemo(() => {
+    const splitGap = Number(gap) > 0 ? Number(gap) : 20;
+    return (split && splittable && cutLines.length)
+      ? { cutLines: segments, gap: splitGap, selectedIndices: selectedPieces, pieceTransforms, hiddenPieces: es.hiddenPieces || [], useLayout: useLayoutForExport, copies: pieceTransforms.slice(piecesPreview.length).filter((t) => t && t.copyOf != null), jointOpts: { enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1 }, optimizeOpts: es.optimizeHoles ? { enabled: true, edgeMargin: Number(es.optEdgeMargin) || 3, addInset: Number(es.optAddInset) || 4, holeDiameter: Number(diameter) || 0 } : null }
+      : null;
+  }, [split, splittable, cutLines, gap, selectedPieces, segments, pieceTransforms, useLayoutForExport, jointEnabled, jointSize, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, diameter]);
+  const handleExport = (format = "dxf") => onExport(exportHoles, exportSplitOpts, format);
+
+  useEffect(() => {
+    onExportReady?.(exportHoles, exportSplitOpts);
+  }, [exportHoles, exportSplitOpts, onExportReady]);
+
+  if (interactionRef) {
+    interactionRef.current.setDir = (axis, sign) => setDir?.(axis, sign);
+    interactionRef.current.addLine = (axis, side) => addLine?.(axis, side);
+    interactionRef.current.applySymmetric = () => applySymmetric?.();
+    interactionRef.current.clearCutLines = () => { commitCutLines?.([]); setSelectedLineId?.(null); };
+    interactionRef.current.addFreeCopy = () => addFreeCopy?.();
+    interactionRef.current.updateAngle = (newAngle) => {
+      if (selectedLineId) updateLine(selectedLineId, { angle: Math.round(newAngle * 100) / 100 });
+    };
+    interactionRef.current.updateLineLength = (mm) => {
+      const len = Math.max(1, Number(mm) || 0);
+      if (selectedLineId) {
+        updateLine(selectedLineId, {
+          end1: String(Math.round(-len / 2 * 100) / 100),
+          end2: String(Math.round(len / 2 * 100) / 100),
+        });
+      }
+    };
+    interactionRef.current.updatePieceAngle = (newAngle) => {
+      if (selectedPieceIndex != null) updatePieceTransform(selectedPieceIndex, { angle: Math.round(newAngle * 100) / 100 });
+    };
+    interactionRef.current.snapshotPieceTransforms = snapshotPieceTransforms;
+    interactionRef.current.onModelDown = (mmX, mmY, ctrlKey) => {
+      interactionRef.current.draggingLineId = null;
+      interactionRef.current.draggingLine = null;
+      interactionRef.current.draggingEndpoint = null;
+      interactionRef.current.draggingMode = null;
+      interactionRef.current.rotateCenter = null;
+      interactionRef.current.draggingPieceIndex = null;
+      interactionRef.current.draggingPieceMode = null;
+      interactionRef.current.pieceDragStart = null;
+      interactionRef.current.pieceRotateCenter = null;
+      interactionRef.current.draggingPieceIndices = null;
+      interactionRef.current.pieceDragStarts = null;
+      const tol = Math.max(geomW, geomH) * 0.03;
+      const mode = interactionMode;
+      if ((mode === "move" || mode === "copy") && split && splittable && transformedPieces.length > 0) {
+        // Ctrl+click: toggle piece in multi-selection
+        if (ctrlKey) {
+          for (let i = 0; i < transformedPieces.length; i++) {
+            if (pointInPolygon({ x: mmX, y: mmY }, transformedPieces[i].points) && !(transformedPieces[i].innerHoles || []).some((ring) => pointInPolygon({ x: mmX, y: mmY }, ring))) {
+              setSelectedPieces((prev) => prev.includes(i) ? prev.filter((x) => x !== i) : [...prev, i]);
+              return "toggle-piece";
+            }
+          }
+          return null;
+        }
+        // Check rotate handle for selected piece
+        if (selectedPieceIndex != null && pieceTransforms[selectedPieceIndex]) {
+          const piece = transformedPieces[selectedPieceIndex];
+          const centroid = pieceCentroid(piece);
+          const t = pieceTransforms[selectedPieceIndex];
+          const ang = ((t.angle || 0) * Math.PI) / 180;
+          const handleOffset = Math.max(geomW, geomH) * 0.08;
+          const handleX = centroid.x + Math.cos(ang) * handleOffset;
+          const handleY = centroid.y + Math.sin(ang) * handleOffset;
+          if (Math.hypot(mmX - handleX, mmY - handleY) < tol) {
+            if (mode === "copy") {
+              // Create a copy and rotate it
+              snapshotPieceTransforms();
+              const srcT = pieceTransformsRef.current[selectedPieceIndex] || { offsetX: 0, offsetY: 0, angle: 0 };
+              const newCopy = { ...srcT, copyOf: selectedPieceIndex, offsetX: srcT.offsetX || 0, offsetY: srcT.offsetY || 0 };
+              const newIdx = pieceTransformsRef.current.length;
+              const next = [...pieceTransformsRef.current, newCopy];
+              pieceTransformsRef.current = next;
+              setPieceTransforms(next);
+              set({ pieceTransforms: next });
+              interactionRef.current.draggingPieceIndex = newIdx;
+              interactionRef.current.draggingPieceMode = "rotate";
+              interactionRef.current.pieceRotateCenter = centroid;
+              return "drag-piece";
+            }
+            interactionRef.current.draggingPieceIndex = selectedPieceIndex;
+            interactionRef.current.draggingPieceMode = "rotate";
+            interactionRef.current.pieceRotateCenter = centroid;
+            return "drag-piece";
+          }
+        }
+        // Click on piece body
+        for (let i = 0; i < transformedPieces.length; i++) {
+          if (pointInPolygon({ x: mmX, y: mmY }, transformedPieces[i].points) && !(transformedPieces[i].innerHoles || []).some((ring) => pointInPolygon({ x: mmX, y: mmY }, ring))) {
+            setSelectedPieceIndex(i);
+            const sel = selectedPieces.includes(i) ? selectedPieces : [i];
+            if (mode === "copy") {
+              // Create a single copy of the clicked piece — drag places it freely
+              snapshotPieceTransforms();
+              const curT = pieceTransformsRef.current;
+              const newCopy = {
+                ...curT[i],
+                copyOf: i,
+                offsetX: curT[i]?.offsetX || 0,
+                offsetY: curT[i]?.offsetY || 0,
+              };
+              const newIdx = pieceTransformsRef.current.length;
+              const next = [...pieceTransformsRef.current, newCopy];
+              pieceTransformsRef.current = next;
+              setPieceTransforms(next);
+              set({ pieceTransforms: next });
+              interactionRef.current.draggingPieceIndex = newIdx;
+              interactionRef.current.draggingPieceMode = "move";
+              interactionRef.current.draggingPieceIndices = [newIdx];
+              interactionRef.current.pieceDragStarts = [{
+                idx: newIdx,
+                mmX, mmY,
+                offsetX: curT[i]?.offsetX || 0,
+                offsetY: curT[i]?.offsetY || 0,
+              }];
+            } else {
+              // Move mode: drag all selected pieces together
+              snapshotPieceTransforms();
+              interactionRef.current.draggingPieceIndex = i;
+              interactionRef.current.draggingPieceMode = "move";
+              const curT2 = pieceTransformsRef.current;
+              interactionRef.current.draggingPieceIndices = sel;
+              interactionRef.current.pieceDragStarts = sel.map((idx) => ({
+                idx,
+                mmX, mmY,
+                offsetX: curT2[idx]?.offsetX || 0,
+                offsetY: curT2[idx]?.offsetY || 0,
+              }));
+              interactionRef.current.pieceDragStart = { mmX, mmY, offsetX: curT2[i]?.offsetX || 0, offsetY: curT2[i]?.offsetY || 0 };
+            }
+            return "drag-piece";
+          }
+        }
+        setSelectedPieceIndex(null);
+        return null;
+      }
+      // Line interactions (all modes)
+      for (const l of cutLines) {
+        const g = lineGeom(l);
+        const d1 = Math.hypot(mmX - g.p1.x, mmY - g.p1.y);
+        const d2 = Math.hypot(mmX - g.p2.x, mmY - g.p2.y);
+        if (d1 < tol) {
+          setSelectedLineId(l.id);
+          interactionRef.current.draggingLineId = l.id;
+          interactionRef.current.draggingEndpoint = "end1";
+          interactionRef.current.draggingLine = l;
+          snapshotCutLines();
+          return "drag-line";
+        }
+        if (d2 < tol) {
+          setSelectedLineId(l.id);
+          interactionRef.current.draggingLineId = l.id;
+          interactionRef.current.draggingEndpoint = "end2";
+          interactionRef.current.draggingLine = l;
+          snapshotCutLines();
+          return "drag-line";
+        }
+        if (distToSeg({ x: mmX, y: mmY }, g.p1, g.p2) < tol) {
+          setSelectedLineId(l.id);
+          interactionRef.current.draggingLineId = l.id;
+          interactionRef.current.draggingLine = l;
+          snapshotCutLines();
+          return "drag-line";
+        }
+      }
+      if (selectedLine) {
+        const g = lineGeom(selectedLine);
+        const lineMid = { x: (g.p1.x + g.p2.x) / 2, y: (g.p1.y + g.p2.y) / 2 };
+        const lineDx = g.p2.x - g.p1.x, lineDy = g.p2.y - g.p1.y;
+        const lineLen = Math.hypot(lineDx, lineDy) || 1;
+        const perpX = -lineDy / lineLen, perpY = lineDx / lineLen;
+        const handleOffset = Math.max(geomW, geomH) * 0.08;
+        const handleX = lineMid.x + perpX * handleOffset;
+        const handleY = lineMid.y + perpY * handleOffset;
+        if (Math.hypot(mmX - handleX, mmY - handleY) < tol) {
+          interactionRef.current.draggingLineId = selectedLine.id;
+          interactionRef.current.draggingMode = "rotate";
+          interactionRef.current.rotateCenter = lineMid;
+          snapshotCutLines();
+          return "drag-line";
+        }
+      }
+      // Select mode: toggle piece selection and mark as active for delete/hide
+      if (mode === "select" && split && splittable && transformedPieces.length > 0) {
+        for (let i = 0; i < transformedPieces.length; i++) {
+          if (pointInPolygon({ x: mmX, y: mmY }, transformedPieces[i].points) && !(transformedPieces[i].innerHoles || []).some((ring) => pointInPolygon({ x: mmX, y: mmY }, ring))) {
+            togglePiece(i);
+            setSelectedPieceIndex(i);
+            return "toggle-piece";
+          }
+        }
+        setSelectedPieceIndex(null);
+      }
+      return null;
+    };
+    interactionRef.current.onModelDrag = (mmX, mmY) => {
+      const pieceIdx = interactionRef.current.draggingPieceIndex;
+      if (pieceIdx != null) {
+        const mode = interactionRef.current.draggingPieceMode;
+        if (mode === "move") {
+          // Group move: move all selected pieces together
+          const starts = interactionRef.current.pieceDragStarts;
+          const applyOrtho = (dx, dy) => {
+            if (!orthoMode) return { dx, dy };
+            return Math.abs(dx) > Math.abs(dy) ? { dx, dy: 0 } : { dx: 0, dy };
+          };
+          if (starts && starts.length) {
+            const o = applyOrtho(mmX - starts[0].mmX, mmY - starts[0].mmY);
+            for (const s of starts) {
+              updatePieceTransform(s.idx, { offsetX: Math.round((s.offsetX + o.dx) * 100) / 100, offsetY: Math.round((s.offsetY + o.dy) * 100) / 100 });
+            }
+            return;
+          }
+          const start = interactionRef.current.pieceDragStart;
+          if (!start) return;
+          const o = applyOrtho(mmX - start.mmX, mmY - start.mmY);
+          updatePieceTransform(pieceIdx, { offsetX: Math.round((start.offsetX + o.dx) * 100) / 100, offsetY: Math.round((start.offsetY + o.dy) * 100) / 100 });
+        } else if (mode === "rotate") {
+          const center = interactionRef.current.pieceRotateCenter;
+          const newAngle = (Math.atan2(mmY - center.y, mmX - center.x) * 180) / Math.PI;
+          updatePieceTransform(pieceIdx, { angle: Math.round(newAngle * 100) / 100 });
+        }
+        return;
+      }
+      const lineId = interactionRef.current.draggingLineId;
+      if (!lineId) return;
+      const l = cutLines.find((c) => c.id === lineId) || interactionRef.current.draggingLine;
+      if (!l) return;
+      if (interactionRef.current.draggingMode === "rotate") {
+        const center = interactionRef.current.rotateCenter;
+        const newAngleDeg = Math.atan2(mmY - center.y, mmX - center.x) * 180 / Math.PI - 90;
+        updateLineLive(lineId, makeLineThrough(center.x, center.y, newAngleDeg));
+        return;
+      }
+      const endpoint = interactionRef.current.draggingEndpoint;
+      if (endpoint) {
+        const g = lineGeom(l);
+        const newEnd = (mmX - g.mx) * g.dx + (mmY - g.my) * g.dy;
+        updateLineLive(lineId, { [endpoint]: String(Math.round(newEnd * 100) / 100) });
+        return;
+      }
+      let newShift;
+      if (l.axis === "x") {
+        if (l.side === "left") newShift = mmX - bbox.minX;
+        else if (l.side === "right") newShift = bbox.maxX - mmX;
+        else newShift = mmX - midX;
+      } else {
+        if (l.side === "top") newShift = bbox.maxY - mmY;
+        else if (l.side === "bottom") newShift = mmY - bbox.minY;
+        else newShift = mmY - midY;
+      }
+      updateLineLive(lineId, { shiftInput: String(Math.round(newShift * 100) / 100) });
+    };
+    interactionRef.current.onInteractionEnd = () => {
+      // keep current interaction mode active so user can continue moving/copying
+      // other objects until they explicitly switch back to "select" mode
+    };
+  }
+
+  return (
+    <div className="space-y-2">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            className="w-full gap-1.5"
+            disabled={split && splittable && cutLines.length > 0 && selectedPieces.length === 0}
+          >
+            Экспорт
+            <ChevronDown className="w-3.5 h-3.5" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-52">
+          <DropdownMenuItem onClick={() => handleExport("dxf")}>DXF + PDF</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => handleExport("plt")}>PLT + PDF</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => handleExport("both")}>DXF + PLT + PDF</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <button
+        type="button"
+        onClick={() => set({ pltPens: es.pltPens === "pens" ? "flat" : "pens" })}
+        className={`w-full h-6 rounded text-[10px] border flex items-center justify-center gap-1 transition-colors ${
+          es.pltPens === "pens"
+            ? "bg-amber-100 text-amber-700 border-amber-300"
+            : "bg-white text-muted-foreground border-zinc-200 hover:border-zinc-300"
+        }`}
+        title="Запись PLT: как DXF (одно перо) или с разбивкой по перьям"
+      >
+        PLT: {es.pltPens === "pens" ? "перья 1/2/3" : "как DXF"}
+      </button>
+
+      <div className="flex items-center gap-1">
+        <Button
+          type="button"
+          size="sm"
+          variant={interactionMode === "select" ? "default" : "outline"}
+          className="h-7 w-7 p-0"
+          onClick={() => setInteractionMode("select")}
+          title="Выделить"
+        >
+          <MousePointer className="w-3.5 h-3.5" />
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={interactionMode === "move" ? "default" : "outline"}
+          className="h-7 w-7 p-0"
+          disabled={selectedPieces.length === 0}
+          onClick={() => setInteractionMode(interactionMode === "move" ? "select" : "move")}
+          title="Переместить"
+        >
+          <Move className="w-3.5 h-3.5" />
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={interactionMode === "copy" ? "default" : "outline"}
+          className="h-7 w-7 p-0"
+          disabled={selectedPieces.length === 0}
+          onClick={() => setInteractionMode(interactionMode === "copy" ? "select" : "copy")}
+          title="Копировать"
+        >
+          <Copy className="w-3.5 h-3.5" />
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 w-7 p-0"
+          disabled={selectedPieceIndex == null}
+          onClick={() => deletePiece(selectedPieceIndex)}
+          title={selectedPieceIndex != null && selectedPieceIndex < piecesPreview.length ? "Скрыть деталь" : "Удалить копию"}
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </Button>
+        <div className="flex-1" />
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 w-7 p-0"
+          disabled={!pieceTransformsPast.length}
+          onClick={undoPieceTransforms}
+          title="Отменить"
+        >
+          <Undo2 className="w-3.5 h-3.5" />
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 w-7 p-0"
+          disabled={!pieceTransformsFuture.length}
+          onClick={redoPieceTransforms}
+          title="Вернуть"
+        >
+          <Redo2 className="w-3.5 h-3.5" />
+        </Button>
+      </div>
+
+      {split && splittable && cutLines.length > 0 && piecesPreview.length > 0 && (
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="use-layout"
+            checked={useLayoutForExport}
+            onCheckedChange={(v) => set({ useLayoutForExport: v === true })}
+          />
+          <Label htmlFor="use-layout" className="text-xs cursor-pointer">
+            Учитывать раскладку при экспорте
+          </Label>
+        </div>
+      )}
+
+      <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <Checkbox id="add-holes" checked={addHoles} onCheckedChange={(v) => set({ addHoles: v === true })} />
+          <Label htmlFor="add-holes" className="text-sm cursor-pointer">
+            Добавить отверстия вдоль контура
+          </Label>
+        </div>
+
+        {addHoles && (
+          <div className="grid grid-cols-3 gap-2">
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">От края, мм</Label>
+              <Input type="number" value={edgeOffset} onChange={(e) => set({ edgeOffset: e.target.value })} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">Шаг, мм</Label>
+              <Input type="number" value={step} onChange={(e) => set({ step: e.target.value })} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">Диаметр, мм</Label>
+              <Input type="number" value={diameter} onChange={(e) => set({ diameter: e.target.value })} />
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="border-t border-zinc-200 pt-2 space-y-1.5">
+        <div className="flex items-center gap-2">
+          <Checkbox id="opt-holes" checked={es.optimizeHoles} onCheckedChange={(v) => set({ optimizeHoles: v === true })} />
+          <Label htmlFor="opt-holes" className="text-xs cursor-pointer flex items-center gap-1">
+            <Wand2 className="w-3 h-3" /> Оптимизировать отверстия
+          </Label>
+        </div>
+        {es.optimizeHoles && (
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">Удалять ближе чем, мм</Label>
+              <Input type="number" min={0} className="h-8" value={es.optEdgeMargin} onChange={(e) => set({ optEdgeMargin: Number(e.target.value) || 0 })} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">Отступ от реза, мм</Label>
+              <Input type="number" min={0} className="h-8" value={es.optAddInset} onChange={(e) => set({ optAddInset: Number(e.target.value) || 0 })} />
+            </div>
+          </div>
+        )}
+        {es.optimizeHoles && (
+          <p className="text-[10px] text-muted-foreground">
+            Удаляет отверстия вне детали и ближе {Number(es.optEdgeMargin) || 3} мм к линии реза (отверстия на внешнем контуре остаются), добавляет по 2 отверстия у краёв каждого ребра реза (отступ {Number(es.optAddInset) || 4} мм от конца и от линии реза).
+          </p>
+        )}
+      </div>
+
+      <div className="border-t border-zinc-200 pt-2 space-y-2">
+        <div className="flex items-center gap-2">
+          <Checkbox id="split" checked={split} onCheckedChange={(v) => set({ split: v === true })} />
+          <Label htmlFor="split" className="text-sm cursor-pointer flex items-center gap-1.5">
+            <Scissors className="w-3.5 h-3.5" /> Разделить на части
+          </Label>
+        </div>
+
+        {split && !splittable && (
+          <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded p-2">
+            Разделение недоступно для этого типа контура.
+          </p>
+        )}
+
+        {split && splittable && (
+          <>
+            <SplitLineButtons onAdd={addLine} />
+
+            <div className="border-t border-zinc-200 pt-2 space-y-1.5">
+              <div className="text-[11px] font-medium text-zinc-700">Симметричное деление</div>
+              <div className="flex gap-1">
+                {[
+                  { v: "vertices", l: "Вершинам" },
+                  { v: "midpoints", l: "Середины" },
+                ].map((m) => (
+                  <button
+                    key={m.v}
+                    type="button"
+                    onClick={() => set({ symMode: m.v })}
+                    className={`flex-1 px-1 py-1 rounded text-[10px] border transition-colors ${
+                      symMode === m.v
+                        ? "bg-blue-100 text-blue-700 border-blue-300"
+                        : "bg-white text-muted-foreground border-zinc-200 hover:border-zinc-300"
+                    }`}
+                  >
+                    {m.l}
+                  </button>
+                ))}
+              </div>
+              {symRecommendation && (
+                <button
+                  type="button"
+                  onClick={() => set({ symMode: symRecommendation.mode })}
+                  className="text-[10px] text-blue-600 hover:underline text-left"
+                >
+                  Рекомендация: {symRecommendation.label}
+                </button>
+              )}
+              {(["circle", "ring", "ellipse", "ovoid"].includes(data.construction_type) || (splittable?.outer || []).length >= 24) && (
+                <div className="flex items-center gap-1.5">
+                  <Label className="text-[10px] text-muted-foreground whitespace-nowrap">Сегментов:</Label>
+                  <Input
+                    type="number"
+                    min={2}
+                    max={20}
+                    className="w-14 h-7 text-xs"
+                    value={es.symSegments ?? 4}
+                    onChange={(e) => set({ symSegments: Number(e.target.value) || 4 })}
+                  />
+                  <span className="text-[10px] text-muted-foreground">частей: {Math.max(2, Math.min(20, Number(es.symSegments) || 4))}</span>
+                </div>
+              )}
+              <Button onClick={applySymmetric} size="sm" variant="outline" className="w-full h-8 text-xs">
+                Применить симметрию
+              </Button>
+            </div>
+            <div className="flex items-center gap-3 pt-1">
+              <div className="flex items-center gap-1.5">
+                <Label className="text-xs text-muted-foreground whitespace-nowrap">Зазор, мм</Label>
+                <Input type="number" className="w-20 h-8" value={gap} onChange={(e) => set({ gap: e.target.value })} />
+              </div>
+              {cutLines.length > 0 && (
+                <div className="flex gap-1 ml-auto">
+                  <Button type="button" size="sm" variant="outline" className="h-8 text-xs gap-1" onClick={() => { commitCutLines([]); setSelectedLineId(null); }} title="Очистить разделители">
+                    <Trash2 className="w-3 h-3" /> Очистить
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" className="h-8 w-8 p-0" disabled={!(es.cutLinesPast || []).length} onClick={undoCutLines} title="Отменить">
+                    <Undo2 className="w-3.5 h-3.5" />
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" className="h-8 w-8 p-0" disabled={!(es.cutLinesFuture || []).length} onClick={redoCutLines} title="Вернуть">
+                    <Redo2 className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            <div className="border-t border-zinc-200 pt-2 space-y-1.5">
+              <div className="flex items-center gap-2">
+                <Checkbox id="joint" checked={jointEnabled} onCheckedChange={(v) => set({ jointEnabled: v === true })} />
+                <Label htmlFor="joint" className="text-xs cursor-pointer">
+                  Шип-паз (мама/папа)
+                </Label>
+              </div>
+              {jointEnabled && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-[11px] text-muted-foreground">Размер (диаметр), мм</Label>
+                    <Input type="number" className="h-8" value={jointSize} onChange={(e) => set({ jointSize: e.target.value })} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px] text-muted-foreground">Доля площади</Label>
+                    <Input type="number" min={0} max={1} step={0.1} className="h-8" value={es.jointRatio ?? 0.5} onChange={(e) => set({ jointRatio: Number(e.target.value) })} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px] text-muted-foreground">Кол-во шипов</Label>
+                    <Input type="number" min={1} max={10} className="h-8" value={es.jointCount ?? 1} onChange={(e) => set({ jointCount: Number(e.target.value) || 1 })} />
+                  </div>
+                </div>
+              )}
+              {jointEnabled && (
+                <p className="text-[10px] text-muted-foreground">
+                  Доля: 0,5 = полукруг, 0,7 = 70% площади круга. Размер задаёт номинальный диаметр круга.
+                </p>
+              )}
+            </div>
+
+            <div className="text-[10px] text-muted-foreground text-center">
+              {cutLines.length > 0
+                ? `Линий: ${cutLines.length} · Деталей: ${Math.max(1, piecesPreview.length)}`
+                : "Линий реза нет — визуализация на 3D-модели"}
+            </div>
+
+            {transformedPieces.length > 1 && (
+              <div className="flex flex-wrap gap-1.5 justify-center">
+                <span className="text-[10px] text-muted-foreground self-center">Экспорт:</span>
+                {transformedPieces.map((_, i) => {
+                  const isSel = selectedPieces.includes(i);
+                  const isCopy = i >= piecesPreview.length;
+                  const isHidden = !isCopy && (es.hiddenPieces || []).includes(i);
+                  return (
+                    <button
+                      key={`sel${i}`}
+                      type="button"
+                      onClick={() => isHidden ? toggleHidePiece(i) : togglePiece(i)}
+                      className={`px-2 py-0.5 rounded text-[10px] border transition-colors ${
+                        isHidden
+                          ? "bg-red-50 text-red-500 border-red-300 line-through hover:bg-red-100"
+                          : isSel
+                            ? "bg-green-600 text-white border-green-600"
+                            : "bg-white text-muted-foreground border-zinc-300 hover:border-zinc-400"
+                      }`}
+                      title={isHidden ? "Восстановить деталь" : undefined}
+                    >
+                      {isCopy ? "Коп." : "Дет."} {i + 1}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setSelectedPieces(transformedPieces.map((_, i) => i))}
+                  className="px-2 py-0.5 rounded text-[10px] border border-zinc-300 text-muted-foreground hover:border-zinc-400"
+                >
+                  Все
+                </button>
+                {(es.hiddenPieces || []).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => set({ hiddenPieces: [] })}
+                    className="px-2 py-0.5 rounded text-[10px] border border-amber-300 text-amber-700 hover:bg-amber-50"
+                    title="Восстановить все скрытые"
+                  >
+                    Восст. все
+                  </button>
+                )}
+              </div>
+            )}
+
+            {piecesPreview.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setOrthoMode((v) => !v)}
+                className={`w-full h-6 rounded text-[10px] border flex items-center justify-center gap-1 transition-colors ${
+                  orthoMode
+                    ? "bg-amber-100 text-amber-700 border-amber-300"
+                    : "bg-white text-muted-foreground border-zinc-200 hover:border-zinc-300"
+                }`}
+                title="Ортогональный режим (F8)"
+              >
+                ОРТО {orthoMode ? "ВКЛ" : "ВЫКЛ"} · F8
+              </button>
+            )}
+
+            {interactionMode !== "select" && selectedPieceIndex != null && (
+              <div className="flex items-center gap-1 pt-1">
+                <Label className="text-xs text-muted-foreground whitespace-nowrap">Угол, °</Label>
+                <Input
+                  type="number"
+                  className="w-16 h-7"
+                  value={pieceTransforms[selectedPieceIndex]?.angle || 0}
+                  onFocus={() => snapshotPieceTransforms()}
+                  onChange={(e) => updatePieceTransform(selectedPieceIndex, { angle: Number(e.target.value) || 0 })}
+                />
+                <input
+                  type="color"
+                  className="w-7 h-7 rounded border border-zinc-300 cursor-pointer p-0 bg-white"
+                  title="Цвет детали"
+                  value={pieceTransforms[selectedPieceIndex]?.color || "#2563eb"}
+                  onFocus={() => snapshotPieceTransforms()}
+                  onChange={(e) => updatePieceTransform(selectedPieceIndex, { color: e.target.value })}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 text-xs px-2"
+                  onClick={() => { snapshotPieceTransforms(); updatePieceTransform(selectedPieceIndex, { offsetX: 0, offsetY: 0, angle: 0, color: null }); }}
+                >
+                  Сброс
+                </Button>
+              </div>
+            )}
+
+            {interactionMode === "copy" && piecesPreview.length > 0 && (
+              <div className="border-t border-zinc-200 pt-2 space-y-1.5">
+                <div className="text-[11px] font-medium text-zinc-700 flex items-center gap-1">
+                  <Copy className="w-3 h-3" /> Копирование деталей
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div className="space-y-0.5">
+                    <Label className="text-[10px] text-muted-foreground">Кол-во копий</Label>
+                    <Input type="number" min={1} className="h-7 text-xs" value={copyCount} onChange={(e) => setCopyCount(Number(e.target.value) || 1)} />
+                  </div>
+                  <div className="space-y-0.5">
+                    <Label className="text-[10px] text-muted-foreground">Шаг, мм</Label>
+                    <Input type="number" className="h-7 text-xs" value={copyStep} onChange={(e) => setCopyStep(Number(e.target.value) || 100)} />
+                  </div>
+                  <div className="space-y-0.5">
+                    <Label className="text-[10px] text-muted-foreground">Горизонталь</Label>
+                    <div className="flex gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setDir("x", "-")}
+                        className={`flex-1 h-7 rounded text-[10px] border flex items-center justify-center ${
+                          copyDirX === "-" ? "bg-blue-100 text-blue-700 border-blue-300" : "bg-white text-muted-foreground border-zinc-200"
+                        }`}
+                      >
+                        − X
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDir("x", "+")}
+                        className={`flex-1 h-7 rounded text-[10px] border flex items-center justify-center ${
+                          copyDirX === "+" ? "bg-blue-100 text-blue-700 border-blue-300" : "bg-white text-muted-foreground border-zinc-200"
+                        }`}
+                      >
+                        + X
+                      </button>
+                    </div>
+                  </div>
+                  <div className="space-y-0.5">
+                    <Label className="text-[10px] text-muted-foreground">Вертикаль</Label>
+                    <div className="flex gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setDir("y", "-")}
+                        className={`flex-1 h-7 rounded text-[10px] border flex items-center justify-center ${
+                          copyDirY === "-" ? "bg-blue-100 text-blue-700 border-blue-300" : "bg-white text-muted-foreground border-zinc-200"
+                        }`}
+                      >
+                        − Y
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDir("y", "+")}
+                        className={`flex-1 h-7 rounded text-[10px] border flex items-center justify-center ${
+                          copyDirY === "+" ? "bg-blue-100 text-blue-700 border-blue-300" : "bg-white text-muted-foreground border-zinc-200"
+                        }`}
+                      >
+                        + Y
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="w-full h-7 text-xs gap-1"
+                  onClick={addFreeCopy}
+                  disabled={selectedPieceIndex == null || selectedPieceIndex >= piecesPreview.length || copyDirX != null || copyDirY != null}
+                >
+                  <Copy className="w-3 h-3" /> Свободная копия
+                </Button>
+                {pieceTransforms.length > piecesPreview.length && (
+                  <div className="space-y-0.5 max-h-20 overflow-y-auto">
+                    {pieceTransforms.slice(piecesPreview.length).map((t, i) => {
+                      const idx = piecesPreview.length + i;
+                      const isSel = selectedPieceIndex === idx;
+                      return (
+                        <div
+                          key={`copy${idx}`}
+                          onClick={() => setSelectedPieceIndex(idx)}
+                          className={`flex items-center gap-1 px-1.5 py-0.5 rounded border cursor-pointer text-[10px] ${
+                            isSel ? "border-blue-400 bg-blue-50" : "border-zinc-200 bg-white"
+                          }`}
+                        >
+                          <span className="text-muted-foreground flex-1 truncate">
+                            Копия дет.{(t.copyOf ?? 0) + 1} · X:{Math.round(t.offsetX || 0)} Y:{Math.round(t.offsetY || 0)}
+                          </span>
+                          <Button
+                            size="icon" variant="ghost" className="h-5 w-5 shrink-0"
+                            onClick={(e) => { e.stopPropagation(); deleteCopy(idx); }}
+                          >
+                            <Trash2 className="w-3 h-3 text-red-500" />
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {selectedLine && (
+              <div className="grid grid-cols-2 gap-2 p-2 rounded-md bg-blue-50 border border-blue-200">
+                <div className="space-y-1">
+                  <Label className="text-xs text-muted-foreground">
+                    Сдвиг ({SIDE_LABELS[selectedLine.side]}), мм
+                  </Label>
+                  <Input
+                    type="text"
+                    className="h-8"
+                    value={selectedLine.shiftInput}
+                    onChange={(e) => updateLine(selectedLine.id, { shiftInput: e.target.value })}
+                    placeholder="напр. 200/4-1"
+                  />
+                  <span className="text-[10px] text-blue-600">= {Math.round(evalExpr(selectedLine.shiftInput) * 100) / 100} мм</span>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs text-muted-foreground">Угол, °</Label>
+                  <Input
+                    type="number"
+                    className="h-8"
+                    value={selectedLine.angle}
+                    onChange={(e) => updateLine(selectedLine.id, { angle: Number(e.target.value) || 0 })}
+                  />
+                  <span className="text-[10px] text-blue-600">поворот вокруг центра</span>
+                </div>
+                <div className="space-y-1 col-span-2">
+                  <Label className="text-xs text-muted-foreground">Длина, мм</Label>
+                  <Input
+                    type="number"
+                    className="h-8"
+                    value={Math.round(Math.abs(evalExpr(selectedLine.end2) - evalExpr(selectedLine.end1)) * 100) / 100}
+                    onChange={(e) => {
+                      const len = Math.max(1, Number(e.target.value) || 0);
+                      updateLine(selectedLine.id, {
+                        end1: String(Math.round(-len / 2 * 100) / 100),
+                        end2: String(Math.round(len / 2 * 100) / 100),
+                      });
+                    }}
+                  />
+                  <span className="text-[10px] text-blue-600">удлинение от середины</span>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs text-muted-foreground">Конец 1, мм</Label>
+                  <Input
+                    type="text"
+                    className="h-8"
+                    value={selectedLine.end1}
+                    onChange={(e) => updateLine(selectedLine.id, { end1: e.target.value })}
+                  />
+                  <span className="text-[10px] text-blue-600">= {Math.round(evalExpr(selectedLine.end1) * 100) / 100}</span>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs text-muted-foreground">Конец 2, мм</Label>
+                  <Input
+                    type="text"
+                    className="h-8"
+                    value={selectedLine.end2}
+                    onChange={(e) => updateLine(selectedLine.id, { end2: e.target.value })}
+                  />
+                  <span className="text-[10px] text-blue-600">= {Math.round(evalExpr(selectedLine.end2) * 100) / 100}</span>
+                </div>
+              </div>
+            )}
+
+            {cutLines.length > 0 && (
+              <div className="space-y-1 max-h-32 overflow-y-auto">
+                {cutLines.map((l) => {
+                  const isSel = l.id === selectedLineId;
+                  const val = lineValue(l);
+                  const len = Math.round(Math.abs(evalExpr(l.end2) - evalExpr(l.end1)) * 100) / 100;
+                  return (
+                    <div
+                      key={l.id}
+                      onClick={() => setSelectedLineId(l.id)}
+                      className={`flex items-center gap-2 px-2 py-1 rounded border cursor-pointer text-xs ${
+                        isSel ? "border-blue-400 bg-blue-50" : "border-zinc-200 bg-white"
+                      }`}
+                    >
+                      <span className="text-muted-foreground flex-1 truncate">
+                        {SIDE_LABELS[l.side]} · {l.shiftInput} = {Math.round(val)} · ∠{Math.round(Number(l.angle) || 0)}° · L {len} мм
+                      </span>
+                      <Button
+                        size="icon" variant="ghost" className="h-6 w-6 shrink-0"
+                        onClick={(e) => { e.stopPropagation(); removeLine(l.id); }}
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-red-500" />
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      <EmailSendPanel data={data} holes={exportHoles} splitOpts={exportSplitOpts} />
+    </div>
+  );
+}

@@ -1,0 +1,127 @@
+import React from "react";
+
+// Показатели в окне просмотра: у выбранной линии реза в 3D-модели и у выбранного
+// отрезка в режиме рисования — угол и длина, рядом с деталью — угол поворота,
+// а у копии смещения — величина Δ.
+export default function ViewerChips({
+  overlayRef,
+  offsetOverlayRef,
+  selectedPieceAngle,
+  selectedLineAngle,
+  selectedLineLength,
+  interactionRef,
+  drawSeg,
+  setDrawSeg,
+  offsetChip,
+  onOffsetValue,
+  onOffsetCommit,
+}) {
+  const wheelStep = (e) => (e.deltaY > 0 ? -1 : 1) * (e.shiftKey ? 5 : 1);
+
+  return (
+    <>
+      <div ref={overlayRef} className="absolute z-10" style={{ display: "none", pointerEvents: "auto" }}>
+        {selectedPieceAngle != null && (
+          <div className="flex items-center gap-0.5 bg-white border border-amber-400 rounded shadow-md px-1 py-0.5">
+            <span className="text-[10px] text-amber-600 font-medium">∠</span>
+            <input
+              type="number"
+              value={selectedPieceAngle}
+              onFocus={() => interactionRef?.current?.snapshotPieceTransforms?.()}
+              onChange={(e) => interactionRef?.current?.updatePieceAngle?.(Number(e.target.value) || 0)}
+              onWheel={(e) => {
+                e.preventDefault();
+                if (!interactionRef?.current?._wheelSnapshotted) {
+                  interactionRef?.current?.snapshotPieceTransforms?.();
+                  if (interactionRef?.current) interactionRef.current._wheelSnapshotted = true;
+                }
+                interactionRef?.current?.updatePieceAngle?.((selectedPieceAngle || 0) + wheelStep(e));
+              }}
+              onBlur={() => { if (interactionRef?.current) interactionRef.current._wheelSnapshotted = false; }}
+              className="w-14 h-7 text-xs text-center border-0 outline-none bg-transparent"
+            />
+            <span className="text-[10px] text-zinc-400">°</span>
+          </div>
+        )}
+
+        {selectedLineAngle != null && selectedPieceAngle == null && (
+          <div className="flex items-center gap-0.5 bg-white border border-amber-400 rounded shadow-md px-1 py-0.5">
+            <span className="text-[10px] text-amber-600 font-medium">∠</span>
+            <input
+              type="number"
+              value={selectedLineAngle}
+              onChange={(e) => interactionRef?.current?.updateAngle?.(Number(e.target.value) || 0)}
+              onWheel={(e) => {
+                e.preventDefault();
+                interactionRef?.current?.updateAngle?.((selectedLineAngle || 0) + wheelStep(e));
+              }}
+              className="w-14 h-7 text-xs text-center border-0 outline-none bg-transparent"
+            />
+            <span className="text-[10px] text-zinc-400">°</span>
+            {selectedLineLength != null && (
+              <>
+                <span className="text-[10px] text-amber-600 font-medium pl-1 ml-0.5 border-l border-zinc-200">L</span>
+                <input
+                  type="number"
+                  value={selectedLineLength}
+                  onChange={(e) => interactionRef?.current?.updateLineLength?.(Number(e.target.value) || 0)}
+                  onWheel={(e) => {
+                    e.preventDefault();
+                    interactionRef?.current?.updateLineLength?.((selectedLineLength || 0) + wheelStep(e));
+                  }}
+                  className="w-16 h-7 text-xs text-center border-0 outline-none bg-transparent"
+                />
+                <span className="text-[10px] text-zinc-400">мм</span>
+              </>
+            )}
+          </div>
+        )}
+
+        {drawSeg && (
+          <div className="flex items-center gap-0.5 bg-white border border-amber-400 rounded shadow-md px-1 py-0.5">
+            <span className="text-[10px] text-amber-600 font-medium">∠</span>
+            <input
+              type="number"
+              value={drawSeg.ang}
+              onChange={(e) => setDrawSeg({ ang: Number(e.target.value) || 0 })}
+              onWheel={(e) => {
+                e.preventDefault();
+                setDrawSeg({ ang: Math.round(((drawSeg.ang || 0) + wheelStep(e)) * 100) / 100 });
+              }}
+              className="w-14 h-7 text-xs text-center border-0 outline-none bg-transparent"
+            />
+            <span className="text-[10px] text-zinc-400">°</span>
+            <span className="text-[10px] text-amber-600 font-medium pl-1 ml-0.5 border-l border-zinc-200">L</span>
+            <input
+              type="number"
+              value={drawSeg.len}
+              onChange={(e) => setDrawSeg({ len: Number(e.target.value) || 0 })}
+              onWheel={(e) => {
+                e.preventDefault();
+                setDrawSeg({ len: Math.round(Math.max(0.1, (drawSeg.len || 0) + wheelStep(e)) * 100) / 100 });
+              }}
+              className="w-16 h-7 text-xs text-center border-0 outline-none bg-transparent"
+            />
+            <span className="text-[10px] text-zinc-400">мм</span>
+          </div>
+        )}
+      </div>
+
+      <div ref={offsetOverlayRef} className="absolute z-20" style={{ display: "none" }}>
+        {offsetChip != null && (
+          <div className="flex items-center gap-0.5 bg-white border border-amber-400 rounded shadow-md px-1 py-0.5">
+            <span className="text-[10px] text-amber-600 font-medium">Δ</span>
+            <input
+              type="number"
+              value={offsetChip.value}
+              onChange={(e) => onOffsetValue?.(Number(e.target.value) || 0)}
+              onKeyDown={(e) => { if (e.key === "Enter") onOffsetCommit?.(); }}
+              className="w-16 h-7 text-xs text-center border-0 outline-none bg-transparent"
+            />
+            <span className="text-[10px] text-zinc-400">мм</span>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

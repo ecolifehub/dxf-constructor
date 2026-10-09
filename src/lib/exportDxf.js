@@ -1,0 +1,523 @@
+// Минимальный генератор DXF: план-контур конструкции в миллиметрах.
+import { buildSnakePath, computeTruncationAngle, ellipsePolygon, ovoidPolygon } from "./construction";
+import { buildSplitPieces } from "./dxfSplit";
+import { transformPiece } from "./pieceTransform";
+import { getContours, roundedContourPoints } from "./dxfHoles";
+import { getFullCircle } from "./contourArcs";
+import { ellipseAxes, ellipseAxisPoints } from "./drawEllipse";
+import { computeFigurePieces } from "./figurePieces";
+
+function transformPt(p, t) {
+  if (!t) return { x: p.x, y: p.y };
+  const ang = ((Number(t.angle) || 0) * Math.PI) / 180;
+  const cos = Math.cos(ang), sin = Math.sin(ang);
+  const ox = Number(t.offsetX) || 0, oy = Number(t.offsetY) || 0;
+  return { x: p.x * cos - p.y * sin + ox, y: p.x * sin + p.y * cos + oy };
+}
+
+function buildPath(sides, angles) {
+  const pts = [];
+  let x = 0, y = 0, dir = 0;
+  pts.push({ x, y });
+  for (let i = 0; i < sides.length; i++) {
+    const len = Number(sides[i]) || 0;
+    x += len * Math.cos(dir);
+    y += len * Math.sin(dir);
+    pts.push({ x, y });
+    if (i < angles.length) dir += Math.PI - (Number(angles[i]) || 0) * Math.PI / 180;
+  }
+  return pts;
+}
+
+function centerPts(pts) {
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  return pts.map((p) => ({ x: p.x - cx, y: p.y - cy }));
+}
+
+function quadBezier(p0, p1, p2, steps) {
+  const out = [];
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, u = 1 - t;
+    out.push({ x: u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x, y: u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y });
+  }
+  return out;
+}
+
+function offsetPath(pts, dist) {
+  const n = pts.length;
+  if (n < 2) return pts;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    let tx, ty;
+    if (i === 0) { tx = pts[1].x - pts[0].x; ty = pts[1].y - pts[0].y; }
+    else if (i === n - 1) { tx = pts[n - 1].x - pts[n - 2].x; ty = pts[n - 1].y - pts[n - 2].y; }
+    else { tx = pts[i + 1].x - pts[i - 1].x; ty = pts[i + 1].y - pts[i - 1].y; }
+    const tl = Math.hypot(tx, ty) || 1;
+    out.push({ x: pts[i].x + (-(ty / tl)) * dist, y: pts[i].y + (tx / tl) * dist });
+  }
+  return out;
+}
+
+function offsetPolygon(verts, dist) {
+  const n = verts.length;
+  const cxC = verts.reduce((s, p) => s + p.x, 0) / n;
+  const cyC = verts.reduce((s, p) => s + p.y, 0) / n;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const pPrev = verts[(i - 1 + n) % n], pCur = verts[i], pNext = verts[(i + 1) % n];
+    const epx = pCur.x - pPrev.x, epy = pCur.y - pPrev.y;
+    const enx = pNext.x - pCur.x, eny = pNext.y - pCur.y;
+    const el1 = Math.hypot(epx, epy) || 1, el2 = Math.hypot(enx, eny) || 1;
+    let bx = epx / el1 - enx / el2, by = epy / el1 - eny / el2;
+    const bl = Math.hypot(bx, by) || 1;
+    bx /= bl; by /= bl;
+    if ((pCur.x - cxC) * bx + (pCur.y - cyC) * by < 0) { bx = -bx; by = -by; }
+    const v1x = pPrev.x - pCur.x, v1y = pPrev.y - pCur.y;
+    const v2x = pNext.x - pCur.x, v2y = pNext.y - pCur.y;
+    const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+    let sh = 1;
+    if (l1 > 1e-6 && l2 > 1e-6) {
+      const dot = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2)));
+      sh = Math.sin(Math.acos(dot) / 2);
+    }
+    const s = Math.max(sh, 1e-6);
+    out.push({ x: pCur.x + (dist * bx) / s, y: pCur.y + (dist * by) / s });
+  }
+  return out;
+}
+
+const num = (v) => Number(v) || 0;
+const fmt = (n) => (Math.round(n * 1000) / 1000).toString();
+
+function lwpolyline(pts, closed = true, layer = 0) {
+  let s = `0\nLWPOLYLINE\n8\n${layer}\n90\n${pts.length}\n70\n${closed ? 1 : 0}\n`;
+  for (const p of pts) s += `10\n${fmt(p.x)}\n20\n${fmt(p.y)}\n`;
+  return s;
+}
+
+function roundedLwpolyline(verts, radius, layer = 0) {
+  const n = verts.length;
+  const r = Math.max(Number(radius) || 0, 0);
+  if (r <= 0) return lwpolyline(verts, true, layer);
+  const tin = [], tout = [], bulge = [];
+  for (let i = 0; i < n; i++) {
+    const p0 = verts[(i - 1 + n) % n], p1 = verts[i], p2 = verts[(i + 1) % n];
+    const inx = p1.x - p0.x, iny = p1.y - p0.y;
+    const outx = p2.x - p1.x, outy = p2.y - p1.y;
+    const lenIn = Math.hypot(inx, iny) || 1, lenOut = Math.hypot(outx, outy) || 1;
+    const dix = inx / lenIn, diy = iny / lenIn;
+    const dox = outx / lenOut, doy = outy / lenOut;
+    const cosPhi = (-dix) * dox + (-diy) * doy;
+    const phi = Math.acos(Math.max(-1, Math.min(1, cosPhi)));
+    const cross = dix * doy - diy * dox;
+    const turn = Math.atan2(cross, dix * dox + diy * doy);
+    const tanHalf = Math.tan(phi / 2);
+    let t = tanHalf > 1e-6 ? r / tanHalf : r;
+    const tMax = Math.min(lenIn, lenOut) / 2;
+    if (t > tMax) t = tMax;
+    tin.push({ x: p1.x - dix * t, y: p1.y - diy * t });
+    tout.push({ x: p1.x + dox * t, y: p1.y + doy * t });
+    bulge.push(Math.tan(turn / 4));
+  }
+  const pts = [], bulges = [];
+  for (let i = 0; i < n; i++) {
+    pts.push(tout[i]); bulges.push(0);
+    const j = (i + 1) % n;
+    pts.push(tin[j]); bulges.push(bulge[j]);
+  }
+  let s = `0\nLWPOLYLINE\n8\n${layer}\n90\n${pts.length}\n70\n1\n`;
+  for (let k = 0; k < pts.length; k++) {
+    s += `10\n${fmt(pts[k].x)}\n20\n${fmt(pts[k].y)}\n42\n${fmt(bulges[k])}\n`;
+  }
+  return s;
+}
+
+function circle(cx, cy, r, layer = 0) {
+  return `0\nCIRCLE\n8\n${layer}\n10\n${fmt(cx)}\n20\n${fmt(cy)}\n40\n${fmt(r)}\n`;
+}
+
+// Эллипс уходит настоящей кривой ELLIPSE (как в Corel), а не набором отрезков.
+function ellipseEntity(points, layer = 0) {
+  const a = ellipseAxes(points);
+  if (!a) return "";
+  const uLen = Math.hypot(a.U.x, a.U.y);
+  const vLen = Math.hypot(a.V.x, a.V.y);
+  if (uLen < 1e-6 || vLen < 1e-6) return "";
+  const majorU = uLen >= vLen;
+  const M = majorU ? a.U : a.V;
+  const ratio = (majorU ? vLen : uLen) / (majorU ? uLen : vLen);
+  return `0\nELLIPSE\n8\n${layer}\n10\n${fmt(a.cx)}\n20\n${fmt(a.cy)}\n11\n${fmt(M.x)}\n21\n${fmt(M.y)}\n40\n${fmt(ratio)}\n41\n0\n42\n${fmt(2 * Math.PI)}\n`;
+}
+
+// Полилиния с дугами: код 42 хранит bulge у вершины.
+function bulgeLwpolyline(pts, closed = true, layer = 0) {
+  let s = `0\nLWPOLYLINE\n8\n${layer}\n90\n${pts.length}\n70\n${closed ? 1 : 0}\n`;
+  for (const p of pts) s += `10\n${fmt(p.x)}\n20\n${fmt(p.y)}\n42\n${fmt(Number(p.bulge) || 0)}\n`;
+  return s;
+}
+
+// Контур произвольной формы: окружность уходит отдельной сущностью CIRCLE,
+// дуги сохраняются как дуги, прямые рёбра — обычной полилинией.
+function contourEntity(points, closed = true, layer = 0) {
+  const pts = points || [];
+  const full = getFullCircle(pts);
+  if (full) return circle(full.cx, full.cy, full.r, layer);
+  if (pts.some((p) => Number(p.bulge))) return bulgeLwpolyline(pts, closed, layer);
+  return lwpolyline(pts, closed, layer);
+}
+
+export function buildDxf(data, holes = [], splitOpts = null) {
+  if (splitOpts && Array.isArray(splitOpts.cutLines) && splitOpts.cutLines.length) {
+    const allPieces = buildSplitPieces(data, splitOpts.cutLines, holes || [], Number(splitOpts.gap) || 0, splitOpts.jointOpts, splitOpts.optimizeOpts);
+    if (allPieces && allPieces.length) {
+      const transforms = Array.isArray(splitOpts.pieceTransforms) ? splitOpts.pieceTransforms : [];
+      const selSet = Array.isArray(splitOpts.selectedIndices) && splitOpts.selectedIndices.length
+        ? new Set(splitOpts.selectedIndices)
+        : new Set(transforms.map((_, i) => i));
+      const hidden = new Set(Array.isArray(splitOpts.hiddenPieces) ? splitOpts.hiddenPieces : []);
+      let splitEntities = "";
+      const emitPiece = (piece, t) => {
+        const tp = t ? transformPiece(piece, t) : piece;
+        const pts = tp.points || tp.outer;
+        if (!pts || pts.length < 3) return;
+        splitEntities += lwpolyline(pts, true, 0);
+        for (const ih of (tp.innerHoles || [])) splitEntities += lwpolyline(ih, true, 0);
+        for (const h of (tp.holes || [])) splitEntities += circle(h.cx, h.cy, h.r, 1);
+      };
+      // base pieces
+      for (let i = 0; i < allPieces.length; i++) {
+        if (hidden.has(i) || !selSet.has(i)) continue;
+        emitPiece(allPieces[i], transforms[i] || null);
+      }
+      // copies: transforms beyond base count with copyOf pointing to a valid base piece.
+      // Copies are always exported (they show on screen regardless of the export toggle).
+      for (let i = allPieces.length; i < transforms.length; i++) {
+        const ct = transforms[i];
+        if (!ct || ct.copyOf == null || ct.copyOf >= allPieces.length) continue;
+        emitPiece(allPieces[ct.copyOf], ct);
+      }
+      const header = `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
+      const body = `0\nSECTION\n2\nENTITIES\n${splitEntities}0\nENDSEC\n`;
+      return header + body + `0\nEOF\n`;
+    }
+  }
+  const type = data.construction_type || "linear";
+  const w = num(data.width_mm);
+  let entities = "";
+
+  if (type === 'custom') {
+    for (const c of getContours(data, true)) {
+      const layer = c.role === 'inner' ? 2 : 0;
+      if (c.kind === 'circle') { entities += circle(c.cx, c.cy, c.r, layer); continue; }
+      entities += contourEntity(c.points, true, layer);
+    }
+  } else if (type === "linear") {
+    const L = num(data.length_mm);
+    const W = w;
+    entities += lwpolyline([
+      { x: -L / 2, y: -W / 2 },
+      { x: L / 2, y: -W / 2 },
+      { x: L / 2, y: W / 2 },
+      { x: -L / 2, y: W / 2 },
+    ]);
+  } else if (type === "circle" || type === "ring") {
+    const R = num(data.ring_radius_mm);
+    const Ri = Math.max(R - w, 0.01);
+    if (data.circle_truncated) {
+      const theta = computeTruncationAngle(data);
+      if (theta > 0.001 && theta < 2 * Math.PI - 0.001) {
+        const startAng = theta / 2;
+        const endAng = 2 * Math.PI - theta / 2;
+        const span = endAng - startAng;
+        const round = !!data.truncation_round;
+        const capR = w / 2;
+        const steps = 72;
+        const capSteps = 24;
+        const pts = [];
+        if (round && capR > 0) {
+          const midR = (R + Ri) / 2;
+          for (let i = 0; i <= steps; i++) {
+            const a = startAng + (endAng - startAng) * (i / steps);
+            pts.push({ x: R * Math.cos(a), y: R * Math.sin(a) });
+          }
+          const cx = midR * Math.cos(endAng), cy = midR * Math.sin(endAng);
+          for (let i = 1; i <= capSteps; i++) {
+            const phi = Math.PI * (i / capSteps);
+            const ax = Math.cos(phi) * Math.cos(endAng) - Math.sin(phi) * Math.sin(endAng);
+            const ay = Math.cos(phi) * Math.sin(endAng) + Math.sin(phi) * Math.cos(endAng);
+            pts.push({ x: cx + capR * ax, y: cy + capR * ay });
+          }
+          for (let i = 1; i <= steps; i++) {
+            const a = endAng + (startAng - endAng) * (i / steps);
+            pts.push({ x: Ri * Math.cos(a), y: Ri * Math.sin(a) });
+          }
+          const cx2 = midR * Math.cos(startAng), cy2 = midR * Math.sin(startAng);
+          for (let i = 1; i <= capSteps; i++) {
+            const phi = Math.PI * (i / capSteps);
+            const ax = -Math.cos(phi) * Math.cos(startAng) + Math.sin(phi) * Math.sin(startAng);
+            const ay = -Math.cos(phi) * Math.sin(startAng) - Math.sin(phi) * Math.cos(startAng);
+            pts.push({ x: cx2 + capR * ax, y: cy2 + capR * ay });
+          }
+        } else {
+          for (let i = 0; i <= steps; i++) {
+            const a = startAng + (endAng - startAng) * (i / steps);
+            pts.push({ x: R * Math.cos(a), y: R * Math.sin(a) });
+          }
+          for (let i = steps; i >= 0; i--) {
+            const a = startAng + (endAng - startAng) * (i / steps);
+            pts.push({ x: Ri * Math.cos(a), y: Ri * Math.sin(a) });
+          }
+        }
+        entities += lwpolyline(pts, true);
+      } else {
+        entities += circle(0, 0, R);
+        if (w > 0) entities += circle(0, 0, Ri);
+      }
+    } else {
+      entities += circle(0, 0, R);
+      if (w > 0) entities += circle(0, 0, Ri);
+    }
+  } else if (type === "ellipse") {
+    const rx = num(data.ellipse_rx_mm);
+    const ry = num(data.ellipse_ry_mm);
+    if (rx > 0 && ry > 0) {
+      entities += ellipseEntity(ellipseAxisPoints(0, 0, rx, ry));
+      if (!data.filled && w > 0) {
+        const irx = Math.max(rx - w, 0.5);
+        const iry = Math.max(ry - w, 0.5);
+        entities += ellipseEntity(ellipseAxisPoints(0, 0, irx, iry));
+      }
+    }
+  } else if (type === "ovoid") {
+    const W = num(data.egg_width_mm);
+    const H = num(data.egg_height_mm);
+    const K = num(data.egg_sharpness_k);
+    if (W > 0 && H > 0) {
+      entities += lwpolyline(ovoidPolygon(W, H, K, 128));
+      if (!data.filled && w > 0) {
+        const innerW = Math.max(W - 2 * w, W * 0.15);
+        const innerH = Math.max(H - 2 * w, H * 0.15);
+        entities += lwpolyline(ovoidPolygon(innerW, innerH, K, 128));
+      }
+    }
+  } else if (type === "snake" || type === "zigzag" || type === "double_sided") {
+    let pts;
+    if (type === "snake") {
+      const radii = Array.isArray(data.side_lengths) ? data.side_lengths : [];
+      const arcAngles = Array.isArray(data.angles) ? data.angles : [];
+      pts = buildSnakePath(radii, arcAngles).pts;
+    } else {
+      const sides = Array.isArray(data.side_lengths) ? data.side_lengths : [];
+      const angles = Array.isArray(data.angles) ? data.angles : [];
+      pts = buildPath(sides, angles);
+    }
+    if (pts.length >= 2) {
+      const centered = centerPts(pts);
+      const halfW = w / 2;
+      if (halfW > 0) {
+        const outer = offsetPath(centered, halfW);
+        const inner = offsetPath(centered, -halfW).reverse();
+        entities += lwpolyline([...outer, ...inner], true);
+      } else {
+        entities += lwpolyline(centered, false);
+      }
+    }
+  } else {
+    const sides = Array.isArray(data.side_lengths) ? data.side_lengths : [];
+    const angles = Array.isArray(data.angles) ? data.angles : [];
+    if (sides.length >= 3) {
+      const raw = buildPath(sides, angles).slice(0, sides.length);
+      const verts = centerPts(raw);
+      const cr = num(data.corner_radius_mm);
+      const rounded = !!data.rounded_corners && cr > 0;
+      if (data.filled) {
+        entities += rounded ? roundedLwpolyline(verts, cr) : lwpolyline(verts);
+      } else {
+        entities += rounded ? roundedLwpolyline(verts, cr) : lwpolyline(verts);
+        const inner = offsetPolygon(verts, -w);
+        const crI = rounded ? Math.max(cr - w, 0) : 0;
+        entities += roundedLwpolyline(inner, crI);
+      }
+    }
+  }
+
+  if (holes && holes.length) {
+    for (const h of holes) entities += circle(h.cx, h.cy, h.r, 1);
+  }
+
+  const header = `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
+  const body = `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n`;
+  return header + body + `0\nEOF\n`;
+}
+
+export function getDxfBlob(data, holes = [], splitOpts = null) {
+  const content = buildDxf(data, holes, splitOpts);
+  return new Blob([content], { type: "application/dxf" });
+}
+
+export function exportDxf(data, filename = "datasheet.dxf", holes = [], splitOpts = null) {
+  const blob = getDxfBlob(data, holes, splitOpts);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function figureEntities(data, t, entities = "") {
+  const contours = getContours(data);
+  for (const c of contours) {
+    if (c.kind === "circle") {
+      const center = transformPt({ x: c.cx, y: c.cy }, t);
+      entities += circle(center.x, center.y, c.r, 0);
+    } else if (c.points) {
+      const basePts = (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
+      const pts = basePts.map((p) => transformPt(p, t));
+      entities += lwpolyline(pts, c.closed !== false, 0);
+    }
+  }
+  return entities;
+}
+
+export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
+  let entities = "";
+  // DXF Y-axis is flipped relative to the editor (Y-down). Use raw transforms
+  // (same as editor) then flip Y on the final coordinates for 1:1 visual match.
+  const dxfPt = (p, t) => {
+    const r = transformPt(p, t);
+    const out = { x: r.x, y: -r.y };
+    // Ось Y переворачивается — направление дуги тоже.
+    if (Number(p.bulge)) out.bulge = -Number(p.bulge);
+    return out;
+  };
+  for (let fi = 0; fi < figures.length; fi++) {
+    const f = figures[fi];
+    const data = f.data;
+    const t = f.transform || {}; // raw transform — no Y-negation
+    const es = f.exportState || {};
+
+    const hasSplit = es.split && es.cutLines && es.cutLines.length > 0;
+    let drawn = false;
+
+    if (hasSplit) {
+      const pieces = computeFigurePieces(data, es);
+      if (pieces && pieces.length) {
+        const transforms = es.pieceTransforms || [];
+        const figHidden = new Set(es.hiddenPieces || []);
+        for (let i = 0; i < pieces.length; i++) {
+          if (figHidden.has(i)) continue;
+          const piece = pieces[i];
+          const pieceT = transforms[i] || null; // raw piece transform — no Y-negation
+          const pt = pieceT ? transformPiece(piece, pieceT) : piece;
+          const pts = pt.points || pt.outer;
+          if (!pts || pts.length < 3) continue;
+          const transformedPts = pts.map((p) => dxfPt(p, t));
+          entities += lwpolyline(transformedPts, true, 0);
+          for (const ih of (pt.innerHoles || [])) {
+            entities += lwpolyline(ih.map((p) => dxfPt(p, t)), true, 0);
+          }
+          for (const h of (pt.holes || [])) {
+            const center = dxfPt({ x: h.cx, y: h.cy }, t);
+            entities += circle(center.x, center.y, h.r, 1);
+          }
+        }
+        // copies: transforms beyond pieces.length with copyOf field
+        for (let i = pieces.length; i < transforms.length; i++) {
+          const ct = transforms[i];
+          if (!ct || ct.copyOf == null || ct.copyOf >= pieces.length) continue;
+          const pt = transformPiece(pieces[ct.copyOf], ct);
+          const pts = pt.points || pt.outer;
+          if (!pts || pts.length < 3) continue;
+          const transformedPts = pts.map((p) => dxfPt(p, t));
+          entities += lwpolyline(transformedPts, true, 0);
+          for (const ih of (pt.innerHoles || [])) {
+            entities += lwpolyline(ih.map((p) => dxfPt(p, t)), true, 0);
+          }
+          for (const h of (pt.holes || [])) {
+            const center = dxfPt({ x: h.cx, y: h.cy }, t);
+            entities += circle(center.x, center.y, h.r, 1);
+          }
+        }
+        drawn = true;
+      }
+    }
+
+    if (!drawn) {
+      const contours = getContours(data, true);
+      for (const c of contours) {
+        if (c.kind === "circle") {
+          const center = dxfPt({ x: c.cx, y: c.cy }, t);
+          entities += circle(center.x, center.y, c.r, 0);
+        } else if (c.ellipse) {
+          const axisPts = ellipseAxisPoints(0, 0, c.ellipse.rx, c.ellipse.ry).map((p) => dxfPt(p, t));
+          entities += ellipseEntity(axisPts, 0);
+        } else if (c.points) {
+          const basePts = (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
+          const pts = basePts.map((p) => dxfPt(p, t));
+          entities += contourEntity(pts, c.closed !== false, 0);
+        }
+      }
+      if (fi === activeIndex && activeHoles && activeHoles.length) {
+        for (const h of activeHoles) {
+          const center = dxfPt({ x: h.cx, y: h.cy }, t);
+          entities += circle(center.x, center.y, h.r, 1);
+        }
+      }
+    }
+  }
+  const header = `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
+  const body = `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n`;
+  return header + body + `0\nEOF\n`;
+}
+
+// Режим рисования: DXF собирается из независимых контуров и отрезков — всё
+// видимое как есть, независимо от того, из какого макета объект пришёл.
+export function exportDrawObjects(objects = [], filename = "datasheet.dxf") {
+  const dxfPt = (p) => {
+    const out = { x: p.x, y: -p.y };
+    // Ось Y переворачивается — направление дуги тоже.
+    if (Number(p.bulge)) out.bulge = -Number(p.bulge);
+    return out;
+  };
+  let entities = "";
+  for (const o of objects) {
+    if (!o || o.hidden) continue;
+    // Эллипс уходит настоящей кривой, а не ломаной из отрезков.
+    if (o.ellipse) {
+      entities += ellipseEntity((o.points || []).map((p) => ({ x: p.x, y: -p.y })), 0);
+      continue;
+    }
+    const pts = (o.points || []).map(dxfPt);
+    if (pts.length < 2) continue;
+    entities += contourEntity(pts, o.closed !== false, 0);
+  }
+  const header = `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
+  const body = `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n`;
+  const blob = new Blob([header + body + `0\nEOF\n`], { type: "application/dxf" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function exportDxfMulti(figures, filename = "datasheet.dxf", activeHoles = [], activeIndex = 0) {
+  const blob = new Blob([buildDxfMulti(figures, activeHoles, activeIndex)], { type: "application/dxf" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}

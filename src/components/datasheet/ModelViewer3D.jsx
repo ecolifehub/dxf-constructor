@@ -1,0 +1,1974 @@
+import React, { useRef, useEffect, useState, useCallback } from "react";
+import * as THREE from "three";
+import { buildConstructionGroup } from "@/lib/construction3d";
+import { getContours } from "@/lib/dxfHoles";
+import { computeFigurePieces } from "@/lib/figurePieces";
+import { transformPiece } from "@/lib/pieceTransform";
+import { pointInPolygon } from "@/lib/dxfSplit";
+import { copyContourPoint, edgePathPoints, getFullCircle } from "@/lib/contourArcs";
+import { objectPolyline, objectBounds, offsetObjectPoints } from "@/lib/drawObjects";
+import { ellipsePolyline, resizeEllipseHandle } from "@/lib/drawEllipse";
+import {
+  createOffsetPreview,
+  updateOffsetPreview,
+  disposeOffsetPreview,
+} from "@/lib/offsetCopy";
+import ViewerChips from "./ViewerChips";
+import { makeTextSprite, drawLabel, measureText, measureInfo, dimensionLabels, pickLabelSprite, fmtMm } from "@/lib/measureLabels";
+
+function makeNumberSprite(num, color) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  const hex = "#" + color.toString(16).padStart(6, "0");
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.beginPath();
+  ctx.arc(32, 32, 27, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = hex;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = hex;
+  ctx.font = "bold 34px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(String(num), 32, 33);
+  const texture = new THREE.CanvasTexture(canvas);
+  const spriteMat = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true });
+  const sprite = new THREE.Sprite(spriteMat);
+  sprite.scale.set(14, 14, 1);
+  return sprite;
+}
+
+function distToSeg(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy || 1;
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+// Расстояние до ребра контура: у дуги считаем по её ломаной.
+function distToEdge(p, a, b) {
+  const path = edgePathPoints(a, b);
+  let best = Infinity;
+  for (let i = 0; i < path.length - 1; i++) {
+    best = Math.min(best, distToSeg(p, path[i], path[i + 1]));
+  }
+  return best;
+}
+
+const VIEW_ANGLES = {
+  iso: { pos: [0, 220, 315], ortho: false },
+  iso2d: { pos: [0, 220, 315], ortho: true },
+  top: { pos: [0, -920, 0.5], ortho: true },
+  front: { pos: [0, 75, 350], ortho: false },
+  side: { pos: [350, 75, 0], ortho: false },
+};
+
+const FLIP_TYPES = new Set(["polygon", "circle", "ring", "snake", "zigzag", "ellipse", "ovoid"]);
+
+function dataToBuildParams(data) {
+  return {
+    type: data.construction_type, sides: data.side_lengths || [], angles: data.angles || [],
+    radius: Number(data.ring_radius_mm) || 0, length: Number(data.length_mm) || 0,
+    width: Number(data.width_mm) || 0, height: Number(data.height_mm) || 0,
+    lightDirection: data.light_direction, roundedCorners: !!data.rounded_corners,
+    cornerRadius: Number(data.corner_radius_mm) || 0, filled: !!data.filled,
+    circleTruncated: !!data.circle_truncated, truncationMode: data.truncation_mode || "angle",
+    truncationAngle: Number(data.truncation_angle) || 0, truncationChord: Number(data.truncation_chord) || 0,
+    truncationArc: Number(data.truncation_arc) || 0, truncationRound: !!data.truncation_round,
+    truncationRoundRadius: Number(data.truncation_round_radius) || 0,
+    ellipseRx: Number(data.ellipse_rx_mm) || 0, ellipseRy: Number(data.ellipse_ry_mm) || 0,
+    eggWidth: Number(data.egg_width_mm) || 0, eggHeight: Number(data.egg_height_mm) || 0, eggK: Number(data.egg_sharpness_k) || 0,
+    viewAngle: data.view_angle || "iso",
+    customContour: data.custom_contour,
+  };
+}
+
+function getMmBounds(data) {
+  if (!data) return { minX: 0, maxX: 1, minY: 0, maxY: 1 };
+  const contours = getContours(data);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const c of contours) {
+    if (c.kind === "circle") {
+      minX = Math.min(minX, c.cx - c.r); maxX = Math.max(maxX, c.cx + c.r);
+      minY = Math.min(minY, c.cy - c.r); maxY = Math.max(maxY, c.cy + c.r);
+    } else if (c.points) {
+      for (const p of c.points) {
+        minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+        minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+      }
+    }
+  }
+  if (!isFinite(minX)) return { minX: 0, maxX: 1, minY: 0, maxY: 1 };
+  return { minX, maxX, minY, maxY };
+}
+
+export default function ModelViewer3D({
+  figures = [],
+  activeIndex = 0,
+  holes: vizHoles = [], cutLines: vizCutLines = [], pieces: vizPieces = [], selectedPieces: vizSelectedPieces = [],
+  selectedLineIndex = null,
+  selectedLineAngle = null,
+  selectedLineLength = null,
+  selectedPieceIndex = null,
+  selectedPieceAngle = null,
+  interactionMode = "select",
+  pieceTransforms = [],
+  hiddenPieces = [],
+  orthoMode = false,
+  interactionRef = null,
+  onSelectFigure = () => {},
+  onUpdateTransform = () => {},
+  onUpdateWorkPlane = () => {},
+  workPlane = { width: 1222, height: 2444 },
+  hideModel = false,
+  dxfScope = "active",
+  onCustomViewChange,
+  viewResetVersion = 0,
+  drawMode = false,
+  drawObjects = null,
+  drawSelectedId = null,
+  drawSelectedIds = [],
+  onSelectObject = () => {},
+  onEditObject = () => {},
+  onCreateObject = () => {},
+  onCutObjects = () => {},
+  drawSelectedVertex = null,
+  onSelectVertex,
+  drawTool = null,
+  onToolChange = () => {},
+  drawOffsetScope = "contour",
+  onOffsetScopeChange,
+  measurements = [],
+  showDims = false,
+  onAddMeasurement = () => {},
+}) {
+  const mountRef = useRef(null);
+  const overlayRef = useRef(null);
+  const offsetOverlayRef = useRef(null);
+  const [offsetChip, setOffsetChip] = useState(null);
+  const stateRef = useRef({ renderer: null, scene: null, camera: null, figGroups: [], raf: null, azimuth: 0, polar: 0, dragging: false, lastX: 0, lastY: 0, dragMode: null, sceneToMm: null, mmToScene: null, topY: 0, handlePos: null, commonScale: 1, orbitCenter: null, orbitRadius: 600, orthoHalfH: 200, fitCamera: null, applyCamera: null, draggingFigure: null });
+
+  const activeData = figures[activeIndex]?.data || figures[0]?.data || null;
+  const viewChangeRef = useRef(onCustomViewChange);
+  viewChangeRef.current = onCustomViewChange;
+  stateRef.current.hideModel = hideModel;
+  stateRef.current.dxfScope = dxfScope;
+  stateRef.current.drawMode = drawMode;
+  stateRef.current.drawTool = drawTool;
+  stateRef.current.drawOffsetScope = drawOffsetScope;
+  stateRef.current.onOffsetScopeChange = onOffsetScopeChange;
+  stateRef.current.onToolChange = onToolChange;
+  stateRef.current.drawObjects = drawObjects;
+  stateRef.current.drawSelectedId = drawSelectedId;
+  stateRef.current.drawSelectedIds = drawSelectedIds;
+  stateRef.current.drawSelected = (drawObjects || []).find((o) => o.id === drawSelectedId) || null;
+  stateRef.current.onSelectObject = onSelectObject;
+  stateRef.current.onCreateObject = onCreateObject;
+  stateRef.current.onCutObjects = onCutObjects;
+  stateRef.current.onAddMeasurement = onAddMeasurement;
+  // Смещения надписей и сами надписи: смещения живут до конца сеанса рисования.
+  if (!stateRef.current.labelOffsets) stateRef.current.labelOffsets = {};
+  if (!stateRef.current.labelSprites) stateRef.current.labelSprites = [];
+  stateRef.current.activeIndex = activeIndex;
+
+  // Размер надписи в единицах сцены: она остаётся читаемой при любом масштабе.
+  const labelHeight = () => Math.max((stateRef.current.commonScale || 1) * 45, 4);
+
+  // Начатое измерение живёт до смены инструмента или объекта.
+  const clearMeasurePreview = useCallback(() => {
+    const st = stateRef.current;
+    if (st.measurePreviewLine && st.overlayGroup) {
+      st.overlayGroup.remove(st.measurePreviewLine);
+      st.measurePreviewLine.geometry.dispose();
+      st.measurePreviewLine.material.dispose();
+    }
+    st.measurePreviewLine = null;
+    st.measureStart = null;
+    st.measureLabel = null;
+    st.measureLabelText = null;
+  }, []);
+
+  const clearDrawOffset = useCallback(() => {
+    const st = stateRef.current;
+    if (st.offsetPreview) {
+      disposeOffsetPreview(st.offsetPreview, st.overlayGroup);
+      st.offsetPreview = null;
+    }
+    st.offsetBase = null;
+    st.offsetDrag = null;
+    st.offsetCand = null;
+    st.offsetAnchorScene = null;
+    st.offsetValue = 0;
+    setOffsetChip(null);
+  }, []);
+
+  // Копия показывается превью поверх макета: стрелки — куда она смещается,
+  // Δ — на сколько. Сам объект при этом не меняется.
+  const renderOffsetCopy = useCallback((value) => {
+    const st = stateRef.current;
+    const base = st.offsetBase;
+    const preview = st.offsetPreview;
+    if (!base || !preview || !st.mmToScene) return;
+    const cand = offsetObjectPoints(base.object, value, base.scope, base.edgeIndex);
+    if (!cand) return;
+    // У эллипса копия — тоже гладкая кривая, а не четыре опорные точки.
+    const isEllipse = !!base.object.ellipse;
+    const denseCand = isEllipse ? ellipsePolyline(cand) : cand;
+    const topY = st.topY || 0;
+    const toScene = (p) => {
+      const s = st.mmToScene(p.x, p.y);
+      return new THREE.Vector3(s.x, topY + 0.6, s.z);
+    };
+    const from = isEllipse ? ellipsePolyline(base.object.points) : (base.object.points || []);
+    const arrows = [];
+    if (!base.closed) {
+      arrows.push({
+        from: toScene({ x: (from[0].x + from[1].x) / 2, y: (from[0].y + from[1].y) / 2 }),
+        to: toScene({ x: (denseCand[0].x + denseCand[1].x) / 2, y: (denseCand[0].y + denseCand[1].y) / 2 }),
+      });
+    } else {
+      // Стрелки по контуру показывают, куда добавляется новая копия.
+      const n = preview.arrows.length;
+      for (let i = 0; i < n; i++) {
+        const k = Math.min(from.length - 1, Math.floor((i * from.length) / n));
+        arrows.push({ from: toScene(from[k]), to: toScene(denseCand[k] || denseCand[denseCand.length - 1]) });
+      }
+    }
+    updateOffsetPreview(preview, {
+      points: denseCand.map(toScene),
+      arrows,
+      handles: base.closed ? [] : [toScene(cand[0]), toScene(cand[cand.length - 1])],
+    });
+    const anchor = base.closed
+      ? { x: from.reduce((s, p) => s + p.x, 0) / from.length, y: from.reduce((s, p) => s + p.y, 0) / from.length }
+      : { x: (cand[0].x + cand[cand.length - 1].x) / 2, y: (cand[0].y + cand[cand.length - 1].y) / 2 };
+    const a = st.mmToScene(anchor.x, anchor.y);
+    st.offsetAnchorScene = new THREE.Vector3(a.x, topY + 1, a.z);
+    st.offsetValue = value;
+    st.offsetCand = cand;
+    setOffsetChip({ value: Math.round(value * 10) / 10 });
+  }, []);
+
+  // Копия становится новым объектом — оригинал остаётся на месте.
+  const commitOffsetCopy = useCallback(() => {
+    const st = stateRef.current;
+    const cand = st.offsetCand;
+    const base = st.offsetBase?.object || null;
+    const closed = !!st.offsetBase?.closed;
+    const value = st.offsetValue || 0;
+    clearDrawOffset();
+    // Копия эллипса остаётся эллипсом.
+    if (cand && Math.abs(value) >= 0.5) st.onCreateObject?.(cand, closed, base && base.ellipse ? { ellipse: true } : null);
+  }, [clearDrawOffset]);
+
+  // Смена инструмента или объекта не должна тянуть за собой начатую копию.
+  useEffect(() => {
+    clearDrawOffset();
+    clearMeasurePreview();
+     
+  }, [drawTool, drawSelectedId, drawMode]);
+
+  useEffect(() => {
+    const mount = mountRef.current;
+    if (!mount) return;
+
+    const W = mount.clientWidth || 800;
+    const H = mount.clientHeight || 600;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xf4f4f5);
+
+    const effectiveViewAngle = hideModel ? "top" : (activeData?.view_angle || "iso");
+    const va = VIEW_ANGLES[effectiveViewAngle] || VIEW_ANGLES.iso;
+    let camera;
+    if (va.ortho) {
+      const aspect = W / H;
+      const halfH = 200;
+      camera = new THREE.OrthographicCamera(-halfH * aspect, halfH * aspect, halfH, -halfH, 0.1, 5000);
+    } else {
+      camera = new THREE.PerspectiveCamera(35, W / H, 0.1, 5000);
+    }
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(W, H);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    mount.innerHTML = "";
+    mount.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 1.0));
+
+    const grid = new THREE.GridHelper(800, 80, 0xcbd5e1, 0xe2e8f0);
+    grid.position.y = -60;
+    // Top view looks from below (−Y); the grid sits between camera and model,
+    // so disable depth testing and render it behind everything to avoid occlusion.
+    const gridMats = Array.isArray(grid.material) ? grid.material : [grid.material];
+    gridMats.forEach((m) => { m.depthTest = false; m.depthWrite = false; });
+    grid.renderOrder = -1;
+    scene.add(grid);
+
+    stateRef.current.renderer = renderer;
+    stateRef.current.scene = scene;
+    stateRef.current.camera = camera;
+
+    const basePos = va.pos;
+    stateRef.current.azimuth = Math.atan2(basePos[2], basePos[0]) * 180 / Math.PI;
+    stateRef.current.polar = effectiveViewAngle === "top" ? 0 : Math.atan2(Math.hypot(basePos[0], basePos[2]), basePos[1]) * 180 / Math.PI;
+    stateRef.current.customView = false;
+    viewChangeRef.current?.(false);
+    const applyCamera = () => {
+      const { azimuth, polar, orbitCenter, orbitRadius, orthoHalfH } = stateRef.current;
+      const center = orbitCenter || new THREE.Vector3(0, 0, 0);
+      if (camera.isOrthographicCamera) {
+        const aspect = W / H;
+        const halfH = orthoHalfH || 200;
+        camera.left = -halfH * aspect;
+        camera.right = halfH * aspect;
+        camera.top = halfH;
+        camera.bottom = -halfH;
+        camera.updateProjectionMatrix();
+        const r = 600;
+        const theta = (polar * Math.PI) / 180;
+        const phi = (azimuth * Math.PI) / 180;
+        camera.position.set(
+          center.x + r * Math.sin(theta) * Math.cos(phi),
+          basePos[1] + r * Math.cos(theta) * 0.5,
+          center.z + r * Math.sin(theta) * Math.sin(phi)
+        );
+      } else {
+        const r = orbitRadius || Math.hypot(...basePos);
+        const theta = (polar * Math.PI) / 180;
+        const phi = (azimuth * Math.PI) / 180;
+        camera.position.set(
+          center.x + r * Math.sin(theta) * Math.cos(phi),
+          center.y + r * Math.cos(theta) * 0.5 + 40,
+          center.z + r * Math.sin(theta) * Math.sin(phi)
+        );
+      }
+      camera.up.set(0, Math.abs(polar) < 0.000001 ? 0 : 1, Math.abs(polar) < 0.000001 ? 1 : 0);
+      camera.lookAt(center.x, 0, center.z);
+    };
+    stateRef.current.applyCamera = applyCamera;
+    applyCamera();
+
+    const fitCamera = (box) => {
+      if (!box || !isFinite(box.min.x)) return;
+      const cx = (box.min.x + box.max.x) / 2;
+      const cz = (box.min.z + box.max.z) / 2;
+      const bw = Math.max(box.max.x - box.min.x, 1);
+      const bh = Math.max(box.max.z - box.min.z, 1);
+      stateRef.current.orbitCenter = new THREE.Vector3(cx, 0, cz);
+      if (camera.isOrthographicCamera) {
+        const aspect = W / H;
+        stateRef.current.orthoHalfH = Math.max(bh, bw / aspect) / 2 * 1.15;
+      } else {
+        stateRef.current.orbitRadius = Math.max(bw, bh) * 2.2 + 120;
+      }
+      applyCamera();
+    };
+    stateRef.current.fitCamera = fitCamera;
+
+    const animate = () => {
+      stateRef.current.raf = requestAnimationFrame(animate);
+      renderer.render(scene, camera);
+      const overlay = overlayRef.current;
+      const rect = renderer.domElement.getBoundingClientRect();
+      const hp = stateRef.current.handlePos;
+      if (overlay && hp) {
+        const v = hp.clone().project(camera);
+        overlay.style.left = `${(v.x * 0.5 + 0.5) * rect.width + 12}px`;
+        overlay.style.top = `${(-v.y * 0.5 + 0.5) * rect.height - 14}px`;
+        overlay.style.display = "block";
+      } else if (overlay) {
+        overlay.style.display = "none";
+      }
+      const chip = offsetOverlayRef.current;
+      const anchor = stateRef.current.offsetAnchorScene;
+      if (chip && anchor) {
+        const cv = anchor.clone().project(camera);
+        chip.style.left = `${(cv.x * 0.5 + 0.5) * rect.width - 44}px`;
+        chip.style.top = `${(-cv.y * 0.5 + 0.5) * rect.height - 40}px`;
+        chip.style.display = "block";
+      } else if (chip) {
+        chip.style.display = "none";
+      }
+    };
+    animate();
+
+    const screenToScene = (e) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      const mouse = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      const raycaster = new THREE.Raycaster();
+      raycaster.setFromCamera(mouse, camera);
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+      const intersection = new THREE.Vector3();
+      if (!raycaster.ray.intersectPlane(plane, intersection)) return null;
+      return { x: intersection.x, z: intersection.z, raycaster };
+    };
+    stateRef.current.screenToScene = screenToScene;
+
+    const screenToMm = (e) => {
+      if (!stateRef.current.sceneToMm) return null;
+      const s = screenToScene(e);
+      if (!s) return null;
+      return stateRef.current.sceneToMm(s.x, s.z);
+    };
+
+    // Точка измерения цепляется к вершине объекта, если вершина рядом.
+    const snapMeasurePoint = (mm) => {
+      if (!mm) return null;
+      const tol = Math.max(stateRef.current.drawTolMm || 2, 2);
+      let best = null, bestD = tol;
+      for (const o of (stateRef.current.drawObjects || [])) {
+        if (o.hidden || o.ellipse) continue;
+        for (const p of (o.points || [])) {
+          const d = Math.hypot(mm.x - p.x, mm.y - p.y);
+          if (d <= bestD) { bestD = d; best = { x: p.x, y: p.y }; }
+        }
+      }
+      return best || mm;
+    };
+
+    // Протягивание измерения: линия до курсора и живая длина на её середине.
+    const renderMeasurePreview = (mm) => {
+      const st = stateRef.current;
+      const start = st.measureStart;
+      if (!start || !st.overlayGroup || !st.mmToScene) return;
+      const topY = st.topY || 0;
+      const h = labelHeight();
+      const s1 = st.mmToScene(start.x, start.y);
+      const s2 = st.mmToScene(mm.x, mm.y);
+      const a = new THREE.Vector3(s1.x, topY + 1, s1.z);
+      const b = new THREE.Vector3(s2.x, topY + 1, s2.z);
+      if (!st.measurePreviewLine) {
+        st.measurePreviewLine = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([a, b]),
+          new THREE.LineBasicMaterial({ color: 0x0d9488 })
+        );
+        st.overlayGroup.add(st.measurePreviewLine);
+      } else {
+        st.measurePreviewLine.geometry.setFromPoints([a, b]);
+      }
+      const text = measureText(start, mm);
+      if (!st.measureLabel) {
+        st.measureLabel = makeTextSprite(text, { height: h, border: "#0d9488" });
+        st.measureLabelText = text;
+        st.overlayGroup.add(st.measureLabel);
+      } else if (text !== st.measureLabelText) {
+        drawLabel(st.measureLabel, text);
+        st.measureLabelText = text;
+      }
+      st.measureLabel.position.set((a.x + b.x) / 2, topY + h * 1.1, (a.z + b.z) / 2);
+    };
+
+    const splitActive = () => {
+      const cl = stateRef.current.vizCutLines;
+      const pc = stateRef.current.vizPieces;
+      return (cl && cl.length > 0) || (pc && pc.length > 0);
+    };
+
+    // Точность попадания в пикселях экрана, а не от габарита чертежа: на любом
+    // масштабе клик по отрезку выделяет именно его.
+    const pickTolMm = (e, mm) => {
+      const base = stateRef.current.drawTolMm || 2;
+      const b = mm ? screenToMm({ clientX: e.clientX + 8, clientY: e.clientY }) : null;
+      if (!mm || !b) return base;
+      const pxMm = Math.hypot(b.x - mm.x, b.y - mm.y) / 8;
+      return Math.min(Math.max(pxMm * 7, 0.4), base);
+    };
+
+    // Длина объекта — его «вес» при выборе: короткий отрезок важнее длинной детали.
+    const objectLength = (o) => {
+      const poly = (o.ellipse || (o.points || []).some((p) => Number(p.bulge))) ? objectPolyline(o) : (o.points || []);
+      if (poly.length < 2) return 0;
+      const count = (o.closed || o.ellipse) ? poly.length : poly.length - 1;
+      let sum = 0;
+      for (let i = 0; i < count; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        sum += Math.hypot(b.x - a.x, b.y - a.y);
+      }
+      return sum;
+    };
+
+    // Объект под точкой (мм): ближайшее ребро; если рядом рёбер нет, но точка
+    // внутри замкнутого контура — это тоже он. Рёбра разных объектов могут
+    // совпадать (разделитель лежит на границе детали), поэтому при равном
+    // расстоянии побеждает более короткий объект: клик по разделителю всегда
+    // даёт разделитель, а не всю деталь.
+    const pickObjectAtMm = (mm, tolOverride) => {
+      const objs = (stateRef.current.drawObjects || []).filter((o) => !o.hidden && (o.points || []).length >= 2);
+      const tol = tolOverride || stateRef.current.drawTolMm || 2;
+      const ranked = objs.slice().sort((a, b) => objectLength(a) - objectLength(b));
+      let best = null, bestD = Infinity;
+      for (const o of ranked) {
+        // Кривые (эллипс, окружность, дуги) ловим по самой кривой, а не по
+        // хордам между опорными точками.
+        const pts = (o.ellipse || (o.points || []).some((p) => Number(p.bulge))) ? objectPolyline(o) : (o.points || []);
+        if (pts.length < 2) continue;
+        const count = (o.closed || o.ellipse) ? pts.length : pts.length - 1;
+        for (let i = 0; i < count; i++) {
+          const d = distToEdge(mm, pts[i], pts[(i + 1) % pts.length]);
+          if (d < bestD - 0.5) { bestD = d; best = { id: o.id, edgeIndex: i }; }
+        }
+      }
+      if (best && bestD <= tol) return best;
+      // Клик внутри замкнутого контура: из содержащих берём самый маленький.
+      let inside = null, insideLen = Infinity;
+      for (const o of objs) {
+        if (!o.closed && !o.ellipse) continue;
+        const poly = objectPolyline(o);
+        if (poly.length < 3 || !pointInPolygon(mm, poly)) continue;
+        const len = objectLength(o);
+        if (len < insideLen) { insideLen = len; inside = { id: o.id, edgeIndex: null }; }
+      }
+      return inside;
+    };
+
+
+
+
+
+    const onDown = (e) => {
+      if (e.button === 1 && stateRef.current.hideModel && stateRef.current.dxfScope === "all") {
+        e.preventDefault();
+        const s = screenToScene(e);
+        if (!s) return;
+        if (e.shiftKey) {
+          const figs = stateRef.current.figures || [];
+          stateRef.current.moveAll = {
+            startScene: { x: s.x, z: s.z },
+            startOffsets: figs.map((f) => ({
+              offsetX: Number(f?.transform?.offsetX) || 0,
+              offsetY: Number(f?.transform?.offsetY) || 0,
+            })),
+          };
+        } else {
+          stateRef.current.pan = {
+            startScene: { x: s.x, z: s.z },
+            startCenter: (stateRef.current.orbitCenter || new THREE.Vector3(0, 0, 0)).clone(),
+          };
+        }
+        return;
+      }
+      if (e.button === 2 || e.button === 1) {
+        e.preventDefault();
+        // Рисование ведётся строго сверху: вид не вращается.
+        if (stateRef.current.drawMode) return;
+        stateRef.current.dragging = true;
+        stateRef.current.lastX = e.clientX;
+        stateRef.current.lastY = e.clientY;
+        return;
+      }
+      if (stateRef.current.drawMode && e.button === 0) {
+        const mm = screenToMm(e);
+        if (!mm) return;
+        // Надпись значения под курсором тянется мышью — так её уводят с контура.
+        const rect = renderer.domElement.getBoundingClientRect();
+        const hitLabel = pickLabelSprite(
+          stateRef.current.labelSprites || [],
+          camera,
+          rect,
+          e.clientX - rect.left,
+          e.clientY - rect.top
+        );
+        if (hitLabel) {
+          const key = hitLabel.userData.labelKey;
+          stateRef.current.draggingLabel = {
+            sprite: hitLabel,
+            key,
+            base: hitLabel.userData.labelBase,
+            startMm: mm,
+            startOffset: { ...((stateRef.current.labelOffsets || {})[key] || { dx: 0, dy: 0 }) },
+          };
+          return;
+        }
+        const tool = stateRef.current.drawTool || "none";
+
+        // Измерить расстояние: первый клик — начало, второй — конец. Снятые
+        // размеры остаются на плане, пока их не снимут.
+        if (tool === "measure") {
+          const start = stateRef.current.measureStart;
+          const snapped = snapMeasurePoint(mm);
+          if (!start) {
+            stateRef.current.measureStart = snapped;
+            return;
+          }
+          if (measureInfo(start, snapped).len >= 0.5) stateRef.current.onAddMeasurement?.(start, snapped);
+          clearMeasurePreview();
+          return;
+        }
+
+        // Обрезать: протянуть линию реза
+        if (tool === "cut") {
+          // Выделение отрезка здесь не меняем: смена выделения пересобирает
+          // оверлей и стирает уже начатую линию реза.
+          const og = stateRef.current.overlayGroup;
+          const topY = stateRef.current.topY || 0;
+          const pos = stateRef.current.mmToScene(mm.x, mm.y);
+          stateRef.current.cutStart = { mm, scene: pos };
+          if (og) {
+            const geom = new THREE.BufferGeometry().setFromPoints([
+              new THREE.Vector3(pos.x, topY + 1, pos.z),
+              new THREE.Vector3(pos.x, topY + 1, pos.z),
+            ]);
+            const line = new THREE.Line(geom, new THREE.LineBasicMaterial({ color: 0xdc2626 }));
+            og.add(line);
+            stateRef.current.cutPreviewLine = line;
+          }
+          return;
+        }
+
+        // Смещение с копированием: 1 клик — отрезок, 2 клика — весь контур.
+        // Оригинал остаётся на месте, рядом строится копия (превью + стрелки).
+        if (tool === "edge") {
+          const sel = stateRef.current.drawSelected;
+          if (!sel || (sel.points || []).length < 2) {
+            clearDrawOffset();
+            return;
+          }
+          // Копия ставится рядом: контур смещается параллельно сам себе,
+          // отрезок копируется параллельно. Оригинал не меняется.
+          const scope = stateRef.current.drawOffsetScope || "contour";
+          const asContour = !!sel.closed && scope !== "edge";
+          const pts = sel.points;
+          let nx = 0, ny = 0, edgeIdx = 0;
+          if (asContour) {
+            const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+            const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+            nx = mm.x - cx;
+            ny = mm.y - cy;
+          } else {
+            const n = pts.length;
+            let at = 0, nd = Infinity;
+            for (let i = 0; i < n - 1; i++) {
+              const d = distToSeg(mm, pts[i], pts[i + 1]);
+              if (d < nd) { nd = d; at = i; }
+            }
+            const a = pts[at], b = pts[(at + 1) % n];
+            const ex = b.x - a.x, ey = b.y - a.y;
+            const el = Math.hypot(ex, ey) || 1;
+            nx = ey / el;
+            ny = -ex / el;
+            edgeIdx = at;
+          }
+          const dl = Math.hypot(nx, ny) || 1;
+          const st1 = stateRef.current;
+          clearDrawOffset();
+          st1.offsetBase = {
+            object: sel,
+            closed: asContour,
+            scope: asContour ? "contour" : "edge",
+            edgeIndex: edgeIdx,
+          };
+          st1.offsetDrag = { startMm: mm, dir: { x: nx / dl, y: ny / dl } };
+          st1.offsetPreview = createOffsetPreview(st1.overlayGroup, {
+            count: asContour ? (sel.ellipse ? 180 : pts.length) : 2,
+            closed: asContour,
+            arrows: asContour ? 8 : 1,
+          });
+          renderOffsetCopy(0);
+          return;
+        }
+
+        // Перо — выделение объекта одним кликом: клик ничего не двигает, повторное
+        // нажатие на уже выделенном объекте переносит его целиком. Узлы правятся
+        // отдельным инструментом. Клик по пустому месту снимает выделение.
+        if (tool === "none" || tool === "select") {
+          const additive = !!(e.ctrlKey || e.metaKey);
+          const hit = pickObjectAtMm(mm, pickTolMm(e, mm));
+          if (!hit) {
+            if (!additive) {
+              stateRef.current.onSelectObject?.(null);
+              stateRef.current.onSelectVertex?.(null);
+            }
+            return;
+          }
+          // Клик выделяет объект и не меняет геометрию: перенос включается только
+          // после заметного протягивания, поэтому дрожание мыши ничего не сдвигает.
+          const wasSelected = !additive && hit.id === stateRef.current.drawSelectedId;
+          if (!wasSelected) {
+            clearDrawOffset();
+            stateRef.current.onSelectObject?.(hit.id, additive);
+            stateRef.current.onSelectVertex?.(null);
+          }
+          const grabbed = !additive ? (stateRef.current.drawObjects || []).find((o) => o.id === hit.id) : null;
+          if (grabbed && (grabbed.points || []).length >= 2) {
+            stateRef.current.circleDragCenter = null;
+            stateRef.current.draggingObject = {
+              id: grabbed.id,
+              closed: grabbed.closed,
+              base: grabbed.points.map(copyContourPoint),
+              startMm: { x: mm.x, y: mm.y },
+              startClient: { x: e.clientX, y: e.clientY },
+              active: false,
+              wasSelected,
+            };
+          }
+          return;
+        }
+
+        const verts = stateRef.current.drawVerts || [];
+        const tol = stateRef.current.drawTolMm || 10;
+        let hit = -1;
+        for (let i = 0; i < verts.length; i++) {
+          if (Math.hypot(mm.x - verts[i].x, mm.y - verts[i].y) < tol) { hit = i; break; }
+        }
+        const fullCircle = getFullCircle(verts);
+        stateRef.current.circleDragCenter = fullCircle ? { x: fullCircle.cx, y: fullCircle.cy } : null;
+        if (hit >= 0) {
+          stateRef.current.draggingVertex = hit;
+          stateRef.current.onSelectVertex?.(hit);
+          return;
+        }
+        // Клик по другому объекту делает его выбранным целиком.
+        const other = pickObjectAtMm(mm, pickTolMm(e, mm));
+        const additive = !!(e.ctrlKey || e.metaKey);
+        if (other && (other.id !== stateRef.current.drawSelectedId || additive)) {
+          clearDrawOffset();
+          stateRef.current.onSelectObject?.(other.id, additive);
+          if (!additive) stateRef.current.onSelectVertex?.(null);
+          return;
+        }
+        // Клик по выбранному объекту добавляет вершину — сразу за ближайшим ребром.
+        const obj = stateRef.current.drawSelected;
+        if (!obj) return;
+        // У эллипса и окружности узлов нет: форму задают оси и радиус.
+        if (obj.ellipse || getFullCircle(obj.points)) return;
+        const basePts = (obj.points || []).map(copyContourPoint);
+        const newPt = { x: Math.round(mm.x * 100) / 100, y: Math.round(mm.y * 100) / 100 };
+        let at = basePts.length;
+        let nd = Infinity;
+        const segCount = obj.closed ? basePts.length : basePts.length - 1;
+        for (let i = 0; i < segCount; i++) {
+          const d = distToSeg(mm, basePts[i], basePts[(i + 1) % basePts.length]);
+          if (d < nd) { nd = d; at = i + 1; }
+        }
+        if (basePts.length < 2) at = basePts.length;
+        basePts.splice(at, 0, newPt);
+        stateRef.current.onEditObject?.(obj.id, basePts, obj.closed);
+        stateRef.current.draggingVertex = at;
+        stateRef.current.onSelectVertex?.(at);
+        return;
+      }
+      const viewAngle = hideModel ? "top" : (activeData?.view_angle || "iso");
+      if (viewAngle === "top") {
+        if (splitActive()) {
+          const mm = screenToMm(e);
+          if (mm && interactionRef?.current?.onModelDown) {
+            const result = interactionRef.current.onModelDown(mm.x, mm.y, e.ctrlKey || e.metaKey);
+            if (result === "drag-line") { stateRef.current.dragMode = "line"; return; }
+            if (result === "drag-piece") { stateRef.current.dragMode = "piece"; return; }
+            if (result === "toggle-piece") return;
+          }
+          // In move mode, don't fall through to figure drag
+          if (stateRef.current.interactionMode && stateRef.current.interactionMode !== "select") return;
+          // клик не попал по линии/детали — переходим к выбору фигуры
+        }
+        // figure pick + drag — point-in-polygon for all top view cases (reliable for flat contours)
+        const s = screenToScene(e);
+        if (!s) return;
+        const cs = stateRef.current.commonScale || 1;
+        const figs = stateRef.current.figures || figures;
+        for (let fi = figs.length - 1; fi >= 0; fi--) {
+          const fig = figs[fi];
+          const t = fig.transform || {};
+          const ang = (Number(t.angle) || 0) * Math.PI / 180;
+          const cos = Math.cos(ang), sin = Math.sin(ang);
+          const ox = Number(t.offsetX) || 0;
+          const oy = Number(t.offsetY) || 0;
+          const sxx = s.x / cs - ox;
+          const syy = s.z / cs - oy;
+          const mmX = sxx * cos + syy * sin;
+          const mmY = -sxx * sin + syy * cos;
+          const contours = getContours(fig.data);
+          let hit = false;
+          for (const c of contours) {
+            if (c.role === "inner") continue;
+            let pts;
+            if (c.kind === "circle") {
+              pts = Array.from({ length: 72 }, (_, i) => ({ x: c.cx + c.r * Math.cos(i * Math.PI / 36), y: c.cy + c.r * Math.sin(i * Math.PI / 36) }));
+            } else {
+              pts = c.points;
+            }
+            if (pts && pts.length >= 3 && pointInPolygon({ x: mmX, y: mmY }, pts)) { hit = true; break; }
+          }
+          if (hit) {
+            onSelectFigure(fi);
+            stateRef.current.draggingFigure = {
+              index: fi,
+              startScene: { x: s.x, z: s.z },
+              startOffset: { offsetX: ox, offsetY: oy },
+            };
+            return;
+          }
+        }
+        return;
+      }
+      // 3D iso/front/side: try figure pick first, then orbit on empty space
+      const s3 = screenToScene(e);
+      if (s3) {
+        const hits = s3.raycaster.intersectObjects(stateRef.current.figGroups || [], true);
+        if (hits.length) {
+          let obj = hits[0].object;
+          let fi = null;
+          while (obj) {
+            if (obj.userData && obj.userData.figureIndex != null) { fi = obj.userData.figureIndex; break; }
+            obj = obj.parent;
+          }
+          if (fi != null) {
+            onSelectFigure(fi);
+            const f = (stateRef.current.figures || figures)[fi] || {};
+            const t = f.transform || {};
+            stateRef.current.draggingFigure = {
+              index: fi,
+              startScene: { x: s3.x, z: s3.z },
+              startOffset: { offsetX: Number(t.offsetX) || 0, offsetY: Number(t.offsetY) || 0 },
+            };
+            return;
+          }
+        }
+      }
+      stateRef.current.dragging = true;
+      stateRef.current.lastX = e.clientX;
+      stateRef.current.lastY = e.clientY;
+    };
+    const onMove = (e) => {
+      // Перетаскивание надписи значения: она уходит туда, куда её отвели мышью.
+      if (stateRef.current.draggingLabel) {
+        const d = stateRef.current.draggingLabel;
+        const mm = screenToMm(e);
+        if (mm) {
+          const off = {
+            dx: d.startOffset.dx + (mm.x - d.startMm.x),
+            dy: d.startOffset.dy + (mm.y - d.startMm.y),
+          };
+          stateRef.current.labelOffsets[d.key] = off;
+          const pos = stateRef.current.mmToScene(d.base.x + off.dx, d.base.y + off.dy);
+          d.sprite.position.set(pos.x, d.sprite.position.y, pos.z);
+        }
+        return;
+      }
+      if (stateRef.current.drawMode) {
+        const st = stateRef.current;
+        const busy = st.dragging || st.draggingFigure || st.draggingVertex != null || st.draggingObject != null || st.cutStart || st.measureStart || st.offsetDrag || st.pan || st.moveAll;
+        if (!busy) {
+          const dom = renderer.domElement;
+          const rect = dom.getBoundingClientRect();
+          const hit = pickLabelSprite(st.labelSprites || [], camera, rect, e.clientX - rect.left, e.clientY - rect.top);
+          if (hit && dom.style.cursor !== "move") dom.style.cursor = "move";
+          else if (!hit && dom.style.cursor === "move") dom.style.cursor = "crosshair";
+        }
+      }
+      if (stateRef.current.measureStart) {
+        const mm = screenToMm(e);
+        if (mm) renderMeasurePreview(snapMeasurePoint(mm));
+        return;
+      }
+      if (stateRef.current.cutStart) {
+        const mm = screenToMm(e);
+        if (!mm) return;
+        const topY = stateRef.current.topY || 0;
+        const p1 = stateRef.current.cutStart.scene;
+        const p2 = stateRef.current.mmToScene(mm.x, mm.y);
+        const pts = [
+          new THREE.Vector3(p1.x, topY + 1, p1.z),
+          new THREE.Vector3(p2.x, topY + 1, p2.z),
+        ];
+        // Пересборка оверлея могла удалить линию — создаём её заново.
+        if (!stateRef.current.cutPreviewLine && stateRef.current.overlayGroup) {
+          const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xdc2626 }));
+          stateRef.current.overlayGroup.add(line);
+          stateRef.current.cutPreviewLine = line;
+        }
+        stateRef.current.cutPreviewLine.geometry.setFromPoints(pts);
+        return;
+      }
+      if (stateRef.current.offsetDrag) {
+        const mm = screenToMm(e);
+        if (!mm) return;
+        const d = stateRef.current.offsetDrag;
+        const proj = (mm.x - d.startMm.x) * d.dir.x + (mm.y - d.startMm.y) * d.dir.y;
+        renderOffsetCopy(proj);
+        return;
+      }
+      if (stateRef.current.draggingVertex != null) {
+        const mm = screenToMm(e);
+        if (!mm) return;
+        const idx = stateRef.current.draggingVertex;
+        // Эллипс тянется за оси: форма остаётся гладкой кривой.
+        if (stateRef.current.drawSelected && stateRef.current.drawSelected.ellipse) {
+          const axisPts = resizeEllipseHandle(stateRef.current.drawSelected.points, idx, { x: mm.x, y: mm.y });
+          stateRef.current.drawVerts = axisPts;
+          const axisHandles = stateRef.current.drawHandles || [];
+          const handleY = (stateRef.current.topY || 0) + 0.6;
+          axisPts.forEach((p, k) => {
+            const sp = stateRef.current.mmToScene(p.x, p.y);
+            if (axisHandles[k]) axisHandles[k].position.set(sp.x, handleY, sp.z);
+          });
+          return;
+        }
+        const verts = stateRef.current.drawVerts || [];
+        if (idx >= verts.length) return;
+        verts[idx] = { ...copyContourPoint(verts[idx]), x: Math.round(mm.x * 100) / 100, y: Math.round(mm.y * 100) / 100 };
+        // У окружности противоположная точка идёт следом — контур остаётся окружностью.
+        const cc = stateRef.current.circleDragCenter;
+        if (cc && verts.length === 2) {
+          const other = 1 - idx;
+          verts[other] = { ...copyContourPoint(verts[other]), x: 2 * cc.x - verts[idx].x, y: 2 * cc.y - verts[idx].y };
+        }
+        const topY = stateRef.current.topY || 0;
+        const handles = stateRef.current.drawHandles || [];
+        const setHandle = (k) => {
+          const h = handles[k];
+          if (!h) return;
+          const p = stateRef.current.mmToScene(verts[k].x, verts[k].y);
+          h.position.set(p.x, topY + 0.6, p.z);
+        };
+        setHandle(idx);
+        if (cc && verts.length === 2) setHandle(1 - idx);
+        const n = verts.length;
+        const edges = stateRef.current.drawEdges || [];
+        const updateEdge = (edge, a, b) => {
+          if (!edge) return;
+          const pts = edgePathPoints(a, b).map((p) => {
+            const s = stateRef.current.mmToScene(p.x, p.y);
+            return new THREE.Vector3(s.x, topY + 0.4, s.z);
+          });
+          edge.geometry.setFromPoints(pts);
+          edge.geometry.attributes.position.needsUpdate = true;
+        };
+        updateEdge(edges[(idx - 1 + n) % n], verts[(idx - 1 + n) % n], verts[idx]);
+        updateEdge(edges[idx % n], verts[idx], verts[(idx + 1) % n]);
+        return;
+      }
+      // Перенос объекта целиком: он едет за курсором, а геометрия записывается
+      // по отпусканию мыши. Пока курсор не сдвинулся, объект не трогаем —
+      // обычный клик не должен сдвигать фигуру.
+      if (stateRef.current.draggingObject) {
+        const mm = screenToMm(e);
+        if (!mm) return;
+        const d = stateRef.current.draggingObject;
+        if (!d.active) {
+          // Свежий клик по объекту — это его выбор, а не перенос: сдвиг начинается
+          // только при явном протягивании. Уже выделенный объект отзывается раньше.
+          const need = d.wasSelected ? 5 : 10;
+          if (Math.hypot(e.clientX - d.startClient.x, e.clientY - d.startClient.y) < need) return;
+          d.active = true;
+        }
+        const dx = mm.x - d.startMm.x;
+        const dy = mm.y - d.startMm.y;
+        const moved = d.base.map((p) => ({ ...copyContourPoint(p), x: Math.round((p.x + dx) * 100) / 100, y: Math.round((p.y + dy) * 100) / 100 }));
+        stateRef.current.drawVerts = moved;
+        const topY = stateRef.current.topY || 0;
+        const handles = stateRef.current.drawHandles || [];
+        moved.forEach((p, k) => {
+          const h = handles[k];
+          if (!h) return;
+          const sp = stateRef.current.mmToScene(p.x, p.y);
+          h.position.set(sp.x, topY + 0.6, sp.z);
+        });
+        const drawSet = (lines, yOff) => {
+          const arr = lines || [];
+          for (let i = 0; i < moved.length; i++) {
+            const edge = arr[i];
+            if (!edge) continue;
+            const pts = edgePathPoints(moved[i], moved[(i + 1) % moved.length]).map((p) => {
+              const s = stateRef.current.mmToScene(p.x, p.y);
+              return new THREE.Vector3(s.x, topY + yOff, s.z);
+            });
+            edge.geometry.setFromPoints(pts);
+            edge.geometry.attributes.position.needsUpdate = true;
+          }
+        };
+        drawSet(stateRef.current.drawEdges, 0.4);
+        drawSet(stateRef.current.drawBodyLines, 0);
+        const ebody = stateRef.current.drawEllipseBody;
+        if (ebody) {
+          const pts = ellipsePolyline(moved).map((p) => {
+            const s = stateRef.current.mmToScene(p.x, p.y);
+            return new THREE.Vector3(s.x, topY, s.z);
+          });
+          ebody.geometry.setFromPoints(pts);
+          ebody.geometry.attributes.position.needsUpdate = true;
+        }
+        return;
+      }
+      if (stateRef.current.pan) {
+        const s = screenToScene(e);
+        if (!s) return;
+        const p = stateRef.current.pan;
+        const dx = s.x - p.startScene.x;
+        const dz = s.z - p.startScene.z;
+        stateRef.current.orbitCenter = new THREE.Vector3(
+          p.startCenter.x - dx, 0, p.startCenter.z - dz
+        );
+        applyCamera();
+        return;
+      }
+      if (stateRef.current.moveAll) {
+        const s = screenToScene(e);
+        if (!s) return;
+        const m = stateRef.current.moveAll;
+        const cs = stateRef.current.commonScale || 1;
+        const dxmm = (s.x - m.startScene.x) / cs;
+        const dzmm = (s.z - m.startScene.z) / cs;
+        const figs = stateRef.current.figures || [];
+        const wp = stateRef.current.workPlane || {};
+        const wpW = Number(wp.width) || 0;
+        const wpH = Number(wp.height) || 0;
+        for (let i = 0; i < figs.length; i++) {
+          const so = m.startOffsets[i] || { offsetX: 0, offsetY: 0 };
+          let nx = so.offsetX + dxmm;
+          let ny = so.offsetY + dzmm;
+          if (wpW > 0 && wpH > 0) {
+            const b = getMmBounds(figs[i]?.data);
+            const hw = (b.maxX - b.minX) / 2;
+            const hh = (b.maxY - b.minY) / 2;
+            const lo = (stateRef.current.layoutOffsets || [])[i] || { x: 0, y: 0 };
+            const limX = Math.max(wpW / 2 - hw - Math.abs(lo.x), 0);
+            const limY = Math.max(wpH / 2 - hh - Math.abs(lo.y), 0);
+            nx = Math.max(-limX, Math.min(limX, nx));
+            ny = Math.max(-limY, Math.min(limY, ny));
+          }
+          onUpdateTransform(i, {
+            offsetX: Math.round(nx * 100) / 100,
+            offsetY: Math.round(ny * 100) / 100,
+          });
+        }
+        return;
+      }
+      if (stateRef.current.draggingFigure) {
+        const s = screenToScene(e);
+        if (!s) return;
+        const df = stateRef.current.draggingFigure;
+        const cs = stateRef.current.commonScale || 1;
+        const dx = (s.x - df.startScene.x) / cs;
+        const dz = (s.z - df.startScene.z) / cs;
+        let nx = df.startOffset.offsetX + dx;
+        let ny = df.startOffset.offsetY + dz;
+        const wp = stateRef.current.workPlane || {};
+        const wpW = Number(wp.width) || 0;
+        const wpH = Number(wp.height) || 0;
+        if (wpW > 0 && wpH > 0) {
+          const fig = (stateRef.current.figures || figures)[df.index];
+          const b = getMmBounds(fig?.data);
+          const hw = (b.maxX - b.minX) / 2;
+          const hh = (b.maxY - b.minY) / 2;
+          const lo = (stateRef.current.layoutOffsets || [])[df.index] || { x: 0, y: 0 };
+          const limX = Math.max(wpW / 2 - hw - Math.abs(lo.x), 0);
+          const limY = Math.max(wpH / 2 - hh - Math.abs(lo.y), 0);
+          nx = Math.max(-limX, Math.min(limX, nx));
+          ny = Math.max(-limY, Math.min(limY, ny));
+        }
+        onUpdateTransform(df.index, {
+          offsetX: Math.round(nx * 100) / 100,
+          offsetY: Math.round(ny * 100) / 100,
+        });
+        return;
+      }
+      if (stateRef.current.dragMode === "line" || stateRef.current.dragMode === "piece") {
+        const mm = screenToMm(e);
+        if (mm && interactionRef?.current?.onModelDrag) interactionRef.current.onModelDrag(mm.x, mm.y);
+        return;
+      }
+      if (!stateRef.current.dragging) return;
+      const dx = e.clientX - stateRef.current.lastX;
+      const dy = e.clientY - stateRef.current.lastY;
+      stateRef.current.lastX = e.clientX;
+      stateRef.current.lastY = e.clientY;
+      if (!dx && !dy) return;
+      stateRef.current.azimuth -= dx * 0.4;
+      stateRef.current.polar = Math.max(-80, Math.min(80, stateRef.current.polar - dy * 0.3));
+      if (!stateRef.current.customView) {
+        stateRef.current.customView = true;
+        viewChangeRef.current?.(true);
+      }
+      applyCamera();
+    };
+    const onUp = (e) => {
+      if (stateRef.current.cutStart) {
+        const p1 = stateRef.current.cutStart.mm;
+        const mm = screenToMm(e);
+        const og = stateRef.current.overlayGroup;
+        if (og && stateRef.current.cutPreviewLine) {
+          og.remove(stateRef.current.cutPreviewLine);
+          stateRef.current.cutPreviewLine.geometry.dispose();
+          stateRef.current.cutPreviewLine.material.dispose();
+        }
+        stateRef.current.cutPreviewLine = null;
+        stateRef.current.cutStart = null;
+        // Случайный клик (дрожание мыши) контур не режет — режет только
+        // протянутая линия, иначе от фигуры отрезался бы тонкий лоскут.
+        const minCut = Math.max(1, stateRef.current.drawTolMm || 0);
+        if (mm && Math.hypot(mm.x - p1.x, mm.y - p1.y) >= minCut) {
+          stateRef.current.onCutObjects?.(p1, mm);
+        }
+        return;
+      }
+      const wasVertexDrag = stateRef.current.draggingVertex != null;
+      const wasObjectDrag = stateRef.current.draggingObject != null;
+      const wasOffsetCopy = stateRef.current.offsetDrag != null;
+      // Правка вершин записывается в объект только по отпусканию мыши.
+      if (wasVertexDrag) {
+        const verts = stateRef.current.drawVerts || [];
+        const id = stateRef.current.drawSelectedId;
+        if (id) {
+          stateRef.current.onEditObject?.(
+            id,
+            verts.map((p) => ({ ...copyContourPoint(p), x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 }))
+          );
+        }
+      }
+      // Перенос объекта: новая геометрия записывается в объект по отпусканию
+      // мыши — только если объект действительно сдвинули.
+      if (wasObjectDrag) {
+        const d = stateRef.current.draggingObject;
+        const verts = stateRef.current.drawVerts || [];
+        if (d && d.active && d.id && verts.length) {
+          stateRef.current.onEditObject?.(
+            d.id,
+            verts.map((p) => ({ ...copyContourPoint(p), x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 })),
+            d.closed
+          );
+        }
+        stateRef.current.draggingObject = null;
+      }
+      // Протянутое смещение сразу создаёт копию; клик только показывает превью,
+      // чтобы значение можно было задать числом.
+      if (wasOffsetCopy) {
+        stateRef.current.offsetDrag = null;
+        if (Math.abs(stateRef.current.offsetValue || 0) >= 0.5) commitOffsetCopy();
+      }
+      stateRef.current.draggingVertex = null;
+      stateRef.current.draggingObject = null;
+      stateRef.current.circleDragCenter = null;
+      stateRef.current.draggingLabel = null;
+      const wasPieceDrag = stateRef.current.dragMode === "piece";
+      stateRef.current.dragging = false;
+      stateRef.current.dragMode = null;
+      stateRef.current.draggingFigure = null;
+      stateRef.current.pan = null;
+      stateRef.current.moveAll = null;
+      if (interactionRef?.current) {
+        interactionRef.current.draggingLineId = null;
+        interactionRef.current.draggingEndpoint = null;
+        interactionRef.current.draggingMode = null;
+        interactionRef.current.rotateCenter = null;
+        interactionRef.current.draggingPieceIndex = null;
+        interactionRef.current.draggingPieceMode = null;
+        interactionRef.current.pieceDragStart = null;
+        interactionRef.current.pieceRotateCenter = null;
+        interactionRef.current.draggingPieceIndices = null;
+        interactionRef.current.pieceDragStarts = null;
+        if (wasPieceDrag && interactionRef.current.onInteractionEnd) {
+          interactionRef.current.onInteractionEnd();
+        }
+      }
+    };
+    const onWheel = (e) => {
+      e.preventDefault();
+      // World point under the cursor before zoom (on the y=0 work plane).
+      const before = screenToScene(e);
+      const factor = e.deltaY > 0 ? 1.1 : 1 / 1.1;
+      if (camera.isOrthographicCamera) {
+        stateRef.current.orthoHalfH = Math.max(10, Math.min(10000, (stateRef.current.orthoHalfH || 200) * factor));
+      } else {
+        stateRef.current.orbitRadius = Math.max(30, Math.min(20000, (stateRef.current.orbitRadius || 600) * factor));
+      }
+      applyCamera();
+      // Keep the point under the cursor fixed: after zoom the same screen point
+      // maps to a new world point Q; shift the orbit center by (P - Q) so P stays
+      // under the cursor.
+      if (before) {
+        const after = screenToScene(e);
+        if (after) {
+          const center = stateRef.current.orbitCenter || new THREE.Vector3(0, 0, 0);
+          stateRef.current.orbitCenter = new THREE.Vector3(
+            center.x + (before.x - after.x),
+            0,
+            center.z + (before.z - after.z)
+          );
+          applyCamera();
+        }
+      }
+    };
+    const dom = renderer.domElement;
+    dom.addEventListener("mousedown", onDown);
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    dom.addEventListener("wheel", onWheel, { passive: false });
+    dom.addEventListener("contextmenu", (e) => e.preventDefault());
+    dom.style.cursor = (hideModel || activeData?.view_angle === "top") ? "crosshair" : "grab";
+
+    const onResize = () => {
+      const w = mount.clientWidth || 800;
+      const h = mount.clientHeight || 600;
+      renderer.setSize(w, h);
+      if (camera.isPerspectiveCamera) {
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+      } else {
+        const aspect = w / h;
+        const halfH = stateRef.current.orthoHalfH || 200;
+        camera.left = -halfH * aspect;
+        camera.right = halfH * aspect;
+        camera.updateProjectionMatrix();
+      }
+    };
+    window.addEventListener("resize", onResize);
+
+    return () => {
+      if (stateRef.current.raf) cancelAnimationFrame(stateRef.current.raf);
+      dom.removeEventListener("mousedown", onDown);
+      dom.removeEventListener("wheel", onWheel);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("resize", onResize);
+      renderer.dispose();
+      mount.innerHTML = "";
+      scene.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) o.material.dispose();
+      });
+    };
+  }, [activeData?.view_angle, hideModel]);
+
+  useEffect(() => {
+    const view = hideModel ? "top" : (activeData?.view_angle || "iso");
+    const pos = (VIEW_ANGLES[view] || VIEW_ANGLES.iso).pos;
+    stateRef.current.azimuth = Math.atan2(pos[2], pos[0]) * 180 / Math.PI;
+    stateRef.current.polar = view === "top" ? 0 : Math.atan2(Math.hypot(pos[0], pos[2]), pos[1]) * 180 / Math.PI;
+    stateRef.current.customView = false;
+    viewChangeRef.current?.(false);
+    stateRef.current.applyCamera?.();
+  }, [viewResetVersion, activeData?.view_angle, hideModel]);
+
+  // Rebuild groups when geometry/figures change
+  useEffect(() => {
+    const { scene, fitCamera } = stateRef.current;
+    // Объекты рисования работают только в самом режиме «Рисование»: после выхода
+    // из него они не должны подменять обычную отрисовку макетов (иначе пустой вид).
+    const hasObjects = drawMode && !!(drawObjects && drawObjects.length);
+    if (!scene || (!figures.length && !hasObjects)) return;
+
+    stateRef.current.figures = figures;
+    stateRef.current.vizCutLines = vizCutLines;
+    stateRef.current.vizPieces = vizPieces;
+    stateRef.current.interactionMode = interactionMode;
+    stateRef.current.vizSelectedPieces = vizSelectedPieces;
+    stateRef.current.hiddenPieces = hiddenPieces;
+
+    // dispose old
+    for (const g of (stateRef.current.figGroups || [])) {
+      scene.remove(g);
+      g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    }
+    stateRef.current.figGroups = [];
+    if (stateRef.current.overlayGroup) {
+      scene.remove(stateRef.current.overlayGroup);
+      stateRef.current.overlayGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    }
+    const overlayGroup = new THREE.Group();
+    scene.add(overlayGroup);
+    stateRef.current.overlayGroup = overlayGroup;
+    // Начатая линия реза не сбрасывается: оверлей пересобран, линия
+    // создаётся заново при движении мыши.
+    stateRef.current.cutPreviewLine = null;
+    // То же для начатого измерения: точка старта живёт в stateRef, а линия и
+    // надпись пересоздаются при следующем движении мыши.
+    stateRef.current.measurePreviewLine = null;
+    stateRef.current.measureLabel = null;
+    stateRef.current.measureLabelText = null;
+    // Надписи пересоздаются ниже — вместе со своими смещениями.
+    stateRef.current.labelSprites = [];
+
+    // common scale
+    let maxMmDim = 0;
+    if (hasObjects) {
+      for (const o of drawObjects) {
+        const b = objectBounds(o);
+        maxMmDim = Math.max(maxMmDim, b.maxX - b.minX, b.maxY - b.minY);
+      }
+    } else {
+      for (const f of figures) {
+        const b = getMmBounds(f.data);
+        maxMmDim = Math.max(maxMmDim, b.maxX - b.minX, b.maxY - b.minY);
+      }
+    }
+    const commonScale = 200 / Math.max(maxMmDim, 1);
+    stateRef.current.commonScale = commonScale;
+    stateRef.current.workPlane = workPlane;
+
+    // work plane boundary (material sheet)
+    if (stateRef.current.workPlaneGroup) {
+      scene.remove(stateRef.current.workPlaneGroup);
+      stateRef.current.workPlaneGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    }
+    const wpGroup = new THREE.Group();
+    const wpW = Math.max(Number(workPlane.width) || 0, 1) * commonScale;
+    const wpH = Math.max(Number(workPlane.height) || 0, 1) * commonScale;
+    const wpY = -60;
+    const fill = new THREE.Mesh(
+      new THREE.PlaneGeometry(wpW, wpH),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
+    );
+    fill.rotation.x = -Math.PI / 2;
+    fill.position.set(0, wpY + 0.1, 0);
+    wpGroup.add(fill);
+    const border = new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(-wpW / 2, wpY + 0.2, -wpH / 2),
+        new THREE.Vector3(wpW / 2, wpY + 0.2, -wpH / 2),
+        new THREE.Vector3(wpW / 2, wpY + 0.2, wpH / 2),
+        new THREE.Vector3(-wpW / 2, wpY + 0.2, wpH / 2),
+      ]),
+      new THREE.LineBasicMaterial({ color: 0x334155 })
+    );
+    wpGroup.add(border);
+    // Work plane also sits at y=-60 (between the below-camera and the model);
+    // render it behind everything so it never occludes the figures/overlay.
+    fill.material.depthTest = false; fill.material.depthWrite = false;
+    border.material.depthTest = false; border.material.depthWrite = false;
+    wpGroup.renderOrder = -1;
+    scene.add(wpGroup);
+    stateRef.current.workPlaneGroup = wpGroup;
+
+    const overallBox = new THREE.Box3();
+    overallBox.union(new THREE.Box3().setFromObject(wpGroup));
+    let activeParent = null;
+
+    for (let fi = 0; !hasObjects && fi < figures.length; fi++) {
+      const f = figures[fi];
+      const figColor = f.color ? parseInt(f.color.slice(1), 16) : null;
+      const child = buildConstructionGroup({ ...dataToBuildParams(f.data), bodyColor: figColor });
+      if (FLIP_TYPES.has(f.data.construction_type)) child.scale.set(1, 1, -1);
+
+      const rawBox = new THREE.Box3().setFromObject(child);
+      const sceneMax = Math.max(rawBox.max.x - rawBox.min.x, rawBox.max.z - rawBox.min.z, 0.001);
+      const mmBox = getMmBounds(f.data);
+      const mmMax = Math.max(mmBox.maxX - mmBox.minX, mmBox.maxY - mmBox.minY, 0.001);
+      const autoScale = sceneMax / mmMax;
+      const k = commonScale / autoScale;
+
+      const parent = new THREE.Group();
+      parent.add(child);
+      parent.scale.set(k, k, k);
+      parent.userData.figureIndex = fi;
+      const t = f.transform || {};
+      const a = (Number(t.angle) || 0) * Math.PI / 180;
+      parent.rotation.y = -a;
+      parent.position.set((Number(t.offsetX) || 0) * commonScale, 0, (Number(t.offsetY) || 0) * commonScale);
+      parent.visible = !hideModel;
+      if (!hideModel && fi !== activeIndex) {
+        parent.traverse((o) => {
+          if (o.material) {
+            const mats = Array.isArray(o.material) ? o.material : [o.material];
+            mats.forEach((m) => {
+              const em = m.emissive;
+              if (em && (em.r + em.g + em.b) > 0) return;
+              m.transparent = true; m.opacity = 0.3;
+            });
+          }
+        });
+      }
+      scene.add(parent);
+      stateRef.current.figGroups.push(parent);
+      overallBox.union(new THREE.Box3().setFromObject(parent));
+      if (fi === activeIndex) activeParent = parent;
+    }
+
+    if (hasObjects) {
+      let oMinX = Infinity, oMaxX = -Infinity, oMinY = Infinity, oMaxY = -Infinity;
+      for (const o of drawObjects) {
+        if (o.hidden) continue;
+        for (const p of objectPolyline(o)) {
+          if (p.x < oMinX) oMinX = p.x;
+          if (p.x > oMaxX) oMaxX = p.x;
+          if (p.y < oMinY) oMinY = p.y;
+          if (p.y > oMaxY) oMaxY = p.y;
+        }
+      }
+      if (isFinite(oMinX)) {
+        overallBox.union(new THREE.Box3(
+          new THREE.Vector3(oMinX * commonScale, 0, oMinY * commonScale),
+          new THREE.Vector3(oMaxX * commonScale, 0, oMaxY * commonScale)
+        ));
+      }
+    }
+
+    // No auto-layout — figures always stay at their manual transform positions
+    const layoutOffsets = [];
+    stateRef.current.layoutOffsets = layoutOffsets;
+
+    // active figure mm<->scene mapping (consistent y->+z)
+    const aData = figures[activeIndex]?.data || figures[0]?.data;
+    const aT = figures[activeIndex]?.transform || {};
+    const aAng = (Number(aT.angle) || 0) * Math.PI / 180;
+    const aCos = Math.cos(aAng), aSin = Math.sin(aAng);
+    const aLayoutOffset = (dxfScope === "all") ? (layoutOffsets[activeIndex] || { x: 0, y: 0 }) : { x: 0, y: 0 };
+    const aOx = (Number(aT.offsetX) || 0) + aLayoutOffset.x, aOy = (Number(aT.offsetY) || 0) + aLayoutOffset.y;
+    const makeMmToScene = (fig, extraOffset) => {
+      const t = (fig && fig.transform) || {};
+      const ang = (Number(t.angle) || 0) * Math.PI / 180;
+      const cos = Math.cos(ang), sin = Math.sin(ang);
+      const ox = (Number(t.offsetX) || 0) + (extraOffset?.x || 0);
+      const oy = (Number(t.offsetY) || 0) + (extraOffset?.y || 0);
+      return (x, y) => {
+        const rx = x * cos - y * sin + ox;
+        const ry = x * sin + y * cos + oy;
+        return { x: rx * commonScale, z: ry * commonScale };
+      };
+    };
+    // В режиме рисования объекты — уже в общих миллиметрах плана: без переносов фигур.
+    const mmToScene = hasObjects
+      ? (x, y) => ({ x: x * commonScale, z: y * commonScale })
+      : (x, y) => {
+          const rx = x * aCos - y * aSin + aOx;
+          const ry = x * aSin + y * aCos + aOy;
+          return { x: rx * commonScale, z: ry * commonScale };
+        };
+    const sceneToMm = hasObjects
+      ? (X, Z) => ({ x: X / commonScale, y: Z / commonScale })
+      : (X, Z) => {
+          const sxx = X / commonScale - aOx;
+          const syy = Z / commonScale - aOy;
+          return { x: sxx * aCos + syy * aSin, y: -sxx * aSin + syy * aCos };
+        };
+    stateRef.current.mmToScene = mmToScene;
+    stateRef.current.sceneToMm = sceneToMm;
+
+    const aBox = activeParent ? new THREE.Box3().setFromObject(activeParent) : new THREE.Box3();
+    const topY = hasObjects ? 0.8 : ((activeParent && isFinite(aBox.max.y)) ? aBox.max.y + 0.8 : 0.5);
+    stateRef.current.topY = topY;
+
+    const aMmBox = getMmBounds(aData);
+    const mmW = Math.max(aMmBox.maxX - aMmBox.minX, 1);
+    const mmH = Math.max(aMmBox.maxY - aMmBox.minY, 1);
+
+    const viewAngle = hideModel ? "top" : (aData?.view_angle || "iso");
+    const showHoles = viewAngle === "iso" || viewAngle === "iso2d" || viewAngle === "top";
+    const showSplit = viewAngle === "top";
+    const hasHoles = vizHoles && vizHoles.length > 0;
+    const hasCuts = vizCutLines && vizCutLines.length > 0;
+    const hasPieces = vizPieces && vizPieces.length > 0;
+
+    if (activeParent && !hideModel && ((showHoles && hasHoles) || (showSplit && (hasCuts || hasPieces)))) {
+      if (showSplit && hasPieces) {
+        for (let i = 0; i < vizPieces.length; i++) {
+          const p = vizPieces[i];
+          const pts = p.points || p.outer;
+          if (!pts || pts.length < 3) continue;
+          if (hiddenPieces.includes(i)) continue;
+          const isSel = !vizSelectedPieces || vizSelectedPieces.length === 0 || vizSelectedPieces.includes(i);
+          const customColor = (pieceTransforms || [])[i]?.color;
+          const pieceColor = customColor ? parseInt(customColor.slice(1), 16) : 0x2563eb;
+
+          if (isSel) {
+            const shape = new THREE.Shape();
+            for (let j = 0; j < pts.length; j++) {
+              const pos = mmToScene(pts[j].x, pts[j].y);
+              if (j === 0) shape.moveTo(pos.x, -pos.z);
+              else shape.lineTo(pos.x, -pos.z);
+            }
+            shape.closePath();
+            if (p.innerHoles) {
+              for (const hole of p.innerHoles) {
+                if (!hole || hole.length < 3) continue;
+                const path = new THREE.Path();
+                for (let j = 0; j < hole.length; j++) {
+                  const pos = mmToScene(hole[j].x, hole[j].y);
+                  if (j === 0) path.moveTo(pos.x, -pos.z);
+                  else path.lineTo(pos.x, -pos.z);
+                }
+                path.closePath();
+                shape.holes.push(path);
+              }
+            }
+            const geom = new THREE.ShapeGeometry(shape);
+            const mat = new THREE.MeshBasicMaterial({ color: pieceColor, transparent: true, opacity: 0.15, side: THREE.DoubleSide });
+            const mesh = new THREE.Mesh(geom, mat);
+            mesh.rotation.x = -Math.PI / 2;
+            mesh.position.y = topY;
+            overlayGroup.add(mesh);
+            // selection outline for selected pieces
+            const selLinePts = [];
+            for (let j = 0; j < pts.length; j++) {
+              const pos = mmToScene(pts[j].x, pts[j].y);
+              selLinePts.push(new THREE.Vector3(pos.x, topY + 0.6, pos.z));
+            }
+            const selLineGeom = new THREE.BufferGeometry().setFromPoints(selLinePts);
+            const selLine = new THREE.LineLoop(selLineGeom, new THREE.LineBasicMaterial({ color: 0x16a34a, linewidth: 3 }));
+            overlayGroup.add(selLine);
+          } else {
+            const linePts = [];
+            for (let j = 0; j < pts.length; j++) {
+              const pos = mmToScene(pts[j].x, pts[j].y);
+              linePts.push(new THREE.Vector3(pos.x, topY, pos.z));
+            }
+            const lineGeom = new THREE.BufferGeometry().setFromPoints(linePts);
+            const line = new THREE.LineLoop(lineGeom, new THREE.LineBasicMaterial({ color: 0x94a3b8 }));
+            overlayGroup.add(line);
+          }
+
+          let pcx = 0, pcy = 0;
+          for (const pt of pts) { pcx += pt.x; pcy += pt.y; }
+          pcx /= pts.length; pcy /= pts.length;
+          const labelPos = mmToScene(pcx, pcy);
+          const sprite = makeNumberSprite(i + 1, isSel ? pieceColor : 0x94a3b8);
+          sprite.position.set(labelPos.x, topY + 1, labelPos.z);
+          overlayGroup.add(sprite);
+
+          if (p.holes && p.holes.length) {
+            const holeMat = new THREE.MeshBasicMaterial({ color: 0xdc3545, side: THREE.DoubleSide });
+            for (const h of p.holes) {
+              const pos = mmToScene(h.cx, h.cy);
+              const r = Math.max(h.r * commonScale, 0.8);
+              const circle = new THREE.Mesh(new THREE.CircleGeometry(r, 16), holeMat);
+              circle.position.set(pos.x, topY + 0.5, pos.z);
+              circle.rotation.x = -Math.PI / 2;
+              overlayGroup.add(circle);
+            }
+          }
+        }
+      } else if (showHoles && hasHoles) {
+        const holeMat = new THREE.MeshBasicMaterial({ color: 0xdc2626, side: THREE.DoubleSide });
+        for (const h of vizHoles) {
+          const pos = mmToScene(h.cx, h.cy);
+          const r = Math.max(h.r * commonScale, 0.8);
+          const circle = new THREE.Mesh(new THREE.CircleGeometry(r, 16), holeMat);
+          circle.position.set(pos.x, topY, pos.z);
+          circle.rotation.x = -Math.PI / 2;
+          overlayGroup.add(circle);
+        }
+      }
+
+      if (showSplit && hasCuts) {
+        const lineMat = new THREE.LineBasicMaterial({ color: 0x2563eb });
+        const endMat = new THREE.MeshBasicMaterial({ color: 0x2563eb });
+        const endGeom = new THREE.SphereGeometry(2.5, 12, 12);
+        for (const cl of vizCutLines) {
+          if (!cl.p1 || !cl.p2) continue;
+          const p1 = mmToScene(cl.p1.x, cl.p1.y);
+          const p2 = mmToScene(cl.p2.x, cl.p2.y);
+          const geom = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(p1.x, topY + 0.5, p1.z),
+            new THREE.Vector3(p2.x, topY + 0.5, p2.z),
+          ]);
+          overlayGroup.add(new THREE.Line(geom, lineMat));
+          const s1 = new THREE.Mesh(endGeom, endMat); s1.position.set(p1.x, topY + 0.5, p1.z); overlayGroup.add(s1);
+          const s2 = new THREE.Mesh(endGeom, endMat); s2.position.set(p2.x, topY + 0.5, p2.z); overlayGroup.add(s2);
+        }
+        stateRef.current.handlePos = null;
+        if (selectedLineIndex != null && vizCutLines[selectedLineIndex]) {
+          const cl = vizCutLines[selectedLineIndex];
+          const midXmm = (cl.p1.x + cl.p2.x) / 2;
+          const midYmm = (cl.p1.y + cl.p2.y) / 2;
+          const ddx = cl.p2.x - cl.p1.x, ddy = cl.p2.y - cl.p1.y;
+          const dlen = Math.hypot(ddx, ddy) || 1;
+          const perpX = -ddy / dlen, perpY = ddx / dlen;
+          const handleOffset = Math.max(mmW, mmH) * 0.08;
+          const handleX = midXmm + perpX * handleOffset;
+          const handleY = midYmm + perpY * handleOffset;
+          const midScene = mmToScene(midXmm, midYmm);
+          const handleScene = mmToScene(handleX, handleY);
+          const handleLineGeom = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(midScene.x, topY + 0.5, midScene.z),
+            new THREE.Vector3(handleScene.x, topY + 0.5, handleScene.z),
+          ]);
+          overlayGroup.add(new THREE.Line(handleLineGeom, new THREE.LineBasicMaterial({ color: 0xf59e0b })));
+          const handleMesh = new THREE.Mesh(new THREE.SphereGeometry(3.5, 12, 12), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+          handleMesh.position.set(handleScene.x, topY + 0.5, handleScene.z);
+          overlayGroup.add(handleMesh);
+          stateRef.current.handlePos = new THREE.Vector3(handleScene.x, topY + 0.5, handleScene.z);
+        }
+      }
+    }
+
+    if (interactionMode !== "select" && selectedPieceIndex != null && vizPieces[selectedPieceIndex]) {
+      const piece = vizPieces[selectedPieceIndex];
+      const pts = piece.points || piece.outer;
+      if (pts && pts.length >= 3) {
+        let pcx = 0, pcy = 0;
+        for (const pt of pts) { pcx += pt.x; pcy += pt.y; }
+        pcx /= pts.length; pcy /= pts.length;
+        const t = (pieceTransforms || [])[selectedPieceIndex] || { angle: 0 };
+        const ang = ((t.angle || 0) * Math.PI) / 180;
+        const handleOffset = Math.max(mmW, mmH) * 0.08;
+        const handleX = pcx + Math.cos(ang) * handleOffset;
+        const handleY = pcy + Math.sin(ang) * handleOffset;
+        const midScene = mmToScene(pcx, pcy);
+        const handleScene = mmToScene(handleX, handleY);
+        const handleLineGeom = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(midScene.x, topY + 0.5, midScene.z),
+          new THREE.Vector3(handleScene.x, topY + 0.5, handleScene.z),
+        ]);
+        overlayGroup.add(new THREE.Line(handleLineGeom, new THREE.LineBasicMaterial({ color: 0xf59e0b })));
+        const handleMesh = new THREE.Mesh(new THREE.SphereGeometry(3.5, 12, 12), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+        handleMesh.position.set(handleScene.x, topY + 0.5, handleScene.z);
+        overlayGroup.add(handleMesh);
+        stateRef.current.handlePos = new THREE.Vector3(handleScene.x, topY + 0.5, handleScene.z);
+      }
+    }
+
+    if (hideModel && activeParent && !hasObjects && !drawMode) {
+      const innerMat = new THREE.LineBasicMaterial({ color: 0x94a3b8 });
+      const drawContoursFor = (fig, figMmToScene, outerColor, innerColor) => {
+        const contours = getContours(fig.data);
+        const outerMat = new THREE.LineBasicMaterial({ color: outerColor });
+        const figInnerMat = new THREE.LineBasicMaterial({ color: innerColor != null ? innerColor : 0x94a3b8 });
+        for (const c of contours) {
+          const mat = c.role === "inner" ? figInnerMat : outerMat;
+          if (c.kind === "circle") {
+            const segs = 72;
+            const pts = [];
+            for (let i = 0; i <= segs; i++) {
+              const ang = (i / segs) * Math.PI * 2;
+              const pos = figMmToScene(c.cx + Math.cos(ang) * c.r, c.cy + Math.sin(ang) * c.r);
+              pts.push(new THREE.Vector3(pos.x, topY, pos.z));
+            }
+            overlayGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
+          } else if (c.points && c.points.length >= 2) {
+            const pts = c.points.map((p) => {
+              const pos = figMmToScene(p.x, p.y);
+              return new THREE.Vector3(pos.x, topY, pos.z);
+            });
+            if (c.closed === false) {
+              overlayGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
+            } else {
+              overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), mat));
+            }
+          }
+        }
+      };
+      if (dxfScope === "all") {
+        const drawPiecesFor = (fig, figMmToScene, figColor, selIndices) => {
+          const es = fig.exportState || {};
+          if (!es.split || !es.cutLines || !es.cutLines.length) return false;
+          const rawPieces = computeFigurePieces(fig.data, es);
+          if (!rawPieces || !rawPieces.length) return false;
+          const figHidden = new Set(es.hiddenPieces || []);
+          const transforms = es.pieceTransforms || [];
+          const pieces = rawPieces.map((p, i) => transforms[i] ? transformPiece(p, transforms[i]) : p);
+          // add copies
+          for (let i = rawPieces.length; i < transforms.length; i++) {
+            const ct = transforms[i];
+            if (ct && ct.copyOf != null && ct.copyOf < rawPieces.length) {
+              pieces.push(transformPiece(rawPieces[ct.copyOf], ct));
+            }
+          }
+          const fillMat = new THREE.MeshBasicMaterial({ color: figColor, transparent: true, opacity: 0.15, side: THREE.DoubleSide });
+          const selFillMat = new THREE.MeshBasicMaterial({ color: 0x16a34a, transparent: true, opacity: 0.25, side: THREE.DoubleSide });
+          const lineMat = new THREE.LineBasicMaterial({ color: figColor });
+          const selLineMat = new THREE.LineBasicMaterial({ color: 0x16a34a });
+          for (let i = 0; i < pieces.length; i++) {
+            const p = pieces[i];
+            const pts = p.points || p.outer;
+            if (!pts || pts.length < 3) continue;
+            if (i < rawPieces.length && figHidden.has(i)) continue;
+            const isSel = selIndices && selIndices.includes(i);
+            const shape = new THREE.Shape();
+            for (let j = 0; j < pts.length; j++) {
+              const pos = figMmToScene(pts[j].x, pts[j].y);
+              if (j === 0) shape.moveTo(pos.x, -pos.z);
+              else shape.lineTo(pos.x, -pos.z);
+            }
+            shape.closePath();
+            if (p.innerHoles) {
+              for (const hole of p.innerHoles) {
+                if (!hole || hole.length < 3) continue;
+                const path = new THREE.Path();
+                for (let j = 0; j < hole.length; j++) {
+                  const pos = figMmToScene(hole[j].x, hole[j].y);
+                  if (j === 0) path.moveTo(pos.x, -pos.z);
+                  else path.lineTo(pos.x, -pos.z);
+                }
+                path.closePath();
+                shape.holes.push(path);
+              }
+            }
+            const geom = new THREE.ShapeGeometry(shape);
+            const mesh = new THREE.Mesh(geom, isSel ? selFillMat : fillMat);
+            mesh.rotation.x = -Math.PI / 2;
+            mesh.position.y = topY;
+            overlayGroup.add(mesh);
+            const linePts = [];
+            for (let j = 0; j < pts.length; j++) {
+              const pos = figMmToScene(pts[j].x, pts[j].y);
+              linePts.push(new THREE.Vector3(pos.x, topY + (isSel ? 0.6 : 0), pos.z));
+            }
+            overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(linePts), isSel ? selLineMat : lineMat));
+            // holes (drilling)
+            if (p.holes && p.holes.length) {
+              const holeMat = new THREE.MeshBasicMaterial({ color: 0xdc3545, side: THREE.DoubleSide });
+              for (const h of p.holes) {
+                const pos = figMmToScene(h.cx, h.cy);
+                const r = Math.max(h.r * commonScale, 0.8);
+                const circle = new THREE.Mesh(new THREE.CircleGeometry(r, 16), holeMat);
+                circle.position.set(pos.x, topY + 0.5, pos.z);
+                circle.rotation.x = -Math.PI / 2;
+                overlayGroup.add(circle);
+              }
+            }
+          }
+          return true;
+        };
+        for (let fi = 0; fi < figures.length; fi++) {
+          const fig = figures[fi];
+          const fc = fig.color ? parseInt(fig.color.slice(1), 16) : null;
+          const isActive = fi === activeIndex;
+          // В режиме рисования контуры всех фигур рисуем одинаково ярко: смена
+          // активной фигуры (например, после смещения) не гасит оригинал.
+          const sameTone = drawMode && fc == null;
+          const outer = fc != null ? fc : (sameTone || isActive ? 0x2563eb : 0x334155);
+          const inner = fc != null ? fc : (sameTone || isActive ? 0x2563eb : 0x94a3b8);
+          const figMmToScene = makeMmToScene(fig, layoutOffsets[fi]);
+          const selIndices = isActive ? vizSelectedPieces : null;
+          const hasSplitPieces = drawPiecesFor(fig, figMmToScene, outer, selIndices);
+          if (!hasSplitPieces) drawContoursFor(fig, figMmToScene, outer, inner);
+        }
+      } else if (dxfScope === "active" && !hasPieces) {
+        const fig = figures[activeIndex] || figures[0];
+        const color = fig.data.construction_type === 'custom' && fig.color ? parseInt(fig.color.slice(1), 16) : null;
+        drawContoursFor(fig, mmToScene, color ?? 0x334155, color ?? 0x94a3b8);
+      }
+    }
+
+    if (drawMode && hasObjects) {
+      const toVec = (p, dy) => {
+        const s = mmToScene(p.x, p.y);
+        return new THREE.Vector3(s.x, topY + (dy || 0), s.z);
+      };
+      // Допуск попадания — от габарита самих объектов.
+      let oMinX = Infinity, oMaxX = -Infinity, oMinY = Infinity, oMaxY = -Infinity;
+      for (const o of drawObjects) {
+        for (const p of objectPolyline(o)) {
+          if (p.x < oMinX) oMinX = p.x;
+          if (p.x > oMaxX) oMaxX = p.x;
+          if (p.y < oMinY) oMinY = p.y;
+          if (p.y > oMaxY) oMaxY = p.y;
+        }
+      }
+      stateRef.current.drawTolMm = Math.max(Math.max(oMaxX - oMinX, oMaxY - oMinY, 1) * 0.01, 1.5);
+
+      // Все объекты одинаково яркие; выделенные (одним или несколькими кликами)
+      // подсвечены оранжевым целиком.
+      const selObj = drawObjects.find((o) => o.id === drawSelectedId) || null;
+      const selIds = (Array.isArray(drawSelectedIds) && drawSelectedIds.length)
+        ? drawSelectedIds
+        : (drawSelectedId ? [drawSelectedId] : []);
+      // Линии выбранного объекта запоминаем: при переносе мышью они едут вместе
+      // с объектом, а не остаются на прежнем месте.
+      const bodyLines = [];
+      let ellipseBody = null;
+      for (const o of drawObjects) {
+        if (o.hidden || (o.points || []).length < 2) continue;
+        const isSel = selIds.includes(o.id);
+        const color = isSel ? 0xea580c : (o.color ? parseInt(o.color.slice(1), 16) : 0x334155);
+        const mat = new THREE.LineBasicMaterial({ color });
+        // Эллипс рисуется одной гладкой кривой — как в Corel.
+        if (o.ellipse) {
+          const dense = ellipsePolyline(o.points);
+          if (dense.length > 2) {
+            const geom = new THREE.BufferGeometry().setFromPoints(dense.map((p) => toVec(p, 0)));
+            const line = o.closed ? new THREE.LineLoop(geom, mat) : new THREE.Line(geom, mat);
+            overlayGroup.add(line);
+            if (isSel) ellipseBody = line;
+            continue;
+          }
+        }
+        const pts = o.points;
+        const count = o.closed ? pts.length : pts.length - 1;
+        for (let i = 0; i < count; i++) {
+          const path = edgePathPoints(pts[i], pts[(i + 1) % pts.length]);
+          const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(path.map((p) => toVec(p, 0))), mat);
+          overlayGroup.add(line);
+          if (isSel) bodyLines.push(line);
+        }
+      }
+      stateRef.current.drawBodyLines = bodyLines;
+      stateRef.current.drawEllipseBody = ellipseBody;
+
+      // Вершины и рёбра выбранного объекта — за них тянем мышью.
+      const selVerts = selObj ? (selObj.points || []).map(copyContourPoint) : [];
+      stateRef.current.drawVerts = selVerts;
+      stateRef.current.drawSelected = selObj;
+      const handleGeom = new THREE.SphereGeometry(3, 12, 12);
+      const handleMat = new THREE.MeshBasicMaterial({ color: 0xea580c });
+      const dragMat = new THREE.MeshBasicMaterial({ color: 0x2563eb });
+      const handles = [];
+      for (let i = 0; i < selVerts.length; i++) {
+        const pos = mmToScene(selVerts[i].x, selVerts[i].y);
+        const m = new THREE.Mesh(handleGeom, i === drawSelectedVertex ? dragMat : handleMat);
+        m.position.set(pos.x, topY + 0.6, pos.z);
+        overlayGroup.add(m);
+        handles.push(m);
+      }
+      const edgeMat = new THREE.LineBasicMaterial({ color: 0xea580c });
+      const edges = [];
+      // У эллипса рёбер нет: кривая уже выделена оранжевым целиком.
+      const edgeCount = (selObj && !selObj.ellipse)
+        ? (selObj.closed ? selVerts.length : Math.max(selVerts.length - 1, 0))
+        : 0;
+      for (let i = 0; i < edgeCount; i++) {
+        const path = edgePathPoints(selVerts[i], selVerts[(i + 1) % selVerts.length]);
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(path.map((p) => toVec(p, 0.4))), edgeMat);
+        overlayGroup.add(line);
+        edges.push(line);
+      }
+      stateRef.current.drawHandles = handles;
+      stateRef.current.drawEdges = edges;
+
+      // Отрезок рисунка так же активен, как линия реза: показатели угла и длины
+      // показываются рядом с его серединой.
+      stateRef.current.handlePos = null;
+      if (selObj && !selObj.ellipse && !selObj.closed && (selObj.points || []).length === 2) {
+        const midX = (selObj.points[0].x + selObj.points[1].x) / 2;
+        const midY = (selObj.points[0].y + selObj.points[1].y) / 2;
+        const pos = mmToScene(midX, midY);
+        stateRef.current.handlePos = new THREE.Vector3(pos.x, topY + 1, pos.z);
+      }
+    }
+
+    // Измерения и включённые размеры — вспомогательные надписи рисования.
+    if (drawMode && hasObjects && (measurements.length || showDims)) {
+      const h = labelHeight();
+      const offsets = stateRef.current.labelOffsets || {};
+      const labels = [];
+      // Надпись ставится со своим смещением: сдвинутое мышью значение остаётся
+      // на месте и после пересборки оверлея.
+      const addLabel = (key, base, text, opts, y) => {
+        const off = offsets[key] || { dx: 0, dy: 0 };
+        const pos = mmToScene(base.x + off.dx, base.y + off.dy);
+        const sprite = makeTextSprite(text, opts);
+        sprite.userData.labelKey = key;
+        sprite.userData.labelBase = { x: base.x, y: base.y };
+        sprite.position.set(pos.x, y, pos.z);
+        overlayGroup.add(sprite);
+        labels.push(sprite);
+        return sprite;
+      };
+      const dotGeom = measurements.length ? new THREE.SphereGeometry(Math.max(h * 0.16, 1), 10, 10) : null;
+      const dotMat = measurements.length ? new THREE.MeshBasicMaterial({ color: 0x0d9488 }) : null;
+      for (const m of measurements) {
+        if (!m || !m.p1 || !m.p2) continue;
+        const s1 = mmToScene(m.p1.x, m.p1.y);
+        const s2 = mmToScene(m.p2.x, m.p2.y);
+        const a = new THREE.Vector3(s1.x, topY + 1, s1.z);
+        const b = new THREE.Vector3(s2.x, topY + 1, s2.z);
+        const line = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([a, b]),
+          new THREE.LineDashedMaterial({ color: 0x0d9488, dashSize: h * 0.45, gapSize: h * 0.3 })
+        );
+        line.computeLineDistances();
+        overlayGroup.add(line);
+        for (const v of [a, b]) {
+          const dot = new THREE.Mesh(dotGeom, dotMat);
+          dot.position.copy(v);
+          overlayGroup.add(dot);
+        }
+        const info = measureInfo(m.p1, m.p2);
+        // На середине — расстояние; начало и конец отмечены кружками.
+        addLabel(`m:${m.id}:len`, { x: (m.p1.x + m.p2.x) / 2, y: (m.p1.y + m.p2.y) / 2 }, `${fmtMm(info.len)} мм`, { height: h, border: "#0d9488" }, topY + h * 1.2);
+      }
+      if (showDims) {
+        const dimOffsetMm = Math.max((h / (commonScale || 1)) * 0.7, 2);
+        for (const l of dimensionLabels(drawObjects, dimOffsetMm)) {
+          addLabel(l.key, l, l.text, { height: h * 0.85, color: "#334155", border: "#cbd5e1" }, topY + 0.8);
+        }
+      }
+      stateRef.current.labelSprites = labels;
+    }
+
+    // Превью копии живёт в оверлее — при пересборке создаём его заново,
+    // иначе выбор отрезка/контура «терял» бы показанную копию.
+    if (stateRef.current.offsetBase) {
+      const ob = stateRef.current.offsetBase;
+      const baseCount = (ob.object && ob.object.points ? ob.object.points.length : 2);
+      stateRef.current.offsetPreview = createOffsetPreview(overlayGroup, {
+        count: ob.closed ? baseCount : 2,
+        closed: !!ob.closed,
+        arrows: ob.closed ? 8 : 1,
+      });
+      renderOffsetCopy(stateRef.current.offsetValue || 0);
+    }
+
+
+    // Top view looks from below; the overlay (at topY, +Y) is behind the model,
+    // so in top view render it on top without depth testing to keep it visible.
+    if (viewAngle === "top") {
+      overlayGroup.traverse((o) => {
+        if (o.material) {
+          const ms = Array.isArray(o.material) ? o.material : [o.material];
+          ms.forEach((m) => { m.depthTest = false; });
+        }
+      });
+      overlayGroup.renderOrder = 10;
+    }
+
+    if (fitCamera) fitCamera(overallBox);
+     
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims]);
+
+  useEffect(() => {
+    stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
+    stateRef.current.onEditObject = onEditObject;
+    stateRef.current.onSelectVertex = onSelectVertex;
+  });
+
+  // Отрезок рисунка правится как линия реза в 3D-модели: угол и длина задаются
+  // числами, тянуть можно за концы.
+  const drawSeg = (() => {
+    if (!drawMode) return null;
+    const o = (drawObjects || []).find((x) => x.id === drawSelectedId);
+    if (!o || o.ellipse || o.closed || (o.points || []).length !== 2) return null;
+    const [a, b] = o.points;
+    return {
+      id: o.id,
+      start: { x: a.x, y: a.y },
+      ang: Math.round(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI * 100) / 100,
+      len: Math.round(Math.hypot(b.x - a.x, b.y - a.y) * 100) / 100,
+    };
+  })();
+
+  const setDrawSeg = (patch) => {
+    if (!drawSeg) return;
+    const deg = patch.ang != null ? patch.ang : drawSeg.ang;
+    const len = patch.len != null ? Math.max(0.1, patch.len) : drawSeg.len;
+    const rad = (deg * Math.PI) / 180;
+    const p1 = { ...drawSeg.start };
+    onEditObject?.(drawSeg.id, [
+      p1,
+      { x: Math.round((p1.x + Math.cos(rad) * len) * 100) / 100, y: Math.round((p1.y + Math.sin(rad) * len) * 100) / 100 },
+    ]);
+  };
+
+  return (
+    <div className="relative w-full h-full overflow-hidden">
+      <div ref={mountRef} className="w-full h-full overflow-hidden" />
+      {orthoMode && (
+        <div className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-700 text-[11px] font-medium pointer-events-none">
+          ОРТО (F8)
+        </div>
+      )}
+      <ViewerChips
+        overlayRef={overlayRef}
+        offsetOverlayRef={offsetOverlayRef}
+        selectedPieceAngle={selectedPieceAngle}
+        selectedLineAngle={selectedLineAngle}
+        selectedLineLength={selectedLineLength}
+        interactionRef={interactionRef}
+        drawSeg={drawSeg}
+        setDrawSeg={setDrawSeg}
+        offsetChip={offsetChip}
+        onOffsetValue={(v) => { setOffsetChip({ value: v }); renderOffsetCopy(v); }}
+        onOffsetCommit={commitOffsetCopy}
+      />
+    </div>
+  );
+}

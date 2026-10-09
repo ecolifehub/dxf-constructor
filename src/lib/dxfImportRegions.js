@@ -1,0 +1,38 @@
+import { normalizeRing, contains, area } from '@/lib/polygonRegion';
+import { validateDxfRings } from '@/lib/validateDxfRings';
+
+const close = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) <= 0.01;
+export function importPathsToRegions(paths, label = 'DXF') {
+  const rings = [], pending = [];
+  for (const path of paths) {
+    if (path.points.length < 2) continue;
+    if (path.closed || close(path.points[0], path.points.at(-1))) rings.push(normalizeRing(path.points));
+    else pending.push(path.points);
+  }
+  while (pending.length) {
+    let ring = pending.pop();
+    while (!close(ring[0], ring.at(-1))) {
+      const matches = [];
+      pending.forEach((p, i) => {
+        if (close(ring.at(-1), p[0])) matches.push({ i, reverse: false });
+        else if (close(ring.at(-1), p.at(-1))) matches.push({ i, reverse: true });
+      });
+      if (matches.length !== 1) throw new Error(matches.length ? `В ${label} есть разветвлённые линии. Объедините границы в замкнутые полилинии.` : `В ${label} есть незамкнутые линии. Замкните контуры в CAD перед импортом (допуск стыковки 0,01 мм).`);
+      const match = matches[0], next = pending.splice(match.i, 1)[0];
+      if (match.reverse) next.reverse();
+      ring.push(...next.slice(1));
+    }
+    ring.pop();
+    rings.push(normalizeRing(ring));
+  }
+  if (!rings.length) throw new Error(`В ${label} не найдены замкнутые контуры для работы с материалом.`);
+  if (rings.some((r) => r.length < 3 || Math.abs(area(r)) < 1e-6)) throw new Error('В файле есть вырожденные контуры с нулевой площадью.');
+  validateDxfRings(rings);
+  const entries = rings.map((ring) => ({ ring, size: Math.abs(area(ring)), parent: null, depth: 0 })).sort((a, b) => b.size - a.size);
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    entry.parent = entries.slice(0, i).filter((other) => contains(entry.ring[0], other.ring)).sort((a, b) => a.size - b.size)[0] || null;
+    entry.depth = entry.parent ? entry.parent.depth + 1 : 0;
+  }
+  return entries.filter((e) => e.depth % 2 === 0).map((e) => ({ outer: normalizeRing(e.ring, true), holes: entries.filter((h) => h.parent === e && h.depth % 2 === 1).map((h) => normalizeRing(h.ring, false)) }));
+}

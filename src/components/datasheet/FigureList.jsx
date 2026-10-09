@@ -1,0 +1,62 @@
+import React from "react";
+import { Plus, Trash2, Copy } from "lucide-react";
+
+const TYPE_SHORT = {
+  linear: "Лин", polygon: "Мног", circle: "Окр", ellipse: "Элл",
+  zigzag: "Зиг", snake: "Змей", ring: "Кольцо", double_sided: "2стор",
+  triangle: "Треуг", square: "Квад", custom: "Негатив",
+};
+
+export default function FigureList({ figures = [], activeIndex = 0, onSelect, onAdd, onDelete, onDuplicate }) {
+  return (
+    <div className="flex items-center gap-1.5 flex-wrap">
+      {figures.map((f, i) => {
+        const isActive = i === activeIndex;
+        const label = f.data?.construction_type === 'custom' ? (f.data.model || 'Контур') : (TYPE_SHORT[f.data?.construction_type] || "Фиг");
+        return (
+          <div
+            key={f.id}
+            className={`group flex items-center gap-1 pl-2 pr-1 py-1 rounded-md border text-xs cursor-pointer transition-colors ${
+              isActive ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300"
+            }`}
+            onClick={() => onSelect(i)}
+            title={`Фигура ${i + 1} · ${f.data?.construction_type || ""}`}
+          >
+            <span className="font-medium">{i + 1}</span>
+            <span
+              className="w-3 h-3 rounded-full border border-black/10 shrink-0"
+              style={{ background: f.color || "#8b95a6" }}
+              title={f.color || "Авто"}
+            />
+            <span className="opacity-70 max-w-28 truncate" title={label}>{label}</span>
+            <button
+              type="button"
+              className={`ml-1 p-0.5 rounded hover:bg-black/10 ${isActive ? "text-white/80" : "text-zinc-400"}`}
+              onClick={(e) => { e.stopPropagation(); onDuplicate(i); }}
+              title="Дублировать"
+            >
+              <Copy className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              className={`p-1 rounded hover:bg-red-100 ${isActive ? "text-white/80 hover:text-red-300" : "text-red-400 hover:text-red-600"}`}
+              onClick={(e) => { e.stopPropagation(); onDelete(i); }}
+              title="Удалить (Del)"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        );
+      })}
+      <button
+        type="button"
+        onClick={onAdd}
+        className="flex items-center gap-1 px-2 py-1 rounded-md border border-dashed border-zinc-300 text-xs text-zinc-500 hover:border-zinc-400 hover:text-zinc-700"
+        title="Добавить фигуру"
+      >
+        <Plus className="w-3 h-3" />
+        Фигура
+      </button>
+    </div>
+  );
+}

@@ -1,0 +1,1418 @@
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/lib/AuthContext";
+import { base44 } from "@/api/base44Client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Ruler, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut } from "lucide-react";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
+import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
+import DxfExportPanel from "@/components/datasheet/DxfExportPanel";
+import TemplateList from "@/components/datasheet/TemplateList";
+import { exportDxf, exportDxfMulti, exportDrawObjects } from "@/lib/exportDxf";
+import { exportPlt, exportPltMulti } from "@/lib/exportPlt";
+import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } from "@/lib/exportDimensionsPdf";
+import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
+import { createReverseContour } from '@/lib/reverseContour';
+import DxfImportDialog from '@/components/datasheet/DxfImportDialog';
+import AutoNestDialog from '@/components/datasheet/AutoNestDialog';
+import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
+import { useIsMobile } from '@/hooks/use-mobile';
+import MobileBottomSheet from '@/components/datasheet/MobileBottomSheet';
+import MobileTabBar from '@/components/datasheet/MobileTabBar';
+import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
+import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
+import { getSplittablePolygon, splitBySegments, pointInPolygon } from '@/lib/dxfSplit';
+import { circleContour, getFullCircle } from '@/lib/contourArcs';
+import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline } from '@/lib/drawObjects';
+import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
+import { splitObjectsWithLines, splitLineForBox, symmetricCuts } from '@/lib/drawDividers';
+import DrawSplitPanel from '@/components/datasheet/DrawSplitPanel';
+import ContourObjectsList from '@/components/datasheet/ContourObjectsList';
+import LayoutList from '@/components/datasheet/LayoutList';
+import ObjectDimensions from '@/components/datasheet/ObjectDimensions';
+import ContourDrawToolbar from '@/components/datasheet/ContourDrawToolbar';
+import MeasurePanel from '@/components/datasheet/MeasurePanel';
+import GroupHeading from "@/components/datasheet/GroupHeading";
+import { Pencil, Square as SquareIcon } from 'lucide-react';
+
+const DEFAULT_DATA = {
+  luminaire_type: "linear",
+  profile_type: "rectangular", construction_type: "polygon",
+  side_lengths: [400, 400, 400, 400, 400, 400], angles: [120, 120, 120, 120, 120, 120], ring_radius_mm: 0, equilateral: true, light_direction: "down",
+  faces: 6, rounded_corners: false, corner_radius_mm: 0, filled: false,
+  width_mm: 50, height_mm: 80, length_mm: 1000,
+  view_angle: "top",
+  circle_truncated: false, truncation_mode: "angle", truncation_angle: 0,
+  truncation_chord: 0, truncation_arc: 0, truncation_round: false, truncation_round_radius: 0,
+  ellipse_rx_mm: 500, ellipse_ry_mm: 300,
+  model: "", name: "",
+};
+
+const EMPTY_DATA = {
+  ...DEFAULT_DATA,
+  construction_type: "custom",
+  custom_contour: { polygons: [] },
+  side_lengths: [],
+  angles: [],
+  model: "",
+  name: "",
+};
+
+let figureSeq = 0;
+
+function makeFigure(data) {
+  return { id: ++figureSeq, data: { ...data }, transform: { offsetX: 0, offsetY: 0, angle: 0 }, color: null, exportState: { ...DEFAULT_EXPORT_STATE } };
+}
+
+const FIGURE_PALETTE = ["#8b95a6", "#2563eb", "#16a34a", "#dc2626", "#ea580c", "#ca8a04", "#0891b2", "#7c3aed", "#db2777", "#0f172a"];
+
+// Макет из режима рисования: один выделенный замкнутый контур даёт заполненный
+// макет, два (один внутри другого) — макет между внешним и внутренним контурами.
+// Точки переносятся в собственные координаты макета (центр — в нуле).
+function polygonArea(pts = []) {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    a += p.x * q.y - q.x * p.y;
+  }
+  return Math.abs(a) / 2;
+}
+
+function buildLayoutDraft(objects = [], selectedIds = []) {
+  const closed = objects
+    .filter((o) => selectedIds.includes(o.id) && o.closed && (o.points || []).length >= 2)
+    .map((o) => objectPolyline(o))
+    .filter((pts) => pts.length >= 3);
+  let outer = null, inner = null, kind = "filled";
+  if (closed.length === 1) {
+    outer = closed[0];
+  } else if (closed.length === 2) {
+    const [a, b] = closed;
+    const aInB = pointInPolygon(a[0], b);
+    const bInA = pointInPolygon(b[0], a);
+    if (aInB && !bInA) { outer = b; inner = a; }
+    else if (bInA && !aInB) { outer = a; inner = b; }
+    else if (aInB && bInA) { outer = polygonArea(a) >= polygonArea(b) ? a : b; inner = outer === a ? b : a; }
+    else return null;
+    kind = "ring";
+  } else {
+    return null;
+  }
+  const cx = outer.reduce((s, p) => s + p.x, 0) / outer.length;
+  const cy = outer.reduce((s, p) => s + p.y, 0) / outer.length;
+  const shift = (pts) => pts.map((p) => ({ x: Math.round((p.x - cx) * 100) / 100, y: Math.round((p.y - cy) * 100) / 100 }));
+  return { kind, polygons: [{ outer: shift(outer), holes: inner ? [shift(inner)] : [] }] };
+}
+
+const DRAW_GROUP = "Рисование";
+
+// Сохранение рисунка целиком: замкнутые контуры становятся контурами макета,
+// вложенный контур — отверстием внешнего. Центр макета — в нуле координат.
+function buildDrawRegions(objects = []) {
+  const rings = objects
+    .filter((o) => !o.hidden && o.closed && (o.points || []).length >= 2)
+    .map((o) => objectPolyline(o))
+    .filter((pts) => pts.length >= 3)
+    .map((pts) => ({ pts, area: polygonArea(pts) }))
+    .sort((a, b) => b.area - a.area);
+  const depth = rings.map(() => 0);
+  const parent = rings.map(() => -1);
+  for (let i = 0; i < rings.length; i++) {
+    for (let j = i - 1; j >= 0; j--) {
+      if (pointInPolygon(rings[i].pts[0], rings[j].pts)) {
+        parent[i] = j;
+        depth[i] = depth[j] + 1;
+        break;
+      }
+    }
+  }
+  const regions = [];
+  const regionOf = rings.map(() => -1);
+  rings.forEach((r, i) => {
+    if (depth[i] % 2 === 0) {
+      regionOf[i] = regions.length;
+      regions.push({ outer: r.pts, holes: [] });
+    } else if (parent[i] >= 0 && regionOf[parent[i]] >= 0) {
+      regions[regionOf[parent[i]]].holes.push(r.pts);
+    }
+  });
+  if (!regions.length) return [];
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const expand = (pts) => pts.forEach((p) => {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  });
+  regions.forEach((r) => { expand(r.outer); r.holes.forEach(expand); });
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  const shift = (pts) => pts.map((p) => ({ x: Math.round((p.x - cx) * 100) / 100, y: Math.round((p.y - cy) * 100) / 100 }));
+  return regions.map((r) => ({ outer: shift(r.outer), holes: r.holes.map(shift) }));
+}
+
+export default function DatasheetConstructor() {
+  const navigate = useNavigate();
+  const { user, logout } = useAuth();
+  const [figures, setFigures] = useState([makeFigure(EMPTY_DATA)]);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [templates, setTemplates] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [vizData, setVizData] = useState({ holes: [], cutLines: [] });
+  const [workPlane, setWorkPlane] = useState({ width: 1222, height: 2444 });
+  const [viewMode, setViewMode] = useState("model"); // "model" | "all" | "active"
+  const [customView, setCustomView] = useState(false);
+  const [viewResetVersion, setViewResetVersion] = useState(0);
+  const [reverseError, setReverseError] = useState('');
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState(null);
+  const [interactionMode, setInteractionMode] = useState("select");
+  const [copyCount, setCopyCount] = useState(1);
+  const [copyStep, setCopyStep] = useState(100);
+  const [copyDirX, setCopyDirX] = useState(null);
+  const [copyDirY, setCopyDirY] = useState(null);
+  const [activeTool, setActiveTool] = useState(null);
+  const [drawObjects, setDrawObjects] = useState([]);
+  const [drawSelectedIds, setDrawSelectedIds] = useState([]);
+  // Основной объект — последний выбранный: у него показываются вершины и размеры.
+  const drawSelectedId = drawSelectedIds.length ? drawSelectedIds[drawSelectedIds.length - 1] : null;
+  const setDrawSelectedId = useCallback((id) => setDrawSelectedIds(id ? [id] : []), []);
+  const [drawSelectedVertex, setDrawSelectedVertex] = useState(null);
+  const [drawTool, setDrawTool] = useState(null);
+  const [drawOffsetScope, setDrawOffsetScope] = useState("contour");
+  // Измерения и включённые размеры — вспомогательные пометки режима рисования.
+  const [measurements, setMeasurements] = useState([]);
+  const [showDims, setShowDims] = useState(false);
+  const [layouts, setLayouts] = useState([]);
+  const [layoutsLoading, setLayoutsLoading] = useState(true);
+  const isMobile = useIsMobile();
+  const exportReadyRef = useRef({ holes: [], splitOpts: null });
+  const handleExportReady = useCallback((holes, splitOpts) => {
+    exportReadyRef.current = { holes, splitOpts };
+  }, []);
+  const drawMode = viewMode === "draw";
+  const hideModel = viewMode !== "model";
+  const dxfScope = viewMode === "all" ? "all" : viewMode === "pieces" ? "pieces" : "active";
+  const interactionRef = useRef({});
+  const updateWorkPlane = useCallback((patch) => setWorkPlane((p) => ({ ...p, ...patch })), []);
+
+  const activeFigure = figures[activeIndex] || figures[0];
+  const data = activeFigure?.data || DEFAULT_DATA;
+  const splittable = getSplittablePolygon(data);
+  const selectedDrawObject = drawObjects.find((o) => o.id === drawSelectedId) || null;
+  const selectedDrawIndex = Math.max(drawObjects.findIndex((o) => o.id === drawSelectedId), 0);
+  // Попап «Разделить на части»: линии деления становятся отрезками рисунка.
+  const [splitPanelOpen, setSplitPanelOpen] = useState(false);
+  // Делим выделенные объекты, а без выделения — всё видимое.
+  const splitTargets = drawSelectedIds.length
+    ? drawObjects.filter((o) => drawSelectedIds.includes(o.id))
+    : drawObjects.filter((o) => !o.hidden);
+  const splitVertexCount = (() => {
+    const first = splitTargets[0];
+    if (!first) return 4;
+    return first.ellipse ? 4 : Math.max(2, Math.min(20, (first.points || []).length));
+  })();
+
+  const updateActiveData = useCallback((updater) => {
+    setFigures((prev) => {
+      const idx = activeIndex;
+      if (!prev[idx]) return prev;
+      const next = typeof updater === "function" ? updater(prev[idx].data) : updater;
+      const figs = prev.slice();
+      figs[idx] = { ...figs[idx], data: typeof next === "object" && next !== null ? { ...next } : prev[idx].data };
+      return figs;
+    });
+  }, [activeIndex]);
+
+  const setData = updateActiveData;
+  const selectViewAngle = (view_angle) => {
+    setData((prev) => ({ ...prev, view_angle }));
+    setCustomView(false);
+    setViewResetVersion((v) => v + 1);
+  };
+
+  const updateTransform = useCallback((idx, patch) => {
+    setFigures((prev) => {
+      if (!prev[idx]) return prev;
+      const figs = prev.slice();
+      figs[idx] = { ...figs[idx], transform: { ...figs[idx].transform, ...patch } };
+      return figs;
+    });
+  }, []);
+
+  const updateFigureColor = useCallback((idx, color) => {
+    setFigures((prev) => {
+      if (!prev[idx]) return prev;
+      const figs = prev.slice();
+      figs[idx] = { ...figs[idx], color };
+      return figs;
+    });
+  }, []);
+
+  const updateFigureExportState = useCallback((idx, patch) => {
+    setFigures((prev) => {
+      if (!prev[idx]) return prev;
+      const figs = prev.slice();
+      figs[idx] = { ...figs[idx], exportState: { ...(figs[idx].exportState || DEFAULT_EXPORT_STATE), ...patch } };
+      return figs;
+    });
+  }, []);
+
+  const addFigure = useCallback(() => {
+    setFigures((prev) => [...prev, makeFigure(DEFAULT_DATA)]);
+    setActiveIndex(figures.length);
+  }, [figures.length]);
+
+  const deleteFigure = useCallback((idx) => {
+    setFigures((prev) => {
+      if (prev.length <= 1) return [makeFigure(EMPTY_DATA)];
+      const figs = prev.slice();
+      figs.splice(idx, 1);
+      return figs;
+    });
+    setActiveIndex((prev) => (figures.length <= 1 ? 0 : idx < prev ? Math.max(0, prev - 1) : Math.min(prev, figures.length - 2)));
+  }, [figures.length]);
+
+  const duplicateFigure = useCallback((idx) => {
+    setFigures((prev) => {
+      const src = prev[idx];
+      if (!src) return prev;
+      const nf = makeFigure(src.data);
+      nf.transform = { ...src.transform };
+      nf.color = src.color;
+      nf.isReverse = src.isReverse === true;
+      nf.nestingGroup = src.nestingGroup;
+      nf.nestingTargetId = src.nestingTargetId;
+      nf.exportState = { ...(src.exportState || DEFAULT_EXPORT_STATE) };
+      const figs = prev.slice();
+      figs.splice(idx + 1, 0, nf);
+      return figs;
+    });
+    setActiveIndex(idx + 1);
+  }, []);
+
+  useEffect(() => {
+    const handler = (e) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+      if (vizData.selectedPieceIndex != null) return;
+      if (vizData.selectedLineIndex != null && vizData.selectedLineIndex >= 0) return;
+      if (drawMode) return;
+      e.preventDefault();
+      deleteFigure(activeIndex);
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [vizData.selectedPieceIndex, vizData.selectedLineIndex, activeIndex, deleteFigure, drawMode]);
+
+  const loadTemplates = useCallback(async () => {
+    try {
+      const list = await base44.entities.Datasheet.list("-updated_date", 200);
+      setTemplates(list);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadTemplates(); }, [loadTemplates]);
+
+  const loadLayouts = useCallback(async () => {
+    try {
+      setLayouts(await base44.entities.Layout.list("-created_date", 100));
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLayoutsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadLayouts(); }, [loadLayouts]);
+
+  // Сохранение в режиме рисования: рисунок уходит одним шаблоном в группу
+  // «Рисование» — потом его можно загрузить как обычный макет.
+  const handleSaveDrawing = async () => {
+    const regions = buildDrawRegions(drawObjects);
+    const segments = objectsToSegments(drawObjects);
+    if (!regions.length && !segments.length) {
+      alert("В рисунке нечего сохранять — нарисуйте контуры или отрезки.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const { id, created_date, updated_date, created_by_id, ...rest } = data;
+      const groupCount = templates.filter((t) => t.name === DRAW_GROUP).length;
+      await base44.entities.Datasheet.create({
+        ...rest,
+        name: DRAW_GROUP,
+        model: `${DRAW_GROUP} ${groupCount + 1}`,
+        construction_type: "custom",
+        custom_contour: { polygons: regions },
+        draw_segments: segments,
+        side_lengths: [],
+        angles: [],
+        filled: true,
+        is_template: true,
+      });
+      await loadTemplates();
+    } catch (e) {
+      alert("Не удалось сохранить: " + (e.message || e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (drawMode) {
+      await handleSaveDrawing();
+      return;
+    }
+    const name = (data.name?.trim() || data.model?.trim() || "Шаблон");
+    if (!data.name?.trim()) setData((prev) => ({ ...prev, name }));
+    setSaving(true);
+    try {
+      const payload = { ...data, name, is_template: true };
+      if (data.id) {
+        await base44.entities.Datasheet.update(data.id, payload);
+      } else {
+        const created = await base44.entities.Datasheet.create(payload);
+        setData({ ...created });
+      }
+      await loadTemplates();
+    } catch (e) {
+      alert("Не удалось сохранить: " + (e.message || e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReverseAction = async () => {
+    // After activating reverse, offer to save the source as a template
+    if (window.confirm('Сохранить исходник как шаблон перед созданием негатива?')) {
+      const name = window.prompt('Название шаблона:', data.model || data.name || 'Исходник');
+      if (name && name.trim()) {
+        try {
+          const payload = { ...data, name: name.trim(), model: name.trim(), is_template: true };
+          if (data.id) {
+            await base44.entities.Datasheet.update(data.id, payload);
+          } else {
+            await base44.entities.Datasheet.create(payload);
+          }
+          await loadTemplates();
+        } catch (e) {
+          alert('Не удалось сохранить исходник: ' + (e.message || e));
+        }
+      }
+    }
+    // Create the reverse — one figure per non-intersecting region, each independently movable
+    try {
+      const { polygons } = createReverseContour(figures, workPlane);
+      const baseNum = figures.filter((f) => f.data.construction_type === 'custom').length + 1;
+      const newFigures = polygons.map((poly, i) => {
+        const name = `Негатив ${baseNum + i}`;
+        const fig = makeFigure({ ...DEFAULT_DATA, construction_type: 'custom', custom_contour: { polygons: [poly] }, model: name, name, side_lengths: [], angles: [], filled: true });
+        fig.isReverse = true;
+        return fig;
+      });
+      setFigures(newFigures);
+      setActiveIndex(0);
+      setViewResetVersion((v) => v + 1);
+      setCustomView(false);
+    } catch (e) {
+      setReverseError(e.message || 'Не удалось создать негатив.');
+    }
+  };
+
+  const handleAutoNest = (placements, targetIndex) => {
+    const source = figures[activeIndex];
+    const group = `nest-${Date.now()}`;
+    const copies = placements.map((transform) => {
+      const copy = makeFigure(source.data);
+      copy.transform = transform;
+      copy.color = source.color;
+      copy.exportState = { ...(source.exportState || DEFAULT_EXPORT_STATE) };
+      copy.nestingGroup = group;
+      copy.nestingTargetId = figures[targetIndex]?.id;
+      return copy;
+    });
+    setFigures((prev) => [...prev, ...copies]);
+    setActiveIndex(figures.length);
+    setViewMode('model');
+    setViewResetVersion((v) => v + 1);
+    setCustomView(false);
+  };
+
+  // Сохранённое из рисования открывается обратно в рисовании: контуры снова
+  // становятся независимыми объектами, режим не переключается на 3D-модель.
+  const openAsDrawing = useCallback((figureData) => {
+    setDrawObjects([
+      ...figuresToObjects([{ data: figureData }]),
+      ...segmentsToObjects(figureData?.draw_segments),
+    ]);
+    setDrawSelectedId(null);
+    setDrawSelectedVertex(null);
+    setDrawTool(null);
+    setViewResetVersion((v) => v + 1);
+  }, []);
+
+  const handleLoadTemplate = useCallback((t) => {
+    updateActiveData({ ...t });
+    // Шаблоны группы «Рисование» — это рисунки: они всегда открываются в рисовании,
+    // независимо от того, из какого режима их выбрали, иначе 3D-модель затирает
+    // замкнутые контуры, которые нужно сохранять.
+    if (drawMode || t?.name === DRAW_GROUP) {
+      setViewMode("draw");
+      setCustomView(false);
+      openAsDrawing(t);
+      return;
+    }
+    setViewMode("model");
+    setViewResetVersion((v) => v + 1);
+    setCustomView(false);
+  }, [updateActiveData, drawMode, openAsDrawing]);
+
+  const handleDxfImport = (result, name, expandPlane) => {
+    const figure = makeFigure({ ...DEFAULT_DATA, construction_type: 'custom', custom_contour: result.custom_contour, model: name, name, side_lengths: [], angles: [], filled: true });
+    setFigures((prev) => {
+      setActiveIndex(prev.length);
+      return [...prev, figure];
+    });
+    if (expandPlane) setWorkPlane((prev) => ({ width: Math.max(prev.width, Math.ceil(result.width)), height: Math.max(prev.height, Math.ceil(result.height)) }));
+    setViewMode('model');
+    setViewResetVersion((v) => v + 1);
+    setCustomView(false);
+    setReverseError('');
+  };
+
+  const handleNew = () => {
+    setFigures([makeFigure(EMPTY_DATA)]);
+    setActiveIndex(0);
+  };
+
+  const handleDuplicate = async (t) => {
+    const model = prompt("Название копии модели:", `${t.model || ""} (копия)`);
+    if (model === null) return;
+    const { id, created_date, updated_date, created_by_id, ...rest } = t;
+    const dup = { ...rest, model: model.trim(), is_template: true };
+    try {
+      await base44.entities.Datasheet.create(dup);
+      await loadTemplates();
+    } catch (e) {
+      alert("Не удалось дублировать: " + (e.message || e));
+    }
+  };
+
+  const handleDelete = async (t) => {
+    if (!confirm(`Удалить шаблон «${t.name || t.model}»?`)) return;
+    try {
+      await base44.entities.Datasheet.delete(t.id);
+      if (data.id === t.id) handleNew();
+      await loadTemplates();
+    } catch (e) {
+      alert("Не удалось удалить: " + (e.message || e));
+    }
+  };
+
+  const handleRename = async (t, newModel) => {
+    try {
+      await base44.entities.Datasheet.update(t.id, { model: newModel });
+      if (data.id === t.id) setData({ ...data, model: newModel });
+      await loadTemplates();
+    } catch (e) {
+      alert("Не удалось изменить модель: " + (e.message || e));
+    }
+  };
+
+  const handleConfirmExport = async (holes, splitOpts, format = "dxf") => {
+    try {
+      const baseName = `datasheet_${data.model || "export"}`;
+      const wantDxf = format === "dxf" || format === "both";
+      const wantPlt = format === "plt" || format === "both";
+      const pltOpts = { pens: activeFigure?.exportState?.pltPens === "pens" ? "pens" : "flat" };
+      if (figures.length > 1 && data.construction_type !== 'custom') {
+        if (wantDxf) exportDxfMulti(figures, `${baseName}.dxf`, holes, activeIndex);
+        if (wantPlt) exportPltMulti(figures, `${baseName}.plt`, holes, activeIndex, pltOpts);
+        await exportDimensionsPdfMulti(figures, holes, activeIndex, `${baseName}.pdf`);
+      } else {
+        if (wantDxf) exportDxf(data, `${baseName}.dxf`, holes, splitOpts);
+        if (wantPlt) exportPlt(data, `${baseName}.plt`, holes, splitOpts, pltOpts);
+        await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color);
+      }
+    } catch (e) {
+      alert("Ошибка экспорта: " + (e.message || e));
+    }
+  };
+
+  const handleHeaderExport = useCallback(() => {
+    handleConfirmExport(exportReadyRef.current.holes, exportReadyRef.current.splitOpts);
+  }, [handleConfirmExport]);
+
+  // Режим рисования работает с независимыми объектами: выбранный объект
+  // выделяется целиком, правки пишутся в него.
+  // Ctrl+клик добавляет объект к выделению — так выбирается несколько контуров
+  // и/или отрезков сразу.
+  const selectDrawObject = useCallback((id, additive = false) => {
+    if (!id) {
+      if (!additive) setDrawSelectedIds([]);
+      setDrawSelectedVertex(null);
+      return;
+    }
+    setDrawSelectedIds((prev) => {
+      if (!additive) return [id];
+      return prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+    });
+    setDrawSelectedVertex(null);
+  }, []);
+
+  // Правка одного объекта не трогает остальные: соединённые концами отрезки
+  // остаются отдельными строками, и клик выделяет ровно один отрезок.
+  const updateDrawObject = useCallback((id, points, closed) => {
+    setDrawObjects((prev) => prev.map((o) => (o.id === id ? { ...o, points: points.map((p) => ({ ...p })), closed: closed ?? o.closed } : o)));
+  }, []);
+
+  const addDrawObject = useCallback((points, closed, extra) => {
+    const obj = makeDrawObject(points, { closed, ...(extra || {}) });
+    setDrawObjects((prev) => [...prev, obj]);
+    setDrawSelectedId(obj.id);
+    setDrawSelectedVertex(null);
+  }, []);
+
+  const deleteDrawObject = useCallback((id) => {
+    setDrawObjects((prev) => prev.filter((o) => o.id !== id));
+    setDrawSelectedIds((prev) => prev.filter((x) => x !== id));
+    setDrawSelectedVertex(null);
+  }, []);
+
+  const deleteSelectedObjects = useCallback(() => {
+    setDrawObjects((prev) => prev.filter((o) => !drawSelectedIds.includes(o.id)));
+    setDrawSelectedIds([]);
+    setDrawSelectedVertex(null);
+  }, [drawSelectedIds]);
+
+  const toggleDrawObjectHidden = useCallback((id) => {
+    setDrawObjects((prev) => prev.map((o) => (o.id === id ? { ...o, hidden: !o.hidden } : o)));
+  }, []);
+
+  const colorDrawObject = useCallback((id, color) => {
+    setDrawObjects((prev) => prev.map((o) => (o.id === id ? { ...o, color } : o)));
+  }, []);
+
+  const clearDrawObjects = useCallback(() => {
+    setDrawObjects([]);
+    setDrawSelectedId(null);
+    setDrawSelectedVertex(null);
+  }, []);
+
+  const layoutDraft = buildLayoutDraft(drawObjects, drawSelectedIds);
+
+  // Создать макет из выделения — он сразу сохраняется в автосохранённые.
+  const handleCreateLayout = useCallback(async () => {
+    const draft = buildLayoutDraft(drawObjects, drawSelectedIds);
+    if (!draft) return;
+    try {
+      await base44.entities.Layout.create({
+        name: `Макет ${layouts.length + 1}`,
+        kind: draft.kind,
+        polygons: draft.polygons,
+      });
+      await loadLayouts();
+    } catch (e) {
+      alert("Не удалось сохранить макет: " + (e.message || e));
+    }
+  }, [drawObjects, drawSelectedIds, layouts.length, loadLayouts]);
+
+  const handleLoadLayout = useCallback((layout) => {
+    const next = {
+      ...data,
+      construction_type: "custom",
+      custom_contour: { polygons: layout.polygons || [] },
+      model: layout.name,
+      name: layout.name,
+      side_lengths: [],
+      angles: [],
+      filled: true,
+    };
+    setData(next);
+    if (drawMode) {
+      openAsDrawing(next);
+      return;
+    }
+    setViewMode("model");
+    setViewResetVersion((v) => v + 1);
+    setCustomView(false);
+  }, [data, setData, drawMode, openAsDrawing]);
+
+  const handleDeleteLayout = useCallback(async (layout) => {
+    if (!confirm(`Удалить макет «${layout.name}»?`)) return;
+    try {
+      await base44.entities.Layout.delete(layout.id);
+      await loadLayouts();
+    } catch (e) {
+      alert("Не удалось удалить макет: " + (e.message || e));
+    }
+  }, [loadLayouts]);
+
+  // Экспорт из режима рисования: всё видимое уходит независимыми объектами.
+  const exportDrawDxf = useCallback(() => {
+    exportDrawObjects(drawObjects, `datasheet_${data.model || "draw"}.dxf`);
+  }, [drawObjects, data.model]);
+
+  const exportDrawPdf = useCallback(async () => {
+    try {
+      await exportDrawObjectsPdf(drawObjects, `datasheet_${data.model || "draw"}.pdf`);
+    } catch (e) {
+      alert("Ошибка экспорта: " + (e.message || e));
+    }
+  }, [drawObjects, data.model]);
+
+  // «Разделить на части»: построенные линии становятся отрезками рисунка, а всё,
+  // что они пересекают, делится на части.
+  const applySplitLines = useCallback((lines) => {
+    if (!lines.length) return;
+    const next = splitObjectsWithLines(drawObjects, lines);
+    if (!next) return;
+    setDrawObjects(next);
+    setDrawSelectedIds([]);
+    setDrawSelectedVertex(null);
+  }, [drawObjects]);
+
+  const handleSplitAddLine = useCallback((axis, side) => {
+    applySplitLines(splitTargets.map((o) => splitLineForBox(objectPolyline(o), axis, side)));
+  }, [splitTargets, applySplitLines]);
+
+  const handleSplitSymmetric = useCallback((mode, segments) => {
+    applySplitLines(splitTargets.flatMap((o) => symmetricCuts(objectPolyline(o), mode, segments)));
+  }, [splitTargets, applySplitLines]);
+
+  // Соединённый отрезок можно снова разделить в выбранной вершине.
+  const handleSplitDrawObject = useCallback(() => {
+    const obj = drawObjects.find((o) => o.id === drawSelectedId);
+    const parts = splitObjectAtVertex(obj, drawSelectedVertex);
+    if (!parts) return;
+    setDrawObjects((prev) => {
+      const idx = prev.findIndex((o) => o.id === drawSelectedId);
+      if (idx < 0) return prev;
+      const next = prev.slice();
+      next.splice(idx, 1, ...parts);
+      return next;
+    });
+    setDrawSelectedId(parts[0].id);
+    setDrawSelectedVertex(null);
+  }, [drawObjects, drawSelectedId, drawSelectedVertex]);
+
+  // «Рисование» — такой же режим, как 3D-модель или все DXF: при входе макеты
+  // раскладываются на независимые контуры и отрезки (переносы и повороты учтены),
+  // дальше работа идёт только с ними — понятий «фигура» и «внутренний контур» нет.
+  const handleViewMode = useCallback((mode) => {
+    if (mode === "draw") {
+      // Вход в рисование всегда начинается с текущих макетов: прошлый рисунок не сохраняется.
+      setDrawObjects(figuresToObjects(figures));
+      setDrawSelectedId(null);
+      setDrawSelectedVertex(null);
+      setDrawTool(null);
+      setMeasurements([]);
+      setShowDims(false);
+      setCustomView(false);
+      setViewResetVersion((v) => v + 1);
+    }
+    setViewMode(mode);
+  }, [figures]);
+
+  // Повторное нажатие на ту же пиктограмму выключает инструмент.
+  const handleSelectTool = (tool) => {
+    setDrawTool((prev) => (prev === tool ? null : tool));
+    setDrawSelectedVertex(null);
+  };
+
+  const changeOffsetScope = useCallback((scope) => {
+    setDrawOffsetScope(scope);
+  }, []);
+
+  const addMeasurement = useCallback((p1, p2) => {
+    setMeasurements((prev) => [...prev, { id: `m${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, p1, p2 }]);
+  }, []);
+
+  const deleteMeasurement = useCallback((id) => {
+    setMeasurements((prev) => prev.filter((m) => m.id !== id));
+  }, []);
+
+  const clearMeasurements = useCallback(() => setMeasurements([]), []);
+
+  // «Обрезать»: линия реза делит замкнутые контуры на новые независимые объекты.
+  const handleCutObjects = useCallback((p1, p2) => {
+    setDrawObjects((prev) => {
+      const out = [];
+      for (const o of prev) {
+        if (o.hidden || !o.closed || (o.points || []).length < 3) {
+          out.push(o);
+          continue;
+        }
+        let regions = [];
+        try {
+          regions = splitBySegments({ outer: objectPolyline(o), holes: [] }, [{ p1, p2 }]);
+        } catch (e) {
+          regions = [];
+        }
+        if (!regions || regions.length < 2) {
+          out.push(o);
+          continue;
+        }
+        for (const r of regions) out.push(makeDrawObject(r.outer, { closed: true, color: o.color }));
+      }
+      return out;
+    });
+    setDrawSelectedId(null);
+    setDrawSelectedVertex(null);
+  }, []);
+
+  const handleDeleteVertex = () => {
+    if (drawSelectedVertex == null || !drawSelectedId) return;
+    const obj = drawObjects.find((o) => o.id === drawSelectedId);
+    if (!obj) return;
+    // У эллипса и окружности вершин нет — их форму задают оси и радиус.
+    if (obj.ellipse || getFullCircle(obj.points)) return;
+    updateDrawObject(drawSelectedId, obj.points.filter((_, i) => i !== drawSelectedVertex));
+    setDrawSelectedVertex(null);
+  };
+
+  const handleAddSquare = () => {
+    addDrawObject([
+      { x: -100, y: -100 },
+      { x: 100, y: -100 },
+      { x: 100, y: 100 },
+      { x: -100, y: 100 },
+    ], true);
+  };
+
+  // Дуга добавляется одной дугой (bulge), а не набором отрезков.
+  const handleAddArc = () => {
+    addDrawObject([{ x: -100, y: 0, bulge: -1 }, { x: 100, y: 0 }], false);
+  };
+
+  // Окружность — настоящая окружность без вершин (две дуги, в DXF — CIRCLE).
+  const handleAddCircle = () => {
+    addDrawObject(circleContour(0, 0, 100), true);
+  };
+
+  useEffect(() => {
+    if (!drawMode) return;
+    const handler = (e) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+      if (drawSelectedVertex == null) return;
+      e.preventDefault();
+      handleDeleteVertex();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [drawMode, drawSelectedVertex, handleDeleteVertex]);
+
+  const can = { delete: true, rename: true };
+
+  return (
+    <>
+      <div className={isMobile ? "h-screen w-screen flex flex-col bg-zinc-100 overflow-hidden" : "hidden"}>
+        <main className="flex-1 min-h-0 relative overflow-hidden bg-zinc-100">
+          {reverseError && <div role="alert" className="absolute top-3 left-3 right-3 z-20 rounded-md border border-destructive bg-background p-3 text-xs text-destructive">{reverseError}</div>}
+          {isMobile && activeTab ? (
+            <div className="absolute left-0 right-0 top-0 z-10" style={{ bottom: '66vh' }}>
+              <LayoutThumbnail figures={figures} workPlane={workPlane} activeIndex={activeIndex} />
+            </div>
+          ) : isMobile && (
+            <ModelViewer3D
+              interactionRef={interactionRef}
+              onCustomViewChange={setCustomView}
+              viewResetVersion={viewResetVersion}
+              figures={figures}
+              activeIndex={activeIndex}
+              onSelectFigure={setActiveIndex}
+              onUpdateTransform={updateTransform}
+              onUpdateWorkPlane={updateWorkPlane}
+              holes={vizData.holes}
+              cutLines={vizData.cutLines}
+              pieces={vizData.pieces || []}
+              selectedPieces={vizData.selectedPieces || []}
+              selectedLineIndex={vizData.selectedLineIndex}
+              selectedLineAngle={vizData.selectedLineAngle}
+              selectedLineLength={vizData.selectedLineLength}
+              selectedPieceIndex={vizData.selectedPieceIndex}
+              selectedPieceAngle={vizData.selectedPieceAngle}
+              interactionMode={vizData.interactionMode}
+              pieceTransforms={vizData.pieceTransforms}
+              hiddenPieces={vizData.hiddenPieces || []}
+              orthoMode={vizData.orthoMode}
+              workPlane={workPlane}
+              hideModel={hideModel}
+              dxfScope={dxfScope}
+              drawMode={drawMode}
+              drawObjects={drawObjects}
+              drawSelectedId={drawSelectedId}
+              drawSelectedIds={drawSelectedIds}
+              onSelectObject={selectDrawObject}
+              onEditObject={updateDrawObject}
+              onCreateObject={addDrawObject}
+              onCutObjects={handleCutObjects}
+              drawSelectedVertex={drawSelectedVertex}
+              onSelectVertex={setDrawSelectedVertex}
+              drawTool={drawTool}
+              onToolChange={handleSelectTool}
+              drawOffsetScope={drawOffsetScope}
+              onOffsetScopeChange={changeOffsetScope}
+              measurements={measurements}
+              showDims={showDims}
+              onAddMeasurement={addMeasurement}
+            />
+          )}
+          {!activeTab && (
+            <MobileToolRail
+              activeTool={activeTool} setActiveTool={setActiveTool}
+              interactionMode={interactionMode} setInteractionMode={setInteractionMode}
+              es={activeFigure?.exportState || DEFAULT_EXPORT_STATE}
+              set={(patch) => updateFigureExportState(activeIndex, patch)}
+              data={data}
+              splittable={splittable}
+              copyCount={copyCount} setCopyCount={setCopyCount}
+              copyStep={copyStep} setCopyStep={setCopyStep}
+              copyDirX={copyDirX} setCopyDirX={setCopyDirX}
+              copyDirY={copyDirY} setCopyDirY={setCopyDirY}
+              interactionRef={interactionRef}
+            />
+          )}
+          <div className="absolute bottom-14 left-1/2 -translate-x-1/2 text-[11px] text-zinc-500 pointer-events-none whitespace-nowrap">
+            {(hideModel || data.view_angle === "top") ? "Перетащить фигуру · линии/детали" : "Поверните для вращения"}
+          </div>
+        </main>
+        {!activeTab && (
+          <MobileToolPanel
+            activeTool={activeTool} setActiveTool={setActiveTool}
+            interactionMode={interactionMode} setInteractionMode={setInteractionMode}
+            es={activeFigure?.exportState || DEFAULT_EXPORT_STATE}
+            set={(patch) => updateFigureExportState(activeIndex, patch)}
+            data={data}
+            splittable={splittable}
+            copyCount={copyCount} setCopyCount={setCopyCount}
+            copyStep={copyStep} setCopyStep={setCopyStep}
+            copyDirX={copyDirX} setCopyDirX={setCopyDirX}
+            copyDirY={copyDirY} setCopyDirY={setCopyDirY}
+            interactionRef={interactionRef}
+          />
+        )}
+        <MobileTabBar
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          viewMode={viewMode}
+          setViewMode={handleViewMode}
+          onNew={handleNew}
+          onSave={handleSave}
+          saving={saving}
+        />
+
+        <MobileBottomSheet open={activeTab === 'work'} onClose={() => setActiveTab(null)} title={drawMode ? "Контуры и отрезки" : "Работа"}>
+          <div className="space-y-4">
+            {drawMode ? (
+              <>
+                <ContourObjectsList
+                  objects={drawObjects}
+                  selectedId={drawSelectedId}
+                  selectedIds={drawSelectedIds}
+                  onSelect={selectDrawObject}
+                  onToggleHidden={toggleDrawObjectHidden}
+                  onDelete={deleteDrawObject}
+                  onColorChange={colorDrawObject}
+                />
+                <div className="border-t border-zinc-200 pt-3">
+                  <ObjectDimensions
+                    object={selectedDrawObject}
+                    index={selectedDrawIndex}
+                    selectedVertex={drawSelectedVertex}
+                    onSplit={handleSplitDrawObject}
+                  />
+                </div>
+                <div className="space-y-2 border-t border-zinc-200 pt-3">
+                  <Button className="w-full gap-1.5" onClick={handleCreateLayout} disabled={!layoutDraft}>
+                    <SquareIcon className="w-4 h-4" />
+                    Создать макет
+                  </Button>
+                  <p className="text-[11px] leading-tight text-zinc-500">
+                    {layoutDraft
+                      ? (layoutDraft.kind === "ring" ? "Макет между контурами." : "Заполненный макет по контуру.")
+                      : "Выделите один замкнутый контур либо два — один внутри другого."}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button variant="outline" onClick={exportDrawDxf}>DXF</Button>
+                    <Button onClick={exportDrawPdf}>PDF</Button>
+                  </div>
+                </div>
+                <div className="border-t border-zinc-200 pt-3">
+                  <GroupHeading count={layouts.length} className="mb-2">Автосохранённые</GroupHeading>
+                  <LayoutList
+                    layouts={layouts}
+                    loading={layoutsLoading}
+                    onLoad={handleLoadLayout}
+                    onDelete={handleDeleteLayout}
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+            <NestedFigureEditor
+              figure={activeFigure}
+              onUpdate={(patch) => updateTransform(activeIndex, patch)}
+              onDelete={() => deleteFigure(activeIndex)}
+            />
+            <div className="pb-3 border-b border-zinc-200">
+              <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">Рабочая плоскость, мм</div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-[11px] text-muted-foreground">Ширина</Label>
+                  <Input type="number" value={workPlane.width} onChange={(e) => setWorkPlane((p) => ({ ...p, width: Number(e.target.value) || 0 }))} />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[11px] text-muted-foreground">Высота</Label>
+                  <Input type="number" value={workPlane.height} onChange={(e) => setWorkPlane((p) => ({ ...p, height: Number(e.target.value) || 0 }))} />
+                </div>
+              </div>
+              <Button onClick={handleReverseAction} variant="outline" className="w-full mt-2 gap-1.5 border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 hover:text-amber-800">
+                <FlipHorizontal2 className="w-4 h-4" />
+                Реверс (негатив)
+              </Button>
+              <div className="grid grid-cols-2 gap-2 mt-2">
+                <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} />
+                <AutoNestDialog figures={figures} activeIndex={activeIndex} onApply={handleAutoNest} />
+              </div>
+            </div>
+            <MechanicalParameterForm
+              data={data}
+              onChange={setData}
+              figures={figures}
+              activeIndex={activeIndex}
+              onSelectFigure={setActiveIndex}
+              onAddFigure={addFigure}
+              onDeleteFigure={deleteFigure}
+              onDuplicateFigure={duplicateFigure}
+              customView={customView}
+              onViewAngleChange={selectViewAngle}
+            />
+            <div className="border-t border-zinc-200 pt-3">
+              <DxfExportPanel
+                key={activeFigure?.id}
+                data={data}
+                onExport={handleConfirmExport}
+                onExportReady={handleExportReady}
+                onVizChange={setVizData}
+                interactionRef={interactionRef}
+                state={activeFigure?.exportState || DEFAULT_EXPORT_STATE}
+                onChange={(patch) => updateFigureExportState(activeIndex, patch)}
+                interactionMode={interactionMode}
+                onInteractionModeChange={setInteractionMode}
+                copyCount={copyCount}
+                onCopyCountChange={setCopyCount}
+                copyStep={copyStep}
+                onCopyStepChange={setCopyStep}
+                copyDirX={copyDirX}
+                onCopyDirXChange={setCopyDirX}
+                copyDirY={copyDirY}
+                onCopyDirYChange={setCopyDirY}
+                figureId={activeFigure?.id}
+                workPlane={workPlane}
+                figureTransform={activeFigure?.transform}
+              />
+            </div>
+              </>
+            )}
+          </div>
+        </MobileBottomSheet>
+
+        <MobileBottomSheet open={activeTab === 'templates'} onClose={() => setActiveTab(null)} title="Шаблоны">
+          <TemplateList
+            templates={templates}
+            loading={loading}
+            isAdmin={true}
+            can={can}
+            onLoad={handleLoadTemplate}
+            onDelete={handleDelete}
+            onDuplicate={handleDuplicate}
+            onRename={handleRename}
+          />
+          <div className="mt-4 border-t border-zinc-200 pt-3">
+            <GroupHeading count={layouts.length} className="mb-2">Автосохранённые</GroupHeading>
+            <LayoutList
+              layouts={layouts}
+              loading={layoutsLoading}
+              onLoad={handleLoadLayout}
+              onDelete={handleDeleteLayout}
+            />
+          </div>
+        </MobileBottomSheet>
+      </div>
+
+      <div className={isMobile ? "hidden" : "h-screen w-screen flex flex-col bg-zinc-100 overflow-hidden"}>
+      <header className="shrink-0 border-b border-zinc-200 bg-white/90 backdrop-blur px-6 py-3 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-zinc-900 text-white flex items-center justify-center">
+            <Ruler className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-base font-semibold leading-tight text-zinc-900">DXF Конструктор</h1>
+            <p className="text-[11px] text-zinc-500 leading-tight">Модель · механические параметры</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <DropdownMenu open={viewMenuOpen} onOpenChange={setViewMenuOpen}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                className="gap-1.5 border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 hover:text-blue-800"
+                title="Режим отображения: 3D-модель или плоское DXF-превью"
+              >
+                {viewMode === "draw" ? <Pencil className="w-4 h-4" /> : viewMode === "model" ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                {viewMode === "draw" ? "Рисование" : viewMode === "model" ? "3D модель" : viewMode === "all" ? "Все DXF" : viewMode === "pieces" ? "Только детали" : "DXF модели"}
+                <ChevronDown className="w-3.5 h-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => handleViewMode("model")} className="gap-2">
+                <Eye className="w-4 h-4" /> 3D модель
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => handleViewMode("all")} className="gap-2">
+                <EyeOff className="w-4 h-4" /> Все DXF
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => handleViewMode("active")} className="gap-2">
+                <EyeOff className="w-4 h-4" /> DXF выбранной
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => handleViewMode("pieces")} className="gap-2">
+                <EyeOff className="w-4 h-4" /> Только детали
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => handleViewMode("draw")} className="gap-2">
+                <Pencil className="w-4 h-4" /> Рисование
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <AutoNestDialog figures={figures} activeIndex={activeIndex} onApply={handleAutoNest} />
+          <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} />
+          <Button onClick={handleNew} variant="outline" className="gap-1.5">
+            <Plus className="w-4 h-4" />
+            Новый
+          </Button>
+          <Button onClick={handleSave} disabled={saving} className="gap-1.5">
+            <Save className="w-4 h-4" />
+            {saving ? "Сохранение…" : "Сохранить"}
+          </Button>
+
+          <div className="h-6 w-px bg-zinc-200 mx-1" />
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" className="gap-2 text-xs font-normal border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 h-9 px-2.5">
+                <div className="w-5 h-5 rounded-full bg-slate-900 text-white flex items-center justify-center text-[10px] font-bold uppercase">
+                  {user?.first_name ? user.first_name[0] : (user?.email ? user.email[0] : 'U')}
+                </div>
+                <span className="max-w-[120px] truncate font-medium text-zinc-700">{user?.full_name || user?.email || "İstifadəçi"}</span>
+                <ChevronDown className="w-3 h-3 text-zinc-400" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <div className="px-3 py-2 border-b border-zinc-100">
+                <p className="text-xs font-semibold text-zinc-800 truncate">{user?.full_name || "İstifadəçi"}</p>
+                <p className="text-[11px] text-zinc-500 truncate">{user?.email}</p>
+                <span className="inline-block mt-1 px-1.5 py-0.5 text-[10px] font-medium bg-emerald-50 text-emerald-700 rounded border border-emerald-200 capitalize">
+                  {user?.role === "admin" ? "İnzibatçı (Admin)" : "Dizayner"}
+                </span>
+              </div>
+              {user?.role === "admin" && (
+                <DropdownMenuItem onClick={() => navigate("/users")} className="gap-2 cursor-pointer">
+                  <Users className="w-4 h-4 text-zinc-600" />
+                  İstifadəçilərin İdarəsi
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onClick={() => navigate("/register")} className="gap-2 cursor-pointer">
+                <Plus className="w-4 h-4 text-zinc-600" />
+                Yeni İstifadəçi Əlavə Et
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => logout(true)} className="gap-2 text-destructive cursor-pointer">
+                <LogOut className="w-4 h-4" />
+                Çıxış
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </header>
+
+      <div className="flex-1 flex min-h-0">
+        <aside className="w-[340px] shrink-0 border-r border-zinc-200 bg-white flex flex-col min-h-0">
+          {drawMode ? (
+            <>
+              <div className="shrink-0 px-4 py-3 border-b border-zinc-200">
+                <div className="flex items-baseline justify-between">
+                  <h3 className="text-sm font-semibold text-zinc-900">Контуры и отрезки</h3>
+                  <span className="text-[11px] text-zinc-400">{drawObjects.length}</span>
+                </div>
+                <p className="mt-1 text-[11px] leading-tight text-zinc-500">
+                  Клик по объекту выделяет его целиком; соединённые концами отрезки сливаются в одну строку.
+                </p>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto p-2">
+                <ContourObjectsList
+                  objects={drawObjects}
+                  selectedId={drawSelectedId}
+                  selectedIds={drawSelectedIds}
+                  onSelect={selectDrawObject}
+                  onToggleHidden={toggleDrawObjectHidden}
+                  onDelete={deleteDrawObject}
+                  onColorChange={colorDrawObject}
+                />
+              </div>
+              <div className="shrink-0 border-t border-zinc-200 p-3">
+                <ObjectDimensions
+                  object={selectedDrawObject}
+                  index={selectedDrawIndex}
+                  selectedVertex={drawSelectedVertex}
+                  onSplit={handleSplitDrawObject}
+                />
+              </div>
+            </>
+          ) : (
+          <div className="overflow-y-auto p-4">
+          <div className="mb-4 pb-3 border-b border-zinc-200">
+            <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">Рабочая плоскость, мм</div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label className="text-[11px] text-muted-foreground">Ширина</Label>
+                <Input type="number" value={workPlane.width} onChange={(e) => setWorkPlane((p) => ({ ...p, width: Number(e.target.value) || 0 }))} />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[11px] text-muted-foreground">Высота</Label>
+                <Input type="number" value={workPlane.height} onChange={(e) => setWorkPlane((p) => ({ ...p, height: Number(e.target.value) || 0 }))} />
+              </div>
+            </div>
+            <Button onClick={handleReverseAction} variant="outline" className="w-full mt-2 gap-1.5 border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 hover:text-amber-800">
+              <FlipHorizontal2 className="w-4 h-4" />
+              Реверс (негатив)
+            </Button>
+          </div>
+          <div className="mb-4 pb-3 border-b border-zinc-200">
+            <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">Цвет фигуры {activeIndex + 1}</div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => updateFigureColor(activeIndex, null)}
+                className={`w-6 h-6 rounded-full border-2 ${activeFigure?.color == null ? "border-zinc-900 ring-2 ring-zinc-300" : "border-zinc-200"}`}
+                style={{ background: "repeating-conic-gradient(#e5e7eb 0% 25%, #ffffff 0% 50%) 50% / 8px 8px" }}
+                title="Авто"
+              />
+              {FIGURE_PALETTE.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => updateFigureColor(activeIndex, c)}
+                  className={`w-6 h-6 rounded-full border-2 ${activeFigure?.color === c ? "border-zinc-900 ring-2 ring-zinc-300" : "border-white"}`}
+                  style={{ background: c }}
+                  title={c}
+                />
+              ))}
+              <input
+                type="color"
+                value={activeFigure?.color || "#8b95a6"}
+                onChange={(e) => updateFigureColor(activeIndex, e.target.value)}
+                className="w-7 h-7 rounded border border-zinc-300 cursor-pointer p-0 bg-white"
+                title="Свой цвет"
+              />
+            </div>
+          </div>
+          <NestedFigureEditor
+            figure={activeFigure}
+            onUpdate={(patch) => updateTransform(activeIndex, patch)}
+            onDelete={() => deleteFigure(activeIndex)}
+          />
+          <MechanicalParameterForm
+            data={data}
+            onChange={setData}
+            figures={figures}
+            activeIndex={activeIndex}
+            onSelectFigure={setActiveIndex}
+            onAddFigure={addFigure}
+            onDeleteFigure={deleteFigure}
+            onDuplicateFigure={duplicateFigure}
+            customView={customView}
+            onViewAngleChange={selectViewAngle}
+          />
+          </div>
+          )}
+        </aside>
+
+        <main className="flex-1 min-w-0 relative bg-zinc-100">
+          {reverseError && <div role="alert" className="absolute top-3 left-3 right-3 z-20 rounded-md border border-destructive bg-background p-3 text-xs text-destructive">{reverseError}</div>}
+          {!isMobile && (
+            <ModelViewer3D
+              interactionRef={interactionRef}
+              onCustomViewChange={setCustomView}
+              viewResetVersion={viewResetVersion}
+              figures={figures}
+              activeIndex={activeIndex}
+              onSelectFigure={setActiveIndex}
+              onUpdateTransform={updateTransform}
+              onUpdateWorkPlane={updateWorkPlane}
+              holes={vizData.holes}
+              cutLines={vizData.cutLines}
+              pieces={vizData.pieces || []}
+              selectedPieces={vizData.selectedPieces || []}
+              selectedLineIndex={vizData.selectedLineIndex}
+              selectedLineAngle={vizData.selectedLineAngle}
+              selectedLineLength={vizData.selectedLineLength}
+              selectedPieceIndex={vizData.selectedPieceIndex}
+              selectedPieceAngle={vizData.selectedPieceAngle}
+              interactionMode={vizData.interactionMode}
+              pieceTransforms={vizData.pieceTransforms}
+              hiddenPieces={vizData.hiddenPieces || []}
+              orthoMode={vizData.orthoMode}
+              workPlane={workPlane}
+              hideModel={hideModel}
+              dxfScope={dxfScope}
+              drawMode={drawMode}
+              drawObjects={drawObjects}
+              drawSelectedId={drawSelectedId}
+              drawSelectedIds={drawSelectedIds}
+              onSelectObject={selectDrawObject}
+              onEditObject={updateDrawObject}
+              onCreateObject={addDrawObject}
+              onCutObjects={handleCutObjects}
+              drawSelectedVertex={drawSelectedVertex}
+              onSelectVertex={setDrawSelectedVertex}
+              drawTool={drawTool}
+              onToolChange={handleSelectTool}
+              drawOffsetScope={drawOffsetScope}
+              onOffsetScopeChange={changeOffsetScope}
+              measurements={measurements}
+              showDims={showDims}
+              onAddMeasurement={addMeasurement}
+            />
+          )}
+          {drawMode && (
+            <>
+              <ContourDrawToolbar
+                drawTool={drawTool}
+                onToolChange={handleSelectTool}
+                onClear={clearDrawObjects}
+                onDeleteObject={deleteSelectedObjects}
+                hasSelection={drawSelectedIds.length > 0}
+                onAddSquare={handleAddSquare}
+                onAddArc={handleAddArc}
+                onAddCircle={handleAddCircle}
+                drawOffsetScope={drawOffsetScope}
+                onOffsetScopeChange={changeOffsetScope}
+                splitOpen={splitPanelOpen}
+                onToggleSplit={() => setSplitPanelOpen((v) => !v)}
+                showDims={showDims}
+                onToggleDims={() => setShowDims((v) => !v)}
+              />
+              {splitPanelOpen && (
+                <DrawSplitPanel
+                  vertexCount={splitVertexCount}
+                  onAddLine={handleSplitAddLine}
+                  onApplySymmetric={handleSplitSymmetric}
+                />
+              )}
+              {(drawTool === "measure" || measurements.length > 0) && (
+                <MeasurePanel
+                  measurements={measurements}
+                  onDelete={deleteMeasurement}
+                  onClear={clearMeasurements}
+                />
+              )}
+            </>
+          )}
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-zinc-500 pointer-events-none">
+            {drawMode
+              ? "Вид сверху · ЛКМ — выделить или изменить · значение размера можно перетащить"
+              : (hideModel || data.view_angle === "top") ? "ЛКМ — перетащить фигуру · линии/детали · ПКМ — вращение вида" : "Перетащите мышью для вращения модели"}
+          </div>
+        </main>
+
+        <aside className="w-[340px] shrink-0 border-l border-zinc-200 bg-white overflow-y-auto">
+          <div className="p-4 border-b border-zinc-200">
+            {drawMode ? (
+              <div className="space-y-2">
+                <Button
+                  className="w-full gap-1.5"
+                  onClick={handleCreateLayout}
+                  disabled={!layoutDraft}
+                  title="Выделите один замкнутый контур или два — один внутри другого"
+                >
+                  <SquareIcon className="w-4 h-4" />
+                  Создать макет
+                </Button>
+                <p className="text-[11px] leading-tight text-zinc-500">
+                  {layoutDraft
+                    ? (layoutDraft.kind === "ring"
+                      ? "Макет между контурами: заполнится область между внешним и внутренним."
+                      : "Заполненный макет по выделенному замкнутому контуру.")
+                    : "Выделите один замкнутый контур либо два — один внутри другого."}
+                </p>
+                <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground pt-1">Экспорт всего видимого</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button variant="outline" onClick={exportDrawDxf}>DXF</Button>
+                  <Button onClick={exportDrawPdf}>PDF</Button>
+                </div>
+                <p className="text-[11px] leading-tight text-zinc-500">
+                  В файл уходят все видимые контуры и отрезки как независимые объекты.
+                </p>
+              </div>
+            ) : (
+            <DxfExportPanel
+              key={activeFigure?.id}
+              data={data}
+              onExport={handleConfirmExport}
+              onVizChange={setVizData}
+              interactionRef={interactionRef}
+              state={activeFigure?.exportState || DEFAULT_EXPORT_STATE}
+              onChange={(patch) => updateFigureExportState(activeIndex, patch)}
+              interactionMode={interactionMode}
+              onInteractionModeChange={setInteractionMode}
+              copyCount={copyCount}
+              onCopyCountChange={setCopyCount}
+              copyStep={copyStep}
+              onCopyStepChange={setCopyStep}
+              copyDirX={copyDirX}
+              onCopyDirXChange={setCopyDirX}
+              copyDirY={copyDirY}
+              onCopyDirYChange={setCopyDirY}
+              figureId={activeFigure?.id}
+              workPlane={workPlane}
+              figureTransform={activeFigure?.transform}
+            />
+            )}
+          </div>
+          <div className="p-4 border-t border-zinc-200">
+            <GroupHeading count={layouts.length} className="mb-2">Автосохранённые</GroupHeading>
+            <LayoutList
+              layouts={layouts}
+              loading={layoutsLoading}
+              onLoad={handleLoadLayout}
+              onDelete={handleDeleteLayout}
+            />
+          </div>
+          <div className="p-4">
+            <GroupHeading count={templates.length} className="mb-2">Шаблоны</GroupHeading>
+            <TemplateList
+              templates={templates}
+              loading={loading}
+              isAdmin={true}
+              can={can}
+              onLoad={handleLoadTemplate}
+              onDelete={handleDelete}
+              onDuplicate={handleDuplicate}
+              onRename={handleRename}
+            />
+          </div>
+        </aside>
+      </div>
+    </div>
+    </>
+  );
+}
