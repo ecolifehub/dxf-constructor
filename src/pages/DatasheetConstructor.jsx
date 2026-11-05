@@ -6,7 +6,7 @@ import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Languages, Check } from "lucide-react";
+import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -40,7 +40,8 @@ import GroupHeading from "@/components/datasheet/GroupHeading";
 import AiAssistant from "@/components/datasheet/AiAssistant";
 import BuiltinTemplateList from "@/components/datasheet/BuiltinTemplateList";
 import { applyActions, buildAiContext } from "@/lib/aiActions";
-import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
+import SettingsDialog from "@/components/datasheet/SettingsDialog";
+import { getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { Pencil, Square as SquareIcon } from 'lucide-react';
 
 const DEFAULT_DATA = {
@@ -161,6 +162,7 @@ function buildDrawRegions(objects = []) {
 export default function DatasheetConstructor() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [figures, setFigures] = useState([makeFigure(EMPTY_DATA)]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [templates, setTemplates] = useState([]);
@@ -1091,11 +1093,9 @@ export default function DatasheetConstructor() {
 
         <MobileBottomSheet open={activeTab === 'templates'} onClose={() => setActiveTab(null)} title={tr("Шаблоны")}>
           <div className="mb-4 flex items-center gap-2">
-            {LANGUAGES.map((language) => (
-              <Button key={language.value} size="sm" variant={language.value === getLanguage() ? "default" : "outline"} onClick={() => changeLanguage(language.value)}>
-                {language.label}
-              </Button>
-            ))}
+            <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setSettingsOpen(true)}>
+              <Settings className="w-3.5 h-3.5" /> {tr("Настройки")}
+            </Button>
             <Button size="sm" variant="outline" className="ml-auto gap-1.5 text-destructive" onClick={() => logout(true)}>
               <LogOut className="w-3.5 h-3.5" /> {tr("Выход")}
             </Button>
@@ -1124,7 +1124,7 @@ export default function DatasheetConstructor() {
       </div>
 
       <div className={isMobile ? "hidden" : "h-screen w-screen flex flex-col bg-zinc-100 overflow-hidden"}>
-      <header className="shrink-0 border-b border-zinc-200 bg-white/90 backdrop-blur px-6 py-3 flex items-center justify-between gap-4">
+      <header className="shrink-0 border-b border-zinc-200 bg-white/90 backdrop-blur px-4 py-1.5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <img src="/ecolife-logo.png" alt="Ecolife" className="h-8 w-auto" />
           <div className="border-l border-zinc-200 pl-3">
@@ -1206,13 +1206,10 @@ export default function DatasheetConstructor() {
                   {tr("Добавить пользователя")}
                 </DropdownMenuItem>
               )}
-              {LANGUAGES.map((language) => (
-                <DropdownMenuItem key={language.value} onClick={() => changeLanguage(language.value)} className="gap-2 cursor-pointer">
-                  <Languages className="w-4 h-4 text-zinc-600" />
-                  {language.label}
-                  {language.value === getLanguage() && <Check className="w-3.5 h-3.5 ml-auto text-zinc-600" />}
-                </DropdownMenuItem>
-              ))}
+              <DropdownMenuItem onClick={() => setSettingsOpen(true)} className="gap-2 cursor-pointer">
+                <Settings className="w-4 h-4 text-zinc-600" />
+                {tr("Настройки")}
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => logout(true)} className="gap-2 text-destructive cursor-pointer">
                 <LogOut className="w-4 h-4" />
                 {tr("Выход")}
@@ -1223,7 +1220,7 @@ export default function DatasheetConstructor() {
       </header>
 
       <div className="flex-1 flex min-h-0">
-        <aside className="w-[340px] shrink-0 border-r border-zinc-200 bg-white flex flex-col min-h-0">
+        <aside className="ui-panel shrink-0 border-r border-zinc-200 bg-white flex flex-col min-h-0">
           {drawMode ? (
             <>
               <div className="shrink-0 px-4 py-3 border-b border-zinc-200">
@@ -1256,8 +1253,8 @@ export default function DatasheetConstructor() {
               </div>
             </>
           ) : (
-          <div className="overflow-y-auto p-4">
-          <div className="mb-4 pb-3 border-b border-zinc-200">
+          <div className="ui-cards-scroll overflow-y-auto p-3">
+          <div className="ui-card mb-3 pb-3 border-b border-zinc-200">
             <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">{tr("Рабочая плоскость, мм")}</div>
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
@@ -1274,7 +1271,7 @@ export default function DatasheetConstructor() {
               {tr("Реверс (негатив)")}
             </Button>
           </div>
-          <div className="mb-4 pb-3 border-b border-zinc-200">
+          <div className="ui-card mb-3 pb-3 border-b border-zinc-200">
             <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">{tr("Цвет фигуры")} {activeIndex + 1}</div>
             <div className="flex items-center gap-1.5 flex-wrap">
               <button
@@ -1412,8 +1409,8 @@ export default function DatasheetConstructor() {
           </div>
         </main>
 
-        <aside className="w-[340px] shrink-0 border-l border-zinc-200 bg-white overflow-y-auto">
-          <div className="p-4 border-b border-zinc-200">
+        <aside className="ui-panel shrink-0 border-l border-zinc-200 bg-white overflow-y-auto">
+          <div className="ui-card p-3 border-b border-zinc-200">
             {drawMode ? (
               <div className="space-y-2">
                 <Button
@@ -1466,7 +1463,7 @@ export default function DatasheetConstructor() {
             />
             )}
           </div>
-          <div className="p-4 border-t border-zinc-200">
+          <div className="ui-card p-3 border-t border-zinc-200">
             <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
             <LayoutList
               layouts={layouts}
@@ -1475,9 +1472,11 @@ export default function DatasheetConstructor() {
               onDelete={handleDeleteLayout}
             />
           </div>
-          <div className="p-4">
+          <div className="ui-card p-3">
             <GroupHeading className="mb-2">{tr("Готовые шаблоны")}</GroupHeading>
-            <div className="mb-4"><BuiltinTemplateList onLoad={handleLoadBuiltin} /></div>
+            <BuiltinTemplateList onLoad={handleLoadBuiltin} />
+          </div>
+          <div className="ui-card p-3">
             <GroupHeading count={templates.length} className="mb-2">{tr("Шаблоны")}</GroupHeading>
             <TemplateList
               templates={templates}
@@ -1493,6 +1492,7 @@ export default function DatasheetConstructor() {
         </aside>
       </div>
     </div>
+    <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} />
     <AiAssistant getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} bottomClass={isMobile ? "bottom-20" : "bottom-6"} />
     </>
   );

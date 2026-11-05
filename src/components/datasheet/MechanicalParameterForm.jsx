@@ -34,8 +34,8 @@ export default function MechanicalParameterForm({ data, onChange, figures, activ
   const set = (key, value) => onChange((prev) => ({ ...prev, [key]: value }));
 
   return (
-    <div className="space-y-6">
-      <div>
+    <div className="space-y-4">
+      <div className="ui-card">
         <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-3">{tr("Конструкция")}</div>
         <div className="grid grid-cols-2 gap-3">
           <Field label={tr("Тип профиля")}>
@@ -76,9 +76,11 @@ export default function MechanicalParameterForm({ data, onChange, figures, activ
         )}
       </div>
 
-      {data.construction_type === 'custom' ? <CustomContourSummary data={data} onChange={onChange} /> : <DimensionsBlock data={data} set={set} />}
+      <div className="ui-card">
+        {data.construction_type === 'custom' ? <CustomContourSummary data={data} onChange={onChange} /> : <DimensionsBlock data={data} set={set} />}
+      </div>
 
-      <div>
+      <div className="ui-card">
         <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-3">{tr("Форма и ракурс")}</div>
         <ConstructionShapeEditor data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} />
       </div>

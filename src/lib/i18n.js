@@ -5,16 +5,16 @@ import { AZ } from "@/lib/i18nAz";
 
 const STORAGE_KEY = "dxf_language";
 export const LANGUAGES = [
-  { value: "az", label: "Azərbaycan" },
   { value: "ru", label: "Русский" },
+  { value: "az", label: "Azərbaycan" },
 ];
 
 function readLanguage() {
   try {
     const saved = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
-    return LANGUAGES.some((l) => l.value === saved) ? saved : "az";
+    return LANGUAGES.some((l) => l.value === saved) ? saved : "ru";
   } catch {
-    return "az";
+    return "ru";
   }
 }
 

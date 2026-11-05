@@ -1,5 +1,11 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Настройки": "Ayarlar",
+  "Язык": "Dil",
+  "Компактный вид": "Kompakt görünüş",
+  "Мельче элементы и узкие панели": "Kiçik elementlər və dar panellər",
+  "Стиль карточек": "Kart stili",
+  "Разделы панелей в отдельных карточках": "Panel bölmələri ayrı kartlarda",
   "\n        <h3>Техническая документация: {0}</h3>\n        <p><a href=\"{1}\">Скачать PDF (с размерами)</a></p>\n        <p><a href=\"{2}\">Скачать DXF</a></p>\n      ": "\n        <h3>Texniki sənədlər: {0}</h3>\n        <p><a href=\"{1}\">PDF yüklə (ölçülərlə)</a></p>\n        <p><a href=\"{2}\">DXF yüklə</a></p>\n      ",
   " · отверстий {0}": " · deşik {0}",
   "(внеш. периметр)": "(xarici perimetr)",

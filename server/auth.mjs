@@ -45,11 +45,11 @@ function parseUsers(text) {
 function loginPage({ error = '', notice = '' }) {
   const message = error || notice;
   return `<!doctype html>
-<html lang="az">
+<html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Giriş - DXF Konstruktor</title>
+<title>Вход - DXF Конструктор</title>
 <link rel="icon" type="image/png" href="/ecolife-favicon.png">
 <style>
   * { box-sizing: border-box; }
@@ -72,17 +72,17 @@ function loginPage({ error = '', notice = '' }) {
 <body>
 <main>
   <img src="/ecolife-logo.png" alt="Ecolife">
-  <h1>DXF Konstruktor</h1>
-  <p>Davam etmək üçün daxil olun</p>
+  <h1>DXF Конструктор</h1>
+  <p>Войдите, чтобы продолжить</p>
   ${message ? `<div class="message" role="alert">${message}</div>` : ''}
   <form method="post" action="/login">
-    <label>İstifadəçi adı
+    <label>Имя пользователя
       <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
     </label>
-    <label>Şifrə
+    <label>Пароль
       <input name="password" type="password" autocomplete="current-password" required>
     </label>
-    <button type="submit">Daxil ol</button>
+    <button type="submit">Войти</button>
   </form>
 </main>
 </body>
@@ -189,7 +189,7 @@ export function createAuth({ dataDir } = {}) {
     try {
       form = new URLSearchParams(await readBody(req));
     } catch {
-      sendLogin(res, 413, { error: 'Sorğu çox böyükdür.' });
+      sendLogin(res, 413, { error: 'Слишком большой запрос.' });
       return;
     }
     const username = (form.get('username') || '').trim().toLowerCase();
@@ -197,7 +197,7 @@ export function createAuth({ dataDir } = {}) {
     const key = clientKey(req, username);
 
     if (isLocked(key)) {
-      sendLogin(res, 429, { error: 'Çox səhv cəhd oldu. 15 dəqiqədən sonra yenidən yoxlayın.' });
+      sendLogin(res, 429, { error: 'Слишком много неудачных попыток. Повторите через 15 минут.' });
       return;
     }
     const user = getUsers().get(username);
@@ -205,7 +205,7 @@ export function createAuth({ dataDir } = {}) {
     const passwordOk = safeEqual(password, user ? user.password : secret);
     if (!user || !passwordOk) {
       recordFailure(key);
-      sendLogin(res, 401, { error: 'İstifadəçi adı və ya şifrə yanlışdır.' });
+      sendLogin(res, 401, { error: 'Неверное имя пользователя или пароль.' });
       return;
     }
     failures.delete(key);
@@ -225,7 +225,7 @@ export function createAuth({ dataDir } = {}) {
       } else if (user) {
         redirect(res, '/');
       } else {
-        const notice = getUsers().size === 0 ? 'Hələ istifadəçi yoxdur. Hesabı data\\users.txt faylına əlavə edin.' : '';
+        const notice = getUsers().size === 0 ? 'Пользователей пока нет. Добавьте учётную запись в файл data\\users.txt.' : '';
         sendLogin(res, 200, { notice });
       }
       return true;
