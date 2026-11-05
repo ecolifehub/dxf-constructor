@@ -9,7 +9,7 @@
 - **Ölçü Çertyojları (PDF):** Ölçüləri əks etdirən texniki pasport PDF sənədlərinin hazırlanması
 - **Kontur Çəkmə və Redaktə:** 2D həndəsi fiqurlar, xətlər, kəsiklər və kontur idarəetməsi
 - **Avto-Nest (Auto-Nest):** Fiqurların material lövhəsi üzərində optimal yerləşdirilməsi
-- **İstifadəçi Sistemi:** İnzibatçı və dizayner rolları, istifadəçi idarəetmə paneli (`/users`)
+- **Giriş:** Hesablar serverdə `data/users.txt` faylında saxlanılır, girişsiz tətbiq açılmır
 - **Offline / Lokal Yaddaş:** Şablonlar, maketlər və istifadəçi məlumatları `localStorage` vasitəsilə saxlanılır
 
 ## Quraşdırma və İşə Salma
@@ -28,8 +28,13 @@ npm run dev
 
 ## Giriş Məlumatları
 
-- **Defolt Admin:** `admin@ecolife.az` / `admin`
-- Və ya giriş səhifəsində **"Sürətli Giriş (Admin Rejimi)"** düyməsindən istifadə edə bilərsiniz.
+Server ilk işə düşəndə `data/users.txt` faylını yaradır. Hesabı bu fayla yazın:
+
+```
+istifadəçi:şifrə:admin
+```
+
+Fayl git-ə düşmür. Dəyişiklik serveri yenidən başlatmadan qüvvəyə minir.
 
 ## Layihənin Yığılması (Production Build)
 

@@ -17,6 +17,16 @@ powershell -ExecutionPolicy Bypass -File "C:\Ecolife Github\dxf-constructor-main
 
 Skript kodu `C:\DxfConstructor`-a çəkir, build edir, xidməti qurur və portu yalnız lokal alt şəbəkə üçün açır.
 
+## İstifadəçilər
+
+Hesablar `C:\DxfConstructor\data\users.txt` faylındadır. Hər sətir bir hesabdır:
+
+```
+istifadəçi:şifrə:admin
+```
+
+Rol `admin` və ya `user` ola bilər. Fayl yadda saxlanan kimi qüvvəyə minir. Şifrəni dəyişəndə və ya sətri siləndə həmin istifadəçi sistemdən çıxarılır. Eyni ünvandan 5 səhv cəhddən sonra hesab 15 dəqiqə bağlanır.
+
 ## Yeniləmə
 
 ```powershell
@@ -29,4 +39,4 @@ Yeni versiya cavab verməsə əvvəlki versiya avtomatik qaytarılır.
 
 - **Məlumat brauzerdə saxlanılır** (`localStorage`). Hər kompüterin və brauzerin öz məlumatı olur, işçilər arasında paylaşılmır.
 - **Ünvan dəyişəndə məlumat görünmür.** `localStorage` ünvana bağlıdır, ona görə domenə keçəndə köhnə ünvandakı məlumat yeni ünvanda olmayacaq.
-- **Faktiki giriş qorunması yoxdur.** Yeni brauzer saytı açan kimi avtomatik Admin kimi daxil olur (`src/api/localClient.js`), admin parolu isə build-ə daxil olur. Bu səbəbdən sayt internetə açılmazdan əvvəl server tərəfi giriş qurulmalıdır.
+- **Şifrələr açıq mətndədir.** `users.txt` sadəlik üçün şifrələnmir, oxumaq icazəsi yalnız administratorlara, xidmətə və quraşdıran istifadəçiyə verilir. Bu fayldakı şifrəni başqa yerdə işlətməyin.

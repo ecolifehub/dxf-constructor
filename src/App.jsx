@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from '@/lib/AuthContext';
 import UserNotRegisteredError from '@/components/UserNotRegisteredError';
 import ScrollToTop from './components/ScrollToTop';
 import ProtectedRoute from '@/components/ProtectedRoute';
+import { isSupabaseConfigured } from '@/lib/supabase';
 import Login from '@/pages/Login';
 import Register from '@/pages/Register';
 import ForgotPassword from '@/pages/ForgotPassword';
@@ -41,13 +42,18 @@ const AuthenticatedApp = () => {
   // Render the main app
   return (
     <Routes>
-      <Route path="/login" element={<Login />} />
-      <Route path="/register" element={<Register />} />
-      <Route path="/forgot-password" element={<ForgotPassword />} />
-      <Route path="/reset-password" element={<ResetPassword />} />
-      <Route element={<ProtectedRoute unauthenticatedElement={<Navigate to="/login" replace />} />}>
+      {isSupabaseConfigured && (
+        <>
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
+        </>
+      )}
+      {/* Without Supabase, /login is the server page and accounts live in data/users.txt. */}
+      <Route element={<ProtectedRoute unauthenticatedElement={isSupabaseConfigured ? <Navigate to="/login" replace /> : null} />}>
         <Route path="/" element={<DatasheetConstructor />} />
-        <Route path="/users" element={<UserManagement />} />
+        {isSupabaseConfigured && <Route path="/users" element={<UserManagement />} />}
       </Route>
       <Route path="*" element={<PageNotFound />} />
     </Routes>

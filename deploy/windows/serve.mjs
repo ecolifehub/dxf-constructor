@@ -6,10 +6,12 @@ import http from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { createAuth } from '../../server/auth.mjs';
 
 const ROOT = fileURLToPath(new URL('../../dist', import.meta.url)).replace(/[\\/]+$/, '');
 const INDEX = path.join(ROOT, 'index.html');
 const PORT = Number(process.env.PORT) || 8081;
+const auth = createAuth();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -58,9 +60,18 @@ function resolvePath(rawUrl) {
   return file === ROOT || file.startsWith(ROOT + path.sep) ? file : null;
 }
 
-const server = http.createServer(async (req, res) => {
+async function respond(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
+
+  // Girişsiz yeganə ünvan: skriptlər build-in yerində olduğunu bununla yoxlayır.
+  if (req.url === '/healthz') {
+    const ready = (await fileSize(INDEX)) !== null;
+    reply(res, ready ? 200 : 503, ready ? 'ok' : 'build yoxdur');
+    return;
+  }
+
+  if (await auth.handle(req, res)) return;
 
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     reply(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
@@ -100,6 +111,14 @@ const server = http.createServer(async (req, res) => {
   }
   pipeline(createReadStream(file), res, (error) => {
     if (error && error.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error(`${req.url}: ${error.message}`);
+  });
+}
+
+const server = http.createServer((req, res) => {
+  respond(req, res).catch((error) => {
+    console.error(`${req.url}: ${error.message}`);
+    if (res.headersSent) res.destroy();
+    else reply(res, 500, 'Server xətası');
   });
 });
 

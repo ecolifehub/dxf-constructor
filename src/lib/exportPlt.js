@@ -3,7 +3,14 @@
 import { buildDxf, buildDxfMulti } from "./exportDxf";
 
 const UNITS_PER_MM = 40;
-const ARC_STEP_RAD = (10 * Math.PI) / 180;
+// Наибольшее отклонение хорды от кривой, мм.
+const CHORD_TOLERANCE_MM = 0.02;
+const MAX_STEP_RAD = (15 * Math.PI) / 180;
+
+function curveSteps(radius, sweep) {
+  const step = radius > CHORD_TOLERANCE_MM ? 2 * Math.acos(1 - CHORD_TOLERANCE_MM / radius) : MAX_STEP_RAD;
+  return Math.max(2, Math.ceil(Math.abs(sweep) / Math.min(step, MAX_STEP_RAD)));
+}
 
 // --- Разбор DXF ------------------------------------------------------------
 
@@ -16,8 +23,8 @@ function parseDxfEntities(text) {
     const value = raw[i + 1];
     if (code === "0") {
       if (cur) entities.push(cur);
-      cur = value === "LWPOLYLINE" || value === "CIRCLE"
-        ? { type: value, layer: 0, pts: [], closed: false, r: 0, cx: 0, cy: 0, pendingX: 0 }
+      cur = value === "LWPOLYLINE" || value === "CIRCLE" || value === "ELLIPSE"
+        ? { type: value, layer: 0, pts: [], closed: false, r: 0, cx: 0, cy: 0, pendingX: 0, majorX: 0, majorY: 0, start: 0, end: 2 * Math.PI }
         : null;
       continue;
     }
@@ -26,10 +33,18 @@ function parseDxfEntities(text) {
     else if (code === "70") cur.closed = value === "1";
     else if (code === "10") {
       cur.pendingX = parseFloat(value) || 0;
-      if (cur.type === "CIRCLE") cur.cx = cur.pendingX;
+      if (cur.type !== "LWPOLYLINE") cur.cx = cur.pendingX;
     } else if (code === "20") {
-      if (cur.type === "CIRCLE") cur.cy = parseFloat(value) || 0;
+      if (cur.type !== "LWPOLYLINE") cur.cy = parseFloat(value) || 0;
       else cur.pts.push({ x: cur.pendingX, y: parseFloat(value) || 0, bulge: 0 });
+    } else if (cur.type === "ELLIPSE" && code === "11") {
+      cur.majorX = parseFloat(value) || 0;
+    } else if (cur.type === "ELLIPSE" && code === "21") {
+      cur.majorY = parseFloat(value) || 0;
+    } else if (cur.type === "ELLIPSE" && code === "41") {
+      cur.start = parseFloat(value) || 0;
+    } else if (cur.type === "ELLIPSE" && code === "42") {
+      cur.end = parseFloat(value) || 0;
     } else if (code === "42" && cur.pts.length) {
       cur.pts[cur.pts.length - 1].bulge = parseFloat(value) || 0;
     } else if (code === "40") {
@@ -51,7 +66,7 @@ function arcPoints(p0, p1, bulge) {
   const cy = (p0.y + p1.y) / 2 + (dx / chord) * m;
   const r = Math.hypot(p0.x - cx, p0.y - cy);
   const a0 = Math.atan2(p0.y - cy, p0.x - cx);
-  const steps = Math.max(2, Math.ceil(Math.abs(theta) / ARC_STEP_RAD));
+  const steps = curveSteps(r, theta);
   const out = [];
   for (let i = 1; i <= steps; i++) {
     const a = a0 + theta * (i / steps);
@@ -78,11 +93,25 @@ function expandPolyline(entity) {
 
 function circlePoints(cx, cy, r) {
   if (!(r > 0)) return [];
-  const steps = Math.max(48, Math.min(240, Math.ceil(r * 1.2)));
+  const steps = curveSteps(r, 2 * Math.PI);
   const out = [];
   for (let i = 0; i < steps; i++) {
     const a = (2 * Math.PI * i) / steps;
     out.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) });
+  }
+  return out;
+}
+
+// Кривизна эллипса наибольшая у концов большой оси: радиус там major * ratio².
+function ellipsePoints(e) {
+  const major = Math.hypot(e.majorX, e.majorY);
+  if (!(major > 0) || !(e.r > 0)) return [];
+  const steps = curveSteps(major * Math.min(e.r * e.r, 1), e.end - e.start);
+  const out = [];
+  for (let i = 0; i < steps; i++) {
+    const a = e.start + ((e.end - e.start) * i) / steps;
+    const cos = Math.cos(a), sin = Math.sin(a) * e.r;
+    out.push({ x: e.cx + e.majorX * cos - e.majorY * sin, y: e.cy + e.majorY * cos + e.majorX * sin });
   }
   return out;
 }
@@ -112,6 +141,9 @@ function dxfToHpgl(dxfText, { pens = "flat", cutSegments = [] } = {}) {
     const pen = pens === "pens" && e.layer === 1 ? 3 : 1;
     if (e.type === "CIRCLE") {
       const pts = circlePoints(e.cx, e.cy, e.r);
+      if (pts.length) paths.push({ pen, pts, closed: true });
+    } else if (e.type === "ELLIPSE") {
+      const pts = ellipsePoints(e);
       if (pts.length) paths.push({ pen, pts, closed: true });
     } else {
       const pts = expandPolyline(e);

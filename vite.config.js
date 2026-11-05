@@ -1,10 +1,22 @@
 import path from 'path';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { createAuth } from './server/auth.mjs';
+
+// İnkişaf serveri də ofis serveri kimi eyni girişi tələb edir.
+function officeAuth() {
+  const attach = (server) => {
+    const auth = createAuth();
+    server.middlewares.use((req, res, next) => {
+      auth.handle(req, res).then((handled) => { if (!handled) next(); }).catch(next);
+    });
+  };
+  return { name: 'office-auth', configureServer: attach, configurePreviewServer: attach };
+}
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [officeAuth(), react()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

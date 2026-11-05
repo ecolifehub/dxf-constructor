@@ -1,13 +1,10 @@
 /**
  * Local Standalone Client for LightSpec DXF Constructor
  * Replaces Base44 cloud dependency with a fully functional local storage provider.
- * Supports authentication, user management, and entity persistence (Datasheets, Layouts, etc.).
+ * Entities live in localStorage; sign-in is handled by the server (server/auth.mjs).
  */
 
-import { DEFAULT_ADMIN } from './config';
-
 const STORAGE_PREFIX = "dxf_entities_";
-const CURRENT_USER_KEY = "dxf_auth_current_user";
 
 function getStorage(key, defaultValue = []) {
   if (typeof window === "undefined") return defaultValue;
@@ -34,22 +31,6 @@ function setStorage(key, value) {
     console.error(`Failed to write to localStorage [${key}]:`, e);
   }
 }
-
-// Initialize seed data if not present
-function initializeData() {
-  if (typeof window === "undefined") return;
-  const users = getStorage(STORAGE_PREFIX + "User", null);
-  if (!users || !users.length) {
-    setStorage(STORAGE_PREFIX + "User", [DEFAULT_ADMIN]);
-  }
-  // By default, open the entire system with the default Admin user
-  const currentUser = localStorage.getItem(CURRENT_USER_KEY);
-  if (!currentUser) {
-    setStorage(CURRENT_USER_KEY, DEFAULT_ADMIN);
-  }
-}
-
-initializeData();
 
 // Helper to create entity repository
 function createEntityRepo(entityName) {
@@ -181,104 +162,26 @@ function fileToDataUrl(file) {
   });
 }
 
-// Authentication API
+// Authentication API: the session lives in an HttpOnly cookie set by the server.
 const auth = {
   async me() {
-    initializeData();
-    const user = getStorage(CURRENT_USER_KEY, null);
-    if (!user) return null;
-    return user;
-  },
-
-  async loginViaEmailPassword(email, password) {
-    initializeData();
-    const users = getStorage(STORAGE_PREFIX + "User", [DEFAULT_ADMIN]);
-    const normalized = (email || "").trim().toLowerCase();
-    const found = users.find((u) => (u.email || "").trim().toLowerCase() === normalized);
-
-    if (!found) {
-      throw new Error("Bu email ilə qeydiyyatdan keçmiş istifadəçi tapılmadı");
+    const res = await fetch("/api/me", { headers: { Accept: "application/json" } });
+    if (res.status === 401) {
+      window.location.replace("/login");
+      return new Promise(() => {}); // the page is navigating away
     }
-    if (found.password && found.password !== password) {
-      throw new Error("Daxil edilmiş şifrə yanlışdır");
-    }
-
-    setStorage(CURRENT_USER_KEY, found);
-    return found;
+    if (!res.ok) throw new Error(`/api/me: ${res.status}`);
+    const { username, role } = await res.json();
+    return { id: `user_${username}`, email: username, full_name: username, role, access_confirmed: true };
   },
 
-  async register({ email, password, first_name, last_name, phone, role = "user" }) {
-    initializeData();
-    const users = getStorage(STORAGE_PREFIX + "User", [DEFAULT_ADMIN]);
-    const normalized = (email || "").trim().toLowerCase();
-
-    if (users.some((u) => (u.email || "").trim().toLowerCase() === normalized)) {
-      throw new Error("Bu email artıq qeydiyyatdan keçib");
-    }
-
-    const newUser = {
-      id: `user_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      email: normalized,
-      password: password || "",
-      first_name: first_name || "",
-      last_name: last_name || "",
-      full_name: [first_name, last_name].filter(Boolean).join(" ") || normalized,
-      phone: phone || "",
-      role: role || "user",
-      access_confirmed: true, // Auto-confirm locally so users can immediately access
-      created_date: new Date().toISOString(),
-      updated_date: new Date().toISOString(),
-    };
-
-    users.push(newUser);
-    setStorage(STORAGE_PREFIX + "User", users);
-    setStorage(CURRENT_USER_KEY, newUser);
-    return newUser;
-  },
-
-  async verifyOtp({ email }) {
-    return { access_token: `local_token_${Date.now()}` };
-  },
-
-  async updateMe(data) {
-    const current = getStorage(CURRENT_USER_KEY, null);
-    if (!current) throw new Error("İstifadəçi daxil olmayıb");
-    const updated = { ...current, ...data, updated_date: new Date().toISOString() };
-    setStorage(CURRENT_USER_KEY, updated);
-
-    // Also update in User entity
-    const userRepo = createEntityRepo("User");
-    await userRepo.update(current.id, data).catch(() => {});
-    return updated;
-  },
-
-  async logout(redirectUrl) {
-    if (typeof window !== "undefined") {
-      localStorage.removeItem(CURRENT_USER_KEY);
-      if (redirectUrl) {
-        window.location.href = "/login";
-      }
-    }
+  async logout() {
+    await fetch("/logout", { method: "POST" }).catch(() => {});
+    window.location.href = "/login";
   },
 
   redirectToLogin() {
-    if (typeof window !== "undefined") {
-      window.location.href = "/login";
-    }
-  },
-
-  setToken(token) {
-    // no-op in local mode
-  },
-
-  async resetPasswordRequest(email) {
-    console.log(`[LocalAuth] Password reset requested for: ${email}`);
-    return { success: true };
-  },
-
-  async resetPassword({ resetToken, newPassword }) {
-    console.log(`[LocalAuth] Password reset to: ${newPassword}`);
-    return { success: true };
+    window.location.href = "/login";
   },
 };
 
@@ -304,7 +207,6 @@ export const localClient = {
   auth,
   entities: entitiesProxy,
   integrations,
-  DEFAULT_ADMIN,
 };
 
 export default localClient;

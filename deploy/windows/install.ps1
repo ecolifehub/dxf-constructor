@@ -37,6 +37,10 @@ if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
 # LocalService istifadəçi profilindəki winget nüsxəsini oxuya bilmir, ona görə nssm.exe buraya köçürülür.
 Copy-Item (Get-Command nssm).Source $Nssm -Force
 & icacls $LogDir /grant '*S-1-5-19:(OI)(CI)M' | Out-Null
+# users.txt açıq şifrələr saxlayır: oxumaq yalnız administratorlara, xidmətə və quraşdıran istifadəçiyə açıqdır.
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+& icacls $DataDir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' "${env:USERNAME}:(OI)(CI)M" | Out-Null
+if ($LASTEXITCODE -ne 0) { Fail 'data qovluğunun icazələri qurulmadı.' }
 $node = (Get-Command node).Source
 
 & $Nssm install $ServiceName $node 'deploy\windows\serve.mjs' | Out-Null
@@ -71,3 +75,4 @@ $ips = Get-NetIPAddress -AddressFamily IPv4 |
 Write-Host "`nHazırdır:" -ForegroundColor Green
 Write-Host "  Bu kompüterdə:    http://localhost:$Port"
 foreach ($ip in $ips) { Write-Host "  Ofis şəbəkəsində: http://${ip}:$Port" }
+Write-Host "`nHesabları bu fayla yazın: $DataDir\users.txt" -ForegroundColor Yellow

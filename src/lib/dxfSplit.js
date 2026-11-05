@@ -2,9 +2,11 @@
 // Контур может иметь отверстия: { outer, holes }.
 // Отрезки реза — конечные сегменты { p1, p2 }; рез проходит только между концами.
 import { getContours, roundedContourPoints } from "./dxfHoles";
+import { tessellateContour } from "./contourArcs";
 
 const num = (v) => Number(v) || 0;
 const R = 1000; // округление для ключа вершины (0.001 мм)
+const ARC_STEP_DEG = 1;
 const key = (p) => `${Math.round(p.x * R)},${Math.round(p.y * R)}`;
 const ptEq = (a, b) => key(a) === key(b);
 
@@ -25,7 +27,12 @@ function contourToPts(c) {
 // Возвращает { outer, holes } для режущегося контура или null.
 export function getSplittablePolygon(data) {
   if (data.construction_type === 'custom') {
-    const regions = data.custom_contour?.polygons || [];
+    // Рез работает с ломаными: дуги разбиваются мелко, иначе ребро стало бы прямым.
+    const regions = (data.custom_contour?.polygons || []).map((region) => ({
+      ...region,
+      outer: tessellateContour(region.outer, ARC_STEP_DEG),
+      holes: (region.holes || []).map((ring) => tessellateContour(ring, ARC_STEP_DEG)),
+    }));
     return regions.length ? { ...regions[0], regions } : null;
   }
   let contours;

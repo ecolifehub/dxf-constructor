@@ -8,6 +8,7 @@ $RepoUrl = 'https://github.com/ecolifehub/dxf-constructor.git'
 $ServiceName = 'EcolifeDxf'
 $Port = 8081
 $LogDir = Join-Path $Root 'logs'
+$DataDir = Join-Path $Root 'data'
 $Nssm = Join-Path $Root 'bin\nssm.exe'
 
 function Write-Step([string]$text) { Write-Host "`n==> $text" -ForegroundColor Cyan }
@@ -28,13 +29,11 @@ function Invoke-Git {
   if ($LASTEXITCODE -ne 0) { Fail "git $($args -join ' ') alınmadı." }
 }
 
-# Ana səhifə və dərin marşrut 200 qaytarırsa sayt hazırdır.
+# /healthz 200 qaytarırsa server işləyir və build yerindədir.
 function Test-Site([int]$tries = 15) {
   for ($i = 0; $i -lt $tries; $i++) {
     try {
-      $home200 = (Invoke-WebRequest "http://127.0.0.1:$Port/" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200
-      $route200 = (Invoke-WebRequest "http://127.0.0.1:$Port/users" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200
-      if ($home200 -and $route200) { return $true }
+      if ((Invoke-WebRequest "http://127.0.0.1:$Port/healthz" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200) { return $true }
     } catch {
       Start-Sleep -Seconds 1
     }

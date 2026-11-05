@@ -6,6 +6,7 @@ import { getContours, roundedContourPoints } from "./dxfHoles";
 import { getFullCircle } from "./contourArcs";
 import { ellipseAxes, ellipseAxisPoints } from "./drawEllipse";
 import { computeFigurePieces } from "./figurePieces";
+import { computeFigureExport } from "./figureExport";
 
 function transformPt(p, t) {
   if (!t) return { x: p.x, y: p.y };
@@ -91,6 +92,8 @@ function offsetPolygon(verts, dist) {
 
 const num = (v) => Number(v) || 0;
 const fmt = (n) => (Math.round(n * 1000) / 1000).toString();
+// Bulge, nisbət və bucaq ölçüsüzdür: 3 rəqəm iri detalda onlarla mikron xəta verir.
+const fmtExact = (n) => (Math.round(n * 1e9) / 1e9).toString();
 
 function lwpolyline(pts, closed = true, layer = 0) {
   let s = `0\nLWPOLYLINE\n8\n${layer}\n90\n${pts.length}\n70\n${closed ? 1 : 0}\n`;
@@ -130,7 +133,7 @@ function roundedLwpolyline(verts, radius, layer = 0) {
   }
   let s = `0\nLWPOLYLINE\n8\n${layer}\n90\n${pts.length}\n70\n1\n`;
   for (let k = 0; k < pts.length; k++) {
-    s += `10\n${fmt(pts[k].x)}\n20\n${fmt(pts[k].y)}\n42\n${fmt(bulges[k])}\n`;
+    s += `10\n${fmt(pts[k].x)}\n20\n${fmt(pts[k].y)}\n42\n${fmtExact(bulges[k])}\n`;
   }
   return s;
 }
@@ -149,13 +152,13 @@ function ellipseEntity(points, layer = 0) {
   const majorU = uLen >= vLen;
   const M = majorU ? a.U : a.V;
   const ratio = (majorU ? vLen : uLen) / (majorU ? uLen : vLen);
-  return `0\nELLIPSE\n8\n${layer}\n10\n${fmt(a.cx)}\n20\n${fmt(a.cy)}\n11\n${fmt(M.x)}\n21\n${fmt(M.y)}\n40\n${fmt(ratio)}\n41\n0\n42\n${fmt(2 * Math.PI)}\n`;
+  return `0\nELLIPSE\n8\n${layer}\n10\n${fmt(a.cx)}\n20\n${fmt(a.cy)}\n11\n${fmt(M.x)}\n21\n${fmt(M.y)}\n40\n${fmtExact(ratio)}\n41\n0\n42\n${fmtExact(2 * Math.PI)}\n`;
 }
 
 // Полилиния с дугами: код 42 хранит bulge у вершины.
 function bulgeLwpolyline(pts, closed = true, layer = 0) {
   let s = `0\nLWPOLYLINE\n8\n${layer}\n90\n${pts.length}\n70\n${closed ? 1 : 0}\n`;
-  for (const p of pts) s += `10\n${fmt(p.x)}\n20\n${fmt(p.y)}\n42\n${fmt(Number(p.bulge) || 0)}\n`;
+  for (const p of pts) s += `10\n${fmt(p.x)}\n20\n${fmt(p.y)}\n42\n${fmtExact(Number(p.bulge) || 0)}\n`;
   return s;
 }
 
@@ -387,19 +390,17 @@ function figureEntities(data, t, entities = "") {
 
 export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
   let entities = "";
-  // DXF Y-axis is flipped relative to the editor (Y-down). Use raw transforms
-  // (same as editor) then flip Y on the final coordinates for 1:1 visual match.
+  // Экран и DXF оба с осью Y вверх, поэтому координаты идут без переворота.
+  // Поворот и перенос направление дуги не меняют.
   const dxfPt = (p, t) => {
-    const r = transformPt(p, t);
-    const out = { x: r.x, y: -r.y };
-    // Ось Y переворачивается — направление дуги тоже.
-    if (Number(p.bulge)) out.bulge = -Number(p.bulge);
+    const out = transformPt(p, t);
+    if (Number(p.bulge)) out.bulge = Number(p.bulge);
     return out;
   };
   for (let fi = 0; fi < figures.length; fi++) {
     const f = figures[fi];
     const data = f.data;
-    const t = f.transform || {}; // raw transform — no Y-negation
+    const t = f.transform || {};
     const es = f.exportState || {};
 
     const hasSplit = es.split && es.cutLines && es.cutLines.length > 0;
@@ -413,7 +414,7 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
         for (let i = 0; i < pieces.length; i++) {
           if (figHidden.has(i)) continue;
           const piece = pieces[i];
-          const pieceT = transforms[i] || null; // raw piece transform — no Y-negation
+          const pieceT = transforms[i] || null;
           const pt = pieceT ? transformPiece(piece, pieceT) : piece;
           const pts = pt.points || pt.outer;
           if (!pts || pts.length < 3) continue;
@@ -451,23 +452,24 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
     if (!drawn) {
       const contours = getContours(data, true);
       for (const c of contours) {
+        const layer = c.role === "inner" ? 2 : 0;
         if (c.kind === "circle") {
           const center = dxfPt({ x: c.cx, y: c.cy }, t);
-          entities += circle(center.x, center.y, c.r, 0);
+          entities += circle(center.x, center.y, c.r, layer);
         } else if (c.ellipse) {
           const axisPts = ellipseAxisPoints(0, 0, c.ellipse.rx, c.ellipse.ry).map((p) => dxfPt(p, t));
-          entities += ellipseEntity(axisPts, 0);
+          entities += ellipseEntity(axisPts, layer);
         } else if (c.points) {
           const basePts = (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
           const pts = basePts.map((p) => dxfPt(p, t));
-          entities += contourEntity(pts, c.closed !== false, 0);
+          entities += contourEntity(pts, c.closed !== false, layer);
         }
       }
-      if (fi === activeIndex && activeHoles && activeHoles.length) {
-        for (const h of activeHoles) {
-          const center = dxfPt({ x: h.cx, y: h.cy }, t);
-          entities += circle(center.x, center.y, h.r, 1);
-        }
+      // Активная фигура отдаёт отверстия из панели, остальные считаются по их настройкам.
+      const figureHoles = fi === activeIndex ? activeHoles : computeFigureExport(data, es).holes;
+      for (const h of figureHoles || []) {
+        const center = dxfPt({ x: h.cx, y: h.cy }, t);
+        entities += circle(center.x, center.y, h.r, 1);
       }
     }
   }
@@ -478,28 +480,26 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
 
 // Режим рисования: DXF собирается из независимых контуров и отрезков — всё
 // видимое как есть, независимо от того, из какого макета объект пришёл.
-export function exportDrawObjects(objects = [], filename = "datasheet.dxf") {
-  const dxfPt = (p) => {
-    const out = { x: p.x, y: -p.y };
-    // Ось Y переворачивается — направление дуги тоже.
-    if (Number(p.bulge)) out.bulge = -Number(p.bulge);
-    return out;
-  };
+export function buildDrawDxf(objects = []) {
   let entities = "";
   for (const o of objects) {
     if (!o || o.hidden) continue;
     // Эллипс уходит настоящей кривой, а не ломаной из отрезков.
     if (o.ellipse) {
-      entities += ellipseEntity((o.points || []).map((p) => ({ x: p.x, y: -p.y })), 0);
+      entities += ellipseEntity(o.points || [], 0);
       continue;
     }
-    const pts = (o.points || []).map(dxfPt);
+    const pts = o.points || [];
     if (pts.length < 2) continue;
     entities += contourEntity(pts, o.closed !== false, 0);
   }
   const header = `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
   const body = `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n`;
-  const blob = new Blob([header + body + `0\nEOF\n`], { type: "application/dxf" });
+  return header + body + `0\nEOF\n`;
+}
+
+export function exportDrawObjects(objects = [], filename = "datasheet.dxf") {
+  const blob = new Blob([buildDrawDxf(objects)], { type: "application/dxf" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -508,6 +508,11 @@ export function exportDrawObjects(objects = [], filename = "datasheet.dxf") {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+// «DXF выбранной» и «Только детали» отдают активную фигуру, остальные виды — весь лист.
+export function exportsAllFigures(viewMode, figureCount) {
+  return figureCount > 1 && (viewMode === "model" || viewMode === "all");
 }
 
 export function exportDxfMulti(figures, filename = "datasheet.dxf", activeHoles = [], activeIndex = 0) {

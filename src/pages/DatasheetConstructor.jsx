@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/lib/AuthContext";
+import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,7 +12,7 @@ import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterF
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
 import DxfExportPanel from "@/components/datasheet/DxfExportPanel";
 import TemplateList from "@/components/datasheet/TemplateList";
-import { exportDxf, exportDxfMulti, exportDrawObjects } from "@/lib/exportDxf";
+import { exportDxf, exportDxfMulti, exportDrawObjects, exportsAllFigures } from "@/lib/exportDxf";
 import { exportPlt, exportPltMulti } from "@/lib/exportPlt";
 import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } from "@/lib/exportDimensionsPdf";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
@@ -534,7 +535,7 @@ export default function DatasheetConstructor() {
       const wantDxf = format === "dxf" || format === "both";
       const wantPlt = format === "plt" || format === "both";
       const pltOpts = { pens: activeFigure?.exportState?.pltPens === "pens" ? "pens" : "flat" };
-      if (figures.length > 1 && data.construction_type !== 'custom') {
+      if (exportsAllFigures(viewMode, figures.length)) {
         if (wantDxf) exportDxfMulti(figures, `${baseName}.dxf`, holes, activeIndex);
         if (wantPlt) exportPltMulti(figures, `${baseName}.plt`, holes, activeIndex, pltOpts);
         await exportDimensionsPdfMulti(figures, holes, activeIndex, `${baseName}.pdf`);
@@ -1125,16 +1126,18 @@ export default function DatasheetConstructor() {
                   {user?.role === "admin" ? "İnzibatçı (Admin)" : "Dizayner"}
                 </span>
               </div>
-              {user?.role === "admin" && (
+              {isSupabaseConfigured && user?.role === "admin" && (
                 <DropdownMenuItem onClick={() => navigate("/users")} className="gap-2 cursor-pointer">
                   <Users className="w-4 h-4 text-zinc-600" />
                   İstifadəçilərin İdarəsi
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem onClick={() => navigate("/register")} className="gap-2 cursor-pointer">
-                <Plus className="w-4 h-4 text-zinc-600" />
-                Yeni İstifadəçi Əlavə Et
-              </DropdownMenuItem>
+              {isSupabaseConfigured && (
+                <DropdownMenuItem onClick={() => navigate("/register")} className="gap-2 cursor-pointer">
+                  <Plus className="w-4 h-4 text-zinc-600" />
+                  Yeni İstifadəçi Əlavə Et
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => logout(true)} className="gap-2 text-destructive cursor-pointer">
                 <LogOut className="w-4 h-4" />
                 Çıxış

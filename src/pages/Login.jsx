@@ -5,7 +5,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { LogIn, Mail, Lock, Loader2, ShieldCheck } from "lucide-react";
+import { LogIn, Mail, Lock, Loader2 } from "lucide-react";
 import AuthLayout from "@/components/AuthLayout";
 
 export default function Login() {
@@ -34,23 +34,6 @@ export default function Login() {
     }
   };
 
-  const handleQuickAdminLogin = async () => {
-    setError("");
-    setLoading(true);
-    try {
-      if (login) {
-        await login("admin@ecolife.az", "admin");
-      } else {
-        await base44.auth.loginViaEmailPassword("admin@ecolife.az", "admin");
-      }
-      navigate("/", { replace: true });
-    } catch (err) {
-      setError(err.message || "Giriş uğursuz oldu");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
     <AuthLayout
       icon={LogIn}
@@ -65,27 +48,6 @@ export default function Login() {
         </>
       }
     >
-      {/* Quick Admin Access Button */}
-      <Button
-        type="button"
-        variant="default"
-        className="w-full h-12 text-sm font-medium mb-4 bg-slate-900 hover:bg-slate-800 text-white shadow-sm flex items-center justify-center gap-2"
-        onClick={handleQuickAdminLogin}
-        disabled={loading}
-      >
-        <ShieldCheck className="w-5 h-5 text-emerald-400" />
-        Sürətli Giriş (Admin Rejimi)
-      </Button>
-
-      <div className="relative mb-6">
-        <div className="absolute inset-0 flex items-center">
-          <div className="w-full border-t border-border" />
-        </div>
-        <div className="relative flex justify-center text-xs uppercase">
-          <span className="bg-card px-3 text-muted-foreground">və ya email ilə</span>
-        </div>
-      </div>
-
       {error && (
         <div className="mb-4 p-3 rounded-lg bg-destructive/10 text-destructive text-sm">
           {error}
@@ -102,7 +64,7 @@ export default function Login() {
               type="email"
               autoComplete="email"
               autoFocus
-              placeholder="admin@ecolife.az"
+              placeholder="email@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="pl-10 h-12"
@@ -141,10 +103,6 @@ export default function Login() {
             "Daxil ol"
           )}
         </Button>
-
-        <p className="text-xs text-center text-muted-foreground mt-3">
-          Defolt Admin: <span className="font-mono text-slate-700">admin@ecolife.az</span> / <span className="font-mono text-slate-700">admin</span>
-        </p>
       </form>
     </AuthLayout>
   );

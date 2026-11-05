@@ -36,9 +36,17 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $distNew 'index.html'))) 
 
 Write-Step 'Keçid'
 & $Nssm stop $ServiceName | Out-Null
-if (Test-Path $distPrev) { Remove-Item $distPrev -Recurse -Force }
-Rename-Item $dist 'dist-prev'
-Rename-Item $distNew 'dist'
+try {
+  if (Test-Path $distPrev) { Remove-Item $distPrev -Recurse -Force }
+  Rename-Item $dist 'dist-prev'
+  Rename-Item $distNew 'dist'
+} catch {
+  # Keçid yarımçıq qalsa sayt dayanmış qalmasın: köhnə versiya geri qaytarılıb başladılır.
+  if (-not (Test-Path $dist) -and (Test-Path $distPrev)) { Rename-Item $distPrev 'dist' }
+  & $Nssm start $ServiceName | Out-Null
+  Restore-Code $prevSha
+  Fail "Keçid alınmadı: $($_.Exception.Message). Köhnə versiya işləyir."
+}
 & $Nssm start $ServiceName | Out-Null
 
 if (Test-Site) {

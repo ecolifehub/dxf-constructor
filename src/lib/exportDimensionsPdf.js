@@ -409,7 +409,7 @@ export async function exportDimensionsPdf(data, holes = [], splitOpts = null, fi
 export async function exportDrawObjectsPdf(objects = [], filename = "datasheet.pdf") {
   const visible = (objects || []).filter((o) => o && !o.hidden && (o.points || []).length >= 2);
   const polylines = visible.map((o) => ({
-    pts: objectPolyline(o).map((p) => ({ x: p.x, y: -p.y })),
+    pts: objectPolyline(o),
     closed: !!o.closed,
     strokeColor: o.color ? hexToRgb(o.color) : { r: 51, g: 51, b: 85 },
   }));
@@ -501,15 +501,11 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
   const circles = [];
   const figureInfos = [];
 
-  // PDF Y-axis is flipped relative to the editor (Y-down). Use raw transforms
-  // (same as editor) then flip Y on the final coordinates for 1:1 visual match.
-  const pdfPt = (p, t) => {
-    const r = transformPt(p, t);
-    return { x: r.x, y: -r.y };
-  };
+  // sy() сам переводит ось Y вверх в страницу PDF, поэтому координаты идут как на экране.
+  const pdfPt = transformPt;
   for (let fi = 0; fi < figures.length; fi++) {
     const f = figures[fi];
-    const t = f.transform || {}; // raw transform — no Y-negation
+    const t = f.transform || {};
     const fc = f.color ? hexToRgb(f.color) : null;
     const strokeColor = fc || { r: 51, g: 51, b: 85 };
     const fe = computeFigureExport(f.data, f.exportState);
@@ -529,7 +525,7 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
       for (let pi = 0; pi < fe.pieces.length; pi++) {
         if (figHidden.has(pi)) continue;
         const piece = fe.pieces[pi];
-        const pieceT = transforms[pi] || null; // raw piece transform — no Y-negation
+        const pieceT = transforms[pi] || null;
         const tp = pieceT ? transformPiece(piece, pieceT) : piece;
         const pts = tp.points || tp.outer;
         polylines.push({ pts: pts.map((p) => pdfPt(p, t)), closed: true, strokeColor, fillColor: f.color || "#64748b" });
