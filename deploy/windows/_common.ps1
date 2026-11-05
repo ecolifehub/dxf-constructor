@@ -1,5 +1,8 @@
 ﻿# install.ps1 və update.ps1 üçün ortaq parametrlər və köməkçi funksiyalar.
 
+# Kəsilməyən xətalar (məs. Rename-Item) skripti dayandırsın, köhnə versiya yeni kimi göstərilməsin.
+$ErrorActionPreference = 'Stop'
+
 $Root = 'C:\DxfConstructor'
 $RepoUrl = 'https://github.com/ecolifehub/dxf-constructor.git'
 $ServiceName = 'EcolifeDxf'
