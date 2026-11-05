@@ -6,6 +6,7 @@ import { registerFonts } from "./pdfFont";
 import { getContours, roundedContourPoints } from "./dxfHoles";
 import { computeFigureExport, pieceBounds } from "./figureExport";
 import { objectPolyline, objectMetrics, isCircleObject } from "./drawObjects";
+import { tr } from "@/lib/i18n";
 
 const num = (v) => Number(v) || 0;
 
@@ -245,14 +246,14 @@ function getBounds(polylines, circles) {
 }
 
 const TYPE_LABELS = {
-  linear: "Линейный", double_sided: "Двусторонний", triangle: "Треугольник",
-  square: "Квадрат", ring: "Кольцо", zigzag: "Зигзаг", snake: "Змейка",
-  polygon: "Многоугольник", circle: "Окружность", ellipse: "Эллипс", custom: "Контур",
+  linear: tr("Линейный"), double_sided: tr("Двусторонний"), triangle: tr("Треугольник"),
+  square: tr("Квадрат"), ring: tr("Кольцо"), zigzag: tr("Зигзаг"), snake: tr("Змейка"),
+  polygon: tr("Многоугольник"), circle: tr("Окружность"), ellipse: tr("Эллипс"), custom: tr("Контур"),
 };
 
 const PROFILE_LABELS = {
-  rectangular: "Прямоугольный", rounded: "Скруглённый", asymmetric: "Асимметричный",
-  recessed: "Встраиваемый", pendant: "Подвесной",
+  rectangular: tr("Прямоугольный"), rounded: tr("Скруглённый"), asymmetric: tr("Асимметричный"),
+  recessed: tr("Встраиваемый"), pendant: tr("Подвесной"),
 };
 
 export async function exportDimensionsPdf(data, holes = [], splitOpts = null, filename = "datasheet.pdf", color = null) {
@@ -267,10 +268,10 @@ export async function exportDimensionsPdf(data, holes = [], splitOpts = null, fi
 
   pdf.setFontSize(14);
   pdf.setFont("Roboto", "bold");
-  pdf.text("Технические размеры", pageW / 2, 15, { align: "center" });
+  pdf.text(tr("Технические размеры"), pageW / 2, 15, { align: "center" });
   pdf.setFontSize(10);
   pdf.setFont("Roboto", "normal");
-  pdf.text(`Модель: ${data.model || "—"}`, pageW / 2, 21, { align: "center" });
+  pdf.text(tr("Модель: {0}", data.model || "—"), pageW / 2, 21, { align: "center" });
 
   const drawX = 10, drawY = 27, drawW = pageW - 20, drawH = 120;
   pdf.setDrawColor(210);
@@ -326,16 +327,16 @@ export async function exportDimensionsPdf(data, holes = [], splitOpts = null, fi
   pdf.setTextColor(0, 100, 200);
   const type = data.construction_type || "linear";
   if (type === 'custom') {
-    pdf.text(`${geomW.toFixed(1)} мм`, sx((bounds.minX + bounds.maxX) / 2), sy(bounds.minY) + 5, { align: 'center' });
-    pdf.text(`${geomH.toFixed(1)} мм`, sx(bounds.minX) - 2, sy((bounds.minY + bounds.maxY) / 2), { angle: 90 });
+    pdf.text(tr("{0} мм", geomW.toFixed(1)), sx((bounds.minX + bounds.maxX) / 2), sy(bounds.minY) + 5, { align: 'center' });
+    pdf.text(tr("{0} мм", geomH.toFixed(1)), sx(bounds.minX) - 2, sy((bounds.minY + bounds.maxY) / 2), { angle: 90 });
   } else if (type === "linear") {
-    pdf.text(`L=${Math.round(num(data.length_mm))} мм`, sx(0), sy(0) + 5, { align: "center" });
-    pdf.text(`W=${Math.round(num(data.width_mm))} мм`, sx(num(data.length_mm) / 2) + 4, sy(0));
+    pdf.text(tr("L={0} мм", Math.round(num(data.length_mm))), sx(0), sy(0) + 5, { align: "center" });
+    pdf.text(tr("W={0} мм", Math.round(num(data.width_mm))), sx(num(data.length_mm) / 2) + 4, sy(0));
   } else if (type === "circle" || type === "ring") {
-    pdf.text(`R=${Math.round(num(data.ring_radius_mm))} мм`, sx(0) + 4, sy(num(data.ring_radius_mm) * 0.7));
+    pdf.text(tr("R={0} мм", Math.round(num(data.ring_radius_mm))), sx(0) + 4, sy(num(data.ring_radius_mm) * 0.7));
   } else if (type === "ellipse") {
-    pdf.text(`Rx=${Math.round(num(data.ellipse_rx_mm))} мм`, sx(num(data.ellipse_rx_mm)) + 4, sy(0));
-    pdf.text(`Ry=${Math.round(num(data.ellipse_ry_mm))} мм`, sx(0) + 4, sy(num(data.ellipse_ry_mm) * 0.7));
+    pdf.text(tr("Rx={0} мм", Math.round(num(data.ellipse_rx_mm))), sx(num(data.ellipse_rx_mm)) + 4, sy(0));
+    pdf.text(tr("Ry={0} мм", Math.round(num(data.ellipse_ry_mm))), sx(0) + 4, sy(num(data.ellipse_ry_mm) * 0.7));
   } else if (type === "snake" || type === "zigzag" || type === "double_sided") {
     const sides = Array.isArray(data.side_lengths) ? data.side_lengths : [];
     const pts = centerPts(buildPath(sides, Array.isArray(data.angles) ? data.angles : []));
@@ -360,39 +361,39 @@ export async function exportDimensionsPdf(data, holes = [], splitOpts = null, fi
   let tableY = drawY + drawH + 8;
   pdf.setFontSize(10);
   pdf.setFont("Roboto", "bold");
-  pdf.text("Параметры", 12, tableY);
+  pdf.text(tr("Параметры"), 12, tableY);
   tableY += 5;
   pdf.setFont("Roboto", "normal");
   pdf.setFontSize(8);
 
   const rows = [
-    ["Тип конструкции", TYPE_LABELS[type] || type],
-    ["Тип профиля", PROFILE_LABELS[data.profile_type] || data.profile_type || "—"],
-    ["Ширина (W)", `${num(data.width_mm)} мм`],
-    ["Высота (H)", `${num(data.height_mm)} мм`],
+    [tr("Тип конструкции"), TYPE_LABELS[type] || type],
+    [tr("Тип профиля"), PROFILE_LABELS[data.profile_type] || data.profile_type || "—"],
+    [tr("Ширина (W)"), tr("{0} мм", num(data.width_mm))],
+    [tr("Высота (H)"), tr("{0} мм", num(data.height_mm))],
   ];
   if (type === 'custom') {
-    rows.splice(1, 3, ['Габариты', `${geomW.toFixed(1)} × ${geomH.toFixed(1)} мм`], ['Областей материала', String(data.custom_contour?.polygons?.length || 0)]);
+    rows.splice(1, 3, [tr("Габариты"), tr("{0} × {1} мм", geomW.toFixed(1), geomH.toFixed(1))], [tr("Областей материала"), String(data.custom_contour?.polygons?.length || 0)]);
   }
-  if (type === "linear") rows.push(["Длина (L)", `${num(data.length_mm)} мм`]);
-  if (type === "circle" || type === "ring") rows.push(["Радиус (R)", `${num(data.ring_radius_mm)} мм`]);
+  if (type === "linear") rows.push([tr("Длина (L)"), tr("{0} мм", num(data.length_mm))]);
+  if (type === "circle" || type === "ring") rows.push([tr("Радиус (R)"), tr("{0} мм", num(data.ring_radius_mm))]);
   if (type === "ellipse") {
-    rows.push(["Радиус X (Rx)", `${num(data.ellipse_rx_mm)} мм`]);
-    rows.push(["Радиус Y (Ry)", `${num(data.ellipse_ry_mm)} мм`]);
+    rows.push([tr("Радиус X (Rx)"), tr("{0} мм", num(data.ellipse_rx_mm))]);
+    rows.push([tr("Радиус Y (Ry)"), tr("{0} мм", num(data.ellipse_ry_mm))]);
   }
   if (type !== "linear" && type !== "circle" && type !== "ring") {
     const sides = Array.isArray(data.side_lengths) ? data.side_lengths : [];
     const angles = Array.isArray(data.angles) ? data.angles : [];
-    if (sides.length) rows.push(["Стороны, мм", sides.map((s) => Math.round(num(s))).join(" × ")]);
-    if (angles.length) rows.push(["Углы, °", angles.map((a) => Math.round(num(a))).join(" × ")]);
+    if (sides.length) rows.push([tr("Стороны, мм"), sides.map((s) => Math.round(num(s))).join(" × ")]);
+    if (angles.length) rows.push([tr("Углы, °"), angles.map((a) => Math.round(num(a))).join(" × ")]);
   }
   if (holes && holes.length) {
-    rows.push(["Отверстий", `${holes.length} шт`]);
-    if (holes[0]) rows.push(["Диаметр отверстий", `${Math.round(num(holes[0].r) * 2)} мм`]);
+    rows.push([tr("Отверстий"), tr("{0} шт", holes.length)]);
+    if (holes[0]) rows.push([tr("Диаметр отверстий"), tr("{0} мм", Math.round(num(holes[0].r) * 2))]);
   }
   if (splitOpts) {
-    rows.push(["Разделение", "Да"]);
-    rows.push(["Зазор", `${num(splitOpts.gap)} мм`]);
+    rows.push([tr("Разделение"), tr("Да")]);
+    rows.push([tr("Зазор"), tr("{0} мм", num(splitOpts.gap))]);
   }
 
   for (const [label, value] of rows) {
@@ -422,10 +423,10 @@ export async function exportDrawObjectsPdf(objects = [], filename = "datasheet.p
 
   pdf.setFontSize(14);
   pdf.setFont("Roboto", "bold");
-  pdf.text("Контуры и отрезки", pageW / 2, 15, { align: "center" });
+  pdf.text(tr("Контуры и отрезки"), pageW / 2, 15, { align: "center" });
   pdf.setFontSize(10);
   pdf.setFont("Roboto", "normal");
-  pdf.text(`Объектов: ${visible.length}`, pageW / 2, 21, { align: "center" });
+  pdf.text(tr("Объектов: {0}", visible.length), pageW / 2, 21, { align: "center" });
 
   const drawX = 10, drawY = 27, drawW = pageW - 20, drawH = 120;
   pdf.setDrawColor(210);
@@ -456,17 +457,17 @@ export async function exportDrawObjectsPdf(objects = [], filename = "datasheet.p
 
   pdf.setFontSize(7);
   pdf.setTextColor(0, 100, 200);
-  pdf.text(`${geomW.toFixed(1)} мм`, sx((bounds.minX + bounds.maxX) / 2), sy(bounds.minY) + 5, { align: "center" });
-  pdf.text(`${geomH.toFixed(1)} мм`, sx(bounds.minX) - 2, sy((bounds.minY + bounds.maxY) / 2), { angle: 90 });
+  pdf.text(tr("{0} мм", geomW.toFixed(1)), sx((bounds.minX + bounds.maxX) / 2), sy(bounds.minY) + 5, { align: "center" });
+  pdf.text(tr("{0} мм", geomH.toFixed(1)), sx(bounds.minX) - 2, sy((bounds.minY + bounds.maxY) / 2), { angle: 90 });
   pdf.setTextColor(0);
 
   let tableY = drawY + drawH + 8;
   pdf.setFontSize(10);
   pdf.setFont("Roboto", "bold");
-  pdf.text("Объекты", 12, tableY);
+  pdf.text(tr("Объекты"), 12, tableY);
   tableY += 5;
   pdf.setFontSize(8);
-  const headers = ["№", "Тип", "Отрезков", "Длина, мм", "Габарит, мм"];
+  const headers = ["№", tr("Тип"), tr("Отрезков"), tr("Длина, мм"), tr("Габарит, мм")];
   const colX = [14, 30, 70, 105, 145];
   pdf.setFillColor(240, 240, 240);
   pdf.rect(10, tableY - 4, 190, 5, "F");
@@ -477,7 +478,7 @@ export async function exportDrawObjectsPdf(objects = [], filename = "datasheet.p
     const m = objectMetrics(o);
     const row = [
       String(i + 1),
-      o.ellipse ? "Эллипс" : isCircleObject(o) ? "Окружность" : o.closed ? "Контур" : "Отрезок",
+      o.ellipse ? tr("Эллипс") : isCircleObject(o) ? tr("Окружность") : o.closed ? tr("Контур") : tr("Отрезок"),
       (o.ellipse || isCircleObject(o)) ? "—" : String(m.segments),
       m.total.toFixed(1),
       `${m.width.toFixed(0)}×${m.height.toFixed(0)}`,
@@ -585,10 +586,10 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
 
   pdf.setFontSize(14);
   pdf.setFont("Roboto", "bold");
-  pdf.text("Технические размеры", pageW / 2, 15, { align: "center" });
+  pdf.text(tr("Технические размеры"), pageW / 2, 15, { align: "center" });
   pdf.setFontSize(10);
   pdf.setFont("Roboto", "normal");
-  pdf.text(`Макет: ${figures.length} фиг.`, pageW / 2, 21, { align: "center" });
+  pdf.text(tr("Макет: {0} фиг.", figures.length), pageW / 2, 21, { align: "center" });
 
   const drawX = 10, drawY = 27, drawW = pageW - 20, drawH = 120;
   pdf.setDrawColor(210);
@@ -645,12 +646,12 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
   let tableY = drawY + drawH + 6;
   pdf.setFont("Roboto", "bold");
   pdf.setFontSize(10);
-  pdf.text("Технические данные моделей", 10, tableY);
+  pdf.text(tr("Технические данные моделей"), 10, tableY);
   tableY += 4;
 
   const colX = [12, 22, 50, 78, 108, 130, 150, 172];
   const colW = [10, 28, 28, 30, 22, 20, 22, 18];
-  const headers = ["Фиг.", "Тип", "W×H", "Размеры", "Отв.", "Дет.", "Зазор", "Цвет"];
+  const headers = [tr("Фиг."), tr("Тип"), "W×H", tr("Размеры"), tr("Отв."), tr("Дет."), tr("Зазор"), tr("Цвет")];
   pdf.setFontSize(7);
   pdf.setFont("Roboto", "bold");
   pdf.setDrawColor(180);
@@ -703,12 +704,12 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
     tableY += 4;
     pdf.setFont("Roboto", "bold");
     pdf.setFontSize(10);
-    pdf.text("Детали разделения", 10, tableY);
+    pdf.text(tr("Детали разделения"), 10, tableY);
     tableY += 4;
     pdf.setFontSize(7);
     pdf.setFillColor(240, 240, 240);
     pdf.rect(10, tableY - 3, 190, 5, "F");
-    const pHeaders = ["Фиг.", "Деталь", "W×H, мм", "Периметр, мм", "Отверстий"];
+    const pHeaders = [tr("Фиг."), tr("Деталь"), tr("W×H, мм"), tr("Периметр, мм"), tr("Отверстий")];
     const pColX = [12, 22, 40, 80, 120];
     for (let i = 0; i < pHeaders.length; i++) pdf.text(pHeaders[i], pColX[i], tableY);
     tableY += 5;

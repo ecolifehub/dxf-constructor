@@ -1,18 +1,19 @@
+import { tr } from "@/lib/i18n";
 export const field = (record, code, fallback = '') => record.values.find(([c]) => c === code)?.[1] ?? fallback;
 export function numberField(record, code, fallback = 0) {
   const n = Number(field(record, code, fallback));
-  if (!Number.isFinite(n)) throw new Error('В DXF обнаружена некорректная координата.');
+  if (!Number.isFinite(n)) throw new Error(tr("В DXF обнаружена некорректная координата."));
   return n;
 }
 export function readDxfDocument(text) {
-  if (text.startsWith('AutoCAD Binary DXF') || text.includes('\0')) throw new Error('Бинарный DXF не поддерживается. Сохраните чертёж как ASCII DXF.');
+  if (text.startsWith('AutoCAD Binary DXF') || text.includes('\0')) throw new Error(tr("Бинарный DXF не поддерживается. Сохраните чертёж как ASCII DXF."));
   const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
   while (lines.length && !lines.at(-1).trim()) lines.pop();
-  if (lines.length % 2) throw new Error('Неверная структура DXF: неполная пара данных.');
+  if (lines.length % 2) throw new Error(tr("Неверная структура DXF: неполная пара данных."));
   const pairs = [];
   for (let i = 0; i < lines.length; i += 2) {
     const code = Number(lines[i].trim());
-    if (!Number.isInteger(code)) throw new Error('Файл не является текстовым DXF.');
+    if (!Number.isInteger(code)) throw new Error(tr("Файл не является текстовым DXF."));
     pairs.push([code, lines[i + 1].trim()]);
   }
   let section = '', current = null, units = 0;
@@ -46,6 +47,6 @@ export function readDxfDocument(text) {
     else if (record.type === 'ENDBLK') block = null;
     else if (block) block.entities.push(record);
   }
-  if (!sections.ENTITIES.length) throw new Error('В файле нет объектов в разделе ENTITIES.');
+  if (!sections.ENTITIES.length) throw new Error(tr("В файле нет объектов в разделе ENTITIES."));
   return { entities: pack(sections.ENTITIES), blocks, units };
 }

@@ -5,9 +5,10 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Checkbox } from "@/components/ui/checkbox";
 import { LUMINAIRE_TYPES } from "@/lib/luminaireTypes";
+import { tr } from "@/lib/i18n";
 
 const PROFILE_SHORT = {
-  rectangular: "Прям.", rounded: "Скругл.", asymmetric: "Асимм.", recessed: "Встр.", pendant: "Подвес.",
+  rectangular: tr("Прям."), rounded: tr("Скругл."), asymmetric: tr("Асимм."), recessed: tr("Встр."), pendant: tr("Подвес."),
 };
 
 const TYPE_LABELS = LUMINAIRE_TYPES.reduce((acc, t) => {
@@ -42,10 +43,10 @@ function TemplateItem({ t, editingId, editName, setEditName, startEdit, commitEd
               }}
               className="h-7 text-sm px-1.5"
             />
-            <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" onClick={() => commitEdit(t)} title="Сохранить">
+            <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" onClick={() => commitEdit(t)} title={tr("Сохранить")}>
               <Check className="w-3.5 h-3.5" />
             </Button>
-            <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" onClick={cancelEdit} title="Отмена">
+            <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" onClick={cancelEdit} title={tr("Отмена")}>
               <X className="w-3.5 h-3.5" />
             </Button>
           </div>
@@ -61,7 +62,7 @@ function TemplateItem({ t, editingId, editName, setEditName, startEdit, commitEd
                 <Button
                   size="icon" variant="outline" className="h-6 w-6 border-zinc-200"
                   onClick={() => startEdit(t)}
-                  title="Редактировать модель"
+                  title={tr("Редактировать модель")}
                 >
                   <Pencil className="w-3 h-3" />
                 </Button>
@@ -69,7 +70,7 @@ function TemplateItem({ t, editingId, editName, setEditName, startEdit, commitEd
               <Button
                 size="icon" variant="outline" className="h-6 w-6 border-zinc-200"
                 onClick={() => onDuplicate(t)}
-                title="Дублировать"
+                title={tr("Дублировать")}
               >
                 <Copy className="w-3 h-3" />
               </Button>
@@ -77,7 +78,7 @@ function TemplateItem({ t, editingId, editName, setEditName, startEdit, commitEd
                 <Button
                   size="icon" variant="outline" className="h-6 w-6 border-zinc-200 text-destructive hover:text-destructive"
                   onClick={() => onDelete(t)}
-                  title="Удалить"
+                  title={tr("Удалить")}
                 >
                   <Trash2 className="w-3 h-3" />
                 </Button>
@@ -95,13 +96,13 @@ export default function TemplateList({ templates, onLoad, onDelete, onDuplicate,
   const [editName, setEditName] = useState("");
 
   if (loading) {
-    return <div className="text-xs text-muted-foreground p-4">Загрузка шаблонов…</div>;
+    return <div className="text-xs text-muted-foreground p-4">{tr("Загрузка шаблонов…")}</div>;
   }
   if (!templates.length) {
     return (
       <div className="text-xs text-muted-foreground p-6 text-center">
         <FileText className="w-6 h-6 mx-auto mb-2 opacity-40" />
-        Нет сохранённых шаблонов.<br />Настройте параметры и сохраните.
+        {tr("Нет сохранённых шаблонов.")}<br />{tr("Настройте параметры и сохраните.")}
       </div>
     );
   }
@@ -147,7 +148,7 @@ export default function TemplateList({ templates, onLoad, onDelete, onDuplicate,
           groupKeys.map((key) => (
             <div key={key}>
               <div className="flex items-center gap-2 px-1 mb-1.5">
-                <span className="text-xs font-bold uppercase tracking-wider text-blue-700 truncate">{key}</span>
+                <span className="text-xs font-bold uppercase tracking-wider text-blue-700 truncate">{tr(key)}</span>
                 <span className="text-[10px] font-semibold text-blue-400">{groups[key].length}</span>
                 <div className="flex-1 border-b border-border/60" />
               </div>

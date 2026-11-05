@@ -1,6 +1,7 @@
 import React from "react";
 import { Button } from "@/components/ui/button";
 import { objectMetrics } from "@/lib/drawObjects";
+import { tr } from "@/lib/i18n";
 
 const n1 = (v) => (Math.round((Number(v) || 0) * 10) / 10).toFixed(1);
 
@@ -8,7 +9,7 @@ export default function ObjectDimensions({ object, index = 0, selectedVertex = n
   if (!object) {
     return (
       <div className="text-[11px] leading-relaxed text-zinc-400">
-        Выберите контур или отрезок — здесь появятся его размеры.
+        {tr("Выберите контур или отрезок — здесь появятся его размеры.")}
       </div>
     );
   }
@@ -23,9 +24,9 @@ export default function ObjectDimensions({ object, index = 0, selectedVertex = n
     <div className="space-y-2">
       <div className="flex items-baseline justify-between">
         <span className="text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
-          {object.ellipse ? `Эллипс ${index + 1}` : m.circle ? `Окружность ${index + 1}` : object.closed ? `Контур ${index + 1}` : `Отрезок ${index + 1}`}
+          {object.ellipse ? tr("Эллипс {0}", index + 1) : m.circle ? tr("Окружность {0}", index + 1) : object.closed ? tr("Контур {0}", index + 1) : tr("Отрезок {0}", index + 1)}
         </span>
-        <span className="font-mono text-[10px] text-zinc-400">{(object.ellipse || m.circle) ? "кривая" : `${m.segments} отр.`}</span>
+        <span className="font-mono text-[10px] text-zinc-400">{(object.ellipse || m.circle) ? tr("кривая") : tr("{0} отр.", m.segments)}</span>
       </div>
 
       <div className="flex flex-wrap gap-1">
@@ -63,17 +64,17 @@ export default function ObjectDimensions({ object, index = 0, selectedVertex = n
 
       <div className="space-y-0.5 border-t border-zinc-200 pt-2 font-mono text-[11px] text-zinc-700">
         <div className="flex justify-between">
-          <span className="text-zinc-400">Габарит</span>
-          <span>{n1(m.width)}×{n1(m.height)} мм</span>
+          <span className="text-zinc-400">{tr("Габарит")}</span>
+          <span>{n1(m.width)}×{n1(m.height)} {tr("мм")}</span>
         </div>
         <div className="flex justify-between">
-          <span className="text-zinc-400">{object.closed ? "Периметр" : "Длина"}</span>
-          <span>{n1(m.total)} мм</span>
+          <span className="text-zinc-400">{object.closed ? tr("Периметр") : tr("Длина")}</span>
+          <span>{n1(m.total)} {tr("мм")}</span>
         </div>
         {object.closed && (
           <div className="flex justify-between">
-            <span className="text-zinc-400">Площадь</span>
-            <span>{(m.area / 100).toFixed(2)} см²</span>
+            <span className="text-zinc-400">{tr("Площадь")}</span>
+            <span>{(m.area / 100).toFixed(2)} {tr("см²")}</span>
           </div>
         )}
       </div>
@@ -85,9 +86,9 @@ export default function ObjectDimensions({ object, index = 0, selectedVertex = n
           className="w-full h-7 text-[11px]"
           disabled={!canSplit}
           onClick={onSplit}
-          title="Разделить отрезок в выбранной вершине"
+          title={tr("Разделить отрезок в выбранной вершине")}
         >
-          Разделить на два
+          {tr("Разделить на два")}
         </Button>
       )}
     </div>

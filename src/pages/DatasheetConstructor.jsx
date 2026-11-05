@@ -6,7 +6,7 @@ import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Ruler, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut } from "lucide-react";
+import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Languages, Check } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -37,6 +37,10 @@ import ObjectDimensions from '@/components/datasheet/ObjectDimensions';
 import ContourDrawToolbar from '@/components/datasheet/ContourDrawToolbar';
 import MeasurePanel from '@/components/datasheet/MeasurePanel';
 import GroupHeading from "@/components/datasheet/GroupHeading";
+import AiAssistant from "@/components/datasheet/AiAssistant";
+import BuiltinTemplateList from "@/components/datasheet/BuiltinTemplateList";
+import { applyActions, buildAiContext } from "@/lib/aiActions";
+import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { Pencil, Square as SquareIcon } from 'lucide-react';
 
 const DEFAULT_DATA = {
@@ -341,7 +345,7 @@ export default function DatasheetConstructor() {
     const regions = buildDrawRegions(drawObjects);
     const segments = objectsToSegments(drawObjects);
     if (!regions.length && !segments.length) {
-      alert("В рисунке нечего сохранять — нарисуйте контуры или отрезки.");
+      alert(tr("В рисунке нечего сохранять — нарисуйте контуры или отрезки."));
       return;
     }
     setSaving(true);
@@ -351,7 +355,7 @@ export default function DatasheetConstructor() {
       await base44.entities.Datasheet.create({
         ...rest,
         name: DRAW_GROUP,
-        model: `${DRAW_GROUP} ${groupCount + 1}`,
+        model: `${tr(DRAW_GROUP)} ${groupCount + 1}`,
         construction_type: "custom",
         custom_contour: { polygons: regions },
         draw_segments: segments,
@@ -362,7 +366,7 @@ export default function DatasheetConstructor() {
       });
       await loadTemplates();
     } catch (e) {
-      alert("Не удалось сохранить: " + (e.message || e));
+      alert(tr("Не удалось сохранить: ") + (e.message || e));
     } finally {
       setSaving(false);
     }
@@ -373,7 +377,7 @@ export default function DatasheetConstructor() {
       await handleSaveDrawing();
       return;
     }
-    const name = (data.name?.trim() || data.model?.trim() || "Шаблон");
+    const name = (data.name?.trim() || data.model?.trim() || tr("Шаблон"));
     if (!data.name?.trim()) setData((prev) => ({ ...prev, name }));
     setSaving(true);
     try {
@@ -386,7 +390,7 @@ export default function DatasheetConstructor() {
       }
       await loadTemplates();
     } catch (e) {
-      alert("Не удалось сохранить: " + (e.message || e));
+      alert(tr("Не удалось сохранить: ") + (e.message || e));
     } finally {
       setSaving(false);
     }
@@ -394,8 +398,8 @@ export default function DatasheetConstructor() {
 
   const handleReverseAction = async () => {
     // After activating reverse, offer to save the source as a template
-    if (window.confirm('Сохранить исходник как шаблон перед созданием негатива?')) {
-      const name = window.prompt('Название шаблона:', data.model || data.name || 'Исходник');
+    if (window.confirm(tr("Сохранить исходник как шаблон перед созданием негатива?"))) {
+      const name = window.prompt(tr("Название шаблона:"), data.model || data.name || tr("Исходник"));
       if (name && name.trim()) {
         try {
           const payload = { ...data, name: name.trim(), model: name.trim(), is_template: true };
@@ -406,7 +410,7 @@ export default function DatasheetConstructor() {
           }
           await loadTemplates();
         } catch (e) {
-          alert('Не удалось сохранить исходник: ' + (e.message || e));
+          alert(tr("Не удалось сохранить исходник: ") + (e.message || e));
         }
       }
     }
@@ -415,7 +419,7 @@ export default function DatasheetConstructor() {
       const { polygons } = createReverseContour(figures, workPlane);
       const baseNum = figures.filter((f) => f.data.construction_type === 'custom').length + 1;
       const newFigures = polygons.map((poly, i) => {
-        const name = `Негатив ${baseNum + i}`;
+        const name = tr("Негатив {0}", baseNum + i);
         const fig = makeFigure({ ...DEFAULT_DATA, construction_type: 'custom', custom_contour: { polygons: [poly] }, model: name, name, side_lengths: [], angles: [], filled: true });
         fig.isReverse = true;
         return fig;
@@ -425,7 +429,7 @@ export default function DatasheetConstructor() {
       setViewResetVersion((v) => v + 1);
       setCustomView(false);
     } catch (e) {
-      setReverseError(e.message || 'Не удалось создать негатив.');
+      setReverseError(e.message || tr("Не удалось создать негатив."));
     }
   };
 
@@ -495,8 +499,44 @@ export default function DatasheetConstructor() {
     setActiveIndex(0);
   };
 
+  const handleLoadBuiltin = (template) => {
+    const name = tr(template.label);
+    handleLoadTemplate({ ...DEFAULT_DATA, ...template.data, name, model: name });
+  };
+
+  const changeLanguage = (value) => {
+    if (value === getLanguage()) return;
+    // Смена языка перезагружает страницу, а несохранённая работа живёт только в памяти.
+    if (window.confirm(tr("Страница перезагрузится, несохранённые фигуры будут потеряны. Продолжить?"))) setLanguage(value);
+  };
+
+  const getAiContext = () => buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang: getLanguage() });
+
+  // «Применить» в AI-помощнике: проект меняется целиком, поэтому отмена — один снимок.
+  const applyAiActions = (actions) => {
+    const snapshot = { figures, activeIndex, workPlane, viewMode };
+    const next = applyActions(snapshot, actions, {
+      makeFigure, baseData: DEFAULT_DATA, emptyData: EMPTY_DATA, exportDefaults: DEFAULT_EXPORT_STATE, templates,
+    });
+    setFigures(next.figures);
+    setActiveIndex(next.activeIndex);
+    setWorkPlane(next.workPlane);
+    setViewResetVersion((v) => v + 1);
+    setCustomView(false);
+    setAiEffects(next.effects);
+    return snapshot;
+  };
+
+  const undoAiActions = (snapshot) => {
+    setFigures(snapshot.figures);
+    setActiveIndex(snapshot.activeIndex);
+    setWorkPlane(snapshot.workPlane);
+    setViewMode(snapshot.viewMode);
+    setViewResetVersion((v) => v + 1);
+  };
+
   const handleDuplicate = async (t) => {
-    const model = prompt("Название копии модели:", `${t.model || ""} (копия)`);
+    const model = prompt(tr("Название копии модели:"), tr("{0} (копия)", t.model || ""));
     if (model === null) return;
     const { id, created_date, updated_date, created_by_id, ...rest } = t;
     const dup = { ...rest, model: model.trim(), is_template: true };
@@ -504,18 +544,18 @@ export default function DatasheetConstructor() {
       await base44.entities.Datasheet.create(dup);
       await loadTemplates();
     } catch (e) {
-      alert("Не удалось дублировать: " + (e.message || e));
+      alert(tr("Не удалось дублировать: ") + (e.message || e));
     }
   };
 
   const handleDelete = async (t) => {
-    if (!confirm(`Удалить шаблон «${t.name || t.model}»?`)) return;
+    if (!confirm(tr("Удалить шаблон «{0}»?", t.name || t.model))) return;
     try {
       await base44.entities.Datasheet.delete(t.id);
       if (data.id === t.id) handleNew();
       await loadTemplates();
     } catch (e) {
-      alert("Не удалось удалить: " + (e.message || e));
+      alert(tr("Не удалось удалить: ") + (e.message || e));
     }
   };
 
@@ -525,7 +565,7 @@ export default function DatasheetConstructor() {
       if (data.id === t.id) setData({ ...data, model: newModel });
       await loadTemplates();
     } catch (e) {
-      alert("Не удалось изменить модель: " + (e.message || e));
+      alert(tr("Не удалось изменить модель: ") + (e.message || e));
     }
   };
 
@@ -545,13 +585,32 @@ export default function DatasheetConstructor() {
         await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color);
       }
     } catch (e) {
-      alert("Ошибка экспорта: " + (e.message || e));
+      alert(tr("Ошибка экспорта: ") + (e.message || e));
     }
   };
 
   const handleHeaderExport = useCallback(() => {
     handleConfirmExport(exportReadyRef.current.holes, exportReadyRef.current.splitOpts);
   }, [handleConfirmExport]);
+
+  // Сохранение, смена вида и экспорт идут после применения: им нужен уже обновлённый проект.
+  const [aiEffects, setAiEffects] = useState([]);
+  useEffect(() => {
+    if (!aiEffects.length) return;
+    const effects = aiEffects;
+    setAiEffects([]);
+    (async () => {
+      for (const effect of effects) {
+        if (effect.type === "set_view") handleViewMode(effect.mode);
+        if (effect.type === "export") await handleConfirmExport(exportReadyRef.current.holes, exportReadyRef.current.splitOpts, effect.format);
+        if (effect.type === "save_template") {
+          const { id, created_date, updated_date, created_by_id, ...rest } = effect.data;
+          await base44.entities.Datasheet.create({ ...rest, name: effect.name, model: effect.name, is_template: true });
+          await loadTemplates();
+        }
+      }
+    })().catch((e) => alert(tr("Ошибка экспорта: ") + (e.message || e)));
+  }, [aiEffects]);
 
   // Режим рисования работает с независимыми объектами: выбранный объект
   // выделяется целиком, правки пишутся в него.
@@ -617,13 +676,13 @@ export default function DatasheetConstructor() {
     if (!draft) return;
     try {
       await base44.entities.Layout.create({
-        name: `Макет ${layouts.length + 1}`,
+        name: tr("Макет {0}", layouts.length + 1),
         kind: draft.kind,
         polygons: draft.polygons,
       });
       await loadLayouts();
     } catch (e) {
-      alert("Не удалось сохранить макет: " + (e.message || e));
+      alert(tr("Не удалось сохранить макет: ") + (e.message || e));
     }
   }, [drawObjects, drawSelectedIds, layouts.length, loadLayouts]);
 
@@ -649,12 +708,12 @@ export default function DatasheetConstructor() {
   }, [data, setData, drawMode, openAsDrawing]);
 
   const handleDeleteLayout = useCallback(async (layout) => {
-    if (!confirm(`Удалить макет «${layout.name}»?`)) return;
+    if (!confirm(tr("Удалить макет «{0}»?", layout.name))) return;
     try {
       await base44.entities.Layout.delete(layout.id);
       await loadLayouts();
     } catch (e) {
-      alert("Не удалось удалить макет: " + (e.message || e));
+      alert(tr("Не удалось удалить макет: ") + (e.message || e));
     }
   }, [loadLayouts]);
 
@@ -667,7 +726,7 @@ export default function DatasheetConstructor() {
     try {
       await exportDrawObjectsPdf(drawObjects, `datasheet_${data.model || "draw"}.pdf`);
     } catch (e) {
-      alert("Ошибка экспорта: " + (e.message || e));
+      alert(tr("Ошибка экспорта: ") + (e.message || e));
     }
   }, [drawObjects, data.model]);
 
@@ -886,7 +945,7 @@ export default function DatasheetConstructor() {
             />
           )}
           <div className="absolute bottom-14 left-1/2 -translate-x-1/2 text-[11px] text-zinc-500 pointer-events-none whitespace-nowrap">
-            {(hideModel || data.view_angle === "top") ? "Перетащить фигуру · линии/детали" : "Поверните для вращения"}
+            {(hideModel || data.view_angle === "top") ? tr("Перетащить фигуру · линии/детали") : tr("Поверните для вращения")}
           </div>
         </main>
         {!activeTab && (
@@ -914,7 +973,7 @@ export default function DatasheetConstructor() {
           saving={saving}
         />
 
-        <MobileBottomSheet open={activeTab === 'work'} onClose={() => setActiveTab(null)} title={drawMode ? "Контуры и отрезки" : "Работа"}>
+        <MobileBottomSheet open={activeTab === 'work'} onClose={() => setActiveTab(null)} title={drawMode ? tr("Контуры и отрезки") : tr("Работа")}>
           <div className="space-y-4">
             {drawMode ? (
               <>
@@ -938,12 +997,12 @@ export default function DatasheetConstructor() {
                 <div className="space-y-2 border-t border-zinc-200 pt-3">
                   <Button className="w-full gap-1.5" onClick={handleCreateLayout} disabled={!layoutDraft}>
                     <SquareIcon className="w-4 h-4" />
-                    Создать макет
+                    {tr("Создать макет")}
                   </Button>
                   <p className="text-[11px] leading-tight text-zinc-500">
                     {layoutDraft
-                      ? (layoutDraft.kind === "ring" ? "Макет между контурами." : "Заполненный макет по контуру.")
-                      : "Выделите один замкнутый контур либо два — один внутри другого."}
+                      ? (layoutDraft.kind === "ring" ? tr("Макет между контурами.") : tr("Заполненный макет по контуру."))
+                      : tr("Выделите один замкнутый контур либо два — один внутри другого.")}
                   </p>
                   <div className="grid grid-cols-2 gap-2">
                     <Button variant="outline" onClick={exportDrawDxf}>DXF</Button>
@@ -951,7 +1010,7 @@ export default function DatasheetConstructor() {
                   </div>
                 </div>
                 <div className="border-t border-zinc-200 pt-3">
-                  <GroupHeading count={layouts.length} className="mb-2">Автосохранённые</GroupHeading>
+                  <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
                   <LayoutList
                     layouts={layouts}
                     loading={layoutsLoading}
@@ -968,20 +1027,20 @@ export default function DatasheetConstructor() {
               onDelete={() => deleteFigure(activeIndex)}
             />
             <div className="pb-3 border-b border-zinc-200">
-              <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">Рабочая плоскость, мм</div>
+              <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">{tr("Рабочая плоскость, мм")}</div>
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">Ширина</Label>
+                  <Label className="text-[11px] text-muted-foreground">{tr("Ширина")}</Label>
                   <Input type="number" value={workPlane.width} onChange={(e) => setWorkPlane((p) => ({ ...p, width: Number(e.target.value) || 0 }))} />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">Высота</Label>
+                  <Label className="text-[11px] text-muted-foreground">{tr("Высота")}</Label>
                   <Input type="number" value={workPlane.height} onChange={(e) => setWorkPlane((p) => ({ ...p, height: Number(e.target.value) || 0 }))} />
                 </div>
               </div>
               <Button onClick={handleReverseAction} variant="outline" className="w-full mt-2 gap-1.5 border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 hover:text-amber-800">
                 <FlipHorizontal2 className="w-4 h-4" />
-                Реверс (негатив)
+                {tr("Реверс (негатив)")}
               </Button>
               <div className="grid grid-cols-2 gap-2 mt-2">
                 <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} />
@@ -1030,7 +1089,18 @@ export default function DatasheetConstructor() {
           </div>
         </MobileBottomSheet>
 
-        <MobileBottomSheet open={activeTab === 'templates'} onClose={() => setActiveTab(null)} title="Шаблоны">
+        <MobileBottomSheet open={activeTab === 'templates'} onClose={() => setActiveTab(null)} title={tr("Шаблоны")}>
+          <div className="mb-4 flex items-center gap-2">
+            {LANGUAGES.map((language) => (
+              <Button key={language.value} size="sm" variant={language.value === getLanguage() ? "default" : "outline"} onClick={() => changeLanguage(language.value)}>
+                {language.label}
+              </Button>
+            ))}
+            <Button size="sm" variant="outline" className="ml-auto gap-1.5 text-destructive" onClick={() => logout(true)}>
+              <LogOut className="w-3.5 h-3.5" /> {tr("Выход")}
+            </Button>
+          </div>
+          <div className="mb-4"><BuiltinTemplateList onLoad={(template) => { handleLoadBuiltin(template); setActiveTab(null); }} /></div>
           <TemplateList
             templates={templates}
             loading={loading}
@@ -1042,7 +1112,7 @@ export default function DatasheetConstructor() {
             onRename={handleRename}
           />
           <div className="mt-4 border-t border-zinc-200 pt-3">
-            <GroupHeading count={layouts.length} className="mb-2">Автосохранённые</GroupHeading>
+            <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
             <LayoutList
               layouts={layouts}
               loading={layoutsLoading}
@@ -1056,12 +1126,10 @@ export default function DatasheetConstructor() {
       <div className={isMobile ? "hidden" : "h-screen w-screen flex flex-col bg-zinc-100 overflow-hidden"}>
       <header className="shrink-0 border-b border-zinc-200 bg-white/90 backdrop-blur px-6 py-3 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-zinc-900 text-white flex items-center justify-center">
-            <Ruler className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="text-base font-semibold leading-tight text-zinc-900">DXF Конструктор</h1>
-            <p className="text-[11px] text-zinc-500 leading-tight">Модель · механические параметры</p>
+          <img src="/ecolife-logo.png" alt="Ecolife" className="h-8 w-auto" />
+          <div className="border-l border-zinc-200 pl-3">
+            <h1 className="text-base font-semibold leading-tight text-zinc-900">{tr("DXF Конструктор")}</h1>
+            <p className="text-[11px] text-zinc-500 leading-tight">{tr("Модель · механические параметры")}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -1070,28 +1138,28 @@ export default function DatasheetConstructor() {
               <Button
                 variant="outline"
                 className="gap-1.5 border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 hover:text-blue-800"
-                title="Режим отображения: 3D-модель или плоское DXF-превью"
+                title={tr("Режим отображения: 3D-модель или плоское DXF-превью")}
               >
                 {viewMode === "draw" ? <Pencil className="w-4 h-4" /> : viewMode === "model" ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                {viewMode === "draw" ? "Рисование" : viewMode === "model" ? "3D модель" : viewMode === "all" ? "Все DXF" : viewMode === "pieces" ? "Только детали" : "DXF модели"}
+                {viewMode === "draw" ? tr("Рисование") : viewMode === "model" ? tr("3D модель") : viewMode === "all" ? tr("Все DXF") : viewMode === "pieces" ? tr("Только детали") : tr("DXF модели")}
                 <ChevronDown className="w-3.5 h-3.5" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={() => handleViewMode("model")} className="gap-2">
-                <Eye className="w-4 h-4" /> 3D модель
+                <Eye className="w-4 h-4" /> {tr("3D модель")}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleViewMode("all")} className="gap-2">
-                <EyeOff className="w-4 h-4" /> Все DXF
+                <EyeOff className="w-4 h-4" /> {tr("Все DXF")}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleViewMode("active")} className="gap-2">
-                <EyeOff className="w-4 h-4" /> DXF выбранной
+                <EyeOff className="w-4 h-4" /> {tr("DXF выбранной")}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleViewMode("pieces")} className="gap-2">
-                <EyeOff className="w-4 h-4" /> Только детали
+                <EyeOff className="w-4 h-4" /> {tr("Только детали")}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleViewMode("draw")} className="gap-2">
-                <Pencil className="w-4 h-4" /> Рисование
+                <Pencil className="w-4 h-4" /> {tr("Рисование")}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -1099,11 +1167,11 @@ export default function DatasheetConstructor() {
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} />
           <Button onClick={handleNew} variant="outline" className="gap-1.5">
             <Plus className="w-4 h-4" />
-            Новый
+            {tr("Новый")}
           </Button>
           <Button onClick={handleSave} disabled={saving} className="gap-1.5">
             <Save className="w-4 h-4" />
-            {saving ? "Сохранение…" : "Сохранить"}
+            {saving ? tr("Сохранение…") : tr("Сохранить")}
           </Button>
 
           <div className="h-6 w-px bg-zinc-200 mx-1" />
@@ -1114,33 +1182,40 @@ export default function DatasheetConstructor() {
                 <div className="w-5 h-5 rounded-full bg-slate-900 text-white flex items-center justify-center text-[10px] font-bold uppercase">
                   {user?.first_name ? user.first_name[0] : (user?.email ? user.email[0] : 'U')}
                 </div>
-                <span className="max-w-[120px] truncate font-medium text-zinc-700">{user?.full_name || user?.email || "İstifadəçi"}</span>
+                <span className="max-w-[120px] truncate font-medium text-zinc-700">{user?.full_name || user?.email || tr("Пользователь")}</span>
                 <ChevronDown className="w-3 h-3 text-zinc-400" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               <div className="px-3 py-2 border-b border-zinc-100">
-                <p className="text-xs font-semibold text-zinc-800 truncate">{user?.full_name || "İstifadəçi"}</p>
+                <p className="text-xs font-semibold text-zinc-800 truncate">{user?.full_name || tr("Пользователь")}</p>
                 <p className="text-[11px] text-zinc-500 truncate">{user?.email}</p>
                 <span className="inline-block mt-1 px-1.5 py-0.5 text-[10px] font-medium bg-emerald-50 text-emerald-700 rounded border border-emerald-200 capitalize">
-                  {user?.role === "admin" ? "İnzibatçı (Admin)" : "Dizayner"}
+                  {user?.role === "admin" ? tr("Администратор") : tr("Дизайнер")}
                 </span>
               </div>
               {isSupabaseConfigured && user?.role === "admin" && (
                 <DropdownMenuItem onClick={() => navigate("/users")} className="gap-2 cursor-pointer">
                   <Users className="w-4 h-4 text-zinc-600" />
-                  İstifadəçilərin İdarəsi
+                  {tr("Управление пользователями")}
                 </DropdownMenuItem>
               )}
               {isSupabaseConfigured && (
                 <DropdownMenuItem onClick={() => navigate("/register")} className="gap-2 cursor-pointer">
                   <Plus className="w-4 h-4 text-zinc-600" />
-                  Yeni İstifadəçi Əlavə Et
+                  {tr("Добавить пользователя")}
                 </DropdownMenuItem>
               )}
+              {LANGUAGES.map((language) => (
+                <DropdownMenuItem key={language.value} onClick={() => changeLanguage(language.value)} className="gap-2 cursor-pointer">
+                  <Languages className="w-4 h-4 text-zinc-600" />
+                  {language.label}
+                  {language.value === getLanguage() && <Check className="w-3.5 h-3.5 ml-auto text-zinc-600" />}
+                </DropdownMenuItem>
+              ))}
               <DropdownMenuItem onClick={() => logout(true)} className="gap-2 text-destructive cursor-pointer">
                 <LogOut className="w-4 h-4" />
-                Çıxış
+                {tr("Выход")}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -1153,11 +1228,11 @@ export default function DatasheetConstructor() {
             <>
               <div className="shrink-0 px-4 py-3 border-b border-zinc-200">
                 <div className="flex items-baseline justify-between">
-                  <h3 className="text-sm font-semibold text-zinc-900">Контуры и отрезки</h3>
+                  <h3 className="text-sm font-semibold text-zinc-900">{tr("Контуры и отрезки")}</h3>
                   <span className="text-[11px] text-zinc-400">{drawObjects.length}</span>
                 </div>
                 <p className="mt-1 text-[11px] leading-tight text-zinc-500">
-                  Клик по объекту выделяет его целиком; соединённые концами отрезки сливаются в одну строку.
+                  {tr("Клик по объекту выделяет его целиком; соединённые концами отрезки сливаются в одну строку.")}
                 </p>
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto p-2">
@@ -1183,31 +1258,31 @@ export default function DatasheetConstructor() {
           ) : (
           <div className="overflow-y-auto p-4">
           <div className="mb-4 pb-3 border-b border-zinc-200">
-            <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">Рабочая плоскость, мм</div>
+            <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">{tr("Рабочая плоскость, мм")}</div>
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
-                <Label className="text-[11px] text-muted-foreground">Ширина</Label>
+                <Label className="text-[11px] text-muted-foreground">{tr("Ширина")}</Label>
                 <Input type="number" value={workPlane.width} onChange={(e) => setWorkPlane((p) => ({ ...p, width: Number(e.target.value) || 0 }))} />
               </div>
               <div className="space-y-1">
-                <Label className="text-[11px] text-muted-foreground">Высота</Label>
+                <Label className="text-[11px] text-muted-foreground">{tr("Высота")}</Label>
                 <Input type="number" value={workPlane.height} onChange={(e) => setWorkPlane((p) => ({ ...p, height: Number(e.target.value) || 0 }))} />
               </div>
             </div>
             <Button onClick={handleReverseAction} variant="outline" className="w-full mt-2 gap-1.5 border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 hover:text-amber-800">
               <FlipHorizontal2 className="w-4 h-4" />
-              Реверс (негатив)
+              {tr("Реверс (негатив)")}
             </Button>
           </div>
           <div className="mb-4 pb-3 border-b border-zinc-200">
-            <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">Цвет фигуры {activeIndex + 1}</div>
+            <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">{tr("Цвет фигуры")} {activeIndex + 1}</div>
             <div className="flex items-center gap-1.5 flex-wrap">
               <button
                 type="button"
                 onClick={() => updateFigureColor(activeIndex, null)}
                 className={`w-6 h-6 rounded-full border-2 ${activeFigure?.color == null ? "border-zinc-900 ring-2 ring-zinc-300" : "border-zinc-200"}`}
                 style={{ background: "repeating-conic-gradient(#e5e7eb 0% 25%, #ffffff 0% 50%) 50% / 8px 8px" }}
-                title="Авто"
+                title={tr("Авто")}
               />
               {FIGURE_PALETTE.map((c) => (
                 <button
@@ -1224,7 +1299,7 @@ export default function DatasheetConstructor() {
                 value={activeFigure?.color || "#8b95a6"}
                 onChange={(e) => updateFigureColor(activeIndex, e.target.value)}
                 className="w-7 h-7 rounded border border-zinc-300 cursor-pointer p-0 bg-white"
-                title="Свой цвет"
+                title={tr("Свой цвет")}
               />
             </div>
           </div>
@@ -1332,8 +1407,8 @@ export default function DatasheetConstructor() {
           )}
           <div className="absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-zinc-500 pointer-events-none">
             {drawMode
-              ? "Вид сверху · ЛКМ — выделить или изменить · значение размера можно перетащить"
-              : (hideModel || data.view_angle === "top") ? "ЛКМ — перетащить фигуру · линии/детали · ПКМ — вращение вида" : "Перетащите мышью для вращения модели"}
+              ? tr("Вид сверху · ЛКМ — выделить или изменить · значение размера можно перетащить")
+              : (hideModel || data.view_angle === "top") ? tr("ЛКМ — перетащить фигуру · линии/детали · ПКМ — вращение вида") : tr("Перетащите мышью для вращения модели")}
           </div>
         </main>
 
@@ -1345,25 +1420,25 @@ export default function DatasheetConstructor() {
                   className="w-full gap-1.5"
                   onClick={handleCreateLayout}
                   disabled={!layoutDraft}
-                  title="Выделите один замкнутый контур или два — один внутри другого"
+                  title={tr("Выделите один замкнутый контур или два — один внутри другого")}
                 >
                   <SquareIcon className="w-4 h-4" />
-                  Создать макет
+                  {tr("Создать макет")}
                 </Button>
                 <p className="text-[11px] leading-tight text-zinc-500">
                   {layoutDraft
                     ? (layoutDraft.kind === "ring"
-                      ? "Макет между контурами: заполнится область между внешним и внутренним."
-                      : "Заполненный макет по выделенному замкнутому контуру.")
-                    : "Выделите один замкнутый контур либо два — один внутри другого."}
+                      ? tr("Макет между контурами: заполнится область между внешним и внутренним.")
+                      : tr("Заполненный макет по выделенному замкнутому контуру."))
+                    : tr("Выделите один замкнутый контур либо два — один внутри другого.")}
                 </p>
-                <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground pt-1">Экспорт всего видимого</div>
+                <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground pt-1">{tr("Экспорт всего видимого")}</div>
                 <div className="grid grid-cols-2 gap-2">
                   <Button variant="outline" onClick={exportDrawDxf}>DXF</Button>
                   <Button onClick={exportDrawPdf}>PDF</Button>
                 </div>
                 <p className="text-[11px] leading-tight text-zinc-500">
-                  В файл уходят все видимые контуры и отрезки как независимые объекты.
+                  {tr("В файл уходят все видимые контуры и отрезки как независимые объекты.")}
                 </p>
               </div>
             ) : (
@@ -1392,7 +1467,7 @@ export default function DatasheetConstructor() {
             )}
           </div>
           <div className="p-4 border-t border-zinc-200">
-            <GroupHeading count={layouts.length} className="mb-2">Автосохранённые</GroupHeading>
+            <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
             <LayoutList
               layouts={layouts}
               loading={layoutsLoading}
@@ -1401,7 +1476,9 @@ export default function DatasheetConstructor() {
             />
           </div>
           <div className="p-4">
-            <GroupHeading count={templates.length} className="mb-2">Шаблоны</GroupHeading>
+            <GroupHeading className="mb-2">{tr("Готовые шаблоны")}</GroupHeading>
+            <div className="mb-4"><BuiltinTemplateList onLoad={handleLoadBuiltin} /></div>
+            <GroupHeading count={templates.length} className="mb-2">{tr("Шаблоны")}</GroupHeading>
             <TemplateList
               templates={templates}
               loading={loading}
@@ -1416,6 +1493,7 @@ export default function DatasheetConstructor() {
         </aside>
       </div>
     </div>
+    <AiAssistant getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} bottomClass={isMobile ? "bottom-20" : "bottom-6"} />
     </>
   );
 }

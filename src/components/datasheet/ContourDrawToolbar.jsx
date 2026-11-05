@@ -1,6 +1,7 @@
 import React from "react";
 import { Button } from "@/components/ui/button";
 import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler } from "lucide-react";
+import { tr } from "@/lib/i18n";
 
 function ToolButton({ icon: Icon, label, onClick, disabled, active }) {
   return (
@@ -45,19 +46,19 @@ export default function ContourDrawToolbar({
       </div>
       <ToolButton
         icon={PenLine}
-        label="Выделить контур или отрезок одним кликом"
+        label={tr("Выделить контур или отрезок одним кликом")}
         active={drawTool === "select"}
         onClick={() => onToolChange?.("select")}
       />
       <ToolButton
         icon={Disc}
-        label="Вершины: переместить, добавить, удалить (Del)"
+        label={tr("Вершины: переместить, добавить, удалить (Del)")}
         active={drawTool === "vertex"}
         onClick={() => onToolChange?.("vertex")}
       />
       <ToolButton
         icon={Move}
-        label="Смещение с копированием: копия рядом с оригиналом (Δ мм)"
+        label={tr("Смещение с копированием: копия рядом с оригиналом (Δ мм)")}
         active={drawTool === "edge"}
         onClick={() => onToolChange?.("edge")}
       />
@@ -66,52 +67,52 @@ export default function ContourDrawToolbar({
           <button
             type="button"
             onClick={() => onOffsetScopeChange?.("contour")}
-            title="Смещать весь объект целиком"
+            title={tr("Смещать весь объект целиком")}
             className={`text-[10px] leading-tight py-1 rounded border ${drawOffsetScope === "contour" ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-300 hover:bg-zinc-50"}`}
           >
-            Контур
+            {tr("Контур")}
           </button>
           <button
             type="button"
             onClick={() => onOffsetScopeChange?.("edge")}
-            title="Смещать только отрезок"
+            title={tr("Смещать только отрезок")}
             className={`text-[10px] leading-tight py-1 rounded border ${drawOffsetScope === "edge" ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-300 hover:bg-zinc-50"}`}
           >
-            Отрезок
+            {tr("Отрезок")}
           </button>
         </div>
       )}
       <ToolButton
         icon={Scissors}
-        label="Обрезать: протяните линию реза"
+        label={tr("Обрезать: протяните линию реза")}
         active={drawTool === "cut"}
         onClick={() => onToolChange?.("cut")}
       />
       <ToolButton
         icon={Divide}
-        label="Разделить на части: линии деления и симметричное деление"
+        label={tr("Разделить на части: линии деления и симметричное деление")}
         active={splitOpen}
         onClick={onToggleSplit}
       />
       <ToolButton
         icon={MoveHorizontal}
-        label="Измерить расстояние: первый клик — начало, второй — конец"
+        label={tr("Измерить расстояние: первый клик — начало, второй — конец")}
         active={drawTool === "measure"}
         onClick={() => onToolChange?.("measure")}
       />
       <ToolButton
         icon={Ruler}
-        label="Показать размеры: длины рёбер, полуоси, диаметр"
+        label={tr("Показать размеры: длины рёбер, полуоси, диаметр")}
         active={showDims}
         onClick={onToggleDims}
       />
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
-      <ToolButton icon={Square} label="Добавить квадрат" onClick={onAddSquare} />
-      <ToolButton icon={Spline} label="Добавить дугу (настоящая дуга)" onClick={onAddArc} />
-      <ToolButton icon={Circle} label="Добавить окружность" onClick={onAddCircle} />
+      <ToolButton icon={Square} label={tr("Добавить квадрат")} onClick={onAddSquare} />
+      <ToolButton icon={Spline} label={tr("Добавить дугу (настоящая дуга)")} onClick={onAddArc} />
+      <ToolButton icon={Circle} label={tr("Добавить окружность")} onClick={onAddCircle} />
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
-      <ToolButton icon={Trash2} label="Удалить выбранный объект" onClick={onDeleteObject} disabled={!hasSelection} />
-      <ToolButton icon={Eraser} label="Очистить всё" onClick={onClear} />
+      <ToolButton icon={Trash2} label={tr("Удалить выбранный объект")} onClick={onDeleteObject} disabled={!hasSelection} />
+      <ToolButton icon={Eraser} label={tr("Очистить всё")} onClick={onClear} />
     </div>
   );
 }

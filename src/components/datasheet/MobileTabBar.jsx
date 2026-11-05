@@ -1,10 +1,11 @@
 import React from "react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Wrench, FileText, Save, Plus, Eye, EyeOff, Pencil } from "lucide-react";
+import { tr } from "@/lib/i18n";
 
 const TABS = [
-  { id: "work", label: "Работа", icon: Wrench },
-  { id: "templates", label: "Шаблоны", icon: FileText },
+  { id: "work", label: tr("Работа"), icon: Wrench },
+  { id: "templates", label: tr("Шаблоны"), icon: FileText },
 ];
 
 export default function MobileTabBar({ activeTab, onTabChange, viewMode, setViewMode, onNew, onSave, saving }) {
@@ -31,36 +32,36 @@ export default function MobileTabBar({ activeTab, onTabChange, viewMode, setView
         <DropdownMenuTrigger asChild>
           <button
             className="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 text-zinc-500"
-            title="Режим отображения"
+            title={tr("Режим отображения")}
           >
             {viewMode === "draw" ? <Pencil className="w-5 h-5" /> : viewMode === "model" ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
-            <span className="text-[10px] font-medium">Вид</span>
+            <span className="text-[10px] font-medium">{tr("Вид")}</span>
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" side="top">
-          <DropdownMenuItem onClick={() => setViewMode("model")} className="gap-2"><Eye className="w-4 h-4" /> 3D модель</DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setViewMode("all")} className="gap-2"><EyeOff className="w-4 h-4" /> Все DXF</DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setViewMode("active")} className="gap-2"><EyeOff className="w-4 h-4" /> DXF выбранной</DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setViewMode("pieces")} className="gap-2"><EyeOff className="w-4 h-4" /> Только детали</DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setViewMode("draw")} className="gap-2"><Pencil className="w-4 h-4" /> Рисование</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setViewMode("model")} className="gap-2"><Eye className="w-4 h-4" /> {tr("3D модель")}</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setViewMode("all")} className="gap-2"><EyeOff className="w-4 h-4" /> {tr("Все DXF")}</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setViewMode("active")} className="gap-2"><EyeOff className="w-4 h-4" /> {tr("DXF выбранной")}</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setViewMode("pieces")} className="gap-2"><EyeOff className="w-4 h-4" /> {tr("Только детали")}</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setViewMode("draw")} className="gap-2"><Pencil className="w-4 h-4" /> {tr("Рисование")}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <button
         onClick={onNew}
         className="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 text-zinc-500"
-        title="Новый"
+        title={tr("Новый")}
       >
         <Plus className="w-5 h-5" />
-        <span className="text-[10px] font-medium">Новый</span>
+        <span className="text-[10px] font-medium">{tr("Новый")}</span>
       </button>
       <button
         onClick={onSave}
         disabled={saving}
         className="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 text-zinc-500 disabled:opacity-50"
-        title="Сохранить"
+        title={tr("Сохранить")}
       >
         <Save className="w-5 h-5" />
-        <span className="text-[10px] font-medium">{saving ? "…" : "Сохр."}</span>
+        <span className="text-[10px] font-medium">{saving ? "…" : tr("Сохр.")}</span>
       </button>
     </nav>
   );

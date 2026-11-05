@@ -1,4 +1,5 @@
 import { importPathsToRegions } from '@/lib/dxfImportRegions';
+import { tr } from "@/lib/i18n";
 
 // HPGL/PLT: 1 единица = 0,025 мм (40 единиц в миллиметре)
 const MM_PER_UNIT = 0.025;
@@ -50,22 +51,22 @@ export function importPlt(text, penFilter = 'all') {
   }
   finalize();
 
-  if (!recognized || !paths.length) throw new Error('Это не похоже на файл PLT (HPGL): не найдены линии PU/PD.');
+  if (!recognized || !paths.length) throw new Error(tr("Это не похоже на файл PLT (HPGL): не найдены линии PU/PD."));
   const availablePens = [...new Set(paths.map((p) => p.pen))].sort((a, b) => a - b);
   const wanted = penFilter === 'all' ? null : Number(penFilter);
   const kept = wanted == null ? paths : paths.filter((p) => p.pen === wanted);
-  if (!kept.length) throw new Error(`Перо ${penFilter} в файле не найдено. Перья: ${availablePens.join(', ')}.`);
+  if (!kept.length) throw new Error(tr("Перо {0} в файле не найдено. Перья: {1}.", penFilter, availablePens.join(', ')));
 
   let totalPoints = 0;
   const scaled = kept.map((path) => {
     totalPoints += path.points.length;
-    if (totalPoints > MAX_POINTS) throw new Error('Контур содержит более 10 000 точек. Упростите его или импортируйте частями.');
+    if (totalPoints > MAX_POINTS) throw new Error(tr("Контур содержит более 10 000 точек. Упростите его или импортируйте частями."));
     return { closed: path.closed, points: path.points.map((p) => ({ x: p.x * MM_PER_UNIT, y: p.y * MM_PER_UNIT })) };
   });
 
   const polygons = importPathsToRegions(scaled, 'PLT');
   const all = polygons.flatMap((p) => p.outer);
-  if (!all.length) throw new Error('Не найдены области материала для импорта.');
+  if (!all.length) throw new Error(tr("Не найдены области материала для импорта."));
   const xs = all.map((p) => p.x), ys = all.map((p) => p.y);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;

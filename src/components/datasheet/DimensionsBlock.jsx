@@ -6,6 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Plus, Minus, RotateCcw } from "lucide-react";
 import CollapsibleRows from "./CollapsibleRows";
 import { computeLinearMeters, regularPolygon } from "@/lib/construction";
+import { tr } from "@/lib/i18n";
 
 const MIN_SIDES = 1;
 const MAX_SIDES = 10;
@@ -111,10 +112,10 @@ function UnifiedSides({ data, set }) {
   };
 
   const statusText = isLinear
-    ? "Линейный (1 сторона)"
+    ? tr("Линейный (1 сторона)")
     : auto
-      ? "Авто: первая сторона заполняет все"
-      : "Ручной режим";
+      ? tr("Авто: первая сторона заполняет все")
+      : tr("Ручной режим");
 
   return (
     <div className="space-y-3">
@@ -122,8 +123,8 @@ function UnifiedSides({ data, set }) {
         <span className="text-[11px] text-muted-foreground">{statusText}</span>
         <div className="flex items-center gap-1">
           {!isLinear && !auto && (
-            <Button size="sm" variant="ghost" className="h-7 text-[11px] px-2" onClick={resetAuto} title="Вернуть авто-режим">
-              <RotateCcw className="w-3 h-3 mr-1" /> Авто
+            <Button size="sm" variant="ghost" className="h-7 text-[11px] px-2" onClick={resetAuto} title={tr("Вернуть авто-режим")}>
+              <RotateCcw className="w-3 h-3 mr-1" /> {tr("Авто")}
             </Button>
           )}
           <Button size="icon" variant="outline" className="h-7 w-7" onClick={removeSide} disabled={sides.length <= MIN_SIDES}><Minus className="w-3.5 h-3.5" /></Button>
@@ -133,20 +134,20 @@ function UnifiedSides({ data, set }) {
 
       {isLinear ? (
         <div className="space-y-1.5">
-          <Label className="text-xs text-muted-foreground">Сторона 1 (С1)</Label>
+          <Label className="text-xs text-muted-foreground">{tr("Сторона 1 (С1)")}</Label>
           <div className="flex items-center gap-2">
-            <span className="text-[11px] text-muted-foreground w-8">С1</span>
+            <span className="text-[11px] text-muted-foreground w-8">{tr("С1")}</span>
             <Input type="number" value={sides[0] ?? data.length_mm ?? ""} onChange={(e) => onSide(0, num(e.target.value))} />
           </div>
         </div>
       ) : (
         <>
           <CollapsibleRows
-            label="Стороны, мм"
+            label={tr("Стороны, мм")}
             items={sides}
             renderItem={(s, i) => (
               <div key={i} className="flex items-center gap-2">
-                <span className="text-[11px] text-muted-foreground w-8">С{i + 1}</span>
+                <span className="text-[11px] text-muted-foreground w-8">{tr("С")}{i + 1}</span>
                 <Input type="number" value={s ?? ""} onChange={(e) => onSide(i, num(e.target.value))} />
               </div>
             )}
@@ -154,7 +155,7 @@ function UnifiedSides({ data, set }) {
 
           {angles.length > 0 && (
             <CollapsibleRows
-              label="Углы между сторонами, °"
+              label={tr("Углы между сторонами, °")}
               items={angles}
               renderItem={(a, i) => (
                 <div key={i} className="flex items-center gap-2">
@@ -168,16 +169,16 @@ function UnifiedSides({ data, set }) {
           <div className="grid grid-cols-2 gap-3">
             <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
               <Checkbox checked={!!data.rounded_corners} onCheckedChange={(v) => set("rounded_corners", !!v)} />
-              Скруглённые углы
+              {tr("Скруглённые углы")}
             </label>
             <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
               <Checkbox checked={!!data.filled} onCheckedChange={(v) => set("filled", !!v)} />
-              Заполнение
+              {tr("Заполнение")}
             </label>
           </div>
           {data.rounded_corners && (
             <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Радиус скругления, мм</Label>
+              <Label className="text-xs text-muted-foreground">{tr("Радиус скругления, мм")}</Label>
               <Input type="number" min={0} value={data.corner_radius_mm ?? ""} onChange={(e) => set("corner_radius_mm", num(e.target.value))} />
             </div>
           )}
@@ -185,8 +186,8 @@ function UnifiedSides({ data, set }) {
       )}
 
       <div className="flex justify-between rounded-md bg-zinc-100 border border-zinc-200 px-3 py-2 text-xs">
-        <span className="text-muted-foreground">Погонные метры</span>
-        <span className="font-medium">{linM.toFixed(2)} м</span>
+        <span className="text-muted-foreground">{tr("Погонные метры")}</span>
+        <span className="font-medium">{linM.toFixed(2)} {tr("м")}</span>
       </div>
     </div>
   );
@@ -200,14 +201,14 @@ export default function DimensionsBlock({ data, set }) {
   if (type === "ellipse" || type === "ovoid") {
     return (
       <div>
-        <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-3">Габариты, мм</div>
+        <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-3">{tr("Габариты, мм")}</div>
         <div className={`grid ${data.filled ? "grid-cols-1" : "grid-cols-2"} gap-3`}>
           {!data.filled && (
-            <Field label="Толщина стенки (W)">
+            <Field label={tr("Толщина стенки (W)")}>
               <Input type="number" value={data.width_mm ?? ""} onChange={(e) => set("width_mm", num(e.target.value))} />
             </Field>
           )}
-          <Field label="Высота (H)">
+          <Field label={tr("Высота (H)")}>
             <Input type="number" value={data.height_mm ?? ""} onChange={(e) => set("height_mm", num(e.target.value))} />
           </Field>
         </div>
@@ -219,15 +220,15 @@ export default function DimensionsBlock({ data, set }) {
     // Прочие типы — без изменений: W, H, L в три колонки.
     return (
       <div>
-        <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-3">Габариты, мм</div>
+        <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-3">{tr("Габариты, мм")}</div>
         <div className="grid grid-cols-3 gap-3">
-          <Field label="Ширина (W)">
+          <Field label={tr("Ширина (W)")}>
             <Input type="number" value={data.width_mm ?? ""} onChange={(e) => set("width_mm", num(e.target.value))} />
           </Field>
-          <Field label="Высота (H)">
+          <Field label={tr("Высота (H)")}>
             <Input type="number" value={data.height_mm ?? ""} onChange={(e) => set("height_mm", num(e.target.value))} />
           </Field>
-          <Field label="Длина (L)">
+          <Field label={tr("Длина (L)")}>
             <Input type="number" value={data.length_mm ?? ""} onChange={(e) => set("length_mm", num(e.target.value))} />
           </Field>
         </div>
@@ -237,12 +238,12 @@ export default function DimensionsBlock({ data, set }) {
 
   return (
     <div>
-      <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-3">Габариты, мм</div>
+      <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-3">{tr("Габариты, мм")}</div>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Ширина (W)">
+        <Field label={tr("Ширина (W)")}>
           <Input type="number" value={data.width_mm ?? ""} onChange={(e) => set("width_mm", num(e.target.value))} />
         </Field>
-        <Field label="Высота (H)">
+        <Field label={tr("Высота (H)")}>
           <Input type="number" value={data.height_mm ?? ""} onChange={(e) => set("height_mm", num(e.target.value))} />
         </Field>
       </div>

@@ -1,3 +1,4 @@
+import { tr } from "@/lib/i18n";
 // Millimetre geometry. Rings omit the repeated closing vertex.
 export const area = (ring) => ring.reduce((sum, p, i) => { const q = ring[(i + 1) % ring.length]; return sum + p.x * q.y - q.x * p.y; }, 0) / 2;
 export function contains(p, ring) {
@@ -25,7 +26,7 @@ export function groupRings(rings) {
   const regions = rings.filter((r) => area(r) > 1e-7).map((outer) => ({ outer, holes: [] }));
   for (const hole of rings.filter((r) => area(r) < -1e-7)) {
     const owner = regions.filter((r) => contains(hole[0], r.outer)).sort((a, b) => area(a.outer) - area(b.outer))[0];
-    if (!owner) throw new Error('Не удалось собрать внутренний контур негатива.');
+    if (!owner) throw new Error(tr("Не удалось собрать внутренний контур негатива."));
     owner.holes.push(hole);
   }
   return regions.sort((a, b) => area(b.outer) - area(a.outer));

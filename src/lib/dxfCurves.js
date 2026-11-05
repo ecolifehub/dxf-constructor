@@ -1,11 +1,12 @@
 import { numberField as n } from '@/lib/dxfDocument';
+import { tr } from "@/lib/i18n";
 
 const TAU = Math.PI * 2;
 export function sampleArc(cx, cy, rx, ry, rotation, start, sweep, scale) {
   const radius = Math.max(Math.abs(rx), Math.abs(ry)) * scale;
   const step = radius > 0.05 ? Math.min(Math.PI / 12, 2 * Math.acos(Math.max(-1, 1 - 0.05 / radius))) : Math.PI / 12;
   const count = Math.max(2, Math.ceil(Math.abs(sweep) / Math.max(step, 1e-6)));
-  if (count > 4096) throw new Error('Дуга слишком велика для импорта. Проверьте единицы чертежа.');
+  if (count > 4096) throw new Error(tr("Дуга слишком велика для импорта. Проверьте единицы чертежа."));
   return Array.from({ length: count + 1 }, (_, i) => {
     const a = start + sweep * i / count, x = rx * Math.cos(a), y = ry * Math.sin(a);
     return { x: cx + x * Math.cos(rotation) - y * Math.sin(rotation), y: cy + x * Math.sin(rotation) + y * Math.cos(rotation) };
@@ -28,13 +29,13 @@ function polyline(vertices, closed, scale) {
 }
 export function entityPath(e, scale) {
   if (e.type === 'LINE') {
-    if (Math.abs(n(e, 30) - n(e, 31)) > 1e-8) throw new Error('Объёмные линии не поддерживаются. Спроецируйте контур в плоскость XY в CAD.');
+    if (Math.abs(n(e, 30) - n(e, 31)) > 1e-8) throw new Error(tr("Объёмные линии не поддерживаются. Спроецируйте контур в плоскость XY в CAD."));
     return { points: [{ x: n(e, 10), y: n(e, 20) }, { x: n(e, 11), y: n(e, 21) }], closed: false };
   }
   if (e.type === 'LWPOLYLINE' || e.type === 'POLYLINE') {
     let vertices = [];
     if (e.type === 'POLYLINE') {
-      if (n(e, 70) & (8 | 16 | 64)) throw new Error('Объёмные полилинии и сетки не поддерживаются. Нужен плоский контур XY.');
+      if (n(e, 70) & (8 | 16 | 64)) throw new Error(tr("Объёмные полилинии и сетки не поддерживаются. Нужен плоский контур XY."));
       vertices = e.vertices.map((v) => ({ x: n(v, 10), y: n(v, 20), bulge: n(v, 42) }));
     } else {
       for (const [code, value] of e.values) {
@@ -43,7 +44,7 @@ export function entityPath(e, scale) {
         else if (vertices.length && code === 42) vertices.at(-1).bulge = Number(value);
       }
     }
-    if (vertices.some((v) => !Number.isFinite(v.x + v.y + v.bulge))) throw new Error('Некорректная полилиния DXF.');
+    if (vertices.some((v) => !Number.isFinite(v.x + v.y + v.bulge))) throw new Error(tr("Некорректная полилиния DXF."));
     return polyline(vertices, !!(n(e, 70) & 1), scale);
   }
   if (['CIRCLE', 'ARC', 'ELLIPSE'].includes(e.type)) {
@@ -53,7 +54,7 @@ export function entityPath(e, scale) {
       rx = Math.hypot(n(e, 11), n(e, 21)); ry = rx * n(e, 40); rotation = Math.atan2(n(e, 21), n(e, 11));
       start = n(e, 41); sweep = ((n(e, 42, TAU) - start) % TAU + TAU) % TAU || TAU;
     }
-    if (!(rx > 0 && ry > 0)) throw new Error('Радиус дуги должен быть положительным.');
+    if (!(rx > 0 && ry > 0)) throw new Error(tr("Радиус дуги должен быть положительным."));
     const closed = Math.abs(sweep - TAU) < 1e-8;
     const points = sampleArc(n(e, 10), n(e, 20), rx, ry, rotation, start, sweep, scale);
     if (closed) points.pop();

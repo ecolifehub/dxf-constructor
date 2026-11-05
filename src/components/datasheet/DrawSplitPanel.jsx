@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Scissors } from "lucide-react";
 import SplitLineButtons from "./SplitLineButtons";
+import { tr } from "@/lib/i18n";
 
 // Выплывающая панель режима рисования: деление объекта на части.
 // Линии деления становятся обычными отрезками рисунка.
@@ -21,7 +22,7 @@ export default function DrawSplitPanel({ vertexCount = 4, onAddLine, onApplySymm
       <label className="flex items-center gap-2 cursor-pointer">
         <Checkbox checked={enabled} onCheckedChange={(v) => setEnabled(!!v)} />
         <Scissors className="w-4 h-4 text-blue-600 shrink-0" />
-        <span className="text-xs font-medium text-zinc-800">Разделить на части</span>
+        <span className="text-xs font-medium text-zinc-800">{tr("Разделить на части")}</span>
       </label>
 
       {enabled && (
@@ -29,11 +30,11 @@ export default function DrawSplitPanel({ vertexCount = 4, onAddLine, onApplySymm
           <SplitLineButtons onAdd={(axis, side) => onAddLine?.(axis, side)} />
 
           <div className="space-y-2 border-t border-zinc-200 pt-2">
-            <span className="text-[11px] text-muted-foreground">Симметричное деление</span>
+            <span className="text-[11px] text-muted-foreground">{tr("Симметричное деление")}</span>
             <div className="flex gap-1">
               {[
-                { v: "vertices", l: "Вершинам" },
-                { v: "midpoints", l: "Середины" },
+                { v: "vertices", l: tr("Вершинам") },
+                { v: "midpoints", l: tr("Середины") },
               ].map((m) => (
                 <button
                   key={m.v}
@@ -54,10 +55,10 @@ export default function DrawSplitPanel({ vertexCount = 4, onAddLine, onApplySymm
               onClick={() => { setMode("vertices"); setSegments(recommended); }}
               className="text-[10px] text-blue-600 hover:underline text-left"
             >
-              Рекомендация: на {recommended} частей
+              {tr("Рекомендация: на")} {recommended} {tr("частей")}
             </button>
             <div className="flex items-center gap-1.5">
-              <Label className="text-[10px] text-muted-foreground whitespace-nowrap">Сегментов:</Label>
+              <Label className="text-[10px] text-muted-foreground whitespace-nowrap">{tr("Сегментов:")}</Label>
               <Input
                 type="number"
                 min={2}
@@ -66,7 +67,7 @@ export default function DrawSplitPanel({ vertexCount = 4, onAddLine, onApplySymm
                 value={segments}
                 onChange={(e) => setSegments(Number(e.target.value) || 4)}
               />
-              <span className="text-[10px] text-muted-foreground">частей: {count}</span>
+              <span className="text-[10px] text-muted-foreground">{tr("частей:")} {count}</span>
             </div>
             <Button
               onClick={() => onApplySymmetric?.(mode, count)}
@@ -74,12 +75,12 @@ export default function DrawSplitPanel({ vertexCount = 4, onAddLine, onApplySymm
               variant="outline"
               className="w-full h-8 text-xs"
             >
-              Применить симметрию
+              {tr("Применить симметрию")}
             </Button>
           </div>
 
           <p className="text-[10px] leading-tight text-zinc-500">
-            Линии деления остаются в рисунке отрезками. Без выделения делится всё видимое.
+            {tr("Линии деления остаются в рисунке отрезками. Без выделения делится всё видимое.")}
           </p>
         </>
       )}

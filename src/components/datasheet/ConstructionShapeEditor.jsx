@@ -8,18 +8,19 @@ import { Checkbox } from "@/components/ui/checkbox";
 import ConstructionType3D from "./ConstructionType3D";
 import CollapsibleRows from "./CollapsibleRows";
 import { CONSTRUCTION_CONFIG, computeLinearMeters } from "@/lib/construction";
+import { tr } from "@/lib/i18n";
 
 const LIGHT_DIR_OPTIONS = [
-  { value: "down", label: "Вниз" },
-  { value: "down_up", label: "Вниз и вверх" },
-  { value: "side_in", label: "Бок внутрь" },
-  { value: "side_out", label: "Бок наружу" },
+  { value: "down", label: tr("Вниз") },
+  { value: "down_up", label: tr("Вниз и вверх") },
+  { value: "side_in", label: tr("Бок внутрь") },
+  { value: "side_out", label: tr("Бок наружу") },
 ];
 
 function LightDirectionField({ data, set }) {
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs text-muted-foreground">Направление света</Label>
+      <Label className="text-xs text-muted-foreground">{tr("Направление света")}</Label>
       <Select value={data.light_direction || "down"} onValueChange={(v) => set("light_direction", v)}>
         <SelectTrigger><SelectValue /></SelectTrigger>
         <SelectContent>
@@ -33,21 +34,21 @@ function LightDirectionField({ data, set }) {
 }
 
 const VIEW_ANGLE_OPTIONS = [
-  { value: "iso", label: "Изометрия" },
-  { value: "iso2d", label: "Изометрия 2D" },
-  { value: "top", label: "Сверху" },
-  { value: "front", label: "Спереди" },
-  { value: "side", label: "Сбоку" },
+  { value: "iso", label: tr("Изометрия") },
+  { value: "iso2d", label: tr("Изометрия 2D") },
+  { value: "top", label: tr("Сверху") },
+  { value: "front", label: tr("Спереди") },
+  { value: "side", label: tr("Сбоку") },
 ];
 
 function ViewAngleField({ data, set, customView, onViewAngleChange }) {
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs text-muted-foreground">Ракурс для PDF</Label>
+      <Label className="text-xs text-muted-foreground">{tr("Ракурс для PDF")}</Label>
       <Select value={customView ? "custom" : (data.view_angle || "iso")} onValueChange={(v) => onViewAngleChange ? onViewAngleChange(v) : set("view_angle", v)}>
         <SelectTrigger><SelectValue /></SelectTrigger>
         <SelectContent>
-          {customView && <SelectItem value="custom" disabled>Произвольный</SelectItem>}
+          {customView && <SelectItem value="custom" disabled>{tr("Произвольный")}</SelectItem>}
           {VIEW_ANGLE_OPTIONS.map((o) => (
             <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
           ))}
@@ -105,26 +106,26 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
       <div className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
-            <Label className="text-xs text-muted-foreground">Общая ширина, мм</Label>
+            <Label className="text-xs text-muted-foreground">{tr("Общая ширина, мм")}</Label>
             <Input type="number" value={data.egg_width_mm ?? ""} onChange={(e) => set("egg_width_mm", num(e.target.value))} />
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs text-muted-foreground">Общая высота, мм</Label>
+            <Label className="text-xs text-muted-foreground">{tr("Общая высота, мм")}</Label>
             <Input type="number" value={data.egg_height_mm ?? ""} onChange={(e) => set("egg_height_mm", num(e.target.value))} />
           </div>
         </div>
         <div className="space-y-1.5">
-          <Label className="text-xs text-muted-foreground">Заострённость (K)</Label>
+          <Label className="text-xs text-muted-foreground">{tr("Заострённость (K)")}</Label>
           <Input type="number" step="0.01" min="-0.5" max="0.5" value={data.egg_sharpness_k ?? ""} onChange={(e) => set("egg_sharpness_k", num(e.target.value))} />
-          <p className="text-[10px] text-muted-foreground">Искажает эллипс, делая один конец острым. K=0 — эллипс.</p>
+          <p className="text-[10px] text-muted-foreground">{tr("Искажает эллипс, делая один конец острым. K=0 — эллипс.")}</p>
         </div>
         <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
           <Checkbox checked={!!data.filled} onCheckedChange={(v) => set("filled", !!v)} />
-          Заполнение (сплошной овоид)
+          {tr("Заполнение (сплошной овоид)")}
         </label>
         <div className="flex justify-between rounded-md bg-zinc-100 border border-zinc-200 px-3 py-2 text-xs">
-          <span className="text-muted-foreground">Погонные метры</span>
-          <span className="font-medium">{linM.toFixed(2)} м</span>
+          <span className="text-muted-foreground">{tr("Погонные метры")}</span>
+          <span className="font-medium">{linM.toFixed(2)} {tr("м")}</span>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <LightDirectionField data={data} set={set} />
@@ -140,21 +141,21 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
       <div className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
-            <Label className="text-xs text-muted-foreground">Радиус X, мм</Label>
+            <Label className="text-xs text-muted-foreground">{tr("Радиус X, мм")}</Label>
             <Input type="number" value={data.ellipse_rx_mm ?? ""} onChange={(e) => set("ellipse_rx_mm", num(e.target.value))} />
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs text-muted-foreground">Радиус Y, мм</Label>
+            <Label className="text-xs text-muted-foreground">{tr("Радиус Y, мм")}</Label>
             <Input type="number" value={data.ellipse_ry_mm ?? ""} onChange={(e) => set("ellipse_ry_mm", num(e.target.value))} />
           </div>
         </div>
         <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
           <Checkbox checked={!!data.filled} onCheckedChange={(v) => set("filled", !!v)} />
-          Заполнение (сплошной эллипс)
+          {tr("Заполнение (сплошной эллипс)")}
         </label>
         <div className="flex justify-between rounded-md bg-zinc-100 border border-zinc-200 px-3 py-2 text-xs">
-          <span className="text-muted-foreground">Погонные метры</span>
-          <span className="font-medium">{linM.toFixed(2)} м</span>
+          <span className="text-muted-foreground">{tr("Погонные метры")}</span>
+          <span className="font-medium">{linM.toFixed(2)} {tr("м")}</span>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <LightDirectionField data={data} set={set} />
@@ -170,12 +171,12 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
       <div className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
-            <Label className="text-xs text-muted-foreground">Радиус, мм</Label>
+            <Label className="text-xs text-muted-foreground">{tr("Радиус, мм")}</Label>
             <Input type="number" value={data.ring_radius_mm ?? ""} onChange={(e) => set("ring_radius_mm", num(e.target.value))} />
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs text-muted-foreground">Погонные метры</Label>
-            <div className="h-9 flex items-center px-3 rounded-md border border-zinc-200 bg-zinc-50 text-sm font-medium">{linM.toFixed(2)} м</div>
+            <Label className="text-xs text-muted-foreground">{tr("Погонные метры")}</Label>
+            <div className="h-9 flex items-center px-3 rounded-md border border-zinc-200 bg-zinc-50 text-sm font-medium">{linM.toFixed(2)} {tr("м")}</div>
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -204,41 +205,41 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
     const truncMode = data.truncation_mode || "angle";
     const roundTrunc = !!data.truncation_round;
     const truncField = `truncation_${truncMode}`;
-    const truncLabel = truncMode === "angle" ? "Угол, °" : truncMode === "chord" ? "Хорда, мм" : "Длина дуги, мм";
+    const truncLabel = truncMode === "angle" ? tr("Угол, °") : truncMode === "chord" ? tr("Хорда, мм") : tr("Длина дуги, мм");
     return (
       <div className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
-            <Label className="text-xs text-muted-foreground">Внешний радиус, мм</Label>
+            <Label className="text-xs text-muted-foreground">{tr("Внешний радиус, мм")}</Label>
             <Input type="number" value={data.ring_radius_mm ?? ""} onChange={(e) => set("ring_radius_mm", num(e.target.value))} />
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs text-muted-foreground">Погонные метры</Label>
-            <div className="h-9 flex items-center px-3 rounded-md border border-zinc-200 bg-zinc-50 text-sm font-medium">{linM.toFixed(2)} м</div>
+            <Label className="text-xs text-muted-foreground">{tr("Погонные метры")}</Label>
+            <div className="h-9 flex items-center px-3 rounded-md border border-zinc-200 bg-zinc-50 text-sm font-medium">{linM.toFixed(2)} {tr("м")}</div>
           </div>
         </div>
 
         <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
           <Checkbox checked={trunc} onCheckedChange={(v) => set("circle_truncated", !!v)} />
-          Усечённая окружность
+          {tr("Усечённая окружность")}
         </label>
 
         {trunc && (
           <div className="space-y-3 rounded-md border border-zinc-200 p-3 bg-zinc-50/50">
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Способ усечения</Label>
+                <Label className="text-xs text-muted-foreground">{tr("Способ усечения")}</Label>
                 <Select value={truncMode} onValueChange={(v) => set("truncation_mode", v)}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="angle">Угол</SelectItem>
-                    <SelectItem value="chord">Хорда</SelectItem>
-                    <SelectItem value="arc">Длина дуги</SelectItem>
+                    <SelectItem value="angle">{tr("Угол")}</SelectItem>
+                    <SelectItem value="chord">{tr("Хорда")}</SelectItem>
+                    <SelectItem value="arc">{tr("Длина дуги")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">{truncLabel} (внеш. периметр)</Label>
+                <Label className="text-xs text-muted-foreground">{truncLabel} {tr("(внеш. периметр)")}</Label>
                 <Input
                   type="number"
                   value={data[truncField] ?? ""}
@@ -248,13 +249,13 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
             </div>
             <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
               <Checkbox checked={roundTrunc} onCheckedChange={(v) => set("truncation_round", !!v)} />
-              Закруглить углы усечения (полукруг Ø = ширина профиля)
+              {tr("Закруглить углы усечения (полукруг Ø = ширина профиля)")}
             </label>
           </div>
         )}
 
         <div className="rounded-md bg-zinc-50 border border-zinc-200 px-3 py-2 text-[11px] text-muted-foreground">
-          Ширина и высота профиля задаются в разделе «Габариты, мм».
+          {tr("Ширина и высота профиля задаются в разделе «Габариты, мм».")}
         </div>
         <div className="grid grid-cols-2 gap-3">
           <LightDirectionField data={data} set={set} />
@@ -305,15 +306,15 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
     return (
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] text-muted-foreground">Элементов: {sides.length} / {MAX_SEG}</span>
+          <span className="text-[11px] text-muted-foreground">{tr("Элементов:")} {sides.length} / {MAX_SEG}</span>
           <div className="flex items-center gap-1">
             <Button size="icon" variant="outline" className="h-7 w-7" onClick={removeSeg} disabled={sides.length <= 2}><Minus className="w-3.5 h-3.5" /></Button>
-            <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1" onClick={addSeg} disabled={sides.length >= MAX_SEG}><Plus className="w-3.5 h-3.5" /> Добавить элемент</Button>
+            <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1" onClick={addSeg} disabled={sides.length >= MAX_SEG}><Plus className="w-3.5 h-3.5" /> {tr("Добавить элемент")}</Button>
           </div>
         </div>
 
         <div className="space-y-2">
-          <Label className="text-xs text-muted-foreground">Линия 1, мм</Label>
+          <Label className="text-xs text-muted-foreground">{tr("Линия 1, мм")}</Label>
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-muted-foreground w-8">L1</span>
             <Input type="number" value={sides[0] ?? ""} onChange={(e) => onSideZ(0, num(e.target.value))} />
@@ -323,14 +324,14 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
         {sides.slice(1).map((s, idx) => (
           <React.Fragment key={idx}>
             <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Угол поворота {idx + 1}, °</Label>
+              <Label className="text-xs text-muted-foreground">{tr("Угол поворота")} {idx + 1}, °</Label>
               <div className="flex items-center gap-2">
                 <span className="text-[11px] text-muted-foreground w-8">∠{idx + 1}</span>
                 <Input type="number" value={angles[idx] ?? ""} onChange={(e) => onAngleZ(idx, num(e.target.value))} />
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Линия {idx + 2}, мм</Label>
+              <Label className="text-xs text-muted-foreground">{tr("Линия")} {idx + 2}{tr(", мм")}</Label>
               <div className="flex items-center gap-2">
                 <span className="text-[11px] text-muted-foreground w-8">L{idx + 2}</span>
                 <Input type="number" value={s ?? ""} onChange={(e) => onSideZ(idx + 1, num(e.target.value))} />
@@ -340,8 +341,8 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
         ))}
 
         <div className="flex justify-between rounded-md bg-zinc-100 border border-zinc-200 px-3 py-2 text-xs">
-          <span className="text-muted-foreground">Погонные метры</span>
-          <span className="font-medium">{linM.toFixed(2)} м</span>
+          <span className="text-muted-foreground">{tr("Погонные метры")}</span>
+          <span className="font-medium">{linM.toFixed(2)} {tr("м")}</span>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -356,7 +357,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
   if (type === "snake") {
     const MAX_SEG = 10;
     const mode = data.truncation_mode || "angle";
-    const modeLabel = mode === "angle" ? "Угол, °" : mode === "chord" ? "Хорда, мм" : "Длина дуги, мм";
+    const modeLabel = mode === "angle" ? tr("Угол, °") : mode === "chord" ? tr("Хорда, мм") : tr("Длина дуги, мм");
     const getDisplayValue = (i) => {
       const R = Number(sides[i]) || 0;
       const ang = Number(angles[i]) || 0;
@@ -401,21 +402,21 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
     return (
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] text-muted-foreground">Сегментов: {sides.length} / {MAX_SEG}</span>
+          <span className="text-[11px] text-muted-foreground">{tr("Сегментов:")} {sides.length} / {MAX_SEG}</span>
           <div className="flex items-center gap-1">
             <Button size="icon" variant="outline" className="h-7 w-7" onClick={removeSeg} disabled={sides.length <= 1}><Minus className="w-3.5 h-3.5" /></Button>
-            <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1" onClick={addSeg} disabled={sides.length >= MAX_SEG}><Plus className="w-3.5 h-3.5" /> Добавить сегмент</Button>
+            <Button size="sm" variant="outline" className="h-7 text-[11px] gap-1" onClick={addSeg} disabled={sides.length >= MAX_SEG}><Plus className="w-3.5 h-3.5" /> {tr("Добавить сегмент")}</Button>
           </div>
         </div>
 
         <div className="space-y-1.5">
-          <Label className="text-xs text-muted-foreground">Способ задания дуги</Label>
+          <Label className="text-xs text-muted-foreground">{tr("Способ задания дуги")}</Label>
           <Select value={mode} onValueChange={(v) => set("truncation_mode", v)}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="angle">Угол</SelectItem>
-              <SelectItem value="chord">Хорда</SelectItem>
-              <SelectItem value="arc">Длина дуги</SelectItem>
+              <SelectItem value="angle">{tr("Угол")}</SelectItem>
+              <SelectItem value="chord">{tr("Хорда")}</SelectItem>
+              <SelectItem value="arc">{tr("Длина дуги")}</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -426,13 +427,13 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
           const absAng = Math.abs(Number(angles[i]) || 0);
           const arcLen = R > 0 && absAng > 0 ? R * absAng * Math.PI / 180 : 0;
           const chord = R > 0 && absAng > 0 ? 2 * R * Math.sin(absAng * Math.PI / 360) : 0;
-          const fmt = (v) => v > 0 ? `${Math.round(v)} мм` : "—";
+          const fmt = (v) => v > 0 ? tr("{0} мм", Math.round(v)) : "—";
           return (
             <div key={i} className="space-y-2 rounded-md border border-zinc-200 p-2.5 bg-zinc-50/50">
-              <div className="text-[11px] font-medium text-muted-foreground">Сегмент {i + 1}</div>
+              <div className="text-[11px] font-medium text-muted-foreground">{tr("Сегмент")} {i + 1}</div>
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <Label className="text-[10px] text-muted-foreground">Радиус, мм</Label>
+                  <Label className="text-[10px] text-muted-foreground">{tr("Радиус, мм")}</Label>
                   <Input type="number" value={s ?? ""} onChange={(e) => setRadius(i, num(e.target.value))} />
                 </div>
                 <div className="space-y-1">
@@ -442,26 +443,26 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
               </div>
               <div className="grid grid-cols-2 gap-2 text-[10px]">
                 <div className="flex justify-between rounded bg-white border border-zinc-200 px-2 py-1">
-                  <span className="text-muted-foreground">Длина сегмента</span>
+                  <span className="text-muted-foreground">{tr("Длина сегмента")}</span>
                   <span className="font-medium">{fmt(arcLen)}</span>
                 </div>
                 <div className="flex justify-between rounded bg-white border border-zinc-200 px-2 py-1">
-                  <span className="text-muted-foreground">Начало–конец</span>
+                  <span className="text-muted-foreground">{tr("Начало–конец")}</span>
                   <span className="font-medium">{fmt(chord)}</span>
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <Label className="text-[10px] text-muted-foreground">Поворот:</Label>
-                <Button size="sm" variant={isLeft ? "default" : "outline"} className="h-7 text-[11px]" onClick={() => { if (!isLeft) toggleDir(i); }}>Влево</Button>
-                <Button size="sm" variant={!isLeft ? "default" : "outline"} className="h-7 text-[11px]" onClick={() => { if (isLeft) toggleDir(i); }}>Вправо</Button>
+                <Label className="text-[10px] text-muted-foreground">{tr("Поворот:")}</Label>
+                <Button size="sm" variant={isLeft ? "default" : "outline"} className="h-7 text-[11px]" onClick={() => { if (!isLeft) toggleDir(i); }}>{tr("Влево")}</Button>
+                <Button size="sm" variant={!isLeft ? "default" : "outline"} className="h-7 text-[11px]" onClick={() => { if (isLeft) toggleDir(i); }}>{tr("Вправо")}</Button>
               </div>
             </div>
           );
         })}
 
         <div className="flex justify-between rounded-md bg-zinc-100 border border-zinc-200 px-3 py-2 text-xs">
-          <span className="text-muted-foreground">Погонные метры</span>
-          <span className="font-medium">{linM.toFixed(2)} м</span>
+          <span className="text-muted-foreground">{tr("Погонные метры")}</span>
+          <span className="font-medium">{linM.toFixed(2)} {tr("м")}</span>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -490,12 +491,12 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <span className="text-[11px] text-muted-foreground">
-          {auto ? "Авто: первая сторона заполняет все" : "Ручной режим"}
+          {auto ? tr("Авто: первая сторона заполняет все") : tr("Ручной режим")}
         </span>
         <div className="flex items-center gap-1">
           {!auto && (
-            <Button size="sm" variant="ghost" className="h-7 text-[11px] px-2" onClick={resetAuto} title="Вернуть авто-режим">
-              <RotateCcw className="w-3 h-3 mr-1" /> Авто
+            <Button size="sm" variant="ghost" className="h-7 text-[11px] px-2" onClick={resetAuto} title={tr("Вернуть авто-режим")}>
+              <RotateCcw className="w-3 h-3 mr-1" /> {tr("Авто")}
             </Button>
           )}
           {cfg.variable && (
@@ -508,11 +509,11 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
       </div>
 
       <CollapsibleRows
-        label="Стороны, мм"
+        label={tr("Стороны, мм")}
         items={sides}
         renderItem={(s, i) => (
           <div key={i} className="flex items-center gap-2">
-            <span className="text-[11px] text-muted-foreground w-8">С{i + 1}</span>
+            <span className="text-[11px] text-muted-foreground w-8">{tr("С")}{i + 1}</span>
             <Input type="number" value={s ?? ""} onChange={(e) => onSide(i, num(e.target.value))} />
           </div>
         )}
@@ -520,7 +521,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
 
       {angles.length > 0 && (
         <CollapsibleRows
-          label="Углы между сторонами, °"
+          label={tr("Углы между сторонами, °")}
           items={angles}
           renderItem={(a, i) => (
             <div key={i} className="flex items-center gap-2">
@@ -532,8 +533,8 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
       )}
 
       <div className="flex justify-between rounded-md bg-zinc-100 border border-zinc-200 px-3 py-2 text-xs">
-        <span className="text-muted-foreground">Погонные метры</span>
-        <span className="font-medium">{linM.toFixed(2)} м</span>
+        <span className="text-muted-foreground">{tr("Погонные метры")}</span>
+        <span className="font-medium">{linM.toFixed(2)} {tr("м")}</span>
       </div>
 
       <div className="grid grid-cols-2 gap-3">

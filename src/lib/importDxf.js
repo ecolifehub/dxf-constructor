@@ -1,6 +1,7 @@
 import { readDxfDocument, field, numberField as n } from '@/lib/dxfDocument';
 import { entityPath } from '@/lib/dxfCurves';
 import { importPathsToRegions } from '@/lib/dxfImportRegions';
+import { tr } from "@/lib/i18n";
 
 const identity = [1, 0, 0, 1, 0, 0];
 const apply = (m, p) => ({ x: m[0] * p.x + m[2] * p.y + m[4], y: m[1] * p.x + m[3] * p.y + m[5] });
@@ -10,21 +11,21 @@ const skippedTypes = new Set(['TEXT', 'MTEXT', 'DIMENSION', 'POINT', 'ATTRIB', '
 export function importDxf(text, units = 'auto') {
   const document = readDxfDocument(text);
   const scale = units === 'auto' ? (document.units === 0 ? 1 : unitFactors[document.units]) : Number(units);
-  if (!(scale > 0)) throw new Error('Единицы DXF не распознаны. Выберите их вручную.');
+  if (!(scale > 0)) throw new Error(tr("Единицы DXF не распознаны. Выберите их вручную."));
   const paths = [], skipped = new Map();
   let totalPoints = 0, entityCount = 0;
   const walk = (entities, matrix, stack = []) => {
     for (const e of entities) {
-      if (++entityCount > 20000) throw new Error('Слишком много объектов. Импортируйте чертёж отдельными частями.');
-      if (n(e, 67) === 1) { skipped.set('Лист', (skipped.get('Лист') || 0) + 1); continue; }
+      if (++entityCount > 20000) throw new Error(tr("Слишком много объектов. Импортируйте чертёж отдельными частями."));
+      if (n(e, 67) === 1) { skipped.set(tr("Лист"), (skipped.get(tr("Лист")) || 0) + 1); continue; }
       if (skippedTypes.has(e.type)) { skipped.set(e.type, (skipped.get(e.type) || 0) + 1); continue; }
-      if (Math.abs(n(e, 210)) > 1e-8 || Math.abs(n(e, 220)) > 1e-8 || Math.abs(n(e, 230, 1) - 1) > 1e-8) throw new Error('Поддерживаются плоские контуры XY с обычной нормалью. Преобразуйте объект в плоскость XY в CAD.');
+      if (Math.abs(n(e, 210)) > 1e-8 || Math.abs(n(e, 220)) > 1e-8 || Math.abs(n(e, 230, 1) - 1) > 1e-8) throw new Error(tr("Поддерживаются плоские контуры XY с обычной нормалью. Преобразуйте объект в плоскость XY в CAD."));
       if (e.type === 'INSERT') {
         const name = field(e, 2), block = document.blocks.get(name);
-        if (!block || stack.includes(name) || stack.length >= 16) throw new Error(`Не удалось прочитать блок «${name}». Разбейте блок на примитивы в CAD.`);
+        if (!block || stack.includes(name) || stack.length >= 16) throw new Error(tr("Не удалось прочитать блок «{0}». Разбейте блок на примитивы в CAD.", name));
         const angle = n(e, 50) * Math.PI / 180, cos = Math.cos(angle), sin = Math.sin(angle), sx = n(e, 41, 1), sy = n(e, 42, 1);
         const cols = Math.max(1, n(e, 70, 1)), rows = Math.max(1, n(e, 71, 1));
-        if (!sx || !sy || cols * rows > 1000) throw new Error('Некорректный или слишком большой массив блоков.');
+        if (!sx || !sy || cols * rows > 1000) throw new Error(tr("Некорректный или слишком большой массив блоков."));
         for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
           const local = [cos*sx, sin*sx, -sin*sy, cos*sy, n(e, 10) + cos*col*n(e, 44) - sin*row*n(e, 45), n(e, 20) + sin*col*n(e, 44) + cos*row*n(e, 45)];
           const base = apply(local, { x: -n(block.header, 10), y: -n(block.header, 20) });
@@ -34,18 +35,18 @@ export function importDxf(text, units = 'auto') {
         continue;
       }
       const path = entityPath(e, scale * Math.max(Math.hypot(matrix[0], matrix[1]), Math.hypot(matrix[2], matrix[3])));
-      if (!path) throw new Error(`Объект ${e.type} пока не поддерживается. Преобразуйте его в LINE, ARC или замкнутую полилинию в CAD.`);
+      if (!path) throw new Error(tr("Объект {0} пока не поддерживается. Преобразуйте его в LINE, ARC или замкнутую полилинию в CAD.", e.type));
       const points = path.points.map((p) => { const q = apply(matrix, p); return { x: q.x * scale, y: q.y * scale }; });
       totalPoints += points.length;
-      if (totalPoints > 10000) throw new Error('Контур содержит более 10 000 точек. Упростите его или импортируйте частями.');
-      if (points.some((p) => !Number.isFinite(p.x + p.y))) throw new Error('Некорректные координаты в DXF.');
+      if (totalPoints > 10000) throw new Error(tr("Контур содержит более 10 000 точек. Упростите его или импортируйте частями."));
+      if (points.some((p) => !Number.isFinite(p.x + p.y))) throw new Error(tr("Некорректные координаты в DXF."));
       paths.push({ ...path, points });
     }
   };
   walk(document.entities, identity);
   const polygons = importPathsToRegions(paths);
   const all = polygons.flatMap((p) => p.outer);
-  if (!all.length) throw new Error('Не найдены области материала для импорта.');
+  if (!all.length) throw new Error(tr("Не найдены области материала для импорта."));
   const xs = all.map((p) => p.x), ys = all.map((p) => p.y);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;

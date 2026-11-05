@@ -6,12 +6,14 @@ import http from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { createAi } from '../../server/ai.mjs';
 import { createAuth } from '../../server/auth.mjs';
 
 const ROOT = fileURLToPath(new URL('../../dist', import.meta.url)).replace(/[\\/]+$/, '');
 const INDEX = path.join(ROOT, 'index.html');
 const PORT = Number(process.env.PORT) || 8081;
 const auth = createAuth();
+const ai = createAi();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -72,6 +74,7 @@ async function respond(req, res) {
   }
 
   if (await auth.handle(req, res)) return;
+  if (req.user && await ai.handle(req, res, req.user)) return;
 
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     reply(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });

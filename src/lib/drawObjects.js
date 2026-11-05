@@ -6,6 +6,7 @@ import { circleContour, copyContourPoint, detectCircle, edgePathPoints, getFullC
 import { fitArcsInPolyline } from "./fitArcs";
 import { ellipseAxes, ellipseAxisPoints, ellipsePolyline } from "./drawEllipse";
 import { offsetPolygon } from "./contourOffset";
+import { tr } from "@/lib/i18n";
 
 let seq = 0;
 
@@ -37,9 +38,9 @@ export function makeDrawObject(points, { closed = true, color = null, ellipse = 
 }
 
 export function objectLabel(obj, index) {
-  if (obj && obj.ellipse) return `Эллипс ${index + 1}`;
-  if (isCircleObject(obj)) return `Окружность ${index + 1}`;
-  return `${obj && obj.closed ? "Контур" : "Отрезок"} ${index + 1}`;
+  if (obj && obj.ellipse) return tr("Эллипс {0}", index + 1);
+  if (isCircleObject(obj)) return tr("Окружность {0}", index + 1);
+  return `${obj && obj.closed ? tr("Контур") : tr("Отрезок")} ${index + 1}`;
 }
 
 // Полная окружность объекта: две опорные точки с дугами — вершин и рёбер у неё

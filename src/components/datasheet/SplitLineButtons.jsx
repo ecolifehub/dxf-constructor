@@ -1,5 +1,6 @@
 import React from "react";
 import { Button } from "@/components/ui/button";
+import { tr } from "@/lib/i18n";
 
 const W = 26;
 const H = 18;
@@ -22,13 +23,13 @@ function SideIcon({ axis, side }) {
 }
 
 const LABELS = {
-  top: "Сверху", center: "Центр", bottom: "Снизу",
-  left: "Слева", right: "Справа",
+  top: tr("Сверху"), center: tr("Центр"), bottom: tr("Снизу"),
+  left: tr("Слева"), right: tr("Справа"),
 };
 
 const GROUPS = [
-  { label: "Горизонтальная линия", axis: "y", sides: ["top", "center", "bottom"] },
-  { label: "Вертикальная линия", axis: "x", sides: ["left", "center", "right"] },
+  { label: tr("Горизонтальная линия"), axis: "y", sides: ["top", "center", "bottom"] },
+  { label: tr("Вертикальная линия"), axis: "x", sides: ["left", "center", "right"] },
 ];
 
 export default function SplitLineButtons({ onAdd }) {

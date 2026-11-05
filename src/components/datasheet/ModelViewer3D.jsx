@@ -15,6 +15,7 @@ import {
 } from "@/lib/offsetCopy";
 import ViewerChips from "./ViewerChips";
 import { makeTextSprite, drawLabel, measureText, measureInfo, dimensionLabels, pickLabelSprite, fmtMm } from "@/lib/measureLabels";
+import { tr } from "@/lib/i18n";
 
 function makeNumberSprite(num, color) {
   const canvas = document.createElement("canvas");
@@ -1874,7 +1875,7 @@ export default function ModelViewer3D({
         }
         const info = measureInfo(m.p1, m.p2);
         // На середине — расстояние; начало и конец отмечены кружками.
-        addLabel(`m:${m.id}:len`, { x: (m.p1.x + m.p2.x) / 2, y: (m.p1.y + m.p2.y) / 2 }, `${fmtMm(info.len)} мм`, { height: h, border: "#0d9488" }, topY + h * 1.2);
+        addLabel(`m:${m.id}:len`, { x: (m.p1.x + m.p2.x) / 2, y: (m.p1.y + m.p2.y) / 2 }, tr("{0} мм", fmtMm(info.len)), { height: h, border: "#0d9488" }, topY + h * 1.2);
       }
       if (showDims) {
         const dimOffsetMm = Math.max((h / (commonScale || 1)) * 0.7, 2);
@@ -1953,7 +1954,7 @@ export default function ModelViewer3D({
       <div ref={mountRef} className="w-full h-full overflow-hidden" />
       {orthoMode && (
         <div className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-700 text-[11px] font-medium pointer-events-none">
-          ОРТО (F8)
+          {tr("ОРТО (F8)")}
         </div>
       )}
       <ViewerChips

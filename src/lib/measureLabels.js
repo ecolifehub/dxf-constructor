@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { edgePathPoints, getFullCircle } from "./contourArcs";
 import { ellipseAxes } from "./drawEllipse";
+import { tr } from "@/lib/i18n";
 
 export const fmtMm = (v) => (Math.round((Number(v) || 0) * 10) / 10).toFixed(1);
 
@@ -17,7 +18,7 @@ export function measureInfo(p1, p2) {
 }
 
 export function measureText(p1, p2) {
-  return `${fmtMm(measureInfo(p1, p2).len)} мм`;
+  return tr("{0} мм", fmtMm(measureInfo(p1, p2).len));
 }
 
 // Надпись с фоном. Текст перерисовывается в тот же canvas, поэтому живое

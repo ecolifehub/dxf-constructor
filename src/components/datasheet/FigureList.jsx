@@ -1,10 +1,11 @@
 import React from "react";
 import { Plus, Trash2, Copy } from "lucide-react";
+import { tr } from "@/lib/i18n";
 
 const TYPE_SHORT = {
-  linear: "Лин", polygon: "Мног", circle: "Окр", ellipse: "Элл",
-  zigzag: "Зиг", snake: "Змей", ring: "Кольцо", double_sided: "2стор",
-  triangle: "Треуг", square: "Квад", custom: "Негатив",
+  linear: tr("Лин"), polygon: tr("Мног"), circle: tr("Окр"), ellipse: tr("Элл"),
+  zigzag: tr("Зиг"), snake: tr("Змей"), ring: tr("Кольцо"), double_sided: tr("2стор"),
+  triangle: tr("Треуг"), square: tr("Квад"), custom: tr("Негатив"),
 };
 
 export default function FigureList({ figures = [], activeIndex = 0, onSelect, onAdd, onDelete, onDuplicate }) {
@@ -12,7 +13,7 @@ export default function FigureList({ figures = [], activeIndex = 0, onSelect, on
     <div className="flex items-center gap-1.5 flex-wrap">
       {figures.map((f, i) => {
         const isActive = i === activeIndex;
-        const label = f.data?.construction_type === 'custom' ? (f.data.model || 'Контур') : (TYPE_SHORT[f.data?.construction_type] || "Фиг");
+        const label = f.data?.construction_type === 'custom' ? (f.data.model || tr("Контур")) : (TYPE_SHORT[f.data?.construction_type] || tr("Фиг"));
         return (
           <div
             key={f.id}
@@ -20,20 +21,20 @@ export default function FigureList({ figures = [], activeIndex = 0, onSelect, on
               isActive ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300"
             }`}
             onClick={() => onSelect(i)}
-            title={`Фигура ${i + 1} · ${f.data?.construction_type || ""}`}
+            title={tr("Фигура {0} · {1}", i + 1, f.data?.construction_type || "")}
           >
             <span className="font-medium">{i + 1}</span>
             <span
               className="w-3 h-3 rounded-full border border-black/10 shrink-0"
               style={{ background: f.color || "#8b95a6" }}
-              title={f.color || "Авто"}
+              title={f.color || tr("Авто")}
             />
             <span className="opacity-70 max-w-28 truncate" title={label}>{label}</span>
             <button
               type="button"
               className={`ml-1 p-0.5 rounded hover:bg-black/10 ${isActive ? "text-white/80" : "text-zinc-400"}`}
               onClick={(e) => { e.stopPropagation(); onDuplicate(i); }}
-              title="Дублировать"
+              title={tr("Дублировать")}
             >
               <Copy className="w-3 h-3" />
             </button>
@@ -41,7 +42,7 @@ export default function FigureList({ figures = [], activeIndex = 0, onSelect, on
               type="button"
               className={`p-1 rounded hover:bg-red-100 ${isActive ? "text-white/80 hover:text-red-300" : "text-red-400 hover:text-red-600"}`}
               onClick={(e) => { e.stopPropagation(); onDelete(i); }}
-              title="Удалить (Del)"
+              title={tr("Удалить (Del)")}
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -52,10 +53,10 @@ export default function FigureList({ figures = [], activeIndex = 0, onSelect, on
         type="button"
         onClick={onAdd}
         className="flex items-center gap-1 px-2 py-1 rounded-md border border-dashed border-zinc-300 text-xs text-zinc-500 hover:border-zinc-400 hover:text-zinc-700"
-        title="Добавить фигуру"
+        title={tr("Добавить фигуру")}
       >
         <Plus className="w-3 h-3" />
-        Фигура
+        {tr("Фигура")}
       </button>
     </div>
   );

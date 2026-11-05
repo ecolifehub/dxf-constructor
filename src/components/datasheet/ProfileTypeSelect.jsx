@@ -4,13 +4,14 @@ import { Command, CommandInput, CommandList, CommandItem, CommandGroup, CommandE
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Check, Pencil, Trash2, Plus, ChevronsUpDown } from "lucide-react";
+import { tr } from "@/lib/i18n";
 
 const DEFAULT_OPTIONS = [
-  { value: "rectangular", label: "Прямоугольный" },
-  { value: "rounded", label: "Скруглённый" },
-  { value: "asymmetric", label: "Асимметричный" },
-  { value: "recessed", label: "Встраиваемый" },
-  { value: "pendant", label: "Подвесной" },
+  { value: "rectangular", label: tr("Прямоугольный") },
+  { value: "rounded", label: tr("Скруглённый") },
+  { value: "asymmetric", label: tr("Асимметричный") },
+  { value: "recessed", label: tr("Встраиваемый") },
+  { value: "pendant", label: tr("Подвесной") },
 ];
 
 const STORAGE_KEY = "list:profile_type";
@@ -45,7 +46,7 @@ export default function ProfileTypeSelect({ value, onChange }) {
   const exactExists = list.some((o) => o.label.toLowerCase() === query.toLowerCase().trim());
   const canAdd = query.trim() && !exactExists;
 
-  const selectedLabel = list.find((o) => o.value === value)?.label || "Не выбирать";
+  const selectedLabel = list.find((o) => o.value === value)?.label || tr("Не выбирать");
 
   const addOption = () => {
     const label = query.trim();
@@ -79,13 +80,13 @@ export default function ProfileTypeSelect({ value, onChange }) {
       </PopoverTrigger>
       <PopoverContent className="w-[280px] p-0" align="start">
         <Command shouldFilter={false}>
-          <CommandInput placeholder="Поиск…" value={query} onValueChange={setQuery} />
+          <CommandInput placeholder={tr("Поиск…")} value={query} onValueChange={setQuery} />
           <CommandList className="max-h-64">
-            <CommandEmpty>Не найдено</CommandEmpty>
+            <CommandEmpty>{tr("Не найдено")}</CommandEmpty>
             <CommandGroup>
               <CommandItem onSelect={() => { onChange(""); setOpen(false); }}>
                 <Check className={value === "" ? "w-4 h-4 opacity-100" : "w-4 h-4 opacity-0"} />
-                <span className="truncate text-muted-foreground">Не выбирать</span>
+                <span className="truncate text-muted-foreground">{tr("Не выбирать")}</span>
               </CommandItem>
               {filtered.map((o) => (
                 <div key={o.value} className="group flex items-center pr-1">
@@ -107,10 +108,10 @@ export default function ProfileTypeSelect({ value, onChange }) {
                         <span className="truncate">{o.label}</span>
                       </CommandItem>
                       <div className="flex opacity-0 group-hover:opacity-100 transition-opacity">
-                        <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => { setEditingVal(o.value); setEditText(o.label); }} title="Редактировать">
+                        <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => { setEditingVal(o.value); setEditText(o.label); }} title={tr("Редактировать")}>
                           <Pencil className="w-3 h-3" />
                         </Button>
-                        <Button size="icon" variant="ghost" className="h-7 w-7 text-destructive hover:text-destructive" onClick={() => removeOption(o.value)} title="Удалить">
+                        <Button size="icon" variant="ghost" className="h-7 w-7 text-destructive hover:text-destructive" onClick={() => removeOption(o.value)} title={tr("Удалить")}>
                           <Trash2 className="w-3 h-3" />
                         </Button>
                       </div>
@@ -123,7 +124,7 @@ export default function ProfileTypeSelect({ value, onChange }) {
               <CommandGroup>
                 <CommandItem onSelect={addOption}>
                   <Plus className="w-4 h-4" />
-                  <span>Добавить: «{query.trim()}»</span>
+                  <span>{tr("Добавить: «")}{query.trim()}»</span>
                 </CommandItem>
               </CommandGroup>
             )}

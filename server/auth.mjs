@@ -10,6 +10,8 @@ const SESSION_SECONDS = 7 * 24 * 60 * 60;
 const MAX_BODY_BYTES = 4096;
 const MAX_FAILURES = 5;
 const LOCK_MS = 15 * 60 * 1000;
+// Giriş səhifəsinin özünə lazım olan fayllar.
+const PUBLIC_PATHS = new Set(['/ecolife-logo.png', '/ecolife-favicon.png']);
 
 const USERS_TEMPLATE = `# DXF Constructor istifadəçiləri
 # Hər sətir bir hesabdır:  istifadəçi:şifrə:rol
@@ -48,11 +50,13 @@ function loginPage({ error = '', notice = '' }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Giriş - DXF Konstruktor</title>
+<link rel="icon" type="image/png" href="/ecolife-favicon.png">
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px;
     background: #f4f4f5; color: #18181b; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
   main { width: 100%; max-width: 360px; padding: 28px; background: #fff; border: 1px solid #e4e4e7; border-radius: 12px; }
+  img { display: block; height: 44px; margin-bottom: 18px; }
   h1 { margin: 0; font-size: 20px; }
   p { margin: 4px 0 20px; color: #71717a; }
   label { display: block; margin-bottom: 14px; font-weight: 500; }
@@ -67,6 +71,7 @@ function loginPage({ error = '', notice = '' }) {
 </head>
 <body>
 <main>
+  <img src="/ecolife-logo.png" alt="Ecolife">
   <h1>DXF Konstruktor</h1>
   <p>Davam etmək üçün daxil olun</p>
   ${message ? `<div class="message" role="alert">${message}</div>` : ''}
@@ -164,7 +169,7 @@ export function createAuth({ dataDir } = {}) {
     res.writeHead(status, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
-      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+      'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
     });
     res.end(loginPage(options));
   }
@@ -210,7 +215,9 @@ export function createAuth({ dataDir } = {}) {
   // Sorğunu özü cavablayıbsa true qaytarır; false isə istifadəçi daxil olub və sorğu davam edir.
   async function handle(req, res) {
     const { pathname } = new URL(req.url, 'http://localhost');
+    if (PUBLIC_PATHS.has(pathname)) return false;
     const user = getSessionUser(req);
+    req.user = user;
 
     if (pathname === '/login') {
       if (req.method === 'POST') {

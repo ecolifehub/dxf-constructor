@@ -1,5 +1,6 @@
 import { figureRegions } from '@/lib/reverseContour';
 import { contains, segmentDistance } from '@/lib/polygonRegion';
+import { tr } from "@/lib/i18n";
 
 const EPS = 1e-6;
 const edges = (ring) => ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length] }));
@@ -48,7 +49,7 @@ function candidatesFor(source, targetBounds, gap, angles) {
     const stepX = width + gap, stepY = height + gap;
     for (let y = targetBounds.minY - b.minY + gap; y <= targetBounds.maxY - b.maxY - gap + EPS; y += stepY) {
       for (let x = targetBounds.minX - b.minX + gap; x <= targetBounds.maxX - b.maxX - gap + EPS; x += stepX) {
-        if (candidates.length >= 10000) throw new Error('Возможных позиций больше 10 000. Увеличьте зазор или используйте более крупную фигуру.');
+        if (candidates.length >= 10000) throw new Error(tr("Возможных позиций больше 10 000. Увеличьте зазор или используйте более крупную фигуру."));
         candidates.push({ x, y, angle, regions: transformed(source, angle, x, y) });
       }
     }
@@ -63,14 +64,14 @@ function pack(source, target, gap, angles) {
   return placed;
 }
 export function autoNest(sourceFigure, targetFigure, gap = 2) {
-  if (!sourceFigure || !targetFigure || sourceFigure.id === targetFigure.id) throw new Error('Выберите разные фигуры.');
+  if (!sourceFigure || !targetFigure || sourceFigure.id === targetFigure.id) throw new Error(tr("Выберите разные фигуры."));
   const source = figureRegions({ ...sourceFigure, transform: { offsetX: 0, offsetY: 0, angle: 0 } });
   const target = figureRegions(targetFigure);
-  if (!source.length || !target.length) throw new Error('Для раскладки нужны замкнутые контуры.');
+  if (!source.length || !target.length) throw new Error(tr("Для раскладки нужны замкнутые контуры."));
   const clearance = Math.max(0, Number(gap) || 0);
   const variants = [pack(source, target, clearance, [0]), pack(source, target, clearance, [90]), pack(source, target, clearance, [0, 90])];
   const result = variants.sort((a, b) => b.length - a.length)[0];
-  if (result.length > 500) throw new Error(`Найдено ${result.length} деталей. Для стабильной работы увеличьте зазор, чтобы разместить не более 500.`);
-  if (!result.length) throw new Error('Выбранная фигура не помещается в доступную область основы.');
+  if (result.length > 500) throw new Error(tr("Найдено {0} деталей. Для стабильной работы увеличьте зазор, чтобы разместить не более 500.", result.length));
+  if (!result.length) throw new Error(tr("Выбранная фигура не помещается в доступную область основы."));
   return result.map(({ x, y, angle }) => ({ offsetX: Math.round(x * 100) / 100, offsetY: Math.round(y * 100) / 100, angle }));
 }

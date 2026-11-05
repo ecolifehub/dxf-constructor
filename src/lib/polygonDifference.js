@@ -1,4 +1,5 @@
 import { ringEdges, regionRings, inRegion, segmentDistance, groupRings } from '@/lib/polygonRegion';
+import { tr } from "@/lib/i18n";
 
 const cross = (a, b) => a.x * b.y - a.y * b.x;
 const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
@@ -62,7 +63,7 @@ export function subtractRegions(sheet, cutters) {
       const clockwise = (next) => (reverse - Math.atan2(next.b.y - next.a.y, next.b.x - next.a.x) + Math.PI * 2) % (Math.PI * 2);
       edge = (outgoing.get(key(edge.b)) || []).filter((e) => !e.used).sort((a, b) => clockwise(a) - clockwise(b))[0];
     }
-    if (!closed) throw new Error('Не удалось замкнуть контур негатива. Проверьте соприкасающиеся границы фигур.');
+    if (!closed) throw new Error(tr("Не удалось замкнуть контур негатива. Проверьте соприкасающиеся границы фигур."));
     if (ring.length >= 3) rings.push(ring);
   }
   return groupRings(rings);

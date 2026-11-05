@@ -36,6 +36,18 @@ istifadəçi:şifrə:admin
 
 Fayl git-ə düşmür. Dəyişiklik serveri yenidən başlatmadan qüvvəyə minir.
 
+## AI Köməkçi
+
+Server ilk işə düşəndə `data/ai.env` faylını yaradır. OpenAI-uyğun endpoint-i bu fayla yazın:
+
+```
+AI_BASE_URL=https://api.example.com/v1
+AI_API_KEY=açar
+AI_MODEL=model-adı
+```
+
+Açar yalnız serverdə qalır, brauzerə göndərilmir. Fayl git-ə düşmür və dəyişiklik dərhal qüvvəyə minir.
+
 ## Layihənin Yığılması (Production Build)
 
 ```bash

@@ -1,4 +1,5 @@
 import React from "react";
+import { tr } from "@/lib/i18n";
 
 // Показатели в окне просмотра: у выбранной линии реза в 3D-модели и у выбранного
 // отрезка в режиме рисования — угол и длина, рядом с деталью — угол поворота,
@@ -71,7 +72,7 @@ export default function ViewerChips({
                   }}
                   className="w-16 h-7 text-xs text-center border-0 outline-none bg-transparent"
                 />
-                <span className="text-[10px] text-zinc-400">мм</span>
+                <span className="text-[10px] text-zinc-400">{tr("мм")}</span>
               </>
             )}
           </div>
@@ -102,7 +103,7 @@ export default function ViewerChips({
               }}
               className="w-16 h-7 text-xs text-center border-0 outline-none bg-transparent"
             />
-            <span className="text-[10px] text-zinc-400">мм</span>
+            <span className="text-[10px] text-zinc-400">{tr("мм")}</span>
           </div>
         )}
       </div>
@@ -118,7 +119,7 @@ export default function ViewerChips({
               onKeyDown={(e) => { if (e.key === "Enter") onOffsetCommit?.(); }}
               className="w-16 h-7 text-xs text-center border-0 outline-none bg-transparent"
             />
-            <span className="text-[10px] text-zinc-400">мм</span>
+            <span className="text-[10px] text-zinc-400">{tr("мм")}</span>
           </div>
         )}
       </div>

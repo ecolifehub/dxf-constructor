@@ -10,6 +10,7 @@ import SplitLineButtons from "./SplitLineButtons";
 import EmailSendPanel from "./EmailSendPanel";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
+import { tr } from "@/lib/i18n";
 
 let lineSeq = 0;
 
@@ -76,8 +77,8 @@ function bboxOf(pts) {
 }
 
 const SIDE_LABELS = {
-  left: "Слева", right: "Справа", center: "Центр",
-  top: "Сверху", bottom: "Снизу",
+  left: tr("Слева"), right: tr("Справа"), center: tr("Центр"),
+  top: tr("Сверху"), bottom: tr("Снизу"),
 };
 
 export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange }) {
@@ -569,9 +570,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   const symRecommendation = useMemo(() => {
     if (!splittable || !splittable.outer || splittable.outer.length < 3) return null;
     const n = splittable.outer.length;
-    if (["circle", "ring", "ellipse", "ovoid"].includes(data.construction_type) || n >= 24) return { mode: "vertices", label: `на ${Number(es.symSegments) || 4} частей` };
-    if (n === 3) return { mode: "vertices", label: "по вершинам на 3 части" };
-    return { mode: "vertices", label: `по вершинам на ${n} частей` };
+    if (["circle", "ring", "ellipse", "ovoid"].includes(data.construction_type) || n >= 24) return { mode: "vertices", label: tr("на {0} частей", Number(es.symSegments) || 4) };
+    if (n === 3) return { mode: "vertices", label: tr("по вершинам на 3 части") };
+    return { mode: "vertices", label: tr("по вершинам на {0} частей", n) };
   }, [splittable, data.construction_type, es.symSegments]);
 
   const makeLineThrough = useCallback((px, py, angleDeg) => {
@@ -954,7 +955,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
             className="w-full gap-1.5"
             disabled={split && splittable && cutLines.length > 0 && selectedPieces.length === 0}
           >
-            Экспорт
+            {tr("Экспорт")}
             <ChevronDown className="w-3.5 h-3.5" />
           </Button>
         </DropdownMenuTrigger>
@@ -973,9 +974,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
             ? "bg-amber-100 text-amber-700 border-amber-300"
             : "bg-white text-muted-foreground border-zinc-200 hover:border-zinc-300"
         }`}
-        title="Запись PLT: как DXF (одно перо) или с разбивкой по перьям"
+        title={tr("Запись PLT: как DXF (одно перо) или с разбивкой по перьям")}
       >
-        PLT: {es.pltPens === "pens" ? "перья 1/2/3" : "как DXF"}
+        PLT: {es.pltPens === "pens" ? tr("перья 1/2/3") : tr("как DXF")}
       </button>
 
       <div className="flex items-center gap-1">
@@ -985,7 +986,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           variant={interactionMode === "select" ? "default" : "outline"}
           className="h-7 w-7 p-0"
           onClick={() => setInteractionMode("select")}
-          title="Выделить"
+          title={tr("Выделить")}
         >
           <MousePointer className="w-3.5 h-3.5" />
         </Button>
@@ -996,7 +997,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           className="h-7 w-7 p-0"
           disabled={selectedPieces.length === 0}
           onClick={() => setInteractionMode(interactionMode === "move" ? "select" : "move")}
-          title="Переместить"
+          title={tr("Переместить")}
         >
           <Move className="w-3.5 h-3.5" />
         </Button>
@@ -1007,7 +1008,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           className="h-7 w-7 p-0"
           disabled={selectedPieces.length === 0}
           onClick={() => setInteractionMode(interactionMode === "copy" ? "select" : "copy")}
-          title="Копировать"
+          title={tr("Копировать")}
         >
           <Copy className="w-3.5 h-3.5" />
         </Button>
@@ -1018,7 +1019,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           className="h-7 w-7 p-0"
           disabled={selectedPieceIndex == null}
           onClick={() => deletePiece(selectedPieceIndex)}
-          title={selectedPieceIndex != null && selectedPieceIndex < piecesPreview.length ? "Скрыть деталь" : "Удалить копию"}
+          title={selectedPieceIndex != null && selectedPieceIndex < piecesPreview.length ? tr("Скрыть деталь") : tr("Удалить копию")}
         >
           <Trash2 className="w-3.5 h-3.5" />
         </Button>
@@ -1030,7 +1031,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           className="h-7 w-7 p-0"
           disabled={!pieceTransformsPast.length}
           onClick={undoPieceTransforms}
-          title="Отменить"
+          title={tr("Отменить")}
         >
           <Undo2 className="w-3.5 h-3.5" />
         </Button>
@@ -1041,7 +1042,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           className="h-7 w-7 p-0"
           disabled={!pieceTransformsFuture.length}
           onClick={redoPieceTransforms}
-          title="Вернуть"
+          title={tr("Вернуть")}
         >
           <Redo2 className="w-3.5 h-3.5" />
         </Button>
@@ -1055,7 +1056,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
             onCheckedChange={(v) => set({ useLayoutForExport: v === true })}
           />
           <Label htmlFor="use-layout" className="text-xs cursor-pointer">
-            Учитывать раскладку при экспорте
+            {tr("Учитывать раскладку при экспорте")}
           </Label>
         </div>
       )}
@@ -1064,22 +1065,22 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         <div className="flex items-center gap-2">
           <Checkbox id="add-holes" checked={addHoles} onCheckedChange={(v) => set({ addHoles: v === true })} />
           <Label htmlFor="add-holes" className="text-sm cursor-pointer">
-            Добавить отверстия вдоль контура
+            {tr("Добавить отверстия вдоль контура")}
           </Label>
         </div>
 
         {addHoles && (
           <div className="grid grid-cols-3 gap-2">
             <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">От края, мм</Label>
+              <Label className="text-xs text-muted-foreground">{tr("От края, мм")}</Label>
               <Input type="number" value={edgeOffset} onChange={(e) => set({ edgeOffset: e.target.value })} />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Шаг, мм</Label>
+              <Label className="text-xs text-muted-foreground">{tr("Шаг, мм")}</Label>
               <Input type="number" value={step} onChange={(e) => set({ step: e.target.value })} />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Диаметр, мм</Label>
+              <Label className="text-xs text-muted-foreground">{tr("Диаметр, мм")}</Label>
               <Input type="number" value={diameter} onChange={(e) => set({ diameter: e.target.value })} />
             </div>
           </div>
@@ -1090,24 +1091,24 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         <div className="flex items-center gap-2">
           <Checkbox id="opt-holes" checked={es.optimizeHoles} onCheckedChange={(v) => set({ optimizeHoles: v === true })} />
           <Label htmlFor="opt-holes" className="text-xs cursor-pointer flex items-center gap-1">
-            <Wand2 className="w-3 h-3" /> Оптимизировать отверстия
+            <Wand2 className="w-3 h-3" /> {tr("Оптимизировать отверстия")}
           </Label>
         </div>
         {es.optimizeHoles && (
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
-              <Label className="text-[11px] text-muted-foreground">Удалять ближе чем, мм</Label>
+              <Label className="text-[11px] text-muted-foreground">{tr("Удалять ближе чем, мм")}</Label>
               <Input type="number" min={0} className="h-8" value={es.optEdgeMargin} onChange={(e) => set({ optEdgeMargin: Number(e.target.value) || 0 })} />
             </div>
             <div className="space-y-1">
-              <Label className="text-[11px] text-muted-foreground">Отступ от реза, мм</Label>
+              <Label className="text-[11px] text-muted-foreground">{tr("Отступ от реза, мм")}</Label>
               <Input type="number" min={0} className="h-8" value={es.optAddInset} onChange={(e) => set({ optAddInset: Number(e.target.value) || 0 })} />
             </div>
           </div>
         )}
         {es.optimizeHoles && (
           <p className="text-[10px] text-muted-foreground">
-            Удаляет отверстия вне детали и ближе {Number(es.optEdgeMargin) || 3} мм к линии реза (отверстия на внешнем контуре остаются), добавляет по 2 отверстия у краёв каждого ребра реза (отступ {Number(es.optAddInset) || 4} мм от конца и от линии реза).
+            {tr("Удаляет отверстия вне детали и ближе")} {Number(es.optEdgeMargin) || 3} {tr("мм к линии реза (отверстия на внешнем контуре остаются), добавляет по 2 отверстия у краёв каждого ребра реза (отступ")} {Number(es.optAddInset) || 4} {tr("мм от конца и от линии реза).")}
           </p>
         )}
       </div>
@@ -1116,13 +1117,13 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         <div className="flex items-center gap-2">
           <Checkbox id="split" checked={split} onCheckedChange={(v) => set({ split: v === true })} />
           <Label htmlFor="split" className="text-sm cursor-pointer flex items-center gap-1.5">
-            <Scissors className="w-3.5 h-3.5" /> Разделить на части
+            <Scissors className="w-3.5 h-3.5" /> {tr("Разделить на части")}
           </Label>
         </div>
 
         {split && !splittable && (
           <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded p-2">
-            Разделение недоступно для этого типа контура.
+            {tr("Разделение недоступно для этого типа контура.")}
           </p>
         )}
 
@@ -1131,11 +1132,11 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
             <SplitLineButtons onAdd={addLine} />
 
             <div className="border-t border-zinc-200 pt-2 space-y-1.5">
-              <div className="text-[11px] font-medium text-zinc-700">Симметричное деление</div>
+              <div className="text-[11px] font-medium text-zinc-700">{tr("Симметричное деление")}</div>
               <div className="flex gap-1">
                 {[
-                  { v: "vertices", l: "Вершинам" },
-                  { v: "midpoints", l: "Середины" },
+                  { v: "vertices", l: tr("Вершинам") },
+                  { v: "midpoints", l: tr("Середины") },
                 ].map((m) => (
                   <button
                     key={m.v}
@@ -1157,12 +1158,12 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                   onClick={() => set({ symMode: symRecommendation.mode })}
                   className="text-[10px] text-blue-600 hover:underline text-left"
                 >
-                  Рекомендация: {symRecommendation.label}
+                  {tr("Рекомендация:")} {symRecommendation.label}
                 </button>
               )}
               {(["circle", "ring", "ellipse", "ovoid"].includes(data.construction_type) || (splittable?.outer || []).length >= 24) && (
                 <div className="flex items-center gap-1.5">
-                  <Label className="text-[10px] text-muted-foreground whitespace-nowrap">Сегментов:</Label>
+                  <Label className="text-[10px] text-muted-foreground whitespace-nowrap">{tr("Сегментов:")}</Label>
                   <Input
                     type="number"
                     min={2}
@@ -1171,27 +1172,27 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                     value={es.symSegments ?? 4}
                     onChange={(e) => set({ symSegments: Number(e.target.value) || 4 })}
                   />
-                  <span className="text-[10px] text-muted-foreground">частей: {Math.max(2, Math.min(20, Number(es.symSegments) || 4))}</span>
+                  <span className="text-[10px] text-muted-foreground">{tr("частей:")} {Math.max(2, Math.min(20, Number(es.symSegments) || 4))}</span>
                 </div>
               )}
               <Button onClick={applySymmetric} size="sm" variant="outline" className="w-full h-8 text-xs">
-                Применить симметрию
+                {tr("Применить симметрию")}
               </Button>
             </div>
             <div className="flex items-center gap-3 pt-1">
               <div className="flex items-center gap-1.5">
-                <Label className="text-xs text-muted-foreground whitespace-nowrap">Зазор, мм</Label>
+                <Label className="text-xs text-muted-foreground whitespace-nowrap">{tr("Зазор, мм")}</Label>
                 <Input type="number" className="w-20 h-8" value={gap} onChange={(e) => set({ gap: e.target.value })} />
               </div>
               {cutLines.length > 0 && (
                 <div className="flex gap-1 ml-auto">
-                  <Button type="button" size="sm" variant="outline" className="h-8 text-xs gap-1" onClick={() => { commitCutLines([]); setSelectedLineId(null); }} title="Очистить разделители">
-                    <Trash2 className="w-3 h-3" /> Очистить
+                  <Button type="button" size="sm" variant="outline" className="h-8 text-xs gap-1" onClick={() => { commitCutLines([]); setSelectedLineId(null); }} title={tr("Очистить разделители")}>
+                    <Trash2 className="w-3 h-3" /> {tr("Очистить")}
                   </Button>
-                  <Button type="button" size="sm" variant="outline" className="h-8 w-8 p-0" disabled={!(es.cutLinesPast || []).length} onClick={undoCutLines} title="Отменить">
+                  <Button type="button" size="sm" variant="outline" className="h-8 w-8 p-0" disabled={!(es.cutLinesPast || []).length} onClick={undoCutLines} title={tr("Отменить")}>
                     <Undo2 className="w-3.5 h-3.5" />
                   </Button>
-                  <Button type="button" size="sm" variant="outline" className="h-8 w-8 p-0" disabled={!(es.cutLinesFuture || []).length} onClick={redoCutLines} title="Вернуть">
+                  <Button type="button" size="sm" variant="outline" className="h-8 w-8 p-0" disabled={!(es.cutLinesFuture || []).length} onClick={redoCutLines} title={tr("Вернуть")}>
                     <Redo2 className="w-3.5 h-3.5" />
                   </Button>
                 </div>
@@ -1202,41 +1203,41 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
               <div className="flex items-center gap-2">
                 <Checkbox id="joint" checked={jointEnabled} onCheckedChange={(v) => set({ jointEnabled: v === true })} />
                 <Label htmlFor="joint" className="text-xs cursor-pointer">
-                  Шип-паз (мама/папа)
+                  {tr("Шип-паз (мама/папа)")}
                 </Label>
               </div>
               {jointEnabled && (
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
-                    <Label className="text-[11px] text-muted-foreground">Размер (диаметр), мм</Label>
+                    <Label className="text-[11px] text-muted-foreground">{tr("Размер (диаметр), мм")}</Label>
                     <Input type="number" className="h-8" value={jointSize} onChange={(e) => set({ jointSize: e.target.value })} />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-[11px] text-muted-foreground">Доля площади</Label>
+                    <Label className="text-[11px] text-muted-foreground">{tr("Доля площади")}</Label>
                     <Input type="number" min={0} max={1} step={0.1} className="h-8" value={es.jointRatio ?? 0.5} onChange={(e) => set({ jointRatio: Number(e.target.value) })} />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-[11px] text-muted-foreground">Кол-во шипов</Label>
+                    <Label className="text-[11px] text-muted-foreground">{tr("Кол-во шипов")}</Label>
                     <Input type="number" min={1} max={10} className="h-8" value={es.jointCount ?? 1} onChange={(e) => set({ jointCount: Number(e.target.value) || 1 })} />
                   </div>
                 </div>
               )}
               {jointEnabled && (
                 <p className="text-[10px] text-muted-foreground">
-                  Доля: 0,5 = полукруг, 0,7 = 70% площади круга. Размер задаёт номинальный диаметр круга.
+                  {tr("Доля: 0,5 = полукруг, 0,7 = 70% площади круга. Размер задаёт номинальный диаметр круга.")}
                 </p>
               )}
             </div>
 
             <div className="text-[10px] text-muted-foreground text-center">
               {cutLines.length > 0
-                ? `Линий: ${cutLines.length} · Деталей: ${Math.max(1, piecesPreview.length)}`
-                : "Линий реза нет — визуализация на 3D-модели"}
+                ? tr("Линий: {0} · Деталей: {1}", cutLines.length, Math.max(1, piecesPreview.length))
+                : tr("Линий реза нет — визуализация на 3D-модели")}
             </div>
 
             {transformedPieces.length > 1 && (
               <div className="flex flex-wrap gap-1.5 justify-center">
-                <span className="text-[10px] text-muted-foreground self-center">Экспорт:</span>
+                <span className="text-[10px] text-muted-foreground self-center">{tr("Экспорт:")}</span>
                 {transformedPieces.map((_, i) => {
                   const isSel = selectedPieces.includes(i);
                   const isCopy = i >= piecesPreview.length;
@@ -1253,9 +1254,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                             ? "bg-green-600 text-white border-green-600"
                             : "bg-white text-muted-foreground border-zinc-300 hover:border-zinc-400"
                       }`}
-                      title={isHidden ? "Восстановить деталь" : undefined}
+                      title={isHidden ? tr("Восстановить деталь") : undefined}
                     >
-                      {isCopy ? "Коп." : "Дет."} {i + 1}
+                      {isCopy ? tr("Коп.") : tr("Дет.")} {i + 1}
                     </button>
                   );
                 })}
@@ -1264,16 +1265,16 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                   onClick={() => setSelectedPieces(transformedPieces.map((_, i) => i))}
                   className="px-2 py-0.5 rounded text-[10px] border border-zinc-300 text-muted-foreground hover:border-zinc-400"
                 >
-                  Все
+                  {tr("Все")}
                 </button>
                 {(es.hiddenPieces || []).length > 0 && (
                   <button
                     type="button"
                     onClick={() => set({ hiddenPieces: [] })}
                     className="px-2 py-0.5 rounded text-[10px] border border-amber-300 text-amber-700 hover:bg-amber-50"
-                    title="Восстановить все скрытые"
+                    title={tr("Восстановить все скрытые")}
                   >
-                    Восст. все
+                    {tr("Восст. все")}
                   </button>
                 )}
               </div>
@@ -1288,15 +1289,15 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                     ? "bg-amber-100 text-amber-700 border-amber-300"
                     : "bg-white text-muted-foreground border-zinc-200 hover:border-zinc-300"
                 }`}
-                title="Ортогональный режим (F8)"
+                title={tr("Ортогональный режим (F8)")}
               >
-                ОРТО {orthoMode ? "ВКЛ" : "ВЫКЛ"} · F8
+                {tr("ОРТО")} {orthoMode ? tr("ВКЛ") : tr("ВЫКЛ")} · F8
               </button>
             )}
 
             {interactionMode !== "select" && selectedPieceIndex != null && (
               <div className="flex items-center gap-1 pt-1">
-                <Label className="text-xs text-muted-foreground whitespace-nowrap">Угол, °</Label>
+                <Label className="text-xs text-muted-foreground whitespace-nowrap">{tr("Угол, °")}</Label>
                 <Input
                   type="number"
                   className="w-16 h-7"
@@ -1307,7 +1308,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 <input
                   type="color"
                   className="w-7 h-7 rounded border border-zinc-300 cursor-pointer p-0 bg-white"
-                  title="Цвет детали"
+                  title={tr("Цвет детали")}
                   value={pieceTransforms[selectedPieceIndex]?.color || "#2563eb"}
                   onFocus={() => snapshotPieceTransforms()}
                   onChange={(e) => updatePieceTransform(selectedPieceIndex, { color: e.target.value })}
@@ -1319,7 +1320,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                   className="h-7 text-xs px-2"
                   onClick={() => { snapshotPieceTransforms(); updatePieceTransform(selectedPieceIndex, { offsetX: 0, offsetY: 0, angle: 0, color: null }); }}
                 >
-                  Сброс
+                  {tr("Сброс")}
                 </Button>
               </div>
             )}
@@ -1327,19 +1328,19 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
             {interactionMode === "copy" && piecesPreview.length > 0 && (
               <div className="border-t border-zinc-200 pt-2 space-y-1.5">
                 <div className="text-[11px] font-medium text-zinc-700 flex items-center gap-1">
-                  <Copy className="w-3 h-3" /> Копирование деталей
+                  <Copy className="w-3 h-3" /> {tr("Копирование деталей")}
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
                   <div className="space-y-0.5">
-                    <Label className="text-[10px] text-muted-foreground">Кол-во копий</Label>
+                    <Label className="text-[10px] text-muted-foreground">{tr("Кол-во копий")}</Label>
                     <Input type="number" min={1} className="h-7 text-xs" value={copyCount} onChange={(e) => setCopyCount(Number(e.target.value) || 1)} />
                   </div>
                   <div className="space-y-0.5">
-                    <Label className="text-[10px] text-muted-foreground">Шаг, мм</Label>
+                    <Label className="text-[10px] text-muted-foreground">{tr("Шаг, мм")}</Label>
                     <Input type="number" className="h-7 text-xs" value={copyStep} onChange={(e) => setCopyStep(Number(e.target.value) || 100)} />
                   </div>
                   <div className="space-y-0.5">
-                    <Label className="text-[10px] text-muted-foreground">Горизонталь</Label>
+                    <Label className="text-[10px] text-muted-foreground">{tr("Горизонталь")}</Label>
                     <div className="flex gap-0.5">
                       <button
                         type="button"
@@ -1362,7 +1363,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                     </div>
                   </div>
                   <div className="space-y-0.5">
-                    <Label className="text-[10px] text-muted-foreground">Вертикаль</Label>
+                    <Label className="text-[10px] text-muted-foreground">{tr("Вертикаль")}</Label>
                     <div className="flex gap-0.5">
                       <button
                         type="button"
@@ -1393,7 +1394,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                   onClick={addFreeCopy}
                   disabled={selectedPieceIndex == null || selectedPieceIndex >= piecesPreview.length || copyDirX != null || copyDirY != null}
                 >
-                  <Copy className="w-3 h-3" /> Свободная копия
+                  <Copy className="w-3 h-3" /> {tr("Свободная копия")}
                 </Button>
                 {pieceTransforms.length > piecesPreview.length && (
                   <div className="space-y-0.5 max-h-20 overflow-y-auto">
@@ -1409,7 +1410,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                           }`}
                         >
                           <span className="text-muted-foreground flex-1 truncate">
-                            Копия дет.{(t.copyOf ?? 0) + 1} · X:{Math.round(t.offsetX || 0)} Y:{Math.round(t.offsetY || 0)}
+                            {tr("Копия дет.")}{(t.copyOf ?? 0) + 1} · X:{Math.round(t.offsetX || 0)} Y:{Math.round(t.offsetY || 0)}
                           </span>
                           <Button
                             size="icon" variant="ghost" className="h-5 w-5 shrink-0"
@@ -1429,29 +1430,29 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
               <div className="grid grid-cols-2 gap-2 p-2 rounded-md bg-blue-50 border border-blue-200">
                 <div className="space-y-1">
                   <Label className="text-xs text-muted-foreground">
-                    Сдвиг ({SIDE_LABELS[selectedLine.side]}), мм
+                    {tr("Сдвиг (")}{SIDE_LABELS[selectedLine.side]}{tr("), мм")}
                   </Label>
                   <Input
                     type="text"
                     className="h-8"
                     value={selectedLine.shiftInput}
                     onChange={(e) => updateLine(selectedLine.id, { shiftInput: e.target.value })}
-                    placeholder="напр. 200/4-1"
+                    placeholder={tr("напр. 200/4-1")}
                   />
-                  <span className="text-[10px] text-blue-600">= {Math.round(evalExpr(selectedLine.shiftInput) * 100) / 100} мм</span>
+                  <span className="text-[10px] text-blue-600">= {Math.round(evalExpr(selectedLine.shiftInput) * 100) / 100} {tr("мм")}</span>
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">Угол, °</Label>
+                  <Label className="text-xs text-muted-foreground">{tr("Угол, °")}</Label>
                   <Input
                     type="number"
                     className="h-8"
                     value={selectedLine.angle}
                     onChange={(e) => updateLine(selectedLine.id, { angle: Number(e.target.value) || 0 })}
                   />
-                  <span className="text-[10px] text-blue-600">поворот вокруг центра</span>
+                  <span className="text-[10px] text-blue-600">{tr("поворот вокруг центра")}</span>
                 </div>
                 <div className="space-y-1 col-span-2">
-                  <Label className="text-xs text-muted-foreground">Длина, мм</Label>
+                  <Label className="text-xs text-muted-foreground">{tr("Длина, мм")}</Label>
                   <Input
                     type="number"
                     className="h-8"
@@ -1464,10 +1465,10 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                       });
                     }}
                   />
-                  <span className="text-[10px] text-blue-600">удлинение от середины</span>
+                  <span className="text-[10px] text-blue-600">{tr("удлинение от середины")}</span>
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">Конец 1, мм</Label>
+                  <Label className="text-xs text-muted-foreground">{tr("Конец 1, мм")}</Label>
                   <Input
                     type="text"
                     className="h-8"
@@ -1477,7 +1478,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                   <span className="text-[10px] text-blue-600">= {Math.round(evalExpr(selectedLine.end1) * 100) / 100}</span>
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">Конец 2, мм</Label>
+                  <Label className="text-xs text-muted-foreground">{tr("Конец 2, мм")}</Label>
                   <Input
                     type="text"
                     className="h-8"
@@ -1504,7 +1505,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                       }`}
                     >
                       <span className="text-muted-foreground flex-1 truncate">
-                        {SIDE_LABELS[l.side]} · {l.shiftInput} = {Math.round(val)} · ∠{Math.round(Number(l.angle) || 0)}° · L {len} мм
+                        {SIDE_LABELS[l.side]} · {l.shiftInput} = {Math.round(val)} · ∠{Math.round(Number(l.angle) || 0)}° · L {len} {tr("мм")}
                       </span>
                       <Button
                         size="icon" variant="ghost" className="h-6 w-6 shrink-0"

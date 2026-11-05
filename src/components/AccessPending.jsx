@@ -1,6 +1,7 @@
 import React from 'react';
 import { useAuth } from '@/lib/AuthContext';
 import { Clock } from 'lucide-react';
+import { tr } from "@/lib/i18n";
 
 export default function AccessPending() {
   const { user, logout } = useAuth();
@@ -11,24 +12,24 @@ export default function AccessPending() {
           <div className="inline-flex items-center justify-center w-16 h-16 mb-6 rounded-full bg-amber-100">
             <Clock className="w-8 h-8 text-amber-600" />
           </div>
-          <h1 className="text-2xl font-bold text-slate-900 mb-3">Ожидание подтверждения доступа</h1>
+          <h1 className="text-2xl font-bold text-slate-900 mb-3">{tr("Ожидание подтверждения доступа")}</h1>
           <p className="text-slate-600 mb-6">
-            Ваша заявка отправлена администратору. После подтверждения вы получите уведомление на почту
-            {user?.email ? ` (${user.email})` : ''} и сможете пользоваться программой.
+            {tr("Ваша заявка отправлена администратору. После подтверждения вы получите уведомление на почту")}
+            {user?.email ? ` (${user.email})` : ''} {tr("и сможете пользоваться программой.")}
           </p>
           <div className="p-4 bg-slate-50 rounded-md text-sm text-slate-600 text-left">
-            <p>Если вы считаете, что это ошибка:</p>
+            <p>{tr("Если вы считаете, что это ошибка:")}</p>
             <ul className="list-disc list-inside mt-2 space-y-1">
-              <li>Проверьте, что вы вошли под правильной учётной записью</li>
-              <li>Свяжитесь с администратором для подтверждения доступа</li>
-              <li>Выйдите и войдите снова</li>
+              <li>{tr("Проверьте, что вы вошли под правильной учётной записью")}</li>
+              <li>{tr("Свяжитесь с администратором для подтверждения доступа")}</li>
+              <li>{tr("Выйдите и войдите снова")}</li>
             </ul>
           </div>
           <button
             onClick={() => logout(true)}
             className="mt-6 px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-md hover:bg-slate-700 transition-colors"
           >
-            Выйти
+            {tr("Выйти")}
           </button>
         </div>
       </div>

@@ -6,6 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Trash2, Mail, Send, Plus, X } from "lucide-react";
 import { getDimensionsPdfBlob } from "@/lib/exportDimensionsPdf";
 import { getDxfBlob } from "@/lib/exportDxf";
+import { tr } from "@/lib/i18n";
 
 export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
   const [recipients, setRecipients] = useState([]);
@@ -39,7 +40,7 @@ export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
       setSelected((prev) => new Set(prev).add(email));
       setNewEmail("");
     } catch (e) {
-      alert("Не удалось добавить: " + (e.message || e));
+      alert(tr("Не удалось добавить: ") + (e.message || e));
     }
   };
 
@@ -53,19 +54,19 @@ export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
         return s;
       });
     } catch (e) {
-      alert("Не удалось удалить: " + (e.message || e));
+      alert(tr("Не удалось удалить: ") + (e.message || e));
     }
   };
 
   const clearAll = async () => {
     if (!recipients.length) return;
-    if (!confirm(`Очистить список адресатов (${recipients.length})?`)) return;
+    if (!confirm(tr("Очистить список адресатов ({0})?", recipients.length))) return;
     try {
       await base44.entities.EmailRecipient.deleteMany({});
       setRecipients([]);
       setSelected(new Set());
     } catch (e) {
-      alert("Не удалось очистить: " + (e.message || e));
+      alert(tr("Не удалось очистить: ") + (e.message || e));
     }
   };
 
@@ -94,11 +95,7 @@ export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
       const { file_url: dxfUrl } = await base44.integrations.Core.UploadPublicFile({ file: dxfFile });
 
       const subject = `Datasheet: ${data.model || "export"}`;
-      const html = `
-        <h3>Техническая документация: ${data.model || "—"}</h3>
-        <p><a href="${pdfUrl}">Скачать PDF (с размерами)</a></p>
-        <p><a href="${dxfUrl}">Скачать DXF</a></p>
-      `;
+      const html = tr("\n        <h3>Техническая документация: {0}</h3>\n        <p><a href=\"{1}\">Скачать PDF (с размерами)</a></p>\n        <p><a href=\"{2}\">Скачать DXF</a></p>\n      ", data.model || "—", pdfUrl, dxfUrl);
 
       let sent = 0;
       for (const email of emails) {
@@ -109,9 +106,9 @@ export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
           console.error(`Failed to send to ${email}:`, e);
         }
       }
-      alert(`Отправлено на ${sent} из ${emails.length} адрес(ов)`);
+      alert(tr("Отправлено на {0} из {1} адрес(ов)", sent, emails.length));
     } catch (e) {
-      alert("Ошибка отправки: " + (e.message || e));
+      alert(tr("Ошибка отправки: ") + (e.message || e));
     } finally {
       setSending(false);
     }
@@ -121,7 +118,7 @@ export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
     <div className="border-t border-zinc-200 pt-2 space-y-2">
       <div className="flex items-center justify-between">
         <h4 className="text-xs font-semibold flex items-center gap-1.5">
-          <Mail className="w-3.5 h-3.5" /> Отправить на почту
+          <Mail className="w-3.5 h-3.5" /> {tr("Отправить на почту")}
         </h4>
         {recipients.length > 0 && (
           <button
@@ -129,7 +126,7 @@ export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
             onClick={clearAll}
             className="text-[10px] text-red-500 hover:underline flex items-center gap-0.5"
           >
-            <Trash2 className="w-2.5 h-2.5" /> Очистить список
+            <Trash2 className="w-2.5 h-2.5" /> {tr("Очистить список")}
           </button>
         )}
       </div>
@@ -190,7 +187,7 @@ export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
         className="w-full h-8 text-xs gap-1.5"
       >
         <Send className="w-3.5 h-3.5" />
-        {sending ? "Отправка…" : `Отправить (${selected.size})`}
+        {sending ? tr("Отправка…") : tr("Отправить ({0})", selected.size)}
       </Button>
     </div>
   );

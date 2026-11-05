@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, ChevronUp } from "lucide-react";
+import { tr } from "@/lib/i18n";
 
 // Показывает только первые defaultVisible строк; остальные раскрываются кнопкой.
 // items — массив значений; renderItem(value, index) — рендер одной строки.
@@ -23,9 +24,9 @@ export default function CollapsibleRows({ label, items, renderItem, defaultVisib
           onClick={() => setExpanded((v) => !v)}
         >
           {expanded ? (
-            <><ChevronUp className="w-3 h-3 mr-1" />Свернуть</>
+            <><ChevronUp className="w-3 h-3 mr-1" />{tr("Свернуть")}</>
           ) : (
-            <><ChevronDown className="w-3 h-3 mr-1" />Ещё ({items.length - defaultVisible})</>
+            <><ChevronDown className="w-3 h-3 mr-1" />{tr("Ещё (")}{items.length - defaultVisible})</>
           )}
         </Button>
       )}

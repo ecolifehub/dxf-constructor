@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { Button } from "@/components/ui/button";
 import { Box } from "lucide-react";
 import { buildConstructionGroup } from "@/lib/construction3d";
+import { tr } from "@/lib/i18n";
 
 function makeDimSprite(text) {
   const canvas = document.createElement("canvas");
@@ -101,7 +102,7 @@ export default function ConstructionType3D({ type, sides = [], angles = [], radi
         onClick={() => setVisible((v) => !v)}
       >
         <Box className="w-4 h-4" />
-        {visible ? "Скрыть 3D модель" : "Показать 3D модель"}
+        {visible ? tr("Скрыть 3D модель") : tr("Показать 3D модель")}
       </Button>
       {visible && (
         <div ref={mountRef} style={{ width, height }} className="mx-auto rounded-md border border-zinc-200 overflow-hidden bg-[#f1f4f9]" />

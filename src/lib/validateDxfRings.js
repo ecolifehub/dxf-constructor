@@ -1,4 +1,5 @@
 import { segmentDistance } from '@/lib/polygonRegion';
+import { tr } from "@/lib/i18n";
 
 export function validateDxfRings(rings) {
   const edges = rings.flatMap((ring, ri) => ring.map((a, i) => {
@@ -14,7 +15,7 @@ export function validateDxfRings(rings) {
       if (a.ri === b.ri && (Math.abs(a.i - b.i) === 1 || Math.abs(a.i - b.i) === a.count - 1)) continue;
       const crosses = side(a.a, a.b, b.a) * side(a.a, a.b, b.b) < 0 && side(b.a, b.b, a.a) * side(b.a, b.b, a.b) < 0;
       const touches = segmentDistance(a.a, b.a, b.b) < 1e-7 || segmentDistance(a.b, b.a, b.b) < 1e-7 || segmentDistance(b.a, a.a, a.b) < 1e-7 || segmentDistance(b.b, a.a, a.b) < 1e-7;
-      if (crosses || touches) throw new Error('Границы DXF пересекаются, дублируются или касаются друг друга. Объедините пересекающиеся области и удалите дубли в CAD перед импортом.');
+      if (crosses || touches) throw new Error(tr("Границы DXF пересекаются, дублируются или касаются друг друга. Объедините пересекающиеся области и удалите дубли в CAD перед импортом."));
     }
   }
 }

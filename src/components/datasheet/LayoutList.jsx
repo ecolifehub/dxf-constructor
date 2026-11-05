@@ -1,17 +1,18 @@
 import React from "react";
 import { Square, Trash2 } from "lucide-react";
+import { tr } from "@/lib/i18n";
 
-const KIND_LABEL = { filled: "Заполненный", ring: "Между контурами" };
+const KIND_LABEL = { filled: tr("Заполненный"), ring: tr("Между контурами") };
 
 export default function LayoutList({ layouts = [], loading = false, onLoad, onDelete }) {
   if (loading) {
-    return <div className="px-3 py-6 text-center text-[11px] text-muted-foreground">Загрузка макетов…</div>;
+    return <div className="px-3 py-6 text-center text-[11px] text-muted-foreground">{tr("Загрузка макетов…")}</div>;
   }
 
   if (!layouts.length) {
     return (
       <div className="px-3 py-6 text-center text-[11px] leading-relaxed text-muted-foreground">
-        Автосохранённых макетов нет. В режиме «Рисование» выделите контур и нажмите «Создать макет».
+        {tr("Автосохранённых макетов нет. В режиме «Рисование» выделите контур и нажмите «Создать макет».")}
       </div>
     );
   }
@@ -30,21 +31,21 @@ export default function LayoutList({ layouts = [], loading = false, onLoad, onDe
               type="button"
               onClick={() => onLoad?.(l)}
               className="min-w-0 flex-1 text-left"
-              title="Загрузить макет в работу"
+              title={tr("Загрузить макет в работу")}
             >
               <div className="flex items-center gap-1.5">
                 <Square className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
                 <span className="truncate text-xs font-medium text-zinc-800">{l.name}</span>
               </div>
               <div className="truncate text-[10px] text-zinc-500">
-                {KIND_LABEL[l.kind] || KIND_LABEL.filled} · {points} точек{holes ? ` · отверстий ${holes}` : ""}
+                {KIND_LABEL[l.kind] || KIND_LABEL.filled} · {points} {tr("точек")}{holes ? tr(" · отверстий {0}", holes) : ""}
               </div>
             </button>
             <button
               type="button"
               onClick={() => onDelete?.(l)}
               className="p-1 text-zinc-400 hover:text-destructive"
-              title="Удалить макет"
+              title={tr("Удалить макет")}
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
