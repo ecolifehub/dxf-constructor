@@ -29,4 +29,4 @@ Yeni versiya cavab verməsə əvvəlki versiya avtomatik qaytarılır.
 
 - **Məlumat brauzerdə saxlanılır** (`localStorage`). Hər kompüterin və brauzerin öz məlumatı olur, işçilər arasında paylaşılmır.
 - **Ünvan dəyişəndə məlumat görünmür.** `localStorage` ünvana bağlıdır, ona görə domenə keçəndə köhnə ünvandakı məlumat yeni ünvanda olmayacaq.
-- **Giriş yalnız brauzerdə yoxlanılır.** Admin parolu build-ə daxil olur və giriş səhifəsində sürətli admin düyməsi var. Bu səbəbdən sayt internetə açılmazdan əvvəl server tərəfi giriş qurulmalıdır.
+- **Faktiki giriş qorunması yoxdur.** Yeni brauzer saytı açan kimi avtomatik Admin kimi daxil olur (`src/api/localClient.js`), admin parolu isə build-ə daxil olur. Bu səbəbdən sayt internetə açılmazdan əvvəl server tərəfi giriş qurulmalıdır.
