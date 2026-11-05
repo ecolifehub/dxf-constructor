@@ -60,6 +60,9 @@ function distToEdge(p, a, b) {
   return best;
 }
 
+const MAX_ZOOM_IN = 200;
+const MAX_ZOOM_OUT = 8;
+
 const VIEW_ANGLES = {
   iso: { pos: [0, 220, 315], ortho: false },
   iso2d: { pos: [0, 220, 315], ortho: true },
@@ -351,6 +354,12 @@ export default function ModelViewer3D({
       }
       camera.up.set(0, Math.abs(polar) < 0.000001 ? 0 : 1, Math.abs(polar) < 0.000001 ? 1 : 0);
       camera.lookAt(center.x, 0, center.z);
+      if (camera.isPerspectiveCamera) {
+        // Дальняя плоскость растёт с отдалением, иначе модель обрезается.
+        camera.far = Math.max(5000, (orbitRadius || 0) * 4);
+        camera.updateProjectionMatrix();
+      }
+      camera.updateMatrixWorld();
     };
     stateRef.current.applyCamera = applyCamera;
     applyCamera();
@@ -365,8 +374,10 @@ export default function ModelViewer3D({
       if (camera.isOrthographicCamera) {
         const aspect = W / H;
         stateRef.current.orthoHalfH = Math.max(bh, bw / aspect) / 2 * 1.15;
+        stateRef.current.fitZoom = stateRef.current.orthoHalfH;
       } else {
         stateRef.current.orbitRadius = Math.max(bw, bh) * 2.2 + 120;
+        stateRef.current.fitZoom = stateRef.current.orbitRadius;
       }
       applyCamera();
     };
@@ -1177,11 +1188,11 @@ export default function ModelViewer3D({
       // World point under the cursor before zoom (on the y=0 work plane).
       const before = screenToScene(e);
       const factor = e.deltaY > 0 ? 1.1 : 1 / 1.1;
-      if (camera.isOrthographicCamera) {
-        stateRef.current.orthoHalfH = Math.max(10, Math.min(10000, (stateRef.current.orthoHalfH || 200) * factor));
-      } else {
-        stateRef.current.orbitRadius = Math.max(30, Math.min(20000, (stateRef.current.orbitRadius || 600) * factor));
-      }
+      // Масштаб сцены зависит от размера фигур, поэтому пределы считаются от вида «всё на экране».
+      const zoomKey = camera.isOrthographicCamera ? "orthoHalfH" : "orbitRadius";
+      const current = stateRef.current[zoomKey] || (camera.isOrthographicCamera ? 200 : 600);
+      const fit = stateRef.current.fitZoom || current;
+      stateRef.current[zoomKey] = Math.max(fit / MAX_ZOOM_IN, Math.min(fit * MAX_ZOOM_OUT, current * factor));
       applyCamera();
       // Keep the point under the cursor fixed: after zoom the same screen point
       // maps to a new world point Q; shift the orbit center by (P - Q) so P stays
@@ -1302,7 +1313,9 @@ export default function ModelViewer3D({
         maxMmDim = Math.max(maxMmDim, b.maxX - b.minX, b.maxY - b.minY);
       }
     }
-    const commonScale = 200 / Math.max(maxMmDim, 1);
+    // Пустой проект: масштаб берётся от рабочей плоскости, иначе она становится огромной.
+    const fallbackDim = Math.max(Number(workPlane.width) || 0, Number(workPlane.height) || 0, 1);
+    const commonScale = 200 / (maxMmDim > 1 ? maxMmDim : fallbackDim);
     stateRef.current.commonScale = commonScale;
     stateRef.current.workPlane = workPlane;
 
