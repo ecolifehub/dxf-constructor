@@ -37,3 +37,7 @@ npm run dev
 npm run build
 ```
 Yığılmış fayllar `./dist` qovluğunda yerləşir.
+
+## Ofis kompüterində işlətmə
+
+Windows xidməti kimi quraşdırma və yeniləmə: [deploy/windows/README.md](deploy/windows/README.md).

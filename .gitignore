@@ -30,3 +30,8 @@ dist-ssr
 
 .env
 .vite
+
+# Ofis serveri (deploy/windows)
+dist-new
+dist-prev
+/bin
