@@ -31,11 +31,6 @@ dist-ssr
 .env
 .vite
 
-# Ofis serveri (deploy/windows)
-dist-new
-dist-prev
-/bin
-
 # İstifadəçi hesabları və sessiya açarı
 /data
 .wrangler

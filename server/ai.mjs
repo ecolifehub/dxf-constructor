@@ -144,7 +144,7 @@ function createFileConfig(dataDir) {
   return getConfig;
 }
 
-// env verilməsə ofis serverinin data\ai.env faylı işlədilir; Worker secret-lərini və limit sayğacını verir.
+// env verilməsə data/ai.env faylı (lokal dev server) işlədilir; Worker secret-lərini və limit sayğacını verir.
 export function createAi({ dataDir, env, guard = createGuard() } = {}) {
   const getConfig = env ? () => buildConfig(env) : createFileConfig(dataDir);
 

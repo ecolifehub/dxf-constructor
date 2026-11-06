@@ -79,6 +79,12 @@ test('5 səhv cəhddən sonra ünvan düzgün parolla da bloklanır, başqa ünv
   assert.equal((await app('/dxf/login', form('vali', 'parol-2', '3.3.3.3'))).status, 303);
 });
 
+test('hesaba ümumi cəhd həddi IP dəyişəndə də işləyir', async () => {
+  const app = createApp();
+  for (let i = 0; i < 20; i++) await app('/dxf/login', form('vali', 'səhv', `198.51.100.${i}`));
+  assert.equal((await app('/dxf/login', form('vali', 'parol-2', '198.51.100.200'))).status, 429);
+});
+
 test('saxta cookie qəbul olunmur', async () => {
   const app = createApp();
   const cookie = await signIn(app);

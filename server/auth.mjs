@@ -1,5 +1,5 @@
 // Fayldan istifadəçi girişi: data\users.txt-dəki hesablar serverdə yoxlanılır.
-// Giriş olmadan tətbiqin heç bir faylı verilmir. Həm serve.mjs, həm də Vite dev serveri işlədir.
+// Giriş olmadan tətbiqin heç bir faylı verilmir. Worker və Vite dev serveri işlədir.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -141,7 +141,7 @@ function createFileSource(dataDir) {
   return { getUsers, secret };
 }
 
-// source verilməsə ofis serverinin faylları işlədilir; Worker öz mənbəyini və limit sayğacını verir.
+// source verilməsə data/ qovluğundakı fayllar (lokal dev server) işlədilir; Worker öz mənbəyini və limit sayğacını verir.
 export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
   const { getUsers, secret } = source || createFileSource(dataDir);
 

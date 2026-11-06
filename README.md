@@ -9,7 +9,7 @@
 - **Ölçü Çertyojları (PDF):** Ölçüləri əks etdirən texniki pasport PDF sənədlərinin hazırlanması
 - **Kontur Çəkmə və Redaktə:** 2D həndəsi fiqurlar, xətlər, kəsiklər və kontur idarəetməsi
 - **Avto-Nest (Auto-Nest):** Fiqurların material lövhəsi üzərində optimal yerləşdirilməsi
-- **Giriş:** Hesablar serverdə `data/users.txt` faylında saxlanılır, girişsiz tətbiq açılmır
+- **Giriş:** Hesablar Worker-in `DXF_USERS` secret-ində (lokalda `data/users.txt`) saxlanılır, girişsiz tətbiq açılmır
 - **Offline / Lokal Yaddaş:** Şablonlar, maketlər və istifadəçi məlumatları `localStorage` vasitəsilə saxlanılır
 
 ## Quraşdırma və İşə Salma
@@ -28,7 +28,7 @@ npm run dev
 
 ## Giriş Məlumatları
 
-Server ilk işə düşəndə `data/users.txt` faylını yaradır. Hesabı bu fayla yazın:
+Lokal inkişaf serveri (`npm run dev`) ilk işə düşəndə `data/users.txt` faylını yaradır. Hesabı bu fayla yazın:
 
 ```
 istifadəçi:şifrə:admin
@@ -38,7 +38,7 @@ Fayl git-ə düşmür. Dəyişiklik serveri yenidən başlatmadan qüvvəyə min
 
 ## AI Köməkçi
 
-Server ilk işə düşəndə `data/ai.env` faylını yaradır. OpenAI-uyğun endpoint-i bu fayla yazın:
+Lokal inkişaf serveri ilk işə düşəndə `data/ai.env` faylını yaradır. OpenAI-uyğun endpoint-i bu fayla yazın:
 
 ```
 AI_BASE_URL=https://api.example.com/v1
@@ -54,10 +54,6 @@ Açar yalnız serverdə qalır, brauzerə göndərilmir. Fayl git-ə düşmür v
 npm run build
 ```
 Yığılmış fayllar `./dist` qovluğunda yerləşir.
-
-## Ofis kompüterində işlətmə
-
-Windows xidməti kimi quraşdırma və yeniləmə: [deploy/windows/README.md](deploy/windows/README.md).
 
 ## Cloudflare Worker
 
