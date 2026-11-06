@@ -35,11 +35,7 @@ if ($LASTEXITCODE -ne 0) { Fail 'Build alınmadı.' }
 
 Write-Step "Xidmət: $ServiceName"
 New-Item -ItemType Directory -Force -Path $LogDir, (Split-Path $Nssm) | Out-Null
-if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
-  & $Nssm stop $ServiceName | Out-Null
-  & $Nssm remove $ServiceName confirm | Out-Null
-  Start-Sleep -Seconds 2
-}
+Remove-AppService
 # LocalService istifadəçi profilindəki winget nüsxəsini oxuya bilmir, ona görə nssm.exe buraya köçürülür.
 Copy-Item (Get-Command nssm).Source $Nssm -Force
 & icacls $LogDir /grant '*S-1-5-19:(OI)(CI)M' | Out-Null

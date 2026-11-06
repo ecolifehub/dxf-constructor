@@ -24,7 +24,7 @@ npm install
 npm run dev
 ```
 
-3. Brauzerdə açın: `http://localhost:5173/`
+3. Brauzerdə açın: `http://localhost:5173/dxf/`
 
 ## Giriş Məlumatları
 

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Bot, Check, Loader2, Send, Sparkles, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { describeAction, validateActions } from "@/lib/aiActions";
+import { appUrl } from "@/lib/appUrl";
 import { tr } from "@/lib/i18n";
 
 const ERRORS = {
@@ -61,7 +62,7 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
 
   useEffect(() => {
     if (!open) return;
-    fetch("/api/ai/status")
+    fetch(appUrl("/api/ai/status"))
       .then((res) => res.json())
       .then(setStatus)
       .catch(() => setStatus({ configured: false, error: "network_error" }));
@@ -82,7 +83,7 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
     setInput("");
     setLoading(true);
     try {
-      const res = await fetch("/api/ai/chat", {
+      const res = await fetch(appUrl("/api/ai/chat"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

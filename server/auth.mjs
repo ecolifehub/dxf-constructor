@@ -5,10 +5,13 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export const BASE_PATH = '/dxf';
 const COOKIE = 'dxf_session';
 const SESSION_SECONDS = 7 * 24 * 60 * 60;
 const MAX_BODY_BYTES = 4096;
 const MAX_FAILURES = 5;
+// Bir hesaba bütün ünvanlardan cəmi cəhd həddi: IP dəyişdirməklə parol seçməyə qarşı.
+const MAX_ACCOUNT_FAILURES = 20;
 const LOCK_MS = 15 * 60 * 1000;
 // Giriş səhifəsinin özünə lazım olan fayllar.
 const PUBLIC_PATHS = new Set(['/ecolife-logo.png', '/ecolife-favicon.png']);
@@ -22,6 +25,13 @@ const USERS_TEMPLATE = `# DXF Constructor istifadəçiləri
 # Nümunə (# işarəsini silib öz məlumatınızı yazın):
 # aqil:GüclüŞifrə123:admin
 `;
+
+// /dxf/login -> /login. Tətbiqdən kənar ünvan üçün null qaytarır.
+export function appPath(rawUrl) {
+  const { pathname } = new URL(rawUrl, 'http://localhost');
+  if (pathname === BASE_PATH) return '/';
+  return pathname.startsWith(`${BASE_PATH}/`) ? pathname.slice(BASE_PATH.length) : null;
+}
 
 const sha256 = (value) => createHash('sha256').update(value).digest();
 const safeEqual = (a, b) => timingSafeEqual(sha256(a), sha256(b));
@@ -50,7 +60,7 @@ function loginPage({ error = '', notice = '' }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Вход - DXF Конструктор</title>
-<link rel="icon" type="image/png" href="/ecolife-favicon.png">
+<link rel="icon" type="image/png" href="${BASE_PATH}/ecolife-favicon.png">
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px;
@@ -71,11 +81,11 @@ function loginPage({ error = '', notice = '' }) {
 </head>
 <body>
 <main>
-  <img src="/ecolife-logo.png" alt="Ecolife">
+  <img src="${BASE_PATH}/ecolife-logo.png" alt="Ecolife">
   <h1>DXF Конструктор</h1>
   <p>Войдите, чтобы продолжить</p>
   ${message ? `<div class="message" role="alert">${message}</div>` : ''}
-  <form method="post" action="/login">
+  <form method="post" action="${BASE_PATH}/login">
     <label>Имя пользователя
       <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
     </label>
@@ -147,7 +157,13 @@ export function createAuth({ dataDir } = {}) {
   }
 
   const failures = new Map();
-  const clientKey = (req, username) => `${req.socket.remoteAddress}|${username}`;
+  // Tuneldən gələn sorğu serverə 127.0.0.1 kimi çatır: həqiqi ünvan başlıqdadır.
+  // Başlığa yalnız lokal bağlantıda inanılır, şəbəkədən saxtalaşdırıla bilməsin.
+  function clientAddress(req) {
+    const remote = req.socket.remoteAddress || '';
+    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote);
+    return (local && req.headers['cf-connecting-ip']) || remote;
+  }
 
   function isLocked(key) {
     const entry = failures.get(key);
@@ -159,10 +175,10 @@ export function createAuth({ dataDir } = {}) {
     return Boolean(entry.until);
   }
 
-  function recordFailure(key) {
+  function recordFailure(key, limit) {
     if (failures.size > 5000) failures.clear();
     const count = (failures.get(key)?.count || 0) + 1;
-    failures.set(key, { count, until: count >= MAX_FAILURES ? Date.now() + LOCK_MS : 0 });
+    failures.set(key, { count, until: count >= limit ? Date.now() + LOCK_MS : 0 });
   }
 
   function sendLogin(res, status, options) {
@@ -181,7 +197,7 @@ export function createAuth({ dataDir } = {}) {
 
   function cookieHeader(req, value, maxAge) {
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
-    return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+    return `${COOKIE}=${value}; Path=${BASE_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
   }
 
   async function handleLogin(req, res) {
@@ -194,9 +210,10 @@ export function createAuth({ dataDir } = {}) {
     }
     const username = (form.get('username') || '').trim().toLowerCase();
     const password = form.get('password') || '';
-    const key = clientKey(req, username);
+    const key = `${clientAddress(req)}|${username}`;
+    const accountKey = `account|${username}`;
 
-    if (isLocked(key)) {
+    if (isLocked(key) || isLocked(accountKey)) {
       sendLogin(res, 429, { error: 'Слишком много неудачных попыток. Повторите через 15 минут.' });
       return;
     }
@@ -204,17 +221,24 @@ export function createAuth({ dataDir } = {}) {
     // İstifadəçi tapılmasa da müqayisə aparılır ki, cavab müddəti hesabın varlığını göstərməsin.
     const passwordOk = safeEqual(password, user ? user.password : secret);
     if (!user || !passwordOk) {
-      recordFailure(key);
+      recordFailure(key, MAX_FAILURES);
+      recordFailure(accountKey, MAX_ACCOUNT_FAILURES);
       sendLogin(res, 401, { error: 'Неверное имя пользователя или пароль.' });
       return;
     }
     failures.delete(key);
-    redirect(res, '/', { 'Set-Cookie': cookieHeader(req, createToken(user), SESSION_SECONDS) });
+    failures.delete(accountKey);
+    redirect(res, `${BASE_PATH}/`, { 'Set-Cookie': cookieHeader(req, createToken(user), SESSION_SECONDS) });
   }
 
   // Sorğunu özü cavablayıbsa true qaytarır; false isə istifadəçi daxil olub və sorğu davam edir.
   async function handle(req, res) {
-    const { pathname } = new URL(req.url, 'http://localhost');
+    const pathname = appPath(req.url);
+    // Tətbiqdən kənar və ya sonunda / olmayan ünvan əsas səhifəyə yönləndirilir.
+    if (pathname === null || new URL(req.url, 'http://localhost').pathname === BASE_PATH) {
+      redirect(res, `${BASE_PATH}/`);
+      return true;
+    }
     if (PUBLIC_PATHS.has(pathname)) return false;
     const user = getSessionUser(req);
     req.user = user;
@@ -223,7 +247,7 @@ export function createAuth({ dataDir } = {}) {
       if (req.method === 'POST') {
         await handleLogin(req, res);
       } else if (user) {
-        redirect(res, '/');
+        redirect(res, `${BASE_PATH}/`);
       } else {
         const notice = getUsers().size === 0 ? 'Пользователей пока нет. Добавьте учётную запись в файл data\\users.txt.' : '';
         sendLogin(res, 200, { notice });
@@ -232,7 +256,7 @@ export function createAuth({ dataDir } = {}) {
     }
 
     if (pathname === '/logout' && req.method === 'POST') {
-      redirect(res, '/login', { 'Set-Cookie': cookieHeader(req, '', 0) });
+      redirect(res, `${BASE_PATH}/login`, { 'Set-Cookie': cookieHeader(req, '', 0) });
       return true;
     }
 
@@ -245,7 +269,7 @@ export function createAuth({ dataDir } = {}) {
     if (user) return false;
 
     if ((req.headers.accept || '').includes('text/html')) {
-      redirect(res, '/login');
+      redirect(res, `${BASE_PATH}/login`);
     } else {
       res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Unauthorized');

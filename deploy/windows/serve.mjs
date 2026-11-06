@@ -7,7 +7,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createAi } from '../../server/ai.mjs';
-import { createAuth } from '../../server/auth.mjs';
+import { appPath, createAuth } from '../../server/auth.mjs';
 
 const ROOT = fileURLToPath(new URL('../../dist', import.meta.url)).replace(/[\\/]+$/, '');
 const INDEX = path.join(ROOT, 'index.html');
@@ -53,7 +53,7 @@ async function fileSize(file) {
 function resolvePath(rawUrl) {
   let pathname;
   try {
-    pathname = decodeURIComponent(new URL(rawUrl, 'http://localhost').pathname);
+    pathname = decodeURIComponent(appPath(rawUrl));
   } catch {
     return null;
   }

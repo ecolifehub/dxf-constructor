@@ -4,6 +4,8 @@
  * Entities live in localStorage; sign-in is handled by the server (server/auth.mjs).
  */
 
+import { appUrl } from "@/lib/appUrl";
+
 const STORAGE_PREFIX = "dxf_entities_";
 
 function getStorage(key, defaultValue = []) {
@@ -165,9 +167,9 @@ function fileToDataUrl(file) {
 // Authentication API: the session lives in an HttpOnly cookie set by the server.
 const auth = {
   async me() {
-    const res = await fetch("/api/me", { headers: { Accept: "application/json" } });
+    const res = await fetch(appUrl("/api/me"), { headers: { Accept: "application/json" } });
     if (res.status === 401) {
-      window.location.replace("/login");
+      window.location.replace(appUrl("/login"));
       return new Promise(() => {}); // the page is navigating away
     }
     if (!res.ok) throw new Error(`/api/me: ${res.status}`);
@@ -176,12 +178,12 @@ const auth = {
   },
 
   async logout() {
-    await fetch("/logout", { method: "POST" }).catch(() => {});
-    window.location.href = "/login";
+    await fetch(appUrl("/logout"), { method: "POST" }).catch(() => {});
+    window.location.href = appUrl("/login");
   },
 
   redirectToLogin() {
-    window.location.href = "/login";
+    window.location.href = appUrl("/login");
   },
 };
 

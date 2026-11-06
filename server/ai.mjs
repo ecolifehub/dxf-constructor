@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SYSTEM_PROMPT } from './aiPrompt.mjs';
+import { appPath } from './auth.mjs';
 
 const TIMEOUT_MS = 90_000;
 const MAX_BODY_BYTES = 256 * 1024;
@@ -207,7 +208,7 @@ export function createAi({ dataDir } = {}) {
 
   // Sorğunu özü cavablayıbsa true qaytarır.
   async function handle(req, res, user) {
-    const { pathname } = new URL(req.url, 'http://localhost');
+    const pathname = appPath(req.url);
     if (pathname === '/api/ai/status' && req.method === 'GET') {
       const config = getConfig();
       sendJson(res, 200, { configured: !config.error, error: config.error || null, model: config.model || null });

@@ -41,6 +41,7 @@ import AiAssistant from "@/components/datasheet/AiAssistant";
 import BuiltinTemplateList from "@/components/datasheet/BuiltinTemplateList";
 import { applyActions, buildAiContext } from "@/lib/aiActions";
 import SettingsDialog from "@/components/datasheet/SettingsDialog";
+import { appUrl } from "@/lib/appUrl";
 import { getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { Pencil, Square as SquareIcon } from 'lucide-react';
 
@@ -1126,7 +1127,7 @@ export default function DatasheetConstructor() {
       <div className={isMobile ? "hidden" : "h-screen w-screen flex flex-col bg-zinc-100 overflow-hidden"}>
       <header className="shrink-0 border-b border-zinc-200 bg-white/90 backdrop-blur px-4 py-1.5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <img src="/ecolife-logo.png" alt="Ecolife" className="h-8 w-auto" />
+          <img src={appUrl("/ecolife-logo.png")} alt="Ecolife" className="h-8 w-auto" />
           <div className="border-l border-zinc-200 pl-3">
             <h1 className="text-base font-semibold leading-tight text-zinc-900">{tr("DXF Конструктор")}</h1>
             <p className="text-[11px] text-zinc-500 leading-tight">{tr("Модель · механические параметры")}</p>

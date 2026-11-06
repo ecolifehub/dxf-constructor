@@ -8,6 +8,7 @@ import UserNotRegisteredError from '@/components/UserNotRegisteredError';
 import ScrollToTop from './components/ScrollToTop';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import { isSupabaseConfigured } from '@/lib/supabase';
+import { BASE_URL } from '@/lib/appUrl';
 import Login from '@/pages/Login';
 import Register from '@/pages/Register';
 import ForgotPassword from '@/pages/ForgotPassword';
@@ -66,7 +67,7 @@ function App() {
   return (
     <AuthProvider>
       <QueryClientProvider client={queryClientInstance}>
-        <Router>
+        <Router basename={BASE_URL.replace(/\/$/, "")}>
           <ScrollToTop />
           <AuthenticatedApp />
         </Router>

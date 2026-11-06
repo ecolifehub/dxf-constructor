@@ -2,7 +2,7 @@ import path from 'path';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { createAi } from './server/ai.mjs';
-import { createAuth } from './server/auth.mjs';
+import { BASE_PATH, createAuth } from './server/auth.mjs';
 
 // İnkişaf serveri də ofis serveri kimi eyni girişi tələb edir.
 function officeAuth() {
@@ -21,6 +21,7 @@ function officeAuth() {
 
 // https://vite.dev/config/
 export default defineConfig({
+  base: `${BASE_PATH}/`,
   plugins: [officeAuth(), react()],
   resolve: {
     alias: {

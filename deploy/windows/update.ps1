@@ -35,19 +35,17 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $distNew 'index.html'))) 
 }
 
 Write-Step 'Keçid'
-& $Nssm stop $ServiceName | Out-Null
 try {
   if (Test-Path $distPrev) { Remove-Item $distPrev -Recurse -Force }
   Rename-Item $dist 'dist-prev'
   Rename-Item $distNew 'dist'
 } catch {
-  # Keçid yarımçıq qalsa sayt dayanmış qalmasın: köhnə versiya geri qaytarılıb başladılır.
+  # Keçid yarımçıq qalsa köhnə versiya geri qaytarılır; server bu müddətdə dayanmır.
   if (-not (Test-Path $dist) -and (Test-Path $distPrev)) { Rename-Item $distPrev 'dist' }
-  & $Nssm start $ServiceName | Out-Null
   Restore-Code $prevSha
   Fail "Keçid alınmadı: $($_.Exception.Message). Köhnə versiya işləyir."
 }
-& $Nssm start $ServiceName | Out-Null
+Restart-App
 
 if (Test-Site) {
   Write-Ok 'Yeni versiya işləyir'
@@ -55,10 +53,9 @@ if (Test-Site) {
 }
 
 Write-Warn2 'Yeni versiya cavab vermir: əvvəlki versiya qaytarılır'
-& $Nssm stop $ServiceName | Out-Null
 Remove-Item $dist -Recurse -Force
 Rename-Item $distPrev 'dist'
 Restore-Code $prevSha
-& $Nssm start $ServiceName | Out-Null
+Restart-App
 if (Test-Site) { Fail 'Yeniləmə alınmadı: əvvəlki versiya qaytarıldı və işləyir.' }
 Fail "Əvvəlki versiya da cavab vermir. Loga baxın: $LogDir\server.log"
