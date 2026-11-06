@@ -13,6 +13,8 @@ const MAX_OUTPUT_TOKENS = 8192;
 const MAX_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 4000;
 const MAX_CONTEXT_CHARS = 30_000;
+const MAX_OPTIONS = 5;
+const MAX_OPTION_CHARS = 120;
 const RATE_WINDOW_MS = 60_000;
 const RATE_LIMIT = 20;
 
@@ -70,11 +72,14 @@ function extractJson(source) {
 export function parseModelReply(text) {
   const source = String(text || '').trim();
   const parsed = extractJson(source);
-  if (!parsed) return { reply: source, steps: [], actions: [] };
+  if (!parsed) return { reply: source, steps: [], actions: [], options: [] };
   return {
     reply: typeof parsed.reply === 'string' ? parsed.reply : '',
     steps: Array.isArray(parsed.steps) ? parsed.steps.filter((s) => typeof s === 'string') : [],
     actions: Array.isArray(parsed.actions) ? parsed.actions : [],
+    options: Array.isArray(parsed.options)
+      ? parsed.options.filter((o) => typeof o === 'string' && o.trim()).slice(0, MAX_OPTIONS).map((o) => o.trim().slice(0, MAX_OPTION_CHARS))
+      : [],
   };
 }
 

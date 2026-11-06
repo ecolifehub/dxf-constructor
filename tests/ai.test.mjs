@@ -154,7 +154,13 @@ test('bütün hazır şablonlar ixrac olunur', () => {
 
 test('model cavabı kod bloku ilə də oxunur', () => {
   assert.equal(parseModelReply('```json\n{"reply":"ok","steps":["a"],"actions":[{"type":"reverse"}]}\n```').actions.length, 1);
-  assert.deepEqual(parseModelReply('sadə mətn'), { reply: 'sadə mətn', steps: [], actions: [] });
+  assert.deepEqual(parseModelReply('sadə mətn'), { reply: 'sadə mətn', steps: [], actions: [], options: [] });
+});
+
+test('seçim variantları təmizlənir və sayı məhdudlaşır', () => {
+  const reply = { reply: 'Hansı?', actions: [], options: [' A ', 5, '', 'B', 'C', 'D', 'E', 'F', 'x'.repeat(300)] };
+  assert.deepEqual(parseModelReply(JSON.stringify(reply)).options, ['A', 'B', 'C', 'D', 'E']);
+  assert.deepEqual(parseModelReply('{"reply":"ok","options":"A"}').options, []);
 });
 
 test('JSON-suz cavab düzgün cavab sayılmır', () => {
@@ -166,7 +172,7 @@ test('JSON-suz cavab düzgün cavab sayılmır', () => {
 test('assistent tarixçəsi JSON kimi, əməliyyatlarla gedir', () => {
   assert.equal(historyContent({ role: 'user', content: 'salam' }), 'salam');
   const actions = [{ type: 'reverse' }];
-  assert.deepEqual(JSON.parse(historyContent({ role: 'assistant', content: 'ok', steps: ['a'], actions })), { reply: 'ok', steps: ['a'], actions });
+  assert.deepEqual(JSON.parse(historyContent({ role: 'assistant', content: 'ok', steps: ['a'], actions, options: ['A'] })), { reply: 'ok', steps: ['a'], actions, options: ['A'] });
   assert.equal(historyContent({ role: 'assistant', content: '', steps: [], actions: [], error: 'x' }), '');
 });
 

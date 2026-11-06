@@ -167,11 +167,11 @@ const MAX_HISTORY_CHARS = 3900;
 
 export function historyContent(message) {
   if (message.role !== "assistant") return message.content;
-  const { content: reply = "", steps = [], actions = [] } = message;
+  const { content: reply = "", steps = [], actions = [], options = [] } = message;
   if (!reply && !actions.length) return "";
-  const full = JSON.stringify({ reply, steps, actions });
+  const full = JSON.stringify({ reply, steps, actions, options });
   if (full.length <= MAX_HISTORY_CHARS) return full;
-  return JSON.stringify({ reply: reply.slice(0, 2000), steps: [], actions: actions.map(({ type }) => ({ type })) });
+  return JSON.stringify({ reply: reply.slice(0, 2000), steps: [], actions: actions.map(({ type }) => ({ type })), options });
 }
 
 export function describeAction(action) {

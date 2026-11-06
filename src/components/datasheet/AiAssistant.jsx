@@ -18,7 +18,8 @@ const ERRORS = {
 
 const errorText = (code) => tr(ERRORS[code] || "Не удалось получить ответ.");
 
-function AssistantMessage({ message, onApply, onUndo, busy }) {
+// onChoose есть только у последнего сообщения: старый вопрос уже не актуален.
+function AssistantMessage({ message, onApply, onUndo, onChoose, busy }) {
   const canApply = message.actions.length > 0 && message.state === "ready";
   return (
     <div className="space-y-2 rounded-lg bg-zinc-100 p-3 text-sm text-zinc-800">
@@ -44,6 +45,22 @@ function AssistantMessage({ message, onApply, onUndo, busy }) {
             </Button>
           )}
           {message.state === "undone" && <p className="text-xs text-zinc-500">{tr("Отменено.")}</p>}
+        </div>
+      )}
+      {onChoose && message.options?.length > 0 && (
+        <div className="flex flex-col gap-1.5 border-t border-zinc-200 pt-2">
+          {message.options.map((option) => (
+            <Button
+              key={option}
+              size="sm"
+              variant="outline"
+              className="h-auto w-full justify-start whitespace-normal py-1.5 text-left"
+              disabled={busy}
+              onClick={() => onChoose(option)}
+            >
+              {option}
+            </Button>
+          ))}
         </div>
       )}
       {message.rejected > 0 && <p className="text-xs text-amber-700">{tr("Пропущено недопустимых действий: {0}", message.rejected)}</p>}
@@ -75,13 +92,14 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
 
   const updateMessage = (id, patch) => setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
 
-  const send = async () => {
-    const text = input.trim();
+  // Выбор кнопкой не трогает черновик в поле ввода.
+  const send = async (value = input) => {
+    const text = value.trim();
     if (!text || loading) return;
     const userMessage = { id: Date.now(), role: "user", content: text };
     const history = [...messages, userMessage];
     setMessages(history);
-    setInput("");
+    if (value === input) setInput("");
     setLoading(true);
     try {
       const res = await fetch(appUrl("/api/ai/chat"), {
@@ -95,7 +113,7 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
       const body = await res.json();
       if (!res.ok) throw new Error(body.error);
       const { actions, rejected } = validateActions(body.actions);
-      setMessages((prev) => [...prev, { id: Date.now() + 1, role: "assistant", content: body.reply, steps: body.steps || [], actions, rejected, state: "ready" }]);
+      setMessages((prev) => [...prev, { id: Date.now() + 1, role: "assistant", content: body.reply, steps: body.steps || [], actions, options: body.options || [], rejected, state: "ready" }]);
     } catch (error) {
       setMessages((prev) => [...prev, { id: Date.now() + 1, role: "assistant", content: "", steps: [], actions: [], rejected: 0, state: "ready", error: errorText(error.message) }]);
     } finally {
@@ -168,9 +186,9 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
         {status?.configured && !messages.length && (
           <p className="text-sm text-zinc-500">{tr("Напишите, что нужно сделать. Например: «Добавь кольцо диаметром 800 мм и разрежь его пополам». Помощник объяснит шаги, а кнопка «Применить» выполнит их.")}</p>
         )}
-        {messages.map((message) => (message.role === "user"
+        {messages.map((message, index) => (message.role === "user"
           ? <div key={message.id} className="ml-8 whitespace-pre-wrap rounded-lg bg-zinc-900 p-3 text-sm text-white">{message.content}</div>
-          : <AssistantMessage key={message.id} message={message} onApply={apply} onUndo={undo} busy={loading} />))}
+          : <AssistantMessage key={message.id} message={message} onApply={apply} onUndo={undo} onChoose={index === messages.length - 1 ? send : null} busy={loading} />))}
         {loading && <Loader2 className="h-5 w-5 animate-spin text-zinc-400" aria-label={tr("Загрузка")} />}
       </div>
 
