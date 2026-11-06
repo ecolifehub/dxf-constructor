@@ -50,7 +50,8 @@ function AssistantMessage({ message, onApply, onUndo, busy }) {
   );
 }
 
-export default function AiAssistant({ getContext, onApply, onUndo, bottomClass = "bottom-6" }) {
+// docked: кнопка стоит в левой панели, чат открывается своей секцией поверх неё.
+export default function AiAssistant({ getContext, onApply, onUndo, docked = false }) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -114,12 +115,26 @@ export default function AiAssistant({ getContext, onApply, onUndo, bottomClass =
     updateMessage(message.id, { state: "undone" });
   };
 
+  if (!open && docked) {
+    return (
+      <div className="ui-card shrink-0 border-t border-zinc-200 p-2">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-zinc-900 text-sm font-semibold text-white hover:bg-zinc-700"
+        >
+          <Sparkles className="h-4 w-4 text-[#FCD757]" /> {tr("AI помощник")}
+        </button>
+      </div>
+    );
+  }
+
   if (!open) {
     return (
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className={`fixed right-6 ${bottomClass} z-40 flex h-12 items-center gap-2 rounded-full bg-zinc-900 px-4 text-sm font-semibold text-white shadow-lg hover:bg-zinc-700`}
+        className="fixed bottom-20 right-6 z-40 flex h-12 items-center gap-2 rounded-full bg-zinc-900 px-4 text-sm font-semibold text-white shadow-lg hover:bg-zinc-700"
       >
         <Sparkles className="h-4 w-4 text-[#FCD757]" /> {tr("AI помощник")}
       </button>
@@ -127,7 +142,12 @@ export default function AiAssistant({ getContext, onApply, onUndo, bottomClass =
   }
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[400px] flex-col border-l border-zinc-200 bg-white shadow-2xl">
+    <section
+      aria-label={tr("AI помощник")}
+      className={docked
+        ? "absolute inset-y-0 left-0 z-30 flex w-[400px] flex-col border-r border-zinc-200 bg-white shadow-xl"
+        : "fixed inset-0 z-50 flex flex-col bg-white"}
+    >
       <header className="flex items-center justify-between border-b border-zinc-200 px-4 py-3">
         <div className="flex items-center gap-2 font-semibold text-zinc-900">
           <Bot className="h-5 w-5" /> {tr("AI помощник")}
@@ -170,6 +190,6 @@ export default function AiAssistant({ getContext, onApply, onUndo, bottomClass =
           <Send className="h-4 w-4" />
         </Button>
       </form>
-    </aside>
+    </section>
   );
 }

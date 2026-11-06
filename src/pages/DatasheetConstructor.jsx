@@ -1220,7 +1220,7 @@ export default function DatasheetConstructor() {
       </header>
 
       <div className="flex-1 flex min-h-0">
-        <aside className="ui-panel shrink-0 border-r border-zinc-200 bg-white flex flex-col min-h-0">
+        <aside className="ui-panel relative shrink-0 border-r border-zinc-200 bg-white flex flex-col min-h-0">
           {drawMode ? (
             <>
               <div className="shrink-0 px-4 py-3 border-b border-zinc-200">
@@ -1253,7 +1253,7 @@ export default function DatasheetConstructor() {
               </div>
             </>
           ) : (
-          <div className="ui-cards-scroll overflow-y-auto p-3">
+          <div className="ui-cards-scroll flex-1 min-h-0 overflow-y-auto p-3">
           <div className="ui-card mb-3 pb-3 border-b border-zinc-200">
             <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">{tr("Рабочая плоскость, мм")}</div>
             <div className="grid grid-cols-2 gap-2">
@@ -1319,6 +1319,7 @@ export default function DatasheetConstructor() {
           />
           </div>
           )}
+          {!isMobile && <AiAssistant docked getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
         </aside>
 
         <main className="flex-1 min-w-0 relative bg-zinc-100">
@@ -1493,7 +1494,7 @@ export default function DatasheetConstructor() {
       </div>
     </div>
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} />
-    <AiAssistant getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} bottomClass={isMobile ? "bottom-20" : "bottom-6"} />
+    {isMobile && <AiAssistant getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
   );
 }
