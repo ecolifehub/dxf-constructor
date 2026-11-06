@@ -29,8 +29,8 @@ function Invoke-Git {
   if ($LASTEXITCODE -ne 0) { Fail "git $($args -join ' ') alınmadı." }
 }
 
-# "nssm stop" ilişir, Node bağlananda NSSM də onu yenidən qaldırmır (LocalService hesabında).
-# İşləyən yeganə yol: xidmətin prosesini bağlayıb xidməti Windows ilə yenidən başlatmaq.
+# "nssm stop" LocalService hesabında ilişir. Ona görə xidmətin proses ağacı bağlanır
+# və xidmət Windows ilə yenidən başladılır. Tək Node dayananda serve.mjs onu özü qaldırır.
 function Restart-App {
   $service = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
   if (-not $service) { Fail "$ServiceName xidməti tapılmadı." }

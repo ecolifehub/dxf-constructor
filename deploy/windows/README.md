@@ -1,6 +1,6 @@
 # Ofis kompüterində işlətmə (Windows)
 
-Tətbiq statik saytdır. `EcolifeDxf` xidməti `dist\` qovluğunu `8081` portunda verir.
+Tətbiq statik saytdır. `EcolifeDxf` xidməti `dist\` qovluğunu `8081` portunda verir. `serve.mjs` serveri (`app.mjs`) işə salır və dayananda yenidən qaldırır.
 
 ```
 Ofis kompüterləri ──LAN──► http://<IP>:8081 ── EcolifeDxf (Node, deploy\windows\serve.mjs)
@@ -33,7 +33,11 @@ Rol `admin` və ya `user` ola bilər. Fayl yadda saxlanan kimi qüvvəyə minir.
 powershell -ExecutionPolicy Bypass -File C:\DxfConstructor\deploy\windows\update.ps1
 ```
 
-Yeni versiya cavab verməsə əvvəlki versiya avtomatik qaytarılır.
+Yeni versiya cavab verməsə əvvəlki versiya avtomatik qaytarılır. Xidmət ilişsə:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\DxfConstructor\deploy\windows\restart.ps1
+```
 
 ## Məhdudiyyətlər
 

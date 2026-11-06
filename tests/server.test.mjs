@@ -43,6 +43,34 @@ after(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test('server dayananda özü qalxır, nəzarətçi bağlananda port boşalır', { timeout: 30000 }, async () => {
+  const testPort = 8097;
+  const url = `http://127.0.0.1:${testPort}/healthz`;
+  const supervisor = spawn('node', ['deploy/windows/serve.mjs'], {
+    cwd: root, env: { ...process.env, PORT: String(testPort), DXF_DATA_DIR: dir }, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  let output = '';
+  supervisor.stdout.on('data', (chunk) => { output += chunk; });
+  const pids = () => [...output.matchAll(/pid (\d+)/g)].map((m) => Number(m[1]));
+  const waitFor = async (check) => {
+    for (let i = 0; i < 100; i++) {
+      if (await check()) return true;
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+    }
+    return false;
+  };
+  const healthy = () => fetch(url).then((res) => res.ok, () => false);
+  try {
+    assert.ok(await waitFor(() => pids().length === 1 && healthy()));
+    process.kill(pids()[0], 'SIGKILL');
+    assert.ok(await waitFor(() => pids().length === 2 && healthy()), 'server yenidən qalxmadı');
+    assert.notEqual(pids()[0], pids()[1]);
+  } finally {
+    supervisor.kill('SIGKILL');
+  }
+  assert.ok(await waitFor(async () => !(await healthy())), 'port boşalmadı');
+});
+
 test('kənar ünvanlar /dxf/ altına yönləndirilir', async () => {
   for (const url of ['/', '/login', '/dxf']) {
     const res = await get(url, html);
