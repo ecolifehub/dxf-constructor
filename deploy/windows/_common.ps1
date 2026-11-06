@@ -29,16 +29,20 @@ function Invoke-Git {
   if ($LASTEXITCODE -ne 0) { Fail "git $($args -join ' ') alınmadı." }
 }
 
-# LocalService hesabında "nssm stop" Node-u dayandıra bilmir və xidmət Stop Pending-də ilişir.
-# Ona görə Node prosesi birbaşa bağlanır: NSSM onu 5 saniyəyə özü yenidən başladır.
+# "nssm stop" ilişir, Node bağlananda NSSM də onu yenidən qaldırmır (LocalService hesabında).
+# İşləyən yeganə yol: xidmətin prosesini bağlayıb xidməti Windows ilə yenidən başlatmaq.
 function Restart-App {
   $service = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
   if (-not $service) { Fail "$ServiceName xidməti tapılmadı." }
-  if ($service.State -ne 'Running') { Fail "Xidmət vəziyyəti: $($service.State). Əvvəlcə onu bərpa edin." }
-  $node = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($service.ProcessId)" | Where-Object { $_.Name -eq 'node.exe' }
-  if (-not $node) { Fail 'Node prosesi tapılmadı.' }
-  Stop-Process -Id $node.ProcessId -Force
-  Wait-Process -Id $node.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
+  if ($service.ProcessId) {
+    & taskkill /PID $service.ProcessId /T /F
+    if ($LASTEXITCODE -ne 0) { Fail 'Xidmətin prosesi bağlanmadı.' }
+  }
+  for ($i = 0; $i -lt 15; $i++) {
+    if ((Get-Service -Name $ServiceName).Status -eq 'Stopped') { break }
+    Start-Sleep -Seconds 1
+  }
+  Start-Service -Name $ServiceName
 }
 
 # Xidməti ilişmədən silmək üçün: bütün proses ağacı bağlanır.
@@ -52,7 +56,7 @@ function Remove-AppService {
 }
 
 # /healthz 200 qaytarırsa server işləyir və build yerindədir.
-function Test-Site([int]$tries = 15) {
+function Test-Site([int]$tries = 30) {
   for ($i = 0; $i -lt $tries; $i++) {
     try {
       if ((Invoke-WebRequest "http://127.0.0.1:$Port/healthz" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200) { return $true }

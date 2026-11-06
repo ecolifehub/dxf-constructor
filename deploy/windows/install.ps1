@@ -64,6 +64,8 @@ if ($LASTEXITCODE -ne 0) { Fail 'Xidmət yaradılmadı.' }
 & $Nssm set $ServiceName Start SERVICE_AUTO_START | Out-Null
 & $Nssm set $ServiceName AppExit Default Restart | Out-Null
 & $Nssm set $ServiceName AppRestartDelay 5000 | Out-Null
+# LocalService hesabında NSSM proses ağacını bağlayanda ilişir; Node-un alt prosesi yoxdur.
+& $Nssm set $ServiceName AppKillProcessTree 0 | Out-Null
 & $Nssm set $ServiceName AppStdout (Join-Path $LogDir 'server.log') | Out-Null
 & $Nssm set $ServiceName AppStderr (Join-Path $LogDir 'server.log') | Out-Null
 & $Nssm set $ServiceName AppRotateFiles 1 | Out-Null

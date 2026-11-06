@@ -13,19 +13,10 @@ Assert-Admin
 $service = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
 if (-not $service) { Fail "$ServiceName xidməti tapılmadı." }
 Write-Ok "Vəziyyət: $($service.State), PID $($service.ProcessId)"
+# LocalService hesabında NSSM proses ağacını bağlayanda ilişir; Node-un alt prosesi yoxdur.
+& $Nssm set $ServiceName AppKillProcessTree 0 | Out-Null
 
-if ($service.ProcessId) {
-  Write-Step 'Proses bağlanır'
-  & taskkill /PID $service.ProcessId /T /F
-  if ($LASTEXITCODE -ne 0) { Fail 'Proses bağlanmadı.' }
-}
-
-for ($i = 0; $i -lt 15; $i++) {
-  if ((Get-Service -Name $ServiceName).Status -eq 'Stopped') { break }
-  Start-Sleep -Seconds 1
-}
-
-Write-Step 'Xidmət başladılır'
-Start-Service -Name $ServiceName
+Write-Step 'Xidmət yenidən başladılır'
+Restart-App
 if (-not (Test-Site)) { Fail "Sayt cavab vermir. Loga baxın: $LogDir\server.log" }
 Write-Ok 'Sayt işləyir'
