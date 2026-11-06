@@ -5,6 +5,12 @@
 # hesabı ilə qurur və 8081 portunu yalnız lokal alt şəbəkə üçün açır.
 
 . "$PSScriptRoot\_common.ps1"
+
+# Nəticə fayla da yazılır: pəncərə bağlansa belə harada dayandığı görünsün.
+$sourceRoot = Split-Path (Split-Path $PSScriptRoot)
+New-Item -ItemType Directory -Force -Path (Join-Path $sourceRoot 'logs') | Out-Null
+Start-Transcript -Path (Join-Path $sourceRoot 'logs\install.log') -Force | Out-Null
+
 Assert-Admin
 
 foreach ($tool in 'git', 'gh', 'node', 'npm', 'nssm') {
@@ -41,6 +47,15 @@ Copy-Item (Get-Command nssm).Source $Nssm -Force
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 & icacls $DataDir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' "${env:USERNAME}:(OI)(CI)M" | Out-Null
 if ($LASTEXITCODE -ne 0) { Fail 'data qovluğunun icazələri qurulmadı.' }
+# İş qovluğundakı hesab və AI ayarları ilk quraşdırmada köçürülür; mövcud fayllara toxunulmur.
+foreach ($file in 'users.txt', 'ai.env') {
+  $source = Join-Path $sourceRoot "data\$file"
+  $target = Join-Path $DataDir $file
+  if ((Test-Path $source) -and -not (Test-Path $target)) {
+    Copy-Item $source $target
+    Write-Ok "$file köçürüldü"
+  }
+}
 $node = (Get-Command node).Source
 
 & $Nssm install $ServiceName $node 'deploy\windows\serve.mjs' | Out-Null
