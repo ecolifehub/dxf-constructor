@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
-import { createAi, parseModelReply } from '../server/ai.mjs';
+import { createAi, isStructuredReply, parseModelReply } from '../server/ai.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outfile = path.join(root, 'node_modules', '.cache', 'ai-tests', 'bundle.mjs');
@@ -33,7 +33,7 @@ await build({
   logLevel: 'error',
 });
 
-const { validateActions, applyActions, buildAiContext, BUILTIN_TEMPLATES, buildDxf, buildPlt, computeFigureExport } = await import(pathToFileURL(outfile).href);
+const { validateActions, applyActions, buildAiContext, historyContent, BUILTIN_TEMPLATES, buildDxf, buildPlt, computeFigureExport } = await import(pathToFileURL(outfile).href);
 
 const baseData = { construction_type: 'polygon', side_lengths: [100, 100, 100], angles: [60, 60, 60], filled: true, width_mm: 10 };
 const emptyData = { construction_type: 'custom', custom_contour: { polygons: [] }, side_lengths: [], angles: [] };
@@ -157,6 +157,26 @@ test('model cavabı kod bloku ilə də oxunur', () => {
   assert.deepEqual(parseModelReply('sadə mətn'), { reply: 'sadə mətn', steps: [], actions: [] });
 });
 
+test('JSON-suz cavab düzgün cavab sayılmır', () => {
+  assert.equal(isStructuredReply('Создаю три круга'), false);
+  assert.equal(isStructuredReply('{"foo":1}'), false);
+  assert.equal(isStructuredReply('düşüncə</think>```json\n{"reply":"ok","actions":[]}\n```'), true);
+});
+
+test('assistent tarixçəsi JSON kimi, əməliyyatlarla gedir', () => {
+  assert.equal(historyContent({ role: 'user', content: 'salam' }), 'salam');
+  const actions = [{ type: 'reverse' }];
+  assert.deepEqual(JSON.parse(historyContent({ role: 'assistant', content: 'ok', steps: ['a'], actions })), { reply: 'ok', steps: ['a'], actions });
+  assert.equal(historyContent({ role: 'assistant', content: '', steps: [], actions: [], error: 'x' }), '');
+});
+
+test('böyük tarixçə JSON olaraq qalır və serverin limitinə sığır', () => {
+  const data = { construction_type: 'custom', custom_contour: { polygons: [{ outer: Array.from({ length: 900 }, (_, i) => ({ x: i, y: i })) }] } };
+  const text = historyContent({ role: 'assistant', content: 'ok', steps: [], actions: [{ type: 'add_figure', data }] });
+  assert.ok(text.length <= 4000);
+  assert.deepEqual(JSON.parse(text).actions, [{ type: 'add_figure' }]);
+});
+
 function call(ai, url, method, body, user = { username: 'u' }) {
   return new Promise((resolve, reject) => {
     const server = http.createServer(async (req, res) => {
@@ -218,6 +238,57 @@ test('server açarı gizli saxlayır və modeli çağırır', async () => {
     model.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Cavablar sırası ilə verilir: { status, content }.
+async function withModel(replies, check) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dxfai-'));
+  const received = [];
+  const model = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      received.push(JSON.parse(body));
+      const { status = 200, content } = replies[received.length - 1];
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    });
+  });
+  await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
+  try {
+    writeFileSync(path.join(dir, 'ai.env'), `AI_BASE_URL=http://127.0.0.1:${model.address().port}/v1\nAI_API_KEY=k\nAI_MODEL=m\n`);
+    const ai = createAi({ dataDir: dir });
+    await check(await call(ai, '/dxf/api/ai/chat', 'POST', { messages: [{ role: 'user', content: 'x' }] }), received);
+  } finally {
+    model.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const GOOD = '{"reply":"ok","steps":[],"actions":[{"type":"reverse"}]}';
+
+test('JSON rejimi istənilir, JSON-suz cavab bir dəfə təkrarlanır', async () => {
+  await withModel([{ content: 'Создаю круги' }, { content: GOOD }], (result, received) => {
+    assert.equal(result.status, 200);
+    assert.equal(JSON.parse(result.text).actions.length, 1);
+    assert.equal(received.length, 2);
+    assert.deepEqual(received[0].response_format, { type: 'json_object' });
+  });
+});
+
+test('iki dəfə JSON-suz cavab xəta olur', async () => {
+  await withModel([{ content: 'mətn' }, { content: 'yenə mətn' }], (result, received) => {
+    assert.equal(result.status, 502);
+    assert.equal(JSON.parse(result.text).error, 'bad_reply');
+    assert.equal(received.length, 2);
+  });
+});
+
+test('response_format qəbul etməyən endpoint onsuz çağırılır', async () => {
+  await withModel([{ status: 400, content: '' }, { content: GOOD }], (result, received) => {
+    assert.equal(result.status, 200);
+    assert.equal(received[1].response_format, undefined);
+  });
 });
 
 test('https olmayan xarici ünvan qəbul edilmir', async () => {

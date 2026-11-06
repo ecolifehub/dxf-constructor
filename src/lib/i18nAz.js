@@ -241,6 +241,7 @@ export const AZ = {
   "Многоугольник": "Çoxbucaqlı",
   "Модель · механические параметры": "Model · mexaniki parametrlər",
   "Модель вернула пустой ответ. Повторите запрос.": "Model boş cavab qaytardı. Sorğunu təkrarlayın.",
+  "Модель ответила в неверном формате. Повторите запрос.": "Model yanlış formatda cavab verdi. Sorğunu təkrarlayın.",
   "Модель не ответила вовремя. Повторите запрос.": "Model vaxtında cavab vermədi. Sorğunu təkrarlayın.",
   "Модель отклонила ключ. Проверьте AI_API_KEY в data/ai.env.": "Model açarı rədd etdi. data/ai.env faylında AI_API_KEY-i yoxlayın.",
   "Модель: {0}": "Model: {0}",

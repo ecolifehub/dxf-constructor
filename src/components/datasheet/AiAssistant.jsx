@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Bot, Check, Loader2, Send, Sparkles, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { describeAction, validateActions } from "@/lib/aiActions";
+import { describeAction, historyContent, validateActions } from "@/lib/aiActions";
 import { appUrl } from "@/lib/appUrl";
 import { tr } from "@/lib/i18n";
 
@@ -10,6 +10,7 @@ const ERRORS = {
   timeout: "Модель не ответила вовремя. Повторите запрос.",
   auth_failed: "Модель отклонила ключ. Проверьте AI_API_KEY в data/ai.env.",
   empty_reply: "Модель вернула пустой ответ. Повторите запрос.",
+  bad_reply: "Модель ответила в неверном формате. Повторите запрос.",
   upstream_error: "Ошибка на стороне модели. Проверьте адрес и название модели в data/ai.env.",
   network_error: "Не удалось подключиться к модели. Проверьте AI_BASE_URL в data/ai.env.",
   not_configured: "AI не настроен. Заполните файл data/ai.env.",
@@ -87,7 +88,7 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messages: history.map((m) => ({ role: m.role, content: [m.content, ...(m.steps || [])].filter(Boolean).join("\n") })),
+          messages: history.map((m) => ({ role: m.role, content: historyContent(m) })),
           context: getContext(),
         }),
       });

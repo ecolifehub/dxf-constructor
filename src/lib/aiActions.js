@@ -161,6 +161,19 @@ export function validateActions(raw) {
   return { actions, rejected };
 }
 
+// Модель видит свои прошлые ответы в том же JSON-формате: на голом тексте она начинает
+// отвечать текстом без действий. Лимит чуть ниже MAX_MESSAGE_CHARS на сервере, иначе JSON обрежется.
+const MAX_HISTORY_CHARS = 3900;
+
+export function historyContent(message) {
+  if (message.role !== "assistant") return message.content;
+  const { content: reply = "", steps = [], actions = [] } = message;
+  if (!reply && !actions.length) return "";
+  const full = JSON.stringify({ reply, steps, actions });
+  if (full.length <= MAX_HISTORY_CHARS) return full;
+  return JSON.stringify({ reply: reply.slice(0, 2000), steps: [], actions: actions.map(({ type }) => ({ type })) });
+}
+
 export function describeAction(action) {
   const n = action.index ? ` №${action.index}` : "";
   switch (action.type) {

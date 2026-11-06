@@ -55,25 +55,33 @@ function buildConfig(env) {
 }
 
 // Model JSON-u kod bloku və ya əlavə mətnlə qaytara bilər.
-export function parseModelReply(text) {
-  const source = String(text || '').trim();
+function extractJson(source) {
   const start = source.indexOf('{');
   const end = source.lastIndexOf('}');
-  if (start >= 0 && end > start) {
-    try {
-      const parsed = JSON.parse(source.slice(start, end + 1));
-      if (parsed && typeof parsed === 'object') {
-        return {
-          reply: typeof parsed.reply === 'string' ? parsed.reply : '',
-          steps: Array.isArray(parsed.steps) ? parsed.steps.filter((s) => typeof s === 'string') : [],
-          actions: Array.isArray(parsed.actions) ? parsed.actions : [],
-        };
-      }
-    } catch {
-      // aşağıda adi mətn kimi qaytarılır
-    }
+  if (start < 0 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(source.slice(start, end + 1));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
   }
-  return { reply: source, steps: [], actions: [] };
+}
+
+export function parseModelReply(text) {
+  const source = String(text || '').trim();
+  const parsed = extractJson(source);
+  if (!parsed) return { reply: source, steps: [], actions: [] };
+  return {
+    reply: typeof parsed.reply === 'string' ? parsed.reply : '',
+    steps: Array.isArray(parsed.steps) ? parsed.steps.filter((s) => typeof s === 'string') : [],
+    actions: Array.isArray(parsed.actions) ? parsed.actions : [],
+  };
+}
+
+// Adi mətn cavabı düzgün cavab sayılmır: istifadəçi "yaradıram" yazısını görür, amma heç nə yaranmır.
+export function isStructuredReply(text) {
+  const parsed = extractJson(String(text || '').trim());
+  return Boolean(parsed) && (typeof parsed.reply === 'string' || Array.isArray(parsed.actions));
 }
 
 function sendJson(res, status, body) {
@@ -142,14 +150,20 @@ export function createAi({ dataDir } = {}) {
     return entry;
   }
 
-  async function callModel(config, messages) {
-    const response = await fetch(config.endpoint, {
+  function postModel(config, messages, extra) {
+    return fetch(config.endpoint, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
-      body: JSON.stringify({ model: config.model, messages, temperature: 0.2, max_tokens: MAX_OUTPUT_TOKENS }),
+      body: JSON.stringify({ model: config.model, messages, temperature: 0.2, max_tokens: MAX_OUTPUT_TOKENS, ...extra }),
     });
+  }
+
+  async function callModel(config, messages) {
+    let response = await postModel(config, messages, { response_format: { type: 'json_object' } });
+    // Bəzi OpenAI-uyğun endpoint-lər response_format qəbul etmir.
+    if (response.status === 400) response = await postModel(config, messages);
     const text = await response.text();
     if (!response.ok) {
       console.error(`AI endpoint cavabı: ${response.status}`);
@@ -163,6 +177,15 @@ export function createAi({ dataDir } = {}) {
       return { error: 'upstream_error' };
     }
     return content.trim() ? { content } : { error: 'empty_reply' };
+  }
+
+  // JSON-suz cavab bir dəfə təkrarlanır, sonra xəta kimi göstərilir.
+  async function askModel(config, messages) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await callModel(config, messages);
+      if (result.error || isStructuredReply(result.content)) return result;
+    }
+    return { error: 'bad_reply' };
   }
 
   async function handleChat(req, res, user) {
@@ -195,7 +218,7 @@ export function createAi({ dataDir } = {}) {
       ...history,
     ];
     try {
-      const result = await callModel(config, messages);
+      const result = await askModel(config, messages);
       if (result.error) sendJson(res, 502, { error: result.error });
       else sendJson(res, 200, parseModelReply(result.content));
     } catch (error) {
