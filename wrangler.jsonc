@@ -1,0 +1,35 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "ecolife-dxf",
+  "main": "worker/index.mjs",
+  "compatibility_date": "2026-11-06",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "observability": { "enabled": true },
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "ecolife.az/dxf*", "zone_name": "ecolife.az" },
+    { "pattern": "www.ecolife.az/dxf*", "zone_name": "ecolife.az" }
+  ],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "none",
+    "html_handling": "none",
+    "run_worker_first": true
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "GUARD", "class_name": "LoginGuard" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LoginGuard"] }],
+  "env": {
+    "test": {
+      "name": "ecolife-dxf-test",
+      "workers_dev": true,
+      "routes": [],
+      "durable_objects": {
+        "bindings": [{ "name": "GUARD", "class_name": "LoginGuard" }]
+      }
+    }
+  }
+}

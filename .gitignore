@@ -38,3 +38,4 @@ dist-prev
 
 # İstifadəçi hesabları və sessiya açarı
 /data
+.wrangler

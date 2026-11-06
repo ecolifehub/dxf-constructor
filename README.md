@@ -58,3 +58,12 @@ Yığılmış fayllar `./dist` qovluğunda yerləşir.
 ## Ofis kompüterində işlətmə
 
 Windows xidməti kimi quraşdırma və yeniləmə: [deploy/windows/README.md](deploy/windows/README.md).
+
+## Cloudflare Worker
+
+Sayt `ecolife.az/dxf` ünvanında `ecolife-dxf` Worker-indən işləyir (`wrangler.jsonc`, `worker/`).
+
+- Yeniləmə: `npm run deploy`. Sınaq üçün ayrıca Worker: `npm run deploy:test`.
+- Hesablar `DXF_USERS` secret-indədir, format `data\users.txt` ilə eynidir. Dəyişmək: `npx wrangler secret put DXF_USERS`.
+- Digər secret-lər: `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`.
+- Səhv giriş və AI limitləri `LoginGuard` Durable Object-ində saxlanılır.
