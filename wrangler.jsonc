@@ -9,7 +9,8 @@
   "workers_dev": false,
   "routes": [
     { "pattern": "ecolife.az/dxf*", "zone_name": "ecolife.az" },
-    { "pattern": "www.ecolife.az/dxf*", "zone_name": "ecolife.az" }
+    { "pattern": "www.ecolife.az/dxf*", "zone_name": "ecolife.az" },
+    { "pattern": "dxf.ecolife.az/*", "zone_name": "ecolife.az" }
   ],
   "assets": {
     "directory": "./dist",
