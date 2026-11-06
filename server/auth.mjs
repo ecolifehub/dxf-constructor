@@ -4,6 +4,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createGuard } from './guard.mjs';
 
 export const BASE_PATH = '/dxf';
 const COOKIE = 'dxf_session';
@@ -12,7 +13,6 @@ const MAX_BODY_BYTES = 4096;
 const MAX_FAILURES = 5;
 // Bir hesaba bütün ünvanlardan cəmi cəhd həddi: IP dəyişdirməklə parol seçməyə qarşı.
 const MAX_ACCOUNT_FAILURES = 20;
-const LOCK_MS = 15 * 60 * 1000;
 // Giriş səhifəsinin özünə lazım olan fayllar.
 const PUBLIC_PATHS = new Set(['/ecolife-logo.png', '/ecolife-favicon.png']);
 
@@ -36,7 +36,7 @@ export function appPath(rawUrl) {
 const sha256 = (value) => createHash('sha256').update(value).digest();
 const safeEqual = (a, b) => timingSafeEqual(sha256(a), sha256(b));
 
-function parseUsers(text) {
+export function parseUsers(text) {
   const users = new Map();
   for (const rawLine of text.replace(/^﻿/, '').split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -115,7 +115,8 @@ function readBody(req) {
   });
 }
 
-export function createAuth({ dataDir } = {}) {
+// Hesablar data\users.txt-dən oxunur, dəyişiklik dərhal qüvvəyə minir.
+function createFileSource(dataDir) {
   const dir = dataDir || process.env.DXF_DATA_DIR || fileURLToPath(new URL('../data', import.meta.url));
   const usersFile = path.join(dir, 'users.txt');
   const secretFile = path.join(dir, '.session-secret');
@@ -137,6 +138,13 @@ export function createAuth({ dataDir } = {}) {
     }
   }
 
+  return { getUsers, secret };
+}
+
+// source verilməsə ofis serverinin faylları işlədilir; Worker öz mənbəyini və limit sayğacını verir.
+export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
+  const { getUsers, secret } = source || createFileSource(dataDir);
+
   // Şifrə imzaya daxildir: dəyişəndə həmin istifadəçinin bütün sessiyaları etibarsız olur.
   const sign = (user, expires) =>
     createHmac('sha256', secret).update(`${user.username}\n${user.password}\n${expires}`).digest('base64url');
@@ -156,29 +164,12 @@ export function createAuth({ dataDir } = {}) {
     return user && safeEqual(signature, sign(user, expires)) ? user : null;
   }
 
-  const failures = new Map();
   // Tuneldən gələn sorğu serverə 127.0.0.1 kimi çatır: həqiqi ünvan başlıqdadır.
   // Başlığa yalnız lokal bağlantıda inanılır, şəbəkədən saxtalaşdırıla bilməsin.
   function clientAddress(req) {
     const remote = req.socket.remoteAddress || '';
     const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote);
     return (local && req.headers['cf-connecting-ip']) || remote;
-  }
-
-  function isLocked(key) {
-    const entry = failures.get(key);
-    if (!entry) return false;
-    if (entry.until && entry.until < Date.now()) {
-      failures.delete(key);
-      return false;
-    }
-    return Boolean(entry.until);
-  }
-
-  function recordFailure(key, limit) {
-    if (failures.size > 5000) failures.clear();
-    const count = (failures.get(key)?.count || 0) + 1;
-    failures.set(key, { count, until: count >= limit ? Date.now() + LOCK_MS : 0 });
   }
 
   function sendLogin(res, status, options) {
@@ -213,7 +204,7 @@ export function createAuth({ dataDir } = {}) {
     const key = `${clientAddress(req)}|${username}`;
     const accountKey = `account|${username}`;
 
-    if (isLocked(key) || isLocked(accountKey)) {
+    if (await guard.isLocked(key) || await guard.isLocked(accountKey)) {
       sendLogin(res, 429, { error: 'Слишком много неудачных попыток. Повторите через 15 минут.' });
       return;
     }
@@ -221,13 +212,13 @@ export function createAuth({ dataDir } = {}) {
     // İstifadəçi tapılmasa da müqayisə aparılır ki, cavab müddəti hesabın varlığını göstərməsin.
     const passwordOk = safeEqual(password, user ? user.password : secret);
     if (!user || !passwordOk) {
-      recordFailure(key, MAX_FAILURES);
-      recordFailure(accountKey, MAX_ACCOUNT_FAILURES);
+      await guard.recordFailure(key, MAX_FAILURES);
+      await guard.recordFailure(accountKey, MAX_ACCOUNT_FAILURES);
       sendLogin(res, 401, { error: 'Неверное имя пользователя или пароль.' });
       return;
     }
-    failures.delete(key);
-    failures.delete(accountKey);
+    await guard.clearFailure(key);
+    await guard.clearFailure(accountKey);
     redirect(res, `${BASE_PATH}/`, { 'Set-Cookie': cookieHeader(req, createToken(user), SESSION_SECONDS) });
   }
 

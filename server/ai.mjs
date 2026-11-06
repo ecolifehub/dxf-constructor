@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SYSTEM_PROMPT } from './aiPrompt.mjs';
 import { appPath } from './auth.mjs';
+import { createGuard } from './guard.mjs';
 
 const TIMEOUT_MS = 90_000;
 const MAX_BODY_BYTES = 256 * 1024;
@@ -15,8 +16,6 @@ const MAX_MESSAGE_CHARS = 4000;
 const MAX_CONTEXT_CHARS = 30_000;
 const MAX_OPTIONS = 5;
 const MAX_OPTION_CHARS = 120;
-const RATE_WINDOW_MS = 60_000;
-const RATE_LIMIT = 20;
 
 const ENV_TEMPLATE = `# AI köməkçi. Dəyişiklik dərhal qüvvəyə minir, serveri yenidən başlatmaq lazım deyil.
 # OpenAI-uyğun ünvan, məsələn: https://api.example.com/v1
@@ -126,7 +125,7 @@ function cleanMessages(list) {
     .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) }));
 }
 
-export function createAi({ dataDir } = {}) {
+function createFileConfig(dataDir) {
   const dir = dataDir || process.env.DXF_DATA_DIR || fileURLToPath(new URL('../data', import.meta.url));
   const envFile = path.join(dir, 'ai.env');
   mkdirSync(dir, { recursive: true });
@@ -142,23 +141,18 @@ export function createAi({ dataDir } = {}) {
     }
     return cache.config;
   }
+  return getConfig;
+}
 
-  const usage = new Map();
-  function allow(username) {
-    const now = Date.now();
-    const entry = usage.get(username) || { times: [], busy: false };
-    entry.times = entry.times.filter((time) => now - time < RATE_WINDOW_MS);
-    usage.set(username, entry);
-    if (entry.busy || entry.times.length >= RATE_LIMIT) return null;
-    entry.times.push(now);
-    entry.busy = true;
-    return entry;
-  }
+// env verilməsə ofis serverinin data\ai.env faylı işlədilir; Worker secret-lərini və limit sayğacını verir.
+export function createAi({ dataDir, env, guard = createGuard() } = {}) {
+  const getConfig = env ? () => buildConfig(env) : createFileConfig(dataDir);
 
   function postModel(config, messages, extra) {
     return fetch(config.endpoint, {
       method: 'POST',
-      redirect: 'error',
+      // Workers redirect: 'error' qəbul etmir; 3xx cavabı callModel-də xəta sayılır.
+      redirect: 'manual',
       signal: AbortSignal.timeout(TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
       body: JSON.stringify({ model: config.model, messages, temperature: 0.2, max_tokens: MAX_OUTPUT_TOKENS, ...extra }),
@@ -211,8 +205,7 @@ export function createAi({ dataDir } = {}) {
       sendJson(res, 400, { error: 'bad_request' });
       return;
     }
-    const entry = allow(user.username);
-    if (!entry) {
+    if (!await guard.allowAi(user.username)) {
       sendJson(res, 429, { error: 'rate_limited' });
       return;
     }
@@ -230,7 +223,7 @@ export function createAi({ dataDir } = {}) {
       console.error(`AI sorğusu alınmadı: ${error.name}`);
       sendJson(res, 502, { error: error.name === 'TimeoutError' ? 'timeout' : 'network_error' });
     } finally {
-      entry.busy = false;
+      await guard.finishAi(user.username);
     }
   }
 
