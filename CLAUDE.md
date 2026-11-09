@@ -28,7 +28,8 @@
 ## AI köməkçi
 - Prompt: `server/aiPrompt.mjs`. Action-ların yoxlanması və icrası: `src/lib/aiActions.js`. Server: `server/ai.mjs` (OpenAI-uyğun endpoint).
 - Yeni action əlavə edəndə dördünü birlikdə dəyiş: `cleanAction`, `describeAction`, `applyOne`, prompt. Test də yaz (`tests/ai.test.mjs`).
-- Hazırkı model: `openai/gpt-oss-120b` (`AI_MODEL` secret-i). İstifadəçi sonra daha güclü modelə keçməyi planlaşdırır.
+- Model: sınaq Worker-ində Amazon Bedrock **Kimi K3.1** (`AI_MODEL=us.moonshotai.kimi-k3.1`, `AI_BASE_URL` — `bedrock-runtime.us-east-1.amazonaws.com`, Bedrock API açarı). 12 tapşırıqlıq testdə 12/12 düzgün, cavab 3–6 s. Canlıda hələ Groq `openai/gpt-oss-120b` (keçid istifadəçidədir).
+- Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
 - **PR #3** (2026-11-09, canlıdadır):
