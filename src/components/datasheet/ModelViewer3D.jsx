@@ -139,7 +139,7 @@ export default function ModelViewer3D({
   onSelectObject = () => {},
   onEditObject = () => {},
   onCreateObject = () => {},
-  onCutObjects = () => {},
+  onTrimAt = () => {},
   drawSelectedVertex = null,
   onSelectVertex,
   drawTool = null,
@@ -172,7 +172,7 @@ export default function ModelViewer3D({
   stateRef.current.drawSelected = (drawObjects || []).find((o) => o.id === drawSelectedId) || null;
   stateRef.current.onSelectObject = onSelectObject;
   stateRef.current.onCreateObject = onCreateObject;
-  stateRef.current.onCutObjects = onCutObjects;
+  stateRef.current.onTrimAt = onTrimAt;
   stateRef.current.onAddMeasurement = onAddMeasurement;
   // Смещения надписей и сами надписи: смещения живут до конца сеанса рисования.
   if (!stateRef.current.labelOffsets) stateRef.current.labelOffsets = {};
@@ -616,23 +616,10 @@ export default function ModelViewer3D({
           return;
         }
 
-        // Обрезать: протянуть линию реза
+        // Обрезать (CAD Trim): клик по линии или дуге удаляет участок между
+        // ближайшими пересечениями. Тянуть мышью не нужно.
         if (tool === "cut") {
-          // Выделение отрезка здесь не меняем: смена выделения пересобирает
-          // оверлей и стирает уже начатую линию реза.
-          const og = stateRef.current.overlayGroup;
-          const topY = stateRef.current.topY || 0;
-          const pos = stateRef.current.mmToScene(mm.x, mm.y);
-          stateRef.current.cutStart = { mm, scene: pos };
-          if (og) {
-            const geom = new THREE.BufferGeometry().setFromPoints([
-              new THREE.Vector3(pos.x, topY + 1, pos.z),
-              new THREE.Vector3(pos.x, topY + 1, pos.z),
-            ]);
-            const line = new THREE.Line(geom, new THREE.LineBasicMaterial({ color: 0xdc2626 }));
-            og.add(line);
-            stateRef.current.cutPreviewLine = line;
-          }
+          stateRef.current.onTrimAt?.(mm, pickTolMm(e, mm));
           return;
         }
 
@@ -868,7 +855,7 @@ export default function ModelViewer3D({
       }
       if (stateRef.current.drawMode) {
         const st = stateRef.current;
-        const busy = st.dragging || st.draggingFigure || st.draggingVertex != null || st.draggingObject != null || st.cutStart || st.measureStart || st.offsetDrag || st.pan || st.moveAll;
+        const busy = st.dragging || st.draggingFigure || st.draggingVertex != null || st.draggingObject != null || st.measureStart || st.offsetDrag || st.pan || st.moveAll;
         if (!busy) {
           const dom = renderer.domElement;
           const rect = dom.getBoundingClientRect();
@@ -880,25 +867,6 @@ export default function ModelViewer3D({
       if (stateRef.current.measureStart) {
         const mm = screenToMm(e);
         if (mm) renderMeasurePreview(snapMeasurePoint(mm));
-        return;
-      }
-      if (stateRef.current.cutStart) {
-        const mm = screenToMm(e);
-        if (!mm) return;
-        const topY = stateRef.current.topY || 0;
-        const p1 = stateRef.current.cutStart.scene;
-        const p2 = stateRef.current.mmToScene(mm.x, mm.y);
-        const pts = [
-          new THREE.Vector3(p1.x, topY + 1, p1.z),
-          new THREE.Vector3(p2.x, topY + 1, p2.z),
-        ];
-        // Пересборка оверлея могла удалить линию — создаём её заново.
-        if (!stateRef.current.cutPreviewLine && stateRef.current.overlayGroup) {
-          const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xdc2626 }));
-          stateRef.current.overlayGroup.add(line);
-          stateRef.current.cutPreviewLine = line;
-        }
-        stateRef.current.cutPreviewLine.geometry.setFromPoints(pts);
         return;
       }
       if (stateRef.current.offsetDrag) {
@@ -1104,25 +1072,6 @@ export default function ModelViewer3D({
       applyCamera();
     };
     const onUp = (e) => {
-      if (stateRef.current.cutStart) {
-        const p1 = stateRef.current.cutStart.mm;
-        const mm = screenToMm(e);
-        const og = stateRef.current.overlayGroup;
-        if (og && stateRef.current.cutPreviewLine) {
-          og.remove(stateRef.current.cutPreviewLine);
-          stateRef.current.cutPreviewLine.geometry.dispose();
-          stateRef.current.cutPreviewLine.material.dispose();
-        }
-        stateRef.current.cutPreviewLine = null;
-        stateRef.current.cutStart = null;
-        // Случайный клик (дрожание мыши) контур не режет — режет только
-        // протянутая линия, иначе от фигуры отрезался бы тонкий лоскут.
-        const minCut = Math.max(1, stateRef.current.drawTolMm || 0);
-        if (mm && Math.hypot(mm.x - p1.x, mm.y - p1.y) >= minCut) {
-          stateRef.current.onCutObjects?.(p1, mm);
-        }
-        return;
-      }
       const wasVertexDrag = stateRef.current.draggingVertex != null;
       const wasObjectDrag = stateRef.current.draggingObject != null;
       const wasOffsetCopy = stateRef.current.offsetDrag != null;
@@ -1234,6 +1183,9 @@ export default function ModelViewer3D({
       }
     };
     window.addEventListener("resize", onResize);
+    // Ширину сцены меняет не только окно, но и перетаскивание боковой панели.
+    const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => onResize()) : null;
+    resizeObserver?.observe(mount);
 
     return () => {
       if (stateRef.current.raf) cancelAnimationFrame(stateRef.current.raf);
@@ -1242,6 +1194,7 @@ export default function ModelViewer3D({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       window.removeEventListener("resize", onResize);
+      resizeObserver?.disconnect();
       renderer.dispose();
       mount.innerHTML = "";
       scene.traverse((o) => {
@@ -1289,9 +1242,6 @@ export default function ModelViewer3D({
     const overlayGroup = new THREE.Group();
     scene.add(overlayGroup);
     stateRef.current.overlayGroup = overlayGroup;
-    // Начатая линия реза не сбрасывается: оверлей пересобран, линия
-    // создаётся заново при движении мыши.
-    stateRef.current.cutPreviewLine = null;
     // То же для начатого измерения: точка старта живёт в stateRef, а линия и
     // надпись пересоздаются при следующем движении мыши.
     stateRef.current.measurePreviewLine = null;

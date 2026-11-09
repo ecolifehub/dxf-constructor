@@ -69,7 +69,8 @@ function AssistantMessage({ message, onApply, onUndo, onChoose, busy }) {
   );
 }
 
-// docked: кнопка стоит в левой панели, чат открывается своей секцией поверх неё.
+// docked: кнопка стоит в левой панели, чат занимает ровно эту панель (не выходит за её край,
+// поэтому не закрывает рабочую область); ширину панели можно менять перетаскиванием.
 export default function AiAssistant({ getContext, onApply, onUndo, docked = false }) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState(null);
@@ -165,7 +166,7 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
     <section
       aria-label={tr("AI помощник")}
       className={docked
-        ? "absolute inset-y-0 left-0 z-30 flex w-[400px] flex-col border-r border-zinc-200 bg-white shadow-xl"
+        ? "absolute inset-0 z-30 flex flex-col bg-white"
         : "fixed inset-0 z-50 flex flex-col bg-white"}
     >
       <header className="flex items-center justify-between border-b border-zinc-200 px-4 py-3">
