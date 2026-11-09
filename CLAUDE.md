@@ -28,10 +28,11 @@
 ## AI köməkçi
 - Prompt: `server/aiPrompt.mjs`. Action-ların yoxlanması və icrası: `src/lib/aiActions.js`. Server: `server/ai.mjs` (OpenAI-uyğun endpoint).
 - Yeni action əlavə edəndə dördünü birlikdə dəyiş: `cleanAction`, `describeAction`, `applyOne`, prompt. Test də yaz (`tests/ai.test.mjs`).
-- Model: sınaq Worker-ində Amazon Bedrock **Kimi K3.1** (`AI_MODEL=us.moonshotai.kimi-k3.1`, `AI_BASE_URL` — `bedrock-runtime.us-east-1.amazonaws.com`, Bedrock API açarı). 12 tapşırıqlıq testdə 12/12 düzgün, cavab 3–6 s. Canlıda hələ Groq `openai/gpt-oss-120b` (keçid istifadəçidədir).
+- Model: canlı və sınaq Worker-lərində Amazon Bedrock **Kimi K3.1** (`AI_MODEL=us.moonshotai.kimi-k3.1`, `AI_BASE_URL` — `bedrock-runtime.us-east-1.amazonaws.com`, Bedrock API açarı). 12 tapşırıqlıq testdə 12/12 düzgün, cavab 3–6 s. Canlıya 2026-11-09-da keçirilib.
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #4** (2026-11-09, canlıdadır): rəsm qorunur və geri al (Ctrl+Z); tətbiq dialoqları; layihənin bütöv saxlanması; yeni fiqur boş yerə düşür; ortaq şablonlar (D1); real e-poçt (Resend, hələ qurulmayıb); AI: 429 idarəsi, `cut_hole`, `split_figure parts`, Bedrock dəstəyi, `/api/ai/models`; ~6500 sətir istifadəsiz kod silindi, JS paketi −27%.
 - **PR #3** (2026-11-09, canlıdadır):
   - Rəsm toolbar-ı: tək alət seçimi, sürüşdürülə bilən panel (mövqe yadda qalır), "Объединить" düyməsi.
   - Sol panelin eni dəyişdirilir. AI çatı panelin içində qalır.
