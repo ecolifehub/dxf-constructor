@@ -10,7 +10,7 @@
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc -p ./jsconfig.json",
     "preview": "vite preview",
-    "test": "node --test tests/export.test.mjs tests/ai.test.mjs tests/worker.test.mjs",
+    "test": "node --test tests/export.test.mjs tests/ai.test.mjs tests/geometry.test.mjs tests/worker.test.mjs",
     "deploy:test": "vite build && wrangler deploy --env test",
     "deploy": "vite build && wrangler deploy"
   },

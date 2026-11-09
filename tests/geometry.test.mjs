@@ -1,0 +1,108 @@
+// Rəsm rejiminin həndəsəsi: CAD Trim, Boolean Union və qövslərin bərpası.
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const outfile = path.join(root, 'node_modules', '.cache', 'geometry-tests', 'bundle.mjs');
+
+await build({
+  stdin: {
+    contents: `
+      export { trimAt } from '@/lib/drawTrim';
+      export { unionDrawObjects } from '@/lib/shapeUnion';
+      export { makeDrawObject, isCircleObject } from '@/lib/drawObjects';
+      export { circleContour } from '@/lib/contourArcs';
+      export { symmetricCuts, splitObjectsWithLines } from '@/lib/drawDividers';
+      export { objectPolyline } from '@/lib/drawObjects';
+    `,
+    resolveDir: root,
+  },
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  alias: { '@': path.join(root, 'src') },
+  loader: { '.js': 'jsx' },
+  external: ['three'],
+  outfile,
+  logLevel: 'error',
+});
+
+const g = await import(pathToFileURL(outfile).href);
+const circle = (x, y, r) => g.makeDrawObject(g.circleContour(x, y, r), { closed: true });
+const line = (x1, y1, x2, y2) => g.makeDrawObject([{ x: x1, y: y1 }, { x: x2, y: y2 }], { closed: false });
+const round = (pts) => pts.map((p) => [Math.round(p.x) + 0, Math.round(p.y) + 0]);
+
+test('trim: dairənin içindəki xətt hissəsi kliklə silinir, qıraqlar qalır', () => {
+  const objs = [circle(0, 0, 100), line(-500, 0, 500, 0)];
+  const out = g.trimAt(objs, { x: 10, y: 1 }, 2);
+  const lines = out.filter((o) => !o.closed).map((o) => round(o.points));
+  assert.deepEqual(lines.sort(), [[[-500, 0], [-100, 0]], [[100, 0], [500, 0]]].sort());
+  assert.ok(out.some((o) => g.isCircleObject(o)), 'dairəyə toxunulmur');
+});
+
+test('trim: dairənin kliklənən qövsü silinir, qalan hissə qövs olaraq qalır', () => {
+  const objs = [circle(0, 0, 100), line(-500, 0, 500, 0)];
+  const out = g.trimAt(objs, { x: 0, y: 100 }, 2);
+  const arc = out.find((o) => o.points.some((p) => p.bulge));
+  assert.ok(arc && !arc.closed);
+  assert.deepEqual(round(arc.points), [[-100, 0], [100, 0]]);
+  assert.ok(Math.abs(arc.points[0].bulge - 1) < 1e-6, 'yarımdairə: bulge = 1');
+});
+
+test('trim: üç kəsişən dairədə daxili qövs silinir', () => {
+  const objs = [circle(0, 0, 300), circle(300, 0, 300), circle(150, 260, 300)];
+  // 1-ci dairənin -30° nöqtəsi 2-ci dairənin içindədir. Kəsişmələr: -60°, 0°, 60°, 120°.
+  const click = { x: 300 * Math.cos(-Math.PI / 6), y: 300 * Math.sin(-Math.PI / 6) };
+  const out = g.trimAt(objs, click, 2);
+  assert.equal(out.length, 3);
+  const cut = out.find((o) => !o.closed);
+  assert.ok(cut, 'dairə açıq qövsə çevrilir');
+  assert.ok(cut.points.every((p) => Math.abs(Math.hypot(p.x, p.y) - 300) < 1e-6), 'qalan hissə eyni dairənin üstündədir');
+  const sweep = cut.points.reduce((sum, p) => sum + 4 * Math.atan(p.bulge || 0), 0);
+  assert.ok(Math.abs(Math.abs(sweep) * 180 / Math.PI - 300) < 0.5, `yalnız -60°..0° arası silinir, qalan: ${Math.abs(sweep) * 180 / Math.PI}°`);
+});
+
+test('trim: heç nə ilə kəsişməyən xətt tam silinir, boş yerə klik heç nə etmir', () => {
+  const objs = [line(0, 0, 100, 0), circle(500, 500, 50)];
+  assert.equal(g.trimAt(objs, { x: 50, y: 0 }, 2).length, 1);
+  assert.equal(g.trimAt(objs, { x: 50, y: 50 }, 2), null);
+});
+
+test('trim: dairəni kəsən xəttin içəridəki hissəsi kəsişmə nöqtələrinə qədər silinir', () => {
+  const out = g.trimAt([circle(0, 0, 100), line(-200, 50, 200, 50)], { x: 0, y: 50 }, 2);
+  const lines = out.filter((o) => !o.closed).map((o) => round(o.points));
+  const x = Math.round(Math.sqrt(100 * 100 - 50 * 50));
+  assert.deepEqual(lines.sort(), [[[-200, 50], [-x, 50]], [[x, 50], [200, 50]]].sort());
+});
+
+test('union: üç kəsişən dairə bir kontura birləşir, daxili xətlər yoxdur', () => {
+  const objs = [circle(0, 0, 300), circle(300, 0, 300), circle(150, 260, 300)];
+  const res = g.unionDrawObjects(objs, []);
+  assert.equal(res.count, 1);
+  assert.equal(res.objects.length, 1);
+  const [outline] = res.objects;
+  assert.ok(outline.closed);
+  assert.equal(outline.points.length, 3, 'üç qövs');
+  for (const p of outline.points) assert.ok(Math.abs(p.bulge) > 0.5);
+});
+
+test('union: seçilməyən obyektlərə toxunulmur, kəsişməyənlər ayrı qalır', () => {
+  const far = circle(5000, 0, 100);
+  const objs = [circle(0, 0, 100), circle(150, 0, 100), far, line(0, 500, 100, 500)];
+  const res = g.unionDrawObjects(objs, [objs[0].id, objs[1].id]);
+  assert.equal(res.count, 1);
+  assert.ok(res.objects.includes(far));
+  assert.equal(res.objects.length, 3);
+  assert.equal(g.unionDrawObjects(objs, [objs[0].id]), null);
+});
+
+test('simmetrik bölmə kvadratın mərkəzindən keçir və 4 bərabər üçbucaq verir', () => {
+  const sq = g.makeDrawObject([{ x: -100, y: -100 }, { x: 100, y: -100 }, { x: 100, y: 100 }, { x: -100, y: 100 }], { closed: true });
+  const cuts = g.symmetricCuts(g.objectPolyline(sq), 'vertices', 4);
+  for (const c of cuts) assert.deepEqual(round([c.p1]), [[0, 0]]);
+  const pieces = g.splitObjectsWithLines([sq], cuts).filter((o) => o.closed);
+  assert.equal(pieces.length, 4);
+});
