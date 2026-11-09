@@ -287,6 +287,29 @@ export function createAi({ dataDir, env, guard = createGuard() } = {}) {
       sendJson(res, 200, { configured: !config.error, error: config.error || null, model: config.model || null, style: config.style || null, host: config.endpoint ? new URL(config.endpoint).host : null });
       return true;
     }
+    // Yalnız administrator: provayderdə bu açarla əlçatan modellərin adları (düzgün AI_MODEL seçmək üçün).
+    if (pathname === '/api/ai/models' && req.method === 'GET') {
+      const config = getConfig();
+      if (user.role !== 'admin') {
+        sendJson(res, 403, { error: 'forbidden' });
+      } else if (config.error || config.style !== 'openai') {
+        sendJson(res, 400, { error: config.error || 'not_supported' });
+      } else {
+        try {
+          const response = await fetch(config.endpoint.replace(/\/chat\/completions$/, '/models'), {
+            redirect: 'manual',
+            signal: AbortSignal.timeout(20_000),
+            headers: { Authorization: `Bearer ${config.key}` },
+          });
+          const body = await response.json().catch(() => ({}));
+          const ids = Array.isArray(body.data) ? body.data.map((m) => String(m.id)).sort() : [];
+          sendJson(res, response.ok ? 200 : 502, { status: response.status, models: ids });
+        } catch (error) {
+          sendJson(res, 502, { error: error.name });
+        }
+      }
+      return true;
+    }
     if (pathname === '/api/ai/chat' && req.method === 'POST') {
       await handleChat(req, res, user);
       return true;
