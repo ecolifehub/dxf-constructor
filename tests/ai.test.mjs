@@ -402,3 +402,13 @@ test('set_holes: kənardan 0 mm rədd edilmir, standart məsafə saxlanılır', 
   assert.equal(es.step, 100);
   assert.notEqual(es.edgeOffset, 0);
 });
+
+test('tək fiqur olanda səhv nömrə (№2) həmin fiqura tətbiq olunur', () => {
+  const state = run([
+    { type: 'add_figure', data: rect },
+    { type: 'set_figure_color', index: 2, color: '#dc2626' },
+  ]);
+  assert.equal(state.figures.length, 1);
+  assert.equal(state.figures[0].color, '#dc2626');
+  assert.throws(() => run([{ type: 'add_figure', data: rect }, { type: 'add_figure', data: rect }, { type: 'delete_figure', index: 5 }]));
+});

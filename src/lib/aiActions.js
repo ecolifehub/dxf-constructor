@@ -231,7 +231,10 @@ export function describeAction(action) {
   }
 }
 
-function pickFigure(state, index) {
+// lenient: layihədə tək fiqur varsa və model tarixçədən sayıb №2 yazıbsa, "bu fiqur"
+// həmin fiqurdur. Yalnız silməyən/birləşdirməyən əməliyyatlarda işlədilir.
+function pickFigure(state, index, lenient = false) {
+  if (lenient && index === 2 && state.figures.length === 1) return 0;
   const position = index ? index - 1 : state.activeIndex;
   if (!state.figures[position]) throw new Error(`${tr("Фигура не найдена")}: ${index ?? position + 1}`);
   return position;
@@ -263,7 +266,7 @@ function applyOne(state, action, deps) {
       break;
     }
     case "update_figure": {
-      const position = pickFigure(state, action.index);
+      const position = pickFigure(state, action.index, true);
       patchFigure(state, position, { data: { ...state.figures[position].data, ...action.data } });
       break;
     }
@@ -283,27 +286,27 @@ function applyOne(state, action, deps) {
       break;
     }
     case "select_figure":
-      state.activeIndex = pickFigure(state, action.index);
+      state.activeIndex = pickFigure(state, action.index, true);
       break;
     case "transform_figure": {
-      const position = pickFigure(state, action.index);
+      const position = pickFigure(state, action.index, true);
       const next = { ...state.figures[position].transform };
       for (const key of ["offsetX", "offsetY", "angle"]) if (action[key] !== undefined) next[key] = action[key];
       patchFigure(state, position, { transform: next });
       break;
     }
     case "set_figure_color":
-      patchFigure(state, pickFigure(state, action.index), { color: action.color });
+      patchFigure(state, pickFigure(state, action.index, true), { color: action.color });
       break;
     case "set_holes": {
-      const position = pickFigure(state, action.index);
+      const position = pickFigure(state, action.index, true);
       const next = { ...exportDefaults, ...state.figures[position].exportState, addHoles: action.enabled };
       for (const key of ["edgeOffset", "step", "diameter"]) if (action[key] !== undefined) next[key] = action[key];
       patchFigure(state, position, { exportState: next });
       break;
     }
     case "split_figure": {
-      const position = pickFigure(state, action.index);
+      const position = pickFigure(state, action.index, true);
       const stamp = Date.now();
       const source = state.figures[position];
       let lines = action.lines;
@@ -322,7 +325,7 @@ function applyOne(state, action, deps) {
       break;
     }
     case "clear_split": {
-      const position = pickFigure(state, action.index);
+      const position = pickFigure(state, action.index, true);
       patchFigure(state, position, { exportState: { ...exportDefaults, ...state.figures[position].exportState, split: false, cutLines: [], pieceTransforms: [], hiddenPieces: [] } });
       break;
     }
@@ -338,7 +341,7 @@ function applyOne(state, action, deps) {
       break;
     }
     case "cut_hole": {
-      const position = pickFigure(state, action.index);
+      const position = pickFigure(state, action.index, true);
       const source = state.figures[position];
       const polygons = cutHolesInFigure(source, action.holes);
       const name = source.data.name || source.data.model || tr("Фигура");
