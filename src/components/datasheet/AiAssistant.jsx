@@ -5,21 +5,23 @@ import { describeAction, historyContent, validateActions } from "@/lib/aiActions
 import { appUrl } from "@/lib/appUrl";
 import { tr } from "@/lib/i18n";
 
+// Mesajlar istifadəçiyə nə etməli olduğunu deyir; texniki ayar yalnız administrator üçündür.
 const ERRORS = {
-  rate_limited: "Слишком много запросов. Подождите минуту.",
+  rate_limited: "Слишком много запросов подряд. Подождите минуту и повторите.",
+  upstream_rate_limited: "AI-сервис сейчас перегружен (лимит провайдера). Повторите через {0} с.",
   timeout: "Модель не ответила вовремя. Повторите запрос.",
-  auth_failed: "Модель отклонила ключ. Проверьте AI_API_KEY в data/ai.env.",
+  auth_failed: "AI-сервис отклонил ключ доступа. Сообщите администратору (секрет AI_API_KEY).",
   empty_reply: "Модель вернула пустой ответ. Повторите запрос.",
   bad_reply: "Модель ответила в неверном формате. Повторите запрос.",
-  upstream_error: "Ошибка на стороне модели. Проверьте адрес и название модели в data/ai.env.",
-  network_error: "Не удалось подключиться к модели. Проверьте AI_BASE_URL в data/ai.env.",
-  not_configured: "AI не настроен. Заполните файл data/ai.env.",
+  upstream_error: "AI-сервис вернул ошибку. Повторите запрос; если ошибка повторяется — сообщите администратору.",
+  network_error: "Нет связи с AI-сервисом. Проверьте интернет и повторите.",
+  not_configured: "AI не настроен. Сообщите администратору (секреты AI_BASE_URL, AI_API_KEY, AI_MODEL).",
 };
 
-const errorText = (code) => tr(ERRORS[code] || "Не удалось получить ответ.");
+const errorText = (code, retryAfter) => tr(ERRORS[code] || "Не удалось получить ответ.", Math.max(5, Number(retryAfter) || 30));
 
 // onChoose есть только у последнего сообщения: старый вопрос уже не актуален.
-function AssistantMessage({ message, onApply, onUndo, onChoose, busy }) {
+function AssistantMessage({ message, onApply, onUndo, onChoose, onRetry, busy }) {
   const canApply = message.actions.length > 0 && message.state === "ready";
   return (
     <div className="space-y-2 rounded-lg bg-zinc-100 p-3 text-sm text-zinc-800">
@@ -65,6 +67,11 @@ function AssistantMessage({ message, onApply, onUndo, onChoose, busy }) {
       )}
       {message.rejected > 0 && <p className="text-xs text-amber-700">{tr("Пропущено недопустимых действий: {0}", message.rejected)}</p>}
       {message.error && <p className="text-xs text-destructive">{message.error}</p>}
+      {onRetry && message.retryText && (
+        <Button size="sm" variant="outline" className="w-full" disabled={busy} onClick={() => onRetry(message)}>
+          {tr("Повторить запрос")}
+        </Button>
+      )}
     </div>
   );
 }
@@ -94,11 +101,11 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
   const updateMessage = (id, patch) => setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
 
   // Выбор кнопкой не трогает черновик в поле ввода.
-  const send = async (value = input) => {
+  const send = async (value = input, base = messages) => {
     const text = value.trim();
     if (!text || loading) return;
     const userMessage = { id: Date.now(), role: "user", content: text };
-    const history = [...messages, userMessage];
+    const history = [...base, userMessage];
     setMessages(history);
     if (value === input) setInput("");
     setLoading(true);
@@ -111,12 +118,12 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
           context: getContext(),
         }),
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error);
+      const body = await res.json().catch(() => ({ error: "bad_reply" }));
+      if (!res.ok) throw Object.assign(new Error(body.error), { retryAfter: body.retryAfter });
       const { actions, rejected } = validateActions(body.actions);
       setMessages((prev) => [...prev, { id: Date.now() + 1, role: "assistant", content: body.reply, steps: body.steps || [], actions, options: body.options || [], rejected, state: "ready" }]);
     } catch (error) {
-      setMessages((prev) => [...prev, { id: Date.now() + 1, role: "assistant", content: "", steps: [], actions: [], rejected: 0, state: "ready", error: errorText(error.message) }]);
+      setMessages((prev) => [...prev, { id: Date.now() + 1, role: "assistant", content: "", steps: [], actions: [], rejected: 0, state: "ready", error: errorText(error.message, error.retryAfter), retryText: text, userId: userMessage.id }]);
     } finally {
       setLoading(false);
     }
@@ -129,6 +136,13 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
     } catch (error) {
       updateMessage(message.id, { error: `${tr("Не удалось применить")}: ${error.message}` });
     }
+  };
+
+  // Uğursuz sorğu təkrarlananda köhnə sual və xəta tarixçədən çıxarılır.
+  const retry = (message) => {
+    const base = messages.filter((m) => m.id !== message.id && m.id !== message.userId);
+    setMessages(base);
+    send(message.retryText, base);
   };
 
   const undo = (message) => {
@@ -189,7 +203,7 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
         )}
         {messages.map((message, index) => (message.role === "user"
           ? <div key={message.id} className="ml-8 whitespace-pre-wrap rounded-lg bg-zinc-900 p-3 text-sm text-white">{message.content}</div>
-          : <AssistantMessage key={message.id} message={message} onApply={apply} onUndo={undo} onChoose={index === messages.length - 1 ? send : null} busy={loading} />))}
+          : <AssistantMessage key={message.id} message={message} onApply={apply} onUndo={undo} onChoose={index === messages.length - 1 ? send : null} onRetry={index === messages.length - 1 ? retry : null} busy={loading} />))}
         {loading && <Loader2 className="h-5 w-5 animate-spin text-zinc-400" aria-label={tr("Загрузка")} />}
       </div>
 

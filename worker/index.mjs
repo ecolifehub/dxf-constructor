@@ -2,7 +2,9 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createAi } from '../server/ai.mjs';
 import { createAuth, parseUsers } from '../server/auth.mjs';
+import { createEmail } from '../server/email.mjs';
 import { createGuard } from '../server/guard.mjs';
+import { createStorage } from '../server/storage.mjs';
 import { handleRequest } from './app.mjs';
 
 const PRUNE_MS = 60 * 60 * 1000;
@@ -55,6 +57,8 @@ export default {
       auth: createAuth({ source: { getUsers: () => users, secret: env.SESSION_SECRET }, guard }),
       ai: createAi({ env, guard }),
       assets: env.ASSETS,
+      // DB bağlanmayıbsa saxlama API-si yoxdur və brauzer öz yaddaşından istifadə edir.
+      apis: [...(env.DB ? [createStorage(env.DB)] : []), createEmail(env)],
     });
   },
 };

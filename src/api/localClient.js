@@ -5,6 +5,7 @@
  */
 
 import { appUrl } from "@/lib/appUrl";
+import { tr } from "@/lib/i18n";
 
 const STORAGE_PREFIX = "dxf_entities_";
 
@@ -138,6 +139,111 @@ function createEntityRepo(entityName) {
   };
 }
 
+// Server saxlaması (Cloudflare D1): bütün işçilər üçün ortaq. Server cavab vermirsə
+// (lokal dev server, köhnə Worker) brauzerin öz yaddaşı işlədilir.
+let sharedProbe = null;
+export function sharedStorageAvailable() {
+  sharedProbe ||= fetch(appUrl("/api/storage"), { headers: { Accept: "application/json" } })
+    .then((res) => res.ok && (res.headers.get("content-type") || "").includes("application/json"))
+    .catch(() => false);
+  return sharedProbe;
+}
+
+async function api(path, init = {}) {
+  const res = await fetch(appUrl(path), {
+    ...init,
+    headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}) },
+  });
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {
+    body = null;
+  }
+  if (!res.ok) throw new Error(body?.error === "too_large" ? tr("Слишком большой объект") : `${res.status} ${body?.error || ""}`.trim());
+  return body;
+}
+
+const sortItems = (items, sortField, limit) => {
+  let out = items;
+  if (sortField) {
+    const desc = sortField.startsWith("-");
+    const field = desc ? sortField.slice(1) : sortField;
+    out = [...out].sort((a, b) => {
+      const va = a[field] ?? "", vb = b[field] ?? "";
+      if (va < vb) return desc ? 1 : -1;
+      if (va > vb) return desc ? -1 : 1;
+      return 0;
+    });
+  }
+  return typeof limit === "number" && limit > 0 ? out.slice(0, limit) : out;
+};
+
+function createRemoteRepo(entityName) {
+  const base = `/api/entities/${entityName}`;
+  const repo = {
+    async list(sortField, limit) {
+      return sortItems(await api(base), sortField, limit);
+    },
+    get: (id) => api(`${base}/${encodeURIComponent(id)}`),
+    async filter(criteria = {}) {
+      const items = await api(base);
+      return items.filter((item) => Object.entries(criteria).every(([k, v]) => String(item[k]) === String(v)));
+    },
+    create: (data) => api(base, { method: "POST", body: JSON.stringify(data) }),
+    update: (id, updates) => api(`${base}/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(updates) }),
+    delete: (id) => api(`${base}/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    async deleteMany(criteria = {}) {
+      if (!Object.keys(criteria).length) return api(base, { method: "DELETE" });
+      const items = await repo.filter(criteria);
+      for (const item of items) await repo.delete(item.id);
+      return { success: true, deleted: items.length };
+    },
+    async bulkCreate(list = []) {
+      const out = [];
+      for (const item of list) out.push(await repo.create(item));
+      return out;
+    },
+  };
+  return repo;
+}
+
+// Bu brauzerdə əvvəl yaradılmış şablonlar bir dəfə serverə köçürülür (eyni id ilə,
+// təkrar köçürmə dublikat yaratmır). Yerli nüsxə ehtiyat kimi qalır.
+async function migrateLocal(entityName, remote) {
+  const flag = `dxf_migrated_${entityName}`;
+  try {
+    if (localStorage.getItem(flag)) return;
+    const local = getStorage(STORAGE_PREFIX + entityName, []);
+    if (local.length) {
+      const existing = new Set((await remote.list()).map((item) => String(item.id)));
+      for (const item of local) if (!existing.has(String(item.id))) await remote.create(item);
+    }
+    localStorage.setItem(flag, new Date().toISOString());
+  } catch (e) {
+    console.error(`Köçürmə alınmadı [${entityName}]:`, e);
+  }
+}
+
+function createHybridRepo(entityName) {
+  const local = createEntityRepo(entityName);
+  const remote = createRemoteRepo(entityName);
+  let pick = null;
+  const target = () => {
+    pick ||= sharedStorageAvailable().then(async (shared) => {
+      if (!shared) return local;
+      await migrateLocal(entityName, remote);
+      return remote;
+    });
+    return pick;
+  };
+  return new Proxy({}, {
+    get(_, method) {
+      return async (...args) => (await target())[method](...args);
+    },
+  });
+}
+
 // Proxied entities: any entity name accessed dynamically gets a repository
 const entitiesProxy = new Proxy(
   {},
@@ -145,7 +251,7 @@ const entitiesProxy = new Proxy(
     get(target, prop) {
       if (typeof prop !== "string") return undefined;
       if (!target[prop]) {
-        target[prop] = createEntityRepo(prop);
+        target[prop] = createHybridRepo(prop);
       }
       return target[prop];
     },
@@ -198,9 +304,9 @@ const integrations = {
       const file_url = await fileToDataUrl(file);
       return { file_url };
     },
-    async SendEmail({ to, subject, html, body }) {
-      console.log(`[LocalEmail] Göndərildi -> Kimə: ${to}, Mövzu: ${subject}`);
-      return { success: true, message: "E-poçt uğurla göndərildi (lokal simulyasiya)" };
+    // Saxta "göndərildi" cavabı verilmir: real göndəriş serverdədir (/api/email/send).
+    async SendEmail() {
+      throw new Error("SendEmail: используйте /api/email/send");
     },
   },
 };

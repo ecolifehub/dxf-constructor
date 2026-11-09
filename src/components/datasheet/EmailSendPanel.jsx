@@ -7,6 +7,15 @@ import { Trash2, Mail, Send, Plus, X } from "lucide-react";
 import { getDimensionsPdfBlob } from "@/lib/exportDimensionsPdf";
 import { getDxfBlob } from "@/lib/exportDxf";
 import { tr } from "@/lib/i18n";
+import { appUrl } from "@/lib/appUrl";
+import { confirmDialog, notify } from "@/lib/dialogs";
+
+const blobToBase64 = (blob) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+  reader.onerror = reject;
+  reader.readAsDataURL(blob);
+});
 
 export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
   const [recipients, setRecipients] = useState([]);
@@ -14,6 +23,15 @@ export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
   const [selected, setSelected] = useState(new Set());
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
+  // null — yoxlanılır; false — serverdə e-poçt qurulmayıb (göndəriş bağlıdır).
+  const [configured, setConfigured] = useState(null);
+
+  useEffect(() => {
+    fetch(appUrl("/api/email/status"), { headers: { Accept: "application/json" } })
+      .then((res) => (res.ok ? res.json() : { configured: false }))
+      .then((body) => setConfigured(Boolean(body?.configured)))
+      .catch(() => setConfigured(false));
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -40,7 +58,7 @@ export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
       setSelected((prev) => new Set(prev).add(email));
       setNewEmail("");
     } catch (e) {
-      alert(tr("Не удалось добавить: ") + (e.message || e));
+      notify(tr("Не удалось добавить: ") + (e.message || e), "error");
     }
   };
 
@@ -54,19 +72,19 @@ export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
         return s;
       });
     } catch (e) {
-      alert(tr("Не удалось удалить: ") + (e.message || e));
+      notify(tr("Не удалось удалить: ") + (e.message || e), "error");
     }
   };
 
   const clearAll = async () => {
     if (!recipients.length) return;
-    if (!confirm(tr("Очистить список адресатов ({0})?", recipients.length))) return;
+    if (!await confirmDialog({ title: tr("Очистить список адресатов ({0})?", recipients.length), confirmText: tr("Очистить"), destructive: true })) return;
     try {
       await base44.entities.EmailRecipient.deleteMany({});
       setRecipients([]);
       setSelected(new Set());
     } catch (e) {
-      alert(tr("Не удалось очистить: ") + (e.message || e));
+      notify(tr("Не удалось очистить: ") + (e.message || e), "error");
     }
   };
 
@@ -87,28 +105,26 @@ export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
       const baseName = `datasheet_${data.model || "export"}`;
 
       const pdfBlob = await getDimensionsPdfBlob(data, holes, splitOpts);
-      const pdfFile = new File([pdfBlob], `${baseName}.pdf`, { type: "application/pdf" });
-      const { file_url: pdfUrl } = await base44.integrations.Core.UploadPublicFile({ file: pdfFile });
-
       const dxfBlob = getDxfBlob(data, holes, splitOpts);
-      const dxfFile = new File([dxfBlob], `${baseName}.dxf`, { type: "application/dxf" });
-      const { file_url: dxfUrl } = await base44.integrations.Core.UploadPublicFile({ file: dxfFile });
-
-      const subject = `Datasheet: ${data.model || "export"}`;
-      const html = tr("\n        <h3>Техническая документация: {0}</h3>\n        <p><a href=\"{1}\">Скачать PDF (с размерами)</a></p>\n        <p><a href=\"{2}\">Скачать DXF</a></p>\n      ", data.model || "—", pdfUrl, dxfUrl);
-
-      let sent = 0;
-      for (const email of emails) {
-        try {
-          await base44.integrations.Core.SendEmail({ to: email, subject, html });
-          sent++;
-        } catch (e) {
-          console.error(`Failed to send to ${email}:`, e);
-        }
-      }
-      alert(tr("Отправлено на {0} из {1} адрес(ов)", sent, emails.length));
+      const res = await fetch(appUrl("/api/email/send"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          to: emails,
+          subject: tr("Техническая документация: {0}", data.model || "export"),
+          text: tr("Во вложении — DXF и PDF с размерами: {0}", data.model || "export"),
+          attachments: [
+            { filename: `${baseName}.pdf`, content: await blobToBase64(pdfBlob) },
+            { filename: `${baseName}.dxf`, content: await blobToBase64(dxfBlob) },
+          ],
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok && !body.sent) throw new Error(body.error === "not_configured" ? tr("Отправка почты не настроена на сервере") : body.error || res.status);
+      if (body.sent === body.total) notify(tr("Отправлено на {0} из {1} адрес(ов)", body.sent, body.total), "success");
+      else notify(tr("Отправлено на {0} из {1} адрес(ов)", body.sent, body.total) + ". " + tr("Не доставлено: ") + (body.failed || []).join(", "), "error");
     } catch (e) {
-      alert(tr("Ошибка отправки: ") + (e.message || e));
+      notify(tr("Ошибка отправки: ") + (e.message || e), "error");
     } finally {
       setSending(false);
     }
@@ -179,9 +195,14 @@ export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
         </div>
       )}
 
+      {configured === false && (
+        <p className="text-[10px] leading-tight text-amber-700">
+          {tr("Отправка почты пока не настроена на сервере — файлы скачайте через «Экспорт».")}
+        </p>
+      )}
       <Button
         onClick={handleSend}
-        disabled={sending || selected.size === 0}
+        disabled={sending || selected.size === 0 || !configured}
         size="sm"
         variant="outline"
         className="w-full h-8 text-xs gap-1.5"

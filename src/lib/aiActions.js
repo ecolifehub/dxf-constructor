@@ -3,7 +3,7 @@
 import { createReverseContour } from "@/lib/reverseContour";
 import { autoNest } from "@/lib/autoNest";
 import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
-import { unionFigures } from "@/lib/shapeUnion";
+import { cutHolesInFigure, figureLocalBox, unionFigures } from "@/lib/shapeUnion";
 import { figuresToObjects, objectBounds } from "@/lib/drawObjects";
 import { tr } from "@/lib/i18n";
 
@@ -128,13 +128,36 @@ function cleanAction(raw) {
       return COLOR.test(raw.color) ? { type, index, color: raw.color } : null;
     case "set_holes":
       if (typeof raw.enabled !== "boolean") return null;
-      if (![raw.edgeOffset, raw.step, raw.diameter].every((v) => optional(v, (n) => isNumber(n, 0.1, 10000)))) return null;
-      return { type, index, enabled: raw.enabled, edgeOffset: raw.edgeOffset, step: raw.step, diameter: raw.diameter };
+      if (![raw.step, raw.diameter].every((v) => optional(v, (n) => isNumber(n, 0.1, 10000)))) return null;
+      if (!optional(raw.edgeOffset, (n) => isNumber(n, 0, 10000))) return null;
+      // Kənardan 0 mm mənasızdır (deşik kənarı kəsər): standart məsafə saxlanılır.
+      return { type, index, enabled: raw.enabled, edgeOffset: raw.edgeOffset || undefined, step: raw.step, diameter: raw.diameter };
     case "split_figure": {
+      if (!optional(raw.gap, (g) => isNumber(g, 0, 10000))) return null;
+      // Bərabər hissələr: xətlərin yerini model yox, kod hesablayır.
+      if (raw.parts !== undefined) {
+        if (!Number.isInteger(raw.parts) || raw.parts < 2 || raw.parts > 50 || !["x", "y"].includes(raw.axis)) return null;
+        return { type, index, axis: raw.axis, parts: raw.parts, gap: raw.gap };
+      }
       if (!Array.isArray(raw.lines) || !raw.lines.length || raw.lines.length > 100) return null;
       if (!raw.lines.every((l) => l && ["x", "y"].includes(l.axis) && isNumber(l.offset))) return null;
       if (!optional(raw.gap, (g) => isNumber(g, 0, 10000))) return null;
       return { type, index, lines: raw.lines.map((l) => ({ axis: l.axis, offset: l.offset })), gap: raw.gap };
+    }
+    case "cut_hole": {
+      if (!Array.isArray(raw.holes) || !raw.holes.length || raw.holes.length > 50) return null;
+      const holes = [];
+      for (const h of raw.holes) {
+        if (!h || !optional(h.x, isNumber) || !optional(h.y, isNumber)) return null;
+        if (h.shape === "rect") {
+          if (!isNumber(h.width, 0.5) || !isNumber(h.height, 0.5)) return null;
+          holes.push({ shape: "rect", x: h.x || 0, y: h.y || 0, width: h.width, height: h.height });
+        } else if (h.shape === undefined || h.shape === "circle") {
+          if (!isNumber(h.diameter, 0.5)) return null;
+          holes.push({ shape: "circle", x: h.x || 0, y: h.y || 0, diameter: h.diameter });
+        } else return null;
+      }
+      return { type, index, holes };
     }
     case "union_figures": {
       if (!Array.isArray(raw.indices) || !raw.indices.every(isIndex)) return null;
@@ -197,6 +220,7 @@ export function describeAction(action) {
     case "set_holes": return `${tr("Отверстия вдоль контура")}${n}`;
     case "split_figure": return `${tr("Разделить на части")}${n}`;
     case "clear_split": return `${tr("Убрать разделение")}${n}`;
+    case "cut_hole": return `${tr("Вырез в фигуре")}${n}: ${action.holes.map((h) => (h.shape === "rect" ? `${h.width}×${h.height}` : `Ø${h.diameter}`)).join(", ")}`;
     case "union_figures": return `${tr("Объединить фигуры")}: ${action.indices.join(", ")}`;
     case "auto_nest": return `${tr("Автораскладка")}: ${action.source} → ${action.target}`;
     case "load_template": return `${tr("Загрузить шаблон")}: ${action.name}`;
@@ -207,7 +231,10 @@ export function describeAction(action) {
   }
 }
 
-function pickFigure(state, index) {
+// lenient: layihədə tək fiqur varsa və model tarixçədən sayıb №2 yazıbsa, "bu fiqur"
+// həmin fiqurdur. Yalnız silməyən/birləşdirməyən əməliyyatlarda işlədilir.
+function pickFigure(state, index, lenient = false) {
+  if (lenient && index === 2 && state.figures.length === 1) return 0;
   const position = index ? index - 1 : state.activeIndex;
   if (!state.figures[position]) throw new Error(`${tr("Фигура не найдена")}: ${index ?? position + 1}`);
   return position;
@@ -239,7 +266,7 @@ function applyOne(state, action, deps) {
       break;
     }
     case "update_figure": {
-      const position = pickFigure(state, action.index);
+      const position = pickFigure(state, action.index, true);
       patchFigure(state, position, { data: { ...state.figures[position].data, ...action.data } });
       break;
     }
@@ -259,29 +286,36 @@ function applyOne(state, action, deps) {
       break;
     }
     case "select_figure":
-      state.activeIndex = pickFigure(state, action.index);
+      state.activeIndex = pickFigure(state, action.index, true);
       break;
     case "transform_figure": {
-      const position = pickFigure(state, action.index);
+      const position = pickFigure(state, action.index, true);
       const next = { ...state.figures[position].transform };
       for (const key of ["offsetX", "offsetY", "angle"]) if (action[key] !== undefined) next[key] = action[key];
       patchFigure(state, position, { transform: next });
       break;
     }
     case "set_figure_color":
-      patchFigure(state, pickFigure(state, action.index), { color: action.color });
+      patchFigure(state, pickFigure(state, action.index, true), { color: action.color });
       break;
     case "set_holes": {
-      const position = pickFigure(state, action.index);
+      const position = pickFigure(state, action.index, true);
       const next = { ...exportDefaults, ...state.figures[position].exportState, addHoles: action.enabled };
       for (const key of ["edgeOffset", "step", "diameter"]) if (action[key] !== undefined) next[key] = action[key];
       patchFigure(state, position, { exportState: next });
       break;
     }
     case "split_figure": {
-      const position = pickFigure(state, action.index);
+      const position = pickFigure(state, action.index, true);
       const stamp = Date.now();
-      const cutLines = action.lines.map((line, i) => ({
+      const source = state.figures[position];
+      let lines = action.lines;
+      if (action.parts) {
+        const box = figureLocalBox(source);
+        const size = action.axis === "x" ? box.width : box.height;
+        lines = Array.from({ length: action.parts - 1 }, (_, k) => ({ axis: action.axis, offset: Math.round((-size / 2 + (size * (k + 1)) / action.parts) * 100) / 100 }));
+      }
+      const cutLines = lines.map((line, i) => ({
         id: stamp + i, axis: line.axis, side: "center", shiftInput: String(line.offset), angle: 0, end1: String(-MAX_MM), end2: String(MAX_MM),
       }));
       const current = { ...exportDefaults, ...state.figures[position].exportState };
@@ -291,7 +325,7 @@ function applyOne(state, action, deps) {
       break;
     }
     case "clear_split": {
-      const position = pickFigure(state, action.index);
+      const position = pickFigure(state, action.index, true);
       patchFigure(state, position, { exportState: { ...exportDefaults, ...state.figures[position].exportState, split: false, cutLines: [], pieceTransforms: [], hiddenPieces: [] } });
       break;
     }
@@ -304,6 +338,16 @@ function applyOne(state, action, deps) {
         return figure;
       });
       state.activeIndex = 0;
+      break;
+    }
+    case "cut_hole": {
+      const position = pickFigure(state, action.index, true);
+      const source = state.figures[position];
+      const polygons = cutHolesInFigure(source, action.holes);
+      const name = source.data.name || source.data.model || tr("Фигура");
+      patchFigure(state, position, {
+        data: { ...source.data, construction_type: "custom", custom_contour: { polygons }, side_lengths: [], angles: [], filled: true, name, model: source.data.model || name },
+      });
       break;
     }
     case "union_figures": {

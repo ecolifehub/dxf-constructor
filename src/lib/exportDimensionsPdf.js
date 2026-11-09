@@ -1,4 +1,5 @@
-import { jsPDF } from "jspdf";
+// jsPDF (~330 KB, html2canvas və canvg ilə) yalnız PDF lazım olanda yüklənir.
+const loadJsPdf = async () => (await import("jspdf")).jsPDF;
 import { buildSnakePath, computeTruncationAngle, ellipsePolygon } from "./construction";
 import { buildSplitPieces } from "./dxfSplit";
 import { transformPiece } from "./pieceTransform";
@@ -261,7 +262,7 @@ export async function exportDimensionsPdf(data, holes = [], splitOpts = null, fi
   const bounds = getBounds(polylines, circles);
   const figStroke = color ? hexToRgb(color) : { r: 40, g: 40, b: 40 };
 
-  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const pdf = new (await loadJsPdf())({ orientation: "portrait", unit: "mm", format: "a4" });
   await registerFonts(pdf);
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
@@ -416,7 +417,7 @@ export async function exportDrawObjectsPdf(objects = [], filename = "datasheet.p
   }));
   const bounds = getBounds(polylines, []);
 
-  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const pdf = new (await loadJsPdf())({ orientation: "portrait", unit: "mm", format: "a4" });
   await registerFonts(pdf);
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
@@ -579,7 +580,7 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
   }
 
   const bounds = getBounds(polylines, circles);
-  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const pdf = new (await loadJsPdf())({ orientation: "portrait", unit: "mm", format: "a4" });
   await registerFonts(pdf);
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();

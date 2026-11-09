@@ -106,3 +106,12 @@ test('simmetrik bölmə kvadratın mərkəzindən keçir və 4 bərabər üçbuc
   const pieces = g.splitObjectsWithLines([sq], cuts).filter((o) => o.closed);
   assert.equal(pieces.length, 4);
 });
+
+test('union: qövssüz iki kəsişən kvadrat bir L-şəkilli kontur verir', () => {
+  const sq = (x, y) => g.makeDrawObject([{ x, y }, { x: x + 100, y }, { x: x + 100, y: y + 100 }, { x, y: y + 100 }], { closed: true });
+  const res = g.unionDrawObjects([sq(0, 0), sq(50, 50)], []);
+  assert.equal(res.count, 1);
+  const [outline] = res.objects;
+  assert.equal(outline.points.length, 8, 'səkkiz künc');
+  assert.ok(outline.points.every((p) => !p.bulge));
+});

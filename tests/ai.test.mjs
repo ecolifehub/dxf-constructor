@@ -292,8 +292,8 @@ async function withModel(replies, check) {
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
       received.push(JSON.parse(body));
-      const { status = 200, content } = replies[received.length - 1];
-      res.writeHead(status, { 'Content-Type': 'application/json' });
+      const { status = 200, content, headers = {} } = replies[received.length - 1];
+      res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
       res.end(JSON.stringify({ choices: [{ message: { content } }] }));
     });
   });
@@ -342,6 +342,109 @@ test('https olmayan xarici ünvan qəbul edilmir', async () => {
     await new Promise((resolve) => { setTimeout(resolve, 30); });
     assert.equal(JSON.parse((await call(ai, '/dxf/api/ai/status', 'GET')).text).error, 'bad_url');
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('provayder limiti (429): qısa gözləmədən sonra bir dəfə təkrarlanır', async () => {
+  await withModel([{ status: 429, content: '', headers: { 'retry-after': '0.5' } }, { content: GOOD }], (result, received) => {
+    assert.equal(result.status, 200);
+    assert.equal(received.length, 2);
+    assert.equal(received[0].max_tokens, 3000);
+  });
+});
+
+test('provayder limiti uzun çəkirsə 429 və gözləmə müddəti qaytarılır', async () => {
+  await withModel([{ status: 429, content: '', headers: { 'retry-after': '40' } }], (result, received) => {
+    assert.equal(result.status, 429);
+    assert.equal(received.length, 1);
+    const body = JSON.parse(result.text);
+    assert.equal(body.error, 'upstream_rate_limited');
+    assert.equal(body.retryAfter, 40);
+  });
+});
+
+test('cut_hole: kvadratın mərkəzində dəlik — dəlik dairə qövsü olaraq qalır', () => {
+  const square = { construction_type: 'polygon', side_lengths: [400, 400, 400, 400], angles: [90, 90, 90, 90], filled: true };
+  const state = run([
+    { type: 'add_figure', data: square, offsetX: 100, color: '#16a34a' },
+    { type: 'cut_hole', index: 1, holes: [{ shape: 'circle', diameter: 200 }, { shape: 'rect', x: 150, y: 150, width: 20, height: 20 }] },
+  ]);
+  const fig = state.figures[0];
+  assert.equal(fig.data.construction_type, 'custom');
+  assert.equal(fig.transform.offsetX, 100, 'yeri dəyişmir');
+  assert.equal(fig.color, '#16a34a');
+  const [poly] = fig.data.custom_contour.polygons;
+  assert.equal(poly.holes.length, 2);
+  const round = poly.holes.find((h) => h.some((p) => p.bulge));
+  assert.ok(round && round.length === 2, 'dəlik iki yarımqövslü dairədir');
+  assert.ok(Math.abs(Math.hypot(round[0].x - round[1].x, round[0].y - round[1].y) - 200) < 0.01);
+  assert.equal(validateActions([{ type: 'cut_hole', index: 1, holes: [{ shape: 'star', diameter: 5 }] }]).rejected, 1);
+});
+
+test('split_figure parts: N bərabər hissə kodla hesablanır', () => {
+  const state = run([
+    { type: 'add_figure', data: { construction_type: 'polygon', side_lengths: [1000, 500, 1000, 500], angles: [90, 90, 90, 90], filled: true } },
+    { type: 'split_figure', index: 1, axis: 'x', parts: 3, gap: 0 },
+  ]);
+  const offsets = state.figures[0].exportState.cutLines.map((l) => Number(l.shiftInput));
+  assert.deepEqual(offsets, [-166.67, 166.67]);
+  assert.equal(validateActions([{ type: 'split_figure', index: 1, axis: 'z', parts: 3 }]).rejected, 1);
+});
+
+test('set_holes: kənardan 0 mm rədd edilmir, standart məsafə saxlanılır', () => {
+  const state = run([
+    { type: 'add_figure', data: rect },
+    { type: 'set_holes', index: 1, enabled: true, edgeOffset: 0, step: 100, diameter: 5 },
+  ]);
+  const es = state.figures[0].exportState;
+  assert.equal(es.addHoles, true);
+  assert.equal(es.step, 100);
+  assert.notEqual(es.edgeOffset, 0);
+});
+
+test('tək fiqur olanda səhv nömrə (№2) həmin fiqura tətbiq olunur', () => {
+  const state = run([
+    { type: 'add_figure', data: rect },
+    { type: 'set_figure_color', index: 2, color: '#dc2626' },
+  ]);
+  assert.equal(state.figures.length, 1);
+  assert.equal(state.figures[0].color, '#dc2626');
+  assert.throws(() => run([{ type: 'add_figure', data: rect }, { type: 'add_figure', data: rect }, { type: 'delete_figure', index: 5 }]));
+});
+
+test('Amazon Bedrock Converse: mesajlar Converse formatında gedir, cavab mətni oxunur', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dxfai-'));
+  const received = [];
+  const model = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      received.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(body) });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ output: { message: { role: 'assistant', content: [{ reasoningContent: { reasoningText: { text: 'düşünürəm' } } }, { text: GOOD }] } }, stopReason: 'end_turn' }));
+    });
+  });
+  await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
+  try {
+    writeFileSync(path.join(dir, 'ai.env'), `AI_BASE_URL=http://127.0.0.1:${model.address().port}\nAI_API_KEY=ABSKbedrock-key\nAI_MODEL=moonshot.kimi-k3.1\nAI_API_STYLE=converse\n`);
+    const ai = createAi({ dataDir: dir });
+    const result = await call(ai, '/dxf/api/ai/chat', 'POST', {
+      messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: '{"reply":"x"}' }, { role: 'user', content: 'b' }],
+      context: { lang: 'az' },
+    });
+    assert.equal(result.status, 200);
+    assert.equal(JSON.parse(result.text).reply, 'ok');
+    const [req] = received;
+    assert.equal(req.url, '/model/moonshot.kimi-k3.1/converse');
+    assert.equal(req.auth, 'Bearer ABSKbedrock-key');
+    assert.equal(req.body.system.length, 2, 'təlimat və vəziyyət system-ə gedir');
+    assert.deepEqual(req.body.messages.map((m) => m.role), ['user', 'assistant', 'user']);
+    assert.equal(req.body.messages[0].content[0].text, 'a');
+    assert.equal(req.body.inferenceConfig.maxTokens, 3000);
+    assert.equal(req.body.response_format, undefined);
+  } finally {
+    model.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

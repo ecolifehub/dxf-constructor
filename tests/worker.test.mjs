@@ -102,9 +102,19 @@ test('AI ayarı secret-dən gəlir, açar cavaba düşmür', async () => {
   const headers = { Cookie: await signIn(app) };
   const response = await app('/dxf/api/ai/status', { headers });
   const body = await response.text();
-  assert.deepEqual(JSON.parse(body), { configured: true, error: null, model: 'model-1' });
+  assert.deepEqual(JSON.parse(body), { configured: true, error: null, model: 'model-1', style: 'openai', host: 'ai.example.com' });
   assert.ok(!body.includes('gizli-acar'));
   assert.equal((await app('/dxf/api/ai/status')).status, 401);
+});
+
+test('Bedrock ünvanı Converse API kimi, /openai/v1 ünvanı OpenAI-uyğun kimi tanınır', async () => {
+  for (const [url, style] of [['https://bedrock-runtime.us-east-1.amazonaws.com', 'converse'], ['https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1', 'openai']]) {
+    const app = createApp({ AI_BASE_URL: url, AI_API_KEY: 'ABSK' + 'x'.repeat(1500), AI_MODEL: 'moonshot.kimi-k3.1' });
+    const headers = { Cookie: await signIn(app) };
+    const body = await (await app('/dxf/api/ai/status', { headers })).json();
+    assert.equal(body.configured, true, url);
+    assert.equal(body.style, style, url);
+  }
 });
 
 test('AI: eyni anda ikinci sorğu və dəqiqəlik limit bloklanır', async () => {
