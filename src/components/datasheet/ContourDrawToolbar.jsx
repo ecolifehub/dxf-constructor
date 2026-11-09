@@ -1,6 +1,6 @@
 import React, { useRef } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2 } from "lucide-react";
 import { tr } from "@/lib/i18n";
 
 function ToolButton({ icon: Icon, label, onClick, disabled, active }) {
@@ -23,6 +23,21 @@ function ToolButton({ icon: Icon, label, onClick, disabled, active }) {
   );
 }
 
+function IconMini({ icon: Icon, label, onClick, disabled }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
+      className="flex h-7 w-[17px] items-center justify-center rounded text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 disabled:hover:bg-transparent"
+    >
+      <Icon className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
 export default function ContourDrawToolbar({
   drawTool = null,
   onToolChange,
@@ -39,6 +54,10 @@ export default function ContourDrawToolbar({
   onToggleDims,
   position = { x: 12, y: 12 },
   onMove,
+  onUndo,
+  onRedo,
+  canUndo = false,
+  canRedo = false,
 }) {
   const boxRef = useRef(null);
 
@@ -79,6 +98,10 @@ export default function ContourDrawToolbar({
       >
         <Pencil className="w-3.5 h-3.5 text-blue-600" />
         <GripHorizontal className="w-3.5 h-3.5 text-zinc-400" />
+      </div>
+      <div className="flex gap-1">
+        <IconMini icon={Undo2} label={tr("Отменить (Ctrl+Z)")} onClick={onUndo} disabled={!canUndo} />
+        <IconMini icon={Redo2} label={tr("Вернуть (Ctrl+Shift+Z)")} onClick={onRedo} disabled={!canRedo} />
       </div>
       <ToolButton
         icon={PenLine}

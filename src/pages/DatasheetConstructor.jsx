@@ -46,6 +46,9 @@ import { applyActions, buildAiContext } from "@/lib/aiActions";
 import SettingsDialog from "@/components/datasheet/SettingsDialog";
 import { appUrl } from "@/lib/appUrl";
 import { getLanguage, setLanguage, tr } from "@/lib/i18n";
+import { confirmDialog, notify, promptDialog } from "@/lib/dialogs";
+import { placeBeside } from "@/lib/placement";
+import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
 import { Pencil, Square as SquareIcon } from 'lucide-react';
 
 const DEFAULT_DATA = {
@@ -141,6 +144,8 @@ function buildLayoutDraft(objects = [], selectedIds = []) {
 }
 
 const DRAW_GROUP = "Рисование";
+// Bir neçə fiqurlu layihələr şablon siyahısında ayrıca qrupdadır.
+const PROJECT_GROUP = "Проекты";
 
 // Сохранение рисунка целиком: замкнутые контуры становятся контурами макета,
 // вложенный контур — отверстием внешнего. Центр макета — в нуле координат.
@@ -193,6 +198,8 @@ export default function DatasheetConstructor() {
   const [figures, setFigures] = useState([makeFigure(EMPTY_DATA)]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [templates, setTemplates] = useState([]);
+  // Bir neçə fiqurlu layihə bütöv şablon kimi saxlanılır; yüklənmiş layihənin id-si.
+  const [projectTemplateId, setProjectTemplateId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [vizData, setVizData] = useState({ holes: [], cutLines: [] });
@@ -210,6 +217,8 @@ export default function DatasheetConstructor() {
   const [copyDirY, setCopyDirY] = useState(null);
   const [activeTool, setActiveTool] = useState(null);
   const [drawObjects, setDrawObjects] = useState([]);
+  // Rəsm hansı macetlərdən qurulub: macetlər dəyişməyibsə rəsm yenidən qurulmur.
+  const drawSourceRef = useRef({ figures: null, objects: null });
   const [drawSelectedIds, setDrawSelectedIds] = useState([]);
   // Основной объект — последний выбранный: у него показываются вершины и размеры.
   const drawSelectedId = drawSelectedIds.length ? drawSelectedIds[drawSelectedIds.length - 1] : null;
@@ -240,6 +249,8 @@ export default function DatasheetConstructor() {
   const updateWorkPlane = useCallback((patch) => setWorkPlane((p) => ({ ...p, ...patch })), []);
 
   const activeFigure = figures[activeIndex] || figures[0];
+  // Layihədə heç bir kontur yoxdur: ilk açılış və ya "Yeni".
+  const isEmptyProject = figures.length === 1 && figures[0].data.construction_type === "custom" && !(figures[0].data.custom_contour?.polygons || []).length;
   const data = activeFigure?.data || DEFAULT_DATA;
   const splittable = getSplittablePolygon(data);
   const selectedDrawObject = drawObjects.find((o) => o.id === drawSelectedId) || null;
@@ -300,10 +311,13 @@ export default function DatasheetConstructor() {
     });
   }, []);
 
+  // Yeni fiqur mövcudların üstünə yox, yanındakı boş yerə düşür.
   const addFigure = useCallback(() => {
-    setFigures((prev) => [...prev, makeFigure(DEFAULT_DATA)]);
+    const figure = makeFigure(DEFAULT_DATA);
+    figure.transform = { ...placeBeside(figures, figure, workPlane), angle: 0 };
+    setFigures((prev) => [...prev, figure]);
     setActiveIndex(figures.length);
-  }, [figures.length]);
+  }, [figures, workPlane]);
 
   const deleteFigure = useCallback((idx) => {
     setFigures((prev) => {
@@ -320,7 +334,7 @@ export default function DatasheetConstructor() {
       const src = prev[idx];
       if (!src) return prev;
       const nf = makeFigure(src.data);
-      nf.transform = { ...src.transform };
+      nf.transform = { ...src.transform, ...placeBeside(prev, { ...src, transform: { offsetX: 0, offsetY: 0, angle: src.transform?.angle || 0 } }, workPlane) };
       nf.color = src.color;
       nf.isReverse = src.isReverse === true;
       nf.nestingGroup = src.nestingGroup;
@@ -331,7 +345,7 @@ export default function DatasheetConstructor() {
       return figs;
     });
     setActiveIndex(idx + 1);
-  }, []);
+  }, [workPlane]);
 
   useEffect(() => {
     const handler = (e) => {
@@ -379,7 +393,7 @@ export default function DatasheetConstructor() {
     const regions = buildDrawRegions(drawObjects);
     const segments = objectsToSegments(drawObjects);
     if (!regions.length && !segments.length) {
-      alert(tr("В рисунке нечего сохранять — нарисуйте контуры или отрезки."));
+      notify(tr("В рисунке нечего сохранять — нарисуйте контуры или отрезки."), "info");
       return;
     }
     setSaving(true);
@@ -399,8 +413,9 @@ export default function DatasheetConstructor() {
         is_template: true,
       });
       await loadTemplates();
+      notify(tr("Рисунок сохранён в шаблоны"), "success");
     } catch (e) {
-      alert(tr("Не удалось сохранить: ") + (e.message || e));
+      notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
     } finally {
       setSaving(false);
     }
@@ -409,6 +424,44 @@ export default function DatasheetConstructor() {
   const handleSave = async () => {
     if (drawMode) {
       await handleSaveDrawing();
+      return;
+    }
+    const realFigures = figures.filter((f) => !(f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length));
+    // Bir neçə fiqur — bütöv layihə: hamısı, yerləri, rəngləri və lövhə bir şablonda.
+    if (realFigures.length > 1) {
+      const current = projectTemplateId ? templates.find((t) => t.id === projectTemplateId) : null;
+      const name = await promptDialog({
+        title: tr("Сохранить проект"),
+        description: tr("Все фигуры ({0}), их положение и рабочая плоскость сохранятся одним шаблоном.", realFigures.length),
+        defaultValue: current?.model || tr("Проект {0}", templates.filter((t) => t.project).length + 1),
+        confirmText: tr("Сохранить"),
+      });
+      if (!name) return;
+      setSaving(true);
+      try {
+        const { id: _ignored, ...activeData } = data;
+        const payload = {
+          ...activeData,
+          name: PROJECT_GROUP,
+          model: name,
+          is_template: true,
+          project: {
+            figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true })),
+            workPlane,
+            activeIndex,
+          },
+        };
+        const saved = current && current.model === name
+          ? await base44.entities.Datasheet.update(current.id, payload)
+          : await base44.entities.Datasheet.create(payload);
+        setProjectTemplateId(saved.id);
+        await loadTemplates();
+        notify(tr("Проект «{0}» сохранён", name), "success");
+      } catch (e) {
+        notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
+      } finally {
+        setSaving(false);
+      }
       return;
     }
     const name = (data.name?.trim() || data.model?.trim() || tr("Шаблон"));
@@ -423,8 +476,9 @@ export default function DatasheetConstructor() {
         setData({ ...created });
       }
       await loadTemplates();
+      notify(tr("Шаблон «{0}» сохранён", data.model?.trim() || name), "success");
     } catch (e) {
-      alert(tr("Не удалось сохранить: ") + (e.message || e));
+      notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
     } finally {
       setSaving(false);
     }
@@ -432,8 +486,14 @@ export default function DatasheetConstructor() {
 
   const handleReverseAction = async () => {
     // After activating reverse, offer to save the source as a template
-    if (window.confirm(tr("Сохранить исходник как шаблон перед созданием негатива?"))) {
-      const name = window.prompt(tr("Название шаблона:"), data.model || data.name || tr("Исходник"));
+    const keep = await confirmDialog({
+      title: tr("Создать негатив"),
+      description: tr("Сохранить исходник как шаблон перед созданием негатива?"),
+      confirmText: tr("Сохранить и продолжить"),
+      cancelText: tr("Без сохранения"),
+    });
+    if (keep) {
+      const name = await promptDialog({ title: tr("Название шаблона:"), defaultValue: data.model || data.name || tr("Исходник"), confirmText: tr("Сохранить") });
       if (name && name.trim()) {
         try {
           const payload = { ...data, name: name.trim(), model: name.trim(), is_template: true };
@@ -444,7 +504,7 @@ export default function DatasheetConstructor() {
           }
           await loadTemplates();
         } catch (e) {
-          alert(tr("Не удалось сохранить исходник: ") + (e.message || e));
+          notify(tr("Не удалось сохранить исходник: ") + (e.message || e), "error");
         }
       }
     }
@@ -500,7 +560,34 @@ export default function DatasheetConstructor() {
   }, []);
 
   const handleLoadTemplate = useCallback((t) => {
+    // Layihə şablonu: bütün fiqurlar öz yerləri ilə bərpa olunur.
+    if (t?.project?.figures?.length) {
+      const restored = t.project.figures.map((f) => {
+        const fig = makeFigure(f.data);
+        fig.transform = { offsetX: 0, offsetY: 0, angle: 0, ...(f.transform || {}) };
+        fig.color = f.color ?? null;
+        fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
+        fig.isReverse = f.isReverse === true;
+        return fig;
+      });
+      setFigures(restored);
+      setActiveIndex(Math.min(Number(t.project.activeIndex) || 0, restored.length - 1));
+      if (t.project.workPlane) setWorkPlane(t.project.workPlane);
+      setProjectTemplateId(t.id);
+      if (drawMode) setDrawObjects(figuresToObjects(restored));
+      setViewResetVersion((v) => v + 1);
+      setCustomView(false);
+      notify(tr("Проект «{0}» загружен", t.model || t.name), "success");
+      return;
+    }
     updateActiveData({ ...t });
+    // Başqa fiqurlar varsa, yüklənən şablon onların üstünə düşməsin.
+    if (!drawMode && t?.name !== DRAW_GROUP && figures.length > 1) {
+      const others = figures.filter((_, i) => i !== activeIndex);
+      const self = { ...figures[activeIndex], data: { ...figures[activeIndex]?.data, ...t } };
+      updateTransform(activeIndex, placeBeside(others, self, workPlane));
+    }
+
     // Шаблоны группы «Рисование» — это рисунки: они всегда открываются в рисовании,
     // независимо от того, из какого режима их выбрали, иначе 3D-модель затирает
     // замкнутые контуры, которые нужно сохранять.
@@ -513,10 +600,11 @@ export default function DatasheetConstructor() {
     setViewMode("model");
     setViewResetVersion((v) => v + 1);
     setCustomView(false);
-  }, [updateActiveData, drawMode, openAsDrawing]);
+  }, [updateActiveData, drawMode, openAsDrawing, figures, activeIndex, workPlane, updateTransform]);
 
   const handleDxfImport = (result, name, expandPlane) => {
     const figure = makeFigure({ ...DEFAULT_DATA, construction_type: 'custom', custom_contour: result.custom_contour, model: name, name, side_lengths: [], angles: [], filled: true });
+    figure.transform = { ...placeBeside(figures, figure, workPlane), angle: 0 };
     setFigures((prev) => {
       setActiveIndex(prev.length);
       return [...prev, figure];
@@ -531,6 +619,7 @@ export default function DatasheetConstructor() {
   const handleNew = () => {
     setFigures([makeFigure(EMPTY_DATA)]);
     setActiveIndex(0);
+    setProjectTemplateId(null);
   };
 
   const handleLoadBuiltin = (template) => {
@@ -541,7 +630,11 @@ export default function DatasheetConstructor() {
   const changeLanguage = (value) => {
     if (value === getLanguage()) return;
     // Смена языка перезагружает страницу, а несохранённая работа живёт только в памяти.
-    if (window.confirm(tr("Страница перезагрузится, несохранённые фигуры будут потеряны. Продолжить?"))) setLanguage(value);
+    confirmDialog({
+      title: tr("Сменить язык?"),
+      description: tr("Страница перезагрузится, несохранённые фигуры будут потеряны. Продолжить?"),
+      confirmText: tr("Продолжить"),
+    }).then((ok) => { if (ok) setLanguage(value); });
   };
 
   const getAiContext = () => buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang: getLanguage() });
@@ -558,7 +651,9 @@ export default function DatasheetConstructor() {
     // В режиме рисования результат AI сразу виден: рисунок пересобирается из макетов
     // (отмена возвращает прежний рисунок).
     if (drawMode && next.viewMode === "draw") {
-      setDrawObjects(figuresToObjects(next.figures));
+      const objects = figuresToObjects(next.figures);
+      drawSourceRef.current = { figures: next.figures, objects };
+      setDrawObjects(objects);
       setDrawSelectedIds([]);
       setDrawSelectedVertex(null);
     }
@@ -578,26 +673,26 @@ export default function DatasheetConstructor() {
   };
 
   const handleDuplicate = async (t) => {
-    const model = prompt(tr("Название копии модели:"), tr("{0} (копия)", t.model || ""));
-    if (model === null) return;
+    const model = await promptDialog({ title: tr("Название копии модели:"), defaultValue: tr("{0} (копия)", t.model || ""), confirmText: tr("Копировать") });
+    if (!model) return;
     const { id, created_date, updated_date, created_by_id, ...rest } = t;
     const dup = { ...rest, model: model.trim(), is_template: true };
     try {
       await base44.entities.Datasheet.create(dup);
       await loadTemplates();
     } catch (e) {
-      alert(tr("Не удалось дублировать: ") + (e.message || e));
+      notify(tr("Не удалось дублировать: ") + (e.message || e), "error");
     }
   };
 
   const handleDelete = async (t) => {
-    if (!confirm(tr("Удалить шаблон «{0}»?", t.name || t.model))) return;
+    if (!await confirmDialog({ title: tr("Удалить шаблон «{0}»?", t.model || t.name), confirmText: tr("Удалить"), destructive: true })) return;
     try {
       await base44.entities.Datasheet.delete(t.id);
       if (data.id === t.id) handleNew();
       await loadTemplates();
     } catch (e) {
-      alert(tr("Не удалось удалить: ") + (e.message || e));
+      notify(tr("Не удалось удалить: ") + (e.message || e), "error");
     }
   };
 
@@ -607,7 +702,7 @@ export default function DatasheetConstructor() {
       if (data.id === t.id) setData({ ...data, model: newModel });
       await loadTemplates();
     } catch (e) {
-      alert(tr("Не удалось изменить модель: ") + (e.message || e));
+      notify(tr("Не удалось изменить модель: ") + (e.message || e), "error");
     }
   };
 
@@ -627,7 +722,7 @@ export default function DatasheetConstructor() {
         await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color);
       }
     } catch (e) {
-      alert(tr("Ошибка экспорта: ") + (e.message || e));
+      notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
     }
   };
 
@@ -651,7 +746,7 @@ export default function DatasheetConstructor() {
           await loadTemplates();
         }
       }
-    })().catch((e) => alert(tr("Ошибка экспорта: ") + (e.message || e)));
+    })().catch((e) => notify(tr("Ошибка экспорта: ") + (e.message || e), "error"));
   }, [aiEffects]);
 
   // Режим рисования работает с независимыми объектами: выбранный объект
@@ -704,11 +799,19 @@ export default function DatasheetConstructor() {
     setDrawObjects((prev) => prev.map((o) => (o.id === id ? { ...o, color } : o)));
   }, []);
 
-  const clearDrawObjects = useCallback(() => {
+  const clearDrawObjects = useCallback(async () => {
+    if (!drawObjects.length) return;
+    const ok = await confirmDialog({
+      title: tr("Очистить весь рисунок?"),
+      description: tr("Будут удалены все контуры и отрезки ({0}). Вернуть можно кнопкой «Отменить» (Ctrl+Z).", drawObjects.length),
+      confirmText: tr("Очистить"),
+      destructive: true,
+    });
+    if (!ok) return;
     setDrawObjects([]);
     setDrawSelectedId(null);
     setDrawSelectedVertex(null);
-  }, []);
+  }, [drawObjects.length]);
 
   const layoutDraft = buildLayoutDraft(drawObjects, drawSelectedIds);
 
@@ -723,8 +826,9 @@ export default function DatasheetConstructor() {
         polygons: draft.polygons,
       });
       await loadLayouts();
+      notify(tr("Макет сохранён в «Автосохранённые»"), "success");
     } catch (e) {
-      alert(tr("Не удалось сохранить макет: ") + (e.message || e));
+      notify(tr("Не удалось сохранить макет: ") + (e.message || e), "error");
     }
   }, [drawObjects, drawSelectedIds, layouts.length, loadLayouts]);
 
@@ -750,12 +854,12 @@ export default function DatasheetConstructor() {
   }, [data, setData, drawMode, openAsDrawing]);
 
   const handleDeleteLayout = useCallback(async (layout) => {
-    if (!confirm(tr("Удалить макет «{0}»?", layout.name))) return;
+    if (!await confirmDialog({ title: tr("Удалить макет «{0}»?", layout.name), confirmText: tr("Удалить"), destructive: true })) return;
     try {
       await base44.entities.Layout.delete(layout.id);
       await loadLayouts();
     } catch (e) {
-      alert(tr("Не удалось удалить макет: ") + (e.message || e));
+      notify(tr("Не удалось удалить макет: ") + (e.message || e), "error");
     }
   }, [loadLayouts]);
 
@@ -768,7 +872,7 @@ export default function DatasheetConstructor() {
     try {
       await exportDrawObjectsPdf(drawObjects, `datasheet_${data.model || "draw"}.pdf`);
     } catch (e) {
-      alert(tr("Ошибка экспорта: ") + (e.message || e));
+      notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
     }
   }, [drawObjects, data.model]);
 
@@ -824,20 +928,85 @@ export default function DatasheetConstructor() {
   // «Рисование» — такой же режим, как 3D-модель или все DXF: при входе макеты
   // раскладываются на независимые контуры и отрезки (переносы и повороты учтены),
   // дальше работа идёт только с ними — понятий «фигура» и «внутренний контур» нет.
-  const handleViewMode = useCallback((mode) => {
-    if (mode === "draw") {
-      // Вход в рисование всегда начинается с текущих макетов: прошлый рисунок не сохраняется.
-      setDrawObjects(figuresToObjects(figures));
+  // Rəsm macetlərdən qurulur. Macetlər dəyişməyibsə əvvəlki rəsm olduğu kimi qalır;
+  // dəyişibsə və rəsmdə öz düzəlişlər varsa, istifadəçidən soruşulur — rəsm səssizcə silinmir.
+  const handleViewMode = useCallback(async (mode) => {
+    if (mode === "draw" && viewMode !== "draw") {
+      const source = drawSourceRef.current;
+      const edited = drawObjects.length > 0 && drawObjects !== source.objects;
+      let rebuild = source.figures !== figures || !drawObjects.length;
+      if (rebuild && edited) {
+        rebuild = await confirmDialog({
+          title: tr("Макеты изменились"),
+          description: tr("Перестроить рисунок по текущим макетам? Правки в рисунке будут заменены (их можно вернуть кнопкой «Отменить»)."),
+          confirmText: tr("Перестроить"),
+          cancelText: tr("Оставить рисунок"),
+        });
+      }
+      if (rebuild) {
+        const objects = figuresToObjects(figures);
+        drawSourceRef.current = { figures, objects };
+        setDrawObjects(objects);
+        setMeasurements([]);
+      }
       setDrawSelectedId(null);
       setDrawSelectedVertex(null);
       setDrawTool(null);
-      setMeasurements([]);
       setShowDims(false);
       setCustomView(false);
       setViewResetVersion((v) => v + 1);
     }
     setViewMode(mode);
-  }, [figures]);
+  }, [figures, drawObjects, viewMode]);
+
+  // Rəsmdə geri al / irəli al: hər dəyişiklik (trim, union, bölmə, təpə, silmə) bir addımdır.
+  const drawHistoryRef = useRef({ past: [], future: [], last: null, skip: false });
+  const [drawHistoryVersion, setDrawHistoryVersion] = useState(0);
+  useEffect(() => {
+    const h = drawHistoryRef.current;
+    if (h.skip) {
+      h.skip = false;
+    } else if (h.last && h.last !== drawObjects) {
+      h.past.push(h.last);
+      if (h.past.length > 100) h.past.shift();
+      h.future = [];
+    }
+    h.last = drawObjects;
+    setDrawHistoryVersion((v) => v + 1);
+  }, [drawObjects]);
+  const undoDraw = useCallback(() => {
+    const h = drawHistoryRef.current;
+    if (!h.past.length) return;
+    h.future.push(drawObjects);
+    h.skip = true;
+    setDrawObjects(h.past.pop());
+    setDrawSelectedIds([]);
+    setDrawSelectedVertex(null);
+  }, [drawObjects]);
+  const redoDraw = useCallback(() => {
+    const h = drawHistoryRef.current;
+    if (!h.future.length) return;
+    h.past.push(drawObjects);
+    h.skip = true;
+    setDrawObjects(h.future.pop());
+    setDrawSelectedIds([]);
+    setDrawSelectedVertex(null);
+  }, [drawObjects]);
+  const canUndoDraw = drawHistoryVersion >= 0 && drawHistoryRef.current.past.length > 0;
+  const canRedoDraw = drawHistoryVersion >= 0 && drawHistoryRef.current.future.length > 0;
+  useEffect(() => {
+    if (!drawMode) return;
+    const handler = (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey) { e.preventDefault(); undoDraw(); }
+      else if ((key === "z" && e.shiftKey) || key === "y") { e.preventDefault(); redoDraw(); }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [drawMode, undoDraw, redoDraw]);
 
   // Повторное нажатие на ту же пиктограмму выключает инструмент.
   // Активен всегда один инструмент: выбор нового выключает предыдущий
@@ -876,14 +1045,14 @@ export default function DatasheetConstructor() {
     try {
       const result = unionDrawObjects(drawObjects, drawSelectedIds);
       if (!result) {
-        alert(tr("Для объединения выделите минимум два замкнутых контура"));
+        notify(tr("Для объединения выделите минимум два замкнутых контура"), "info");
         return;
       }
       setDrawObjects(result.objects);
       setDrawSelectedIds(result.created.slice(0, 1));
       setDrawSelectedVertex(null);
     } catch (e) {
-      alert(tr("Не удалось объединить контуры") + ": " + (e.message || e));
+      notify(tr("Не удалось объединить контуры") + ": " + (e.message || e), "error");
     }
   }, [drawObjects, drawSelectedIds]);
 
@@ -1001,7 +1170,7 @@ export default function DatasheetConstructor() {
               interactionRef={interactionRef}
             />
           )}
-          <div className="absolute bottom-14 left-1/2 -translate-x-1/2 text-[11px] text-zinc-500 pointer-events-none whitespace-nowrap">
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 text-[11px] text-zinc-500 pointer-events-none whitespace-nowrap">
             {(hideModel || data.view_angle === "top") ? tr("Перетащить фигуру · линии/детали") : tr("Поверните для вращения")}
           </div>
         </main>
@@ -1436,6 +1605,26 @@ export default function DatasheetConstructor() {
               onAddMeasurement={addMeasurement}
             />
           )}
+          {!drawMode && isEmptyProject && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
+              <div className="pointer-events-auto w-[380px] max-w-[calc(100%-32px)] rounded-xl border border-zinc-200 bg-white/95 p-5 shadow-lg backdrop-blur">
+                <h2 className="text-base font-semibold text-zinc-900">{tr("С чего начать")}</h2>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                  {tr("Выберите готовую форму, нарисуйте контур или попросите AI-помощника слева. Импорт DXF/PLT — кнопка вверху.")}
+                </p>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  {BUILTIN_TEMPLATES.filter((t) => ["rect", "square", "disc", "frame"].includes(t.id)).map((t) => (
+                    <Button key={t.id} variant="outline" size="sm" className="h-auto whitespace-normal py-2 text-xs" onClick={() => handleLoadBuiltin(t)}>
+                      {tr(t.label)}
+                    </Button>
+                  ))}
+                </div>
+                <Button className="mt-2 w-full gap-1.5" size="sm" onClick={() => handleViewMode("draw")}>
+                  <Pencil className="h-3.5 w-3.5" /> {tr("Нарисовать контур")}
+                </Button>
+              </div>
+            </div>
+          )}
           {drawMode && (
             <>
               <ContourDrawToolbar
@@ -1450,6 +1639,10 @@ export default function DatasheetConstructor() {
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
                 onUnion={handleUnionObjects}
+                onUndo={undoDraw}
+                onRedo={redoDraw}
+                canUndo={canUndoDraw}
+                canRedo={canRedoDraw}
                 position={toolbarPos}
                 onMove={setToolbarPos}
                 showDims={showDims}

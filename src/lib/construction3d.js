@@ -123,11 +123,13 @@ export function buildConstructionGroup({ type, sides = [], angles = [], radius =
     group.userData.labels = [{ pos: [0, 0.5, 0], text: "R" + Math.round(Number(radius) || 0) }];
   } else if (t === "circle") {
     const R_outer_mm = Math.max(Number(radius) || 0, 10);
+    // Eni 0 olan dairə dolu diskdir (DXF-də də belədir): daxili deşik çəkilmir.
+    const solidDisc = !(Number(width) > 0);
     const w_mm = Math.max(Number(width) || 0, 4);
     const h_mm = Math.max(Number(height) || 0, 4);
     const scale = 75 / R_outer_mm;
     const Ro = R_outer_mm * scale;
-    const Ri = Math.max((R_outer_mm - w_mm) * scale, Ro * 0.15);
+    const Ri = solidDisc ? 0 : Math.max((R_outer_mm - w_mm) * scale, Ro * 0.15);
     const H = Math.max(h_mm * scale, 2);
     const computeTruncAngleRad = (R_mm, mode, ang, ch, ar) => {
       if (R_mm <= 0) return 0;
@@ -145,11 +147,13 @@ export function buildConstructionGroup({ type, sides = [], angles = [], radius =
       const shape = new THREE.Shape();
       if (!truncated) {
         shape.absarc(0, 0, ro, 0, Math.PI * 2, false);
-        const hole = new THREE.Path();
-        hole.absarc(0, 0, ri, 0, Math.PI * 2, true);
-        shape.holes.push(hole);
+        if (ri > 0) {
+          const hole = new THREE.Path();
+          hole.absarc(0, 0, ri, 0, Math.PI * 2, true);
+          shape.holes.push(hole);
+        }
       } else {
-        buildTruncatedAnnulusShape(shape, ro, ri, startAng, endAng, useRound ? cr : 0);
+        buildTruncatedAnnulusShape(shape, ro, Math.max(ri, ro * 0.15), startAng, endAng, useRound ? cr : 0);
       }
       const m = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 96 }), mat);
       m.rotation.x = -Math.PI / 2;
@@ -165,7 +169,7 @@ export function buildConstructionGroup({ type, sides = [], angles = [], radius =
     };
     if (ld === "down") mkLight(Ro, Ri, -H / 2 - 1, true);
     else if (ld === "down_up") { mkLight(Ro, Ri, -H / 2 - 1, true); mkLight(Ro, Ri, H / 2 + 1, true); }
-    else if (ld === "side_in") mkLight(Ri + 3, Ri, 0);
+    else if (ld === "side_in" && Ri > 0) mkLight(Ri + 3, Ri, 0);
     else if (ld === "side_out") mkLight(Ro, Ro - 3, 0);
     group.userData.labels = [{ pos: [0, 0.5, 0], text: "R" + Math.round(R_outer_mm) }];
   } else if (t === "ellipse") {

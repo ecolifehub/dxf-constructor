@@ -1,4 +1,4 @@
-// Языки интерфейса: исходные строки написаны по-русски, словарь в i18nAz.js.
+// Языки интерфейса: исходные строки написаны по-русски, словарь в i18nAz.js. По умолчанию — азербайджанский.
 // tr() читает язык при каждом вызове, но строки на уровне модулей считаются при загрузке,
 // поэтому смена языка перезагружает страницу.
 import { AZ } from "@/lib/i18nAz";
@@ -12,9 +12,9 @@ export const LANGUAGES = [
 function readLanguage() {
   try {
     const saved = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
-    return LANGUAGES.some((l) => l.value === saved) ? saved : "ru";
+    return LANGUAGES.some((l) => l.value === saved) ? saved : "az";
   } catch {
-    return "ru";
+    return "az";
   }
 }
 
