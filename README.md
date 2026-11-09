@@ -63,4 +63,6 @@ Sayt `ecolife.az/dxf` və `dxf.ecolife.az` ünvanlarında `ecolife-dxf` Worker-i
 - Əl ilə: `npm run deploy`, sınaq üçün `npm run deploy:test`.
 - Hesablar `DXF_USERS` secret-indədir, format `data\users.txt` ilə eynidir. Dəyişmək: `npx wrangler secret put DXF_USERS`.
 - Digər secret-lər: `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`.
+- E-poçt (istəyə bağlı): `RESEND_API_KEY` və `EMAIL_FROM` (məs. `Ecolife DXF <dxf@ecolife.az>`, domen Resend-də təsdiqlənməlidir). Qurulmayıbsa interfeys göndərişi bağlayır və bunu açıq yazır.
+- Ortaq şablonlar: Worker-ə `DB` adlı D1 bazası bağlananda şablonlar, maketlər və e-poçt ünvanları serverdə saxlanılır (bütün işçilər üçün ortaq). Bağlanmayıbsa hər brauzer öz yaddaşından istifadə edir. Bazanı bağlayanda hər brauzerdəki köhnə şablonlar bir dəfə avtomatik serverə köçürülür.
 - Səhv giriş və AI limitləri `LoginGuard` Durable Object-ində saxlanılır.
