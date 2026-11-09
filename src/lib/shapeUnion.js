@@ -1,7 +1,7 @@
 // «Объединить» (Boolean Union): пересекающиеся контуры сливаются в один, внутренние
 // линии пропадают, остаются общий внешний контур и настоящие отверстия.
 // Дуги на время расчёта раскладываются мелко (1°), после — снова собираются в дуги.
-import { unionRegions } from "./polygonDifference";
+import { subtractRegions, unionRegions } from "./polygonDifference";
 import { area, contains, normalizeRing } from "./polygonRegion";
 import { arcFromBulge, arcPoints, circleContour } from "./contourArcs";
 import { ellipsePolyline } from "./drawEllipse";
@@ -81,7 +81,8 @@ export function rebuildArcs(ring, circles) {
   const owner = ring.map((p, i) => edgeCircle(p, ring[(i + 1) % n], circles));
   if (owner.every((c) => c && c === owner[0])) return circleContour(owner[0].cx, owner[0].cy, owner[0].r);
   // Начинаем с вершины, где меняется «хозяин» ребра: дуга не рвётся на шве.
-  const start = owner.findIndex((c, i) => c !== owner[(i - 1 + n) % n]);
+  if (owner.every((c) => !c)) return ring.map((p) => ({ x: p.x, y: p.y }));
+  const start = Math.max(0, owner.findIndex((c, i) => c !== owner[(i - 1 + n) % n]));
   const out = [];
   for (let k = 0; k < n;) {
     const i = (start + k) % n;
@@ -155,4 +156,49 @@ export function unionFigures(figures = []) {
     transform: { offsetX: cx, offsetY: cy, angle: 0 },
     pieces: merged.length,
   };
+}
+
+// Fiqurda dəlik/kəsik: dairə {shape:"circle", x, y, diameter} və ya düzbucaqlı
+// {shape:"rect", x, y, width, height}. x, y — fiqurun sərhəd qutusunun mərkəzindən (mm,
+// fiqurun öz koordinatlarında, dönmədən əvvəl). Nəticə custom fiqurun konturlarıdır;
+// fiqurun yeri, dönməsi və rəngi dəyişmir.
+export function cutHolesInFigure(figure, holes = []) {
+  const local = { ...figure, transform: { offsetX: 0, offsetY: 0, angle: 0 } };
+  const objects = figureObjects(local);
+  const regions = ringsToRegions(objects.map(objectRing));
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of regions.flatMap((r) => r.outer)) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  }
+  const mx = (minX + maxX) / 2, my = (minY + maxY) / 2;
+  const cutters = [];
+  const extraCircles = [];
+  for (const h of holes) {
+    const x = mx + (Number(h.x) || 0), y = my + (Number(h.y) || 0);
+    if (h.shape === "rect") {
+      const w = Number(h.width) / 2, hh = Number(h.height) / 2;
+      cutters.push({ outer: normalizeRing([{ x: x - w, y: y - hh }, { x: x + w, y: y - hh }, { x: x + w, y: y + hh }, { x: x - w, y: y + hh }], true), holes: [] });
+    } else {
+      const r = Number(h.diameter) / 2;
+      const ring = circleContour(x, y, r);
+      extraCircles.push({ cx: x, cy: y, r });
+      cutters.push({ outer: normalizeRing(denseRing(ring), true), holes: [] });
+    }
+  }
+  const result = subtractRegions(regions, cutters);
+  if (!result.length) throw new Error(tr("После выреза от фигуры ничего не осталось"));
+  const circles = [...sourceCircles(objects.filter((o) => !o.ellipse).map((o) => o.points)), ...extraCircles];
+  return result.map((r) => ({ outer: rebuildArcs(r.outer, circles), holes: r.holes.map((h) => rebuildArcs(h, circles)) }));
+}
+
+// Fiqurun öz sərhəd qutusu (dönmədən əvvəl): bərabər bölmə üçün.
+export function figureLocalBox(figure) {
+  const objects = figureObjects({ ...figure, transform: { offsetX: 0, offsetY: 0, angle: 0 } });
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of objects.flatMap(objectRing)) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  }
+  return { minX, maxX, minY, maxY, width: maxX - minX, height: maxY - minY };
 }

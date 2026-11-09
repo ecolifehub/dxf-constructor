@@ -10,7 +10,9 @@ import { createGuard } from './guard.mjs';
 const TIMEOUT_MS = 90_000;
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
-const MAX_OUTPUT_TOKENS = 8192;
+// Cavab JSON-u qısadır. Böyük rezerv provayderin dəqiqəlik token limitini boş yerə doldurur.
+const MAX_OUTPUT_TOKENS = 3000;
+const MAX_RETRY_WAIT_MS = 12_000;
 const MAX_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 4000;
 const MAX_CONTEXT_CHARS = 30_000;
@@ -117,6 +119,18 @@ function readJson(req) {
   });
 }
 
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+// Retry-After başlığı (saniyə) və ya Groq/OpenAI-nın x-ratelimit-reset-* başlıqları ("7.5s", "120ms").
+function retryAfterMs(response) {
+  const header = response.headers.get('retry-after');
+  if (header && Number.isFinite(Number(header))) return Math.max(500, Number(header) * 1000);
+  const reset = response.headers.get('x-ratelimit-reset-tokens') || response.headers.get('x-ratelimit-reset-requests') || '';
+  const m = /^([\d.]+)(ms|s|m)?/.exec(reset);
+  if (m) return Math.max(500, Number(m[1]) * (m[2] === 'ms' ? 1 : m[2] === 'm' ? 60000 : 1000));
+  return 5000;
+}
+
 function cleanMessages(list) {
   if (!Array.isArray(list)) return [];
   return list
@@ -163,9 +177,19 @@ export function createAi({ dataDir, env, guard = createGuard() } = {}) {
     let response = await postModel(config, messages, { response_format: { type: 'json_object' } });
     // Bəzi OpenAI-uyğun endpoint-lər response_format qəbul etmir.
     if (response.status === 400) response = await postModel(config, messages);
+    // Provayderin dəqiqəlik limiti: qısa gözləyib bir dəfə təkrar.
+    if (response.status === 429) {
+      const wait = retryAfterMs(response);
+      if (wait <= MAX_RETRY_WAIT_MS) {
+        await response.body?.cancel?.();
+        await sleep(wait);
+        response = await postModel(config, messages, { response_format: { type: 'json_object' } });
+      }
+    }
     const text = await response.text();
     if (!response.ok) {
       console.error(`AI endpoint cavabı: ${response.status}`);
+      if (response.status === 429) return { error: 'upstream_rate_limited', retryAfter: Math.ceil(retryAfterMs(response) / 1000) };
       return { error: response.status === 401 || response.status === 403 ? 'auth_failed' : 'upstream_error' };
     }
     if (text.length > MAX_RESPONSE_BYTES) return { error: 'upstream_error' };
@@ -217,7 +241,8 @@ export function createAi({ dataDir, env, guard = createGuard() } = {}) {
     ];
     try {
       const result = await askModel(config, messages);
-      if (result.error) sendJson(res, 502, { error: result.error });
+      if (result.error === 'upstream_rate_limited') sendJson(res, 429, { error: result.error, retryAfter: result.retryAfter });
+      else if (result.error) sendJson(res, 502, { error: result.error });
       else sendJson(res, 200, parseModelReply(result.content));
     } catch (error) {
       console.error(`AI sorğusu alınmadı: ${error.name}`);
