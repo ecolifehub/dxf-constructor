@@ -102,7 +102,7 @@ test('AI ayarı secret-dən gəlir, açar cavaba düşmür', async () => {
   const headers = { Cookie: await signIn(app) };
   const response = await app('/dxf/api/ai/status', { headers });
   const body = await response.text();
-  assert.deepEqual(JSON.parse(body), { configured: true, error: null, model: 'model-1', style: 'openai' });
+  assert.deepEqual(JSON.parse(body), { configured: true, error: null, model: 'model-1', style: 'openai', host: 'ai.example.com' });
   assert.ok(!body.includes('gizli-acar'));
   assert.equal((await app('/dxf/api/ai/status')).status, 401);
 });

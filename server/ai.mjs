@@ -210,7 +210,8 @@ export function createAi({ dataDir, env, guard = createGuard() } = {}) {
     }
     const text = await response.text();
     if (!response.ok) {
-      console.error(`AI endpoint cavabı: ${response.status}`);
+      // Provayderin xəta mətni (açar orada olmur) — səbəbi loglardan görmək üçün.
+      console.error(`AI endpoint cavabı: ${response.status} ${new URL(config.endpoint).host} ${text.slice(0, 300).replace(/\s+/g, ' ')}`);
       if (response.status === 429) return { error: 'upstream_rate_limited', retryAfter: Math.ceil(retryAfterMs(response) / 1000) };
       return { error: response.status === 401 || response.status === 403 ? 'auth_failed' : 'upstream_error' };
     }
@@ -283,7 +284,7 @@ export function createAi({ dataDir, env, guard = createGuard() } = {}) {
     const pathname = appPath(req.url);
     if (pathname === '/api/ai/status' && req.method === 'GET') {
       const config = getConfig();
-      sendJson(res, 200, { configured: !config.error, error: config.error || null, model: config.model || null, style: config.style || null });
+      sendJson(res, 200, { configured: !config.error, error: config.error || null, model: config.model || null, style: config.style || null, host: config.endpoint ? new URL(config.endpoint).host : null });
       return true;
     }
     if (pathname === '/api/ai/chat' && req.method === 'POST') {
