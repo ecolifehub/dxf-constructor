@@ -59,7 +59,8 @@ Yığılmış fayllar `./dist` qovluğunda yerləşir.
 
 Sayt `ecolife.az/dxf` və `dxf.ecolife.az` ünvanlarında `ecolife-dxf` Worker-indən işləyir (`wrangler.jsonc`, `worker/`).
 
-- Yeniləmə: `npm run deploy`. Sınaq üçün ayrıca Worker: `npm run deploy:test`.
+- Yeniləmə avtomatikdir (GitHub Actions, `.github/workflows/deploy.yml`): PR-da testlər və sınaq Worker-i (`ecolife-dxf-test`), `main`-ə merge olanda canlı sayt. GitHub repo secret-i lazımdır: `CLOUDFLARE_API_TOKEN`.
+- Əl ilə: `npm run deploy`, sınaq üçün `npm run deploy:test`.
 - Hesablar `DXF_USERS` secret-indədir, format `data\users.txt` ilə eynidir. Dəyişmək: `npx wrangler secret put DXF_USERS`.
 - Digər secret-lər: `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`.
 - Səhv giriş və AI limitləri `LoginGuard` Durable Object-ində saxlanılır.
