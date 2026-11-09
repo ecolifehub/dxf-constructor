@@ -22,6 +22,10 @@
   "durable_objects": {
     "bindings": [{ "name": "GUARD", "class_name": "LoginGuard" }]
   },
+  // Ortaq şablonlar, maketlər və e-poçt ünvanları (server/storage.mjs).
+  "d1_databases": [
+    { "binding": "DB", "database_name": "ecolife-dxf", "database_id": "5e835f96-1aaf-4520-93c6-1d3f7e07389d" }
+  ],
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LoginGuard"] }],
   "env": {
     "test": {
@@ -30,7 +34,10 @@
       "routes": [],
       "durable_objects": {
         "bindings": [{ "name": "GUARD", "class_name": "LoginGuard" }]
-      }
+      },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "ecolife-dxf-test", "database_id": "d8bee399-be3a-4969-a096-6de32c154ae3" }
+      ]
     }
   }
 }
