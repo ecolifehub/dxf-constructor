@@ -63,6 +63,7 @@ Sayt `ecolife.az/dxf` və `dxf.ecolife.az` ünvanlarında `ecolife-dxf` Worker-i
 - Əl ilə: `npm run deploy`, sınaq üçün `npm run deploy:test`.
 - Hesablar `DXF_USERS` secret-indədir, format `data\users.txt` ilə eynidir. Dəyişmək: `npx wrangler secret put DXF_USERS`.
 - Digər secret-lər: `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`.
+- Amazon Bedrock (məs. Kimi): `AI_BASE_URL=https://bedrock-runtime.<region>.amazonaws.com`, `AI_API_KEY` = Bedrock API açarı, `AI_MODEL` = Bedrock model ID-si. Server Converse API-ni özü seçir. Bedrock-un `/openai/v1` ünvanı verilsə, OpenAI-uyğun yol işlədilir; `AI_API_STYLE=openai|converse` ilə məcburi seçmək olar.
 - E-poçt (istəyə bağlı): `RESEND_API_KEY` və `EMAIL_FROM` (məs. `Ecolife DXF <dxf@ecolife.az>`, domen Resend-də təsdiqlənməlidir). Qurulmayıbsa interfeys göndərişi bağlayır və bunu açıq yazır.
 - Ortaq şablonlar: Worker-ə `DB` adlı D1 bazası bağlananda şablonlar, maketlər və e-poçt ünvanları serverdə saxlanılır (bütün işçilər üçün ortaq). Bağlanmayıbsa hər brauzer öz yaddaşından istifadə edir. Bazanı bağlayanda hər brauzerdəki köhnə şablonlar bir dəfə avtomatik serverə köçürülür.
 - Səhv giriş və AI limitləri `LoginGuard` Durable Object-ində saxlanılır.

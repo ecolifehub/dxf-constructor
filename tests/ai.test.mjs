@@ -412,3 +412,39 @@ test('tək fiqur olanda səhv nömrə (№2) həmin fiqura tətbiq olunur', () =
   assert.equal(state.figures[0].color, '#dc2626');
   assert.throws(() => run([{ type: 'add_figure', data: rect }, { type: 'add_figure', data: rect }, { type: 'delete_figure', index: 5 }]));
 });
+
+test('Amazon Bedrock Converse: mesajlar Converse formatında gedir, cavab mətni oxunur', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dxfai-'));
+  const received = [];
+  const model = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      received.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(body) });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ output: { message: { role: 'assistant', content: [{ reasoningContent: { reasoningText: { text: 'düşünürəm' } } }, { text: GOOD }] } }, stopReason: 'end_turn' }));
+    });
+  });
+  await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
+  try {
+    writeFileSync(path.join(dir, 'ai.env'), `AI_BASE_URL=http://127.0.0.1:${model.address().port}\nAI_API_KEY=ABSKbedrock-key\nAI_MODEL=moonshot.kimi-k3.1\nAI_API_STYLE=converse\n`);
+    const ai = createAi({ dataDir: dir });
+    const result = await call(ai, '/dxf/api/ai/chat', 'POST', {
+      messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: '{"reply":"x"}' }, { role: 'user', content: 'b' }],
+      context: { lang: 'az' },
+    });
+    assert.equal(result.status, 200);
+    assert.equal(JSON.parse(result.text).reply, 'ok');
+    const [req] = received;
+    assert.equal(req.url, '/model/moonshot.kimi-k3.1/converse');
+    assert.equal(req.auth, 'Bearer ABSKbedrock-key');
+    assert.equal(req.body.system.length, 2, 'təlimat və vəziyyət system-ə gedir');
+    assert.deepEqual(req.body.messages.map((m) => m.role), ['user', 'assistant', 'user']);
+    assert.equal(req.body.messages[0].content[0].text, 'a');
+    assert.equal(req.body.inferenceConfig.maxTokens, 3000);
+    assert.equal(req.body.response_format, undefined);
+  } finally {
+    model.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

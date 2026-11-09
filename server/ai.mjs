@@ -42,8 +42,8 @@ function buildConfig(env) {
   const key = env.AI_API_KEY || '';
   const model = env.AI_MODEL || '';
   if (!env.AI_BASE_URL || !key || !model) return { error: 'not_configured' };
-  if (!/^[\x21-\x7e]{1,512}$/.test(key)) return { error: 'bad_key' };
-  if (!/^[A-Za-z0-9._:/@-]{1,120}$/.test(model)) return { error: 'bad_model' };
+  if (!/^[\x21-\x7e]{1,4096}$/.test(key)) return { error: 'bad_key' };
+  if (!/^[A-Za-z0-9._:/@-]{1,256}$/.test(model)) return { error: 'bad_model' };
   let url;
   try {
     url = new URL(env.AI_BASE_URL);
@@ -54,7 +54,13 @@ function buildConfig(env) {
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) return { error: 'bad_url' };
   if (url.username || url.password || url.search || url.hash) return { error: 'bad_url' };
   const base = url.origin + url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
-  return { endpoint: `${base}/chat/completions`, key, model };
+  // Amazon Bedrock: Converse API bütün modelləri (Kimi, Claude, Llama...) dəstəkləyir və
+  // Bedrock API açarı ilə (Bearer) işləyir. Ünvan: https://bedrock-runtime.<region>.amazonaws.com
+  // Bedrock-un /openai/v1 ünvanı verilsə, adi OpenAI-uyğun yol işlədilir.
+  const style = env.AI_API_STYLE || (/^bedrock-runtime\.[a-z0-9-]+\.amazonaws\.com$/.test(url.hostname) && !/\/openai(\/|$)/.test(url.pathname) ? 'converse' : 'openai');
+  if (style === 'converse') return { style, endpoint: `${url.origin}/model/${encodeURIComponent(model)}/converse`, key, model };
+  if (style !== 'openai') return { error: 'bad_url' };
+  return { style, endpoint: `${base}/chat/completions`, key, model };
 }
 
 // Model JSON-u kod bloku və ya əlavə mətnlə qaytara bilər.
@@ -119,6 +125,20 @@ function readJson(req) {
   });
 }
 
+// OpenAI formatındakı mesajlar → Bedrock Converse: system ayrıca, rollar növbələşməlidir
+// (ardıcıl eyni rollu mesajlar birləşdirilir), ilk mesaj user olmalıdır.
+function converseBody(messages) {
+  const system = messages.filter((m) => m.role === 'system').map((m) => ({ text: m.content }));
+  const turns = [];
+  for (const m of messages.filter((x) => x.role !== 'system')) {
+    const last = turns.at(-1);
+    if (last && last.role === m.role) last.content[0].text += `\n\n${m.content}`;
+    else turns.push({ role: m.role, content: [{ text: m.content }] });
+  }
+  while (turns.length && turns[0].role !== 'user') turns.shift();
+  return { system, messages: turns, inferenceConfig: { maxTokens: MAX_OUTPUT_TOKENS, temperature: 0.2 } };
+}
+
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 // Retry-After başlığı (saniyə) və ya Groq/OpenAI-nın x-ratelimit-reset-* başlıqları ("7.5s", "120ms").
@@ -169,14 +189,16 @@ export function createAi({ dataDir, env, guard = createGuard() } = {}) {
       redirect: 'manual',
       signal: AbortSignal.timeout(TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
-      body: JSON.stringify({ model: config.model, messages, temperature: 0.2, max_tokens: MAX_OUTPUT_TOKENS, ...extra }),
+      body: JSON.stringify(config.style === 'converse'
+        ? converseBody(messages)
+        : { model: config.model, messages, temperature: 0.2, max_tokens: MAX_OUTPUT_TOKENS, ...extra }),
     });
   }
 
   async function callModel(config, messages) {
     let response = await postModel(config, messages, { response_format: { type: 'json_object' } });
     // Bəzi OpenAI-uyğun endpoint-lər response_format qəbul etmir.
-    if (response.status === 400) response = await postModel(config, messages);
+    if (response.status === 400 && config.style !== 'converse') response = await postModel(config, messages);
     // Provayderin dəqiqəlik limiti: qısa gözləyib bir dəfə təkrar.
     if (response.status === 429) {
       const wait = retryAfterMs(response);
@@ -195,7 +217,11 @@ export function createAi({ dataDir, env, guard = createGuard() } = {}) {
     if (text.length > MAX_RESPONSE_BYTES) return { error: 'upstream_error' };
     let content = '';
     try {
-      content = JSON.parse(text).choices?.[0]?.message?.content || '';
+      const data = JSON.parse(text);
+      content = config.style === 'converse'
+        // Düşünən modellərdə reasoningContent blokları da gəlir: yalnız mətn blokları götürülür.
+        ? (data.output?.message?.content || []).map((block) => block.text || '').join('')
+        : data.choices?.[0]?.message?.content || '';
     } catch {
       return { error: 'upstream_error' };
     }
@@ -257,7 +283,7 @@ export function createAi({ dataDir, env, guard = createGuard() } = {}) {
     const pathname = appPath(req.url);
     if (pathname === '/api/ai/status' && req.method === 'GET') {
       const config = getConfig();
-      sendJson(res, 200, { configured: !config.error, error: config.error || null, model: config.model || null });
+      sendJson(res, 200, { configured: !config.error, error: config.error || null, model: config.model || null, style: config.style || null });
       return true;
     }
     if (pathname === '/api/ai/chat' && req.method === 'POST') {
