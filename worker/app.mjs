@@ -4,7 +4,8 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { appPath } from '../server/auth.mjs';
 
-const MAX_BODY_BYTES = 512 * 1024;
+// E-poçt qoşmaları (PDF + DXF, base64) üçün yer; digər API-lərin öz limitləri var.
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const BASE_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' };
 
 const text = (status, body, headers = {}) => new Response(body, {
@@ -64,7 +65,7 @@ async function serveAsset(request, url, pathname, assets) {
   return result;
 }
 
-export async function handleRequest(request, { auth, ai, assets }) {
+export async function handleRequest(request, { auth, ai, assets, apis = [] }) {
   const url = new URL(request.url);
   if (url.pathname === '/healthz') return text(200, 'ok');
   if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES) return text(413, 'Payload Too Large');
@@ -76,6 +77,17 @@ export async function handleRequest(request, { auth, ai, assets }) {
 
   if (await auth.handle(req, res)) return res.toResponse();
   if (req.user && await ai.handle(req, res, req.user)) return res.toResponse();
+  // Fetch üslubunda yazılmış API-lər (saxlama, e-poçt): yalnız daxil olmuş istifadəçi üçün.
+  if (req.user) {
+    const call = { method: request.method, pathname: appPath(req.url), body, user: req.user };
+    for (const api of apis) {
+      const response = await api.handle(call);
+      if (response) {
+        for (const [name, value] of Object.entries(BASE_HEADERS)) response.headers.set(name, value);
+        return response;
+      }
+    }
+  }
 
   if (request.method !== 'GET' && request.method !== 'HEAD') return text(405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
   return serveAsset(request, url, appPath(req.url), assets);
