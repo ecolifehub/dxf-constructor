@@ -4,7 +4,7 @@ import { defineConfig } from 'vite';
 import { createAi } from './server/ai.mjs';
 import { BASE_PATH, createAuth } from './server/auth.mjs';
 
-// İnkişaf serveri də ofis serveri kimi eyni girişi tələb edir.
+// İnkişaf serveri də Worker kimi giriş tələb edir; hesablar data/ qovluğundan oxunur.
 function officeAuth() {
   const attach = (server) => {
     const auth = createAuth();

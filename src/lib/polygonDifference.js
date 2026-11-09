@@ -28,9 +28,9 @@ function splitEdge(edge, all) {
 
 // Boundary arrangement: keep only edges separating remaining material from void.
 // Handles overlap, coincident edges, clipping at the sheet boundary and islands.
-export function subtractRegions(sheet, cutters) {
-  const all = ringEdges([...regionRings(sheet), ...regionRings(cutters)]);
-  const material = (p) => inRegion(p, sheet) && !inRegion(p, cutters);
+// material(p) says whether point p lies inside the result.
+function booleanRegions(regions, material) {
+  const all = ringEdges(regionRings(regions));
   const boundary = new Map();
   for (const edge of all) for (let { a, b } of splitEdge(edge, all)) {
     const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy);
@@ -67,4 +67,13 @@ export function subtractRegions(sheet, cutters) {
     if (ring.length >= 3) rings.push(ring);
   }
   return groupRings(rings);
+}
+
+export function subtractRegions(sheet, cutters) {
+  return booleanRegions([...sheet, ...cutters], (p) => inRegion(p, sheet) && !inRegion(p, cutters));
+}
+
+// Union: inner lines of overlapping regions disappear, only the common outline and real holes stay.
+export function unionRegions(regions) {
+  return booleanRegions(regions, (p) => inRegion(p, regions));
 }

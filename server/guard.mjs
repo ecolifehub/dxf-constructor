@@ -1,4 +1,4 @@
-// Səhv giriş və AI sorğu limitləri. Saxlama yeri dəyişə bilər: ofis serverində yaddaş,
+// Səhv giriş və AI sorğu limitləri. Saxlama yeri dəyişə bilər: lokal dev serverdə yaddaş,
 // Cloudflare-də Durable Object. Worker nüsxələri yaddaş bölüşmədiyi üçün limit ortaq yerdə saxlanılır.
 export const LOCK_MS = 15 * 60 * 1000;
 const STALE_MS = 60 * 60 * 1000;

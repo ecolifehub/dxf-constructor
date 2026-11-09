@@ -1,0 +1,59 @@
+# Testlər və Cloudflare Worker deploy-u.
+# PR: testlər + sınaq Worker-i (ecolife-dxf-test). main: testlər + canlı sayt (ecolife-dxf).
+# Lazım olan secret: CLOUDFLARE_API_TOKEN ("Edit Cloudflare Workers" şablonu).
+name: Test və deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Hara: test və ya production"
+        type: choice
+        options: [test, production]
+        default: test
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CLOUDFLARE_ACCOUNT_ID: 2c70a60bc085fbfd87c84fb96be613da
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    # Fork-dan gələn PR-larda secret yoxdur, deploy edilmir.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Sınaq Worker-i
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.target == 'test')
+        run: npm run deploy:test
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Canlı sayt
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.target == 'production')
+        run: npm run deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

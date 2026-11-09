@@ -79,6 +79,43 @@ test('fiqur əlavə edilir və boş başlanğıc fiquru əvəz olunur', () => {
   assert.equal(state.figures[0].color, '#16a34a');
 });
 
+test('AI üç kəsişən dairəni yaradıb birləşdirir: daxili xətlər qalmır', () => {
+  const circle = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 0 };
+  const state = run([
+    { type: 'new_project' },
+    { type: 'add_figure', data: circle, offsetX: 0, offsetY: 0 },
+    { type: 'add_figure', data: circle, offsetX: 300, offsetY: 0 },
+    { type: 'add_figure', data: circle, offsetX: 150, offsetY: 260 },
+    { type: 'union_figures', indices: [1, 2, 3] },
+  ]);
+  assert.equal(state.figures.length, 1);
+  const fig = state.figures[0];
+  assert.equal(fig.data.construction_type, 'custom');
+  const [polygon] = fig.data.custom_contour.polygons;
+  assert.equal(fig.data.custom_contour.polygons.length, 1);
+  assert.equal(polygon.holes.length, 0);
+  // Xarici kontur üç təmiz qövsdür: hər dairədən bir qövs.
+  assert.equal(polygon.outer.length, 3);
+  assert.ok(polygon.outer.every((p) => Math.abs(p.bulge) > 0.5));
+  assert.deepEqual(fig.transform, { offsetX: 150, offsetY: 130, angle: 0 });
+  const [ctx] = buildAiContext({ figures: state.figures, activeIndex: 0, workPlane: state.workPlane, viewMode: 'model', templates: [], lang: 'az' }).figures;
+  const expected = { minX: -300, minY: -300, maxX: 600, maxY: 560 };
+  for (const key of Object.keys(expected)) assert.ok(Math.abs(ctx.bounds[key] - expected[key]) < 0.5, key);
+});
+
+test('union_figures: yanlış indekslər rədd edilir, olmayan fiqur xəta verir', () => {
+  assert.equal(validateActions([{ type: 'union_figures', indices: [1] }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'union_figures', indices: [1, 1] }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'union_figures', indices: 'all' }]).rejected, 1);
+  assert.throws(() => run([{ type: 'add_figure', data: rect }, { type: 'union_figures', indices: [1, 5] }]));
+});
+
+test('kontekst hər fiqurun plandakı real sərhədini verir', () => {
+  const state = run([{ type: 'add_figure', data: rect, offsetX: 100, offsetY: 50, angle: 90 }]);
+  const [ctx] = buildAiContext({ figures: state.figures, activeIndex: 0, workPlane: state.workPlane, viewMode: 'model', templates: [], lang: 'az' }).figures;
+  assert.deepEqual(ctx.bounds, { minX: 0, minY: -150, maxX: 200, maxY: 250 });
+});
+
 test('əməliyyatlar ardıcıl işləyir', () => {
   const state = run([
     { type: 'set_work_plane', width: 2000, height: 1000 },

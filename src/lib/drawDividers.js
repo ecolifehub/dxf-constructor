@@ -46,13 +46,29 @@ export function splitLineForBox(points = [], axis = "y", side = "center") {
   return { p1: { x, y: b.minY - ext }, p2: { x, y: b.maxY + ext } };
 }
 
+// Центр тяжести площади многоугольника (для вырожденного — среднее точек).
+function areaCentroid(points) {
+  let a = 0, x = 0, y = 0;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i], q = points[(i + 1) % points.length];
+    const c = p.x * q.y - q.x * p.y;
+    a += c; x += (p.x + q.x) * c; y += (p.y + q.y) * c;
+  }
+  if (Math.abs(a) < 1e-9) {
+    return { cx: points.reduce((s, p) => s + p.x, 0) / points.length, cy: points.reduce((s, p) => s + p.y, 0) / points.length };
+  }
+  return { cx: x / (3 * a), cy: y / (3 * a) };
+}
+
 // Симметричное деление: веер отрезков из центра — к вершинам (Вершинам) или к
 // серединам рёбер (Середины). Каждый отрезок доходит до контура и чуть дальше.
-export function symmetricCuts(points = [], mode = "vertices", segments = 4) {
+export function symmetricCuts(input = [], mode = "vertices", segments = 4) {
+  // Ломаная замкнутого объекта повторяет первую точку в конце: повтор убираем,
+  // иначе центр смещается к первой вершине и деление выходит несимметричным.
+  const last = input[input.length - 1];
+  const points = input.length > 1 && Math.hypot(last.x - input[0].x, last.y - input[0].y) < 1e-9 ? input.slice(0, -1) : input;
   if (points.length < 3) return [];
-  const n = points.length;
-  const cx = points.reduce((s, p) => s + p.x, 0) / n;
-  const cy = points.reduce((s, p) => s + p.y, 0) / n;
+  const { cx, cy } = areaCentroid(points);
   const count = Math.max(2, Math.min(20, Number(segments) || 4));
   const anchor = mode === "midpoints"
     ? { x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 }

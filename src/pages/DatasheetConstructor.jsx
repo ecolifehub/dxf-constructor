@@ -25,15 +25,18 @@ import MobileBottomSheet from '@/components/datasheet/MobileBottomSheet';
 import MobileTabBar from '@/components/datasheet/MobileTabBar';
 import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
-import { getSplittablePolygon, splitBySegments, pointInPolygon } from '@/lib/dxfSplit';
+import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { circleContour, getFullCircle } from '@/lib/contourArcs';
-import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline } from '@/lib/drawObjects';
+import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
+import { trimAt } from '@/lib/drawTrim';
+import { unionDrawObjects } from '@/lib/shapeUnion';
 import { splitObjectsWithLines, splitLineForBox, symmetricCuts } from '@/lib/drawDividers';
 import DrawSplitPanel from '@/components/datasheet/DrawSplitPanel';
 import ContourObjectsList from '@/components/datasheet/ContourObjectsList';
 import LayoutList from '@/components/datasheet/LayoutList';
 import ObjectDimensions from '@/components/datasheet/ObjectDimensions';
+import { useStoredState } from '@/hooks/use-stored-state';
 import ContourDrawToolbar from '@/components/datasheet/ContourDrawToolbar';
 import MeasurePanel from '@/components/datasheet/MeasurePanel';
 import GroupHeading from "@/components/datasheet/GroupHeading";
@@ -72,6 +75,29 @@ let figureSeq = 0;
 
 function makeFigure(data) {
   return { id: ++figureSeq, data: { ...data }, transform: { offsetX: 0, offsetY: 0, angle: 0 }, color: null, exportState: { ...DEFAULT_EXPORT_STATE } };
+}
+
+const LEFT_MIN = 260;
+const LEFT_MAX = 760;
+
+// Ширина левой панели меняется перетаскиванием её правой границы.
+function startPanelResize(e, panel, setWidth) {
+  if (e.button !== 0 || !panel) return;
+  e.preventDefault();
+  const startX = e.clientX;
+  const startWidth = panel.getBoundingClientRect().width;
+  const max = Math.min(LEFT_MAX, window.innerWidth - 420);
+  const move = (ev) => setWidth(Math.round(Math.min(Math.max(startWidth + ev.clientX - startX, LEFT_MIN), Math.max(LEFT_MIN, max))));
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+  };
+  document.body.style.cursor = "col-resize";
+  document.body.style.userSelect = "none";
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
 }
 
 const FIGURE_PALETTE = ["#8b95a6", "#2563eb", "#16a34a", "#dc2626", "#ea580c", "#ca8a04", "#0891b2", "#7c3aed", "#db2777", "#0f172a"];
@@ -191,12 +217,18 @@ export default function DatasheetConstructor() {
   const [drawSelectedVertex, setDrawSelectedVertex] = useState(null);
   const [drawTool, setDrawTool] = useState(null);
   const [drawOffsetScope, setDrawOffsetScope] = useState("contour");
+  // Панель инструментов рисования перетаскивается; положение и ширина левой панели запоминаются.
+  const [toolbarPos, setToolbarPos] = useStoredState("dxf.drawToolbarPos", { x: 12, y: 12 },
+    (v) => v && Number.isFinite(v.x) && Number.isFinite(v.y));
+  const [leftWidth, setLeftWidth] = useStoredState("dxf.leftPanelWidth", null,
+    (v) => v === null || (Number.isFinite(v) && v >= LEFT_MIN && v <= LEFT_MAX));
   // Измерения и включённые размеры — вспомогательные пометки режима рисования.
   const [measurements, setMeasurements] = useState([]);
   const [showDims, setShowDims] = useState(false);
   const [layouts, setLayouts] = useState([]);
   const [layoutsLoading, setLayoutsLoading] = useState(true);
   const isMobile = useIsMobile();
+  const leftPanelRef = useRef(null);
   const exportReadyRef = useRef({ holes: [], splitOpts: null });
   const handleExportReady = useCallback((holes, splitOpts) => {
     exportReadyRef.current = { holes, splitOpts };
@@ -213,7 +245,6 @@ export default function DatasheetConstructor() {
   const selectedDrawObject = drawObjects.find((o) => o.id === drawSelectedId) || null;
   const selectedDrawIndex = Math.max(drawObjects.findIndex((o) => o.id === drawSelectedId), 0);
   // Попап «Разделить на части»: линии деления становятся отрезками рисунка.
-  const [splitPanelOpen, setSplitPanelOpen] = useState(false);
   // Делим выделенные объекты, а без выделения — всё видимое.
   const splitTargets = drawSelectedIds.length
     ? drawObjects.filter((o) => drawSelectedIds.includes(o.id))
@@ -517,13 +548,20 @@ export default function DatasheetConstructor() {
 
   // «Применить» в AI-помощнике: проект меняется целиком, поэтому отмена — один снимок.
   const applyAiActions = (actions) => {
-    const snapshot = { figures, activeIndex, workPlane, viewMode };
+    const snapshot = { figures, activeIndex, workPlane, viewMode, drawObjects };
     const next = applyActions(snapshot, actions, {
       makeFigure, baseData: DEFAULT_DATA, emptyData: EMPTY_DATA, exportDefaults: DEFAULT_EXPORT_STATE, templates,
     });
     setFigures(next.figures);
     setActiveIndex(next.activeIndex);
     setWorkPlane(next.workPlane);
+    // В режиме рисования результат AI сразу виден: рисунок пересобирается из макетов
+    // (отмена возвращает прежний рисунок).
+    if (drawMode && next.viewMode === "draw") {
+      setDrawObjects(figuresToObjects(next.figures));
+      setDrawSelectedIds([]);
+      setDrawSelectedVertex(null);
+    }
     setViewResetVersion((v) => v + 1);
     setCustomView(false);
     setAiEffects(next.effects);
@@ -535,6 +573,7 @@ export default function DatasheetConstructor() {
     setActiveIndex(snapshot.activeIndex);
     setWorkPlane(snapshot.workPlane);
     setViewMode(snapshot.viewMode);
+    if (snapshot.drawObjects) setDrawObjects(snapshot.drawObjects);
     setViewResetVersion((v) => v + 1);
   };
 
@@ -744,13 +783,27 @@ export default function DatasheetConstructor() {
     setDrawSelectedVertex(null);
   }, [drawObjects]);
 
+  // Без выделения весь видимый рисунок делится как одно целое: одна линия по общему
+  // габариту (а не по линии на каждый объект), веер — от самого крупного контура.
   const handleSplitAddLine = useCallback((axis, side) => {
-    applySplitLines(splitTargets.map((o) => splitLineForBox(objectPolyline(o), axis, side)));
-  }, [splitTargets, applySplitLines]);
+    if (drawSelectedIds.length) {
+      applySplitLines(splitTargets.map((o) => splitLineForBox(objectPolyline(o), axis, side)));
+      return;
+    }
+    // Габарит — по деталям (замкнутым контурам); прежние линии деления выходят за
+    // деталь и сдвигали бы новую линию.
+    const closed = splitTargets.filter((o) => o.closed || o.ellipse);
+    const all = (closed.length ? closed : splitTargets).flatMap((o) => objectPolyline(o));
+    if (all.length) applySplitLines([splitLineForBox(all, axis, side)]);
+  }, [splitTargets, drawSelectedIds, applySplitLines]);
 
   const handleSplitSymmetric = useCallback((mode, segments) => {
-    applySplitLines(splitTargets.flatMap((o) => symmetricCuts(objectPolyline(o), mode, segments)));
-  }, [splitTargets, applySplitLines]);
+    const closed = splitTargets.filter((o) => o.closed || o.ellipse);
+    const targets = drawSelectedIds.length
+      ? closed
+      : closed.slice().sort((a, b) => Math.abs(objectArea(b)) - Math.abs(objectArea(a))).slice(0, 1);
+    applySplitLines(targets.flatMap((o) => symmetricCuts(objectPolyline(o), mode, segments)));
+  }, [splitTargets, drawSelectedIds, applySplitLines]);
 
   // Соединённый отрезок можно снова разделить в выбранной вершине.
   const handleSplitDrawObject = useCallback(() => {
@@ -787,10 +840,13 @@ export default function DatasheetConstructor() {
   }, [figures]);
 
   // Повторное нажатие на ту же пиктограмму выключает инструмент.
+  // Активен всегда один инструмент: выбор нового выключает предыдущий
+  // (панель «Разделить на части» — тоже инструмент).
   const handleSelectTool = (tool) => {
     setDrawTool((prev) => (prev === tool ? null : tool));
     setDrawSelectedVertex(null);
   };
+  const splitPanelOpen = drawTool === "split";
 
   const changeOffsetScope = useCallback((scope) => {
     setDrawOffsetScope(scope);
@@ -806,32 +862,30 @@ export default function DatasheetConstructor() {
 
   const clearMeasurements = useCallback(() => setMeasurements([]), []);
 
-  // «Обрезать»: линия реза делит замкнутые контуры на новые независимые объекты.
-  const handleCutObjects = useCallback((p1, p2) => {
-    setDrawObjects((prev) => {
-      const out = [];
-      for (const o of prev) {
-        if (o.hidden || !o.closed || (o.points || []).length < 3) {
-          out.push(o);
-          continue;
-        }
-        let regions = [];
-        try {
-          regions = splitBySegments({ outer: objectPolyline(o), holes: [] }, [{ p1, p2 }]);
-        } catch (e) {
-          regions = [];
-        }
-        if (!regions || regions.length < 2) {
-          out.push(o);
-          continue;
-        }
-        for (const r of regions) out.push(makeDrawObject(r.outer, { closed: true, color: o.color }));
-      }
-      return out;
-    });
-    setDrawSelectedId(null);
+  // «Обрезать» (CAD Trim): клик удаляет участок линии или дуги между ближайшими
+  // точками пересечения с другими объектами.
+  const handleTrimAt = useCallback((point, tol) => {
+    setDrawObjects((prev) => trimAt(prev, point, tol) || prev);
+    setDrawSelectedIds([]);
     setDrawSelectedVertex(null);
   }, []);
+
+  // «Объединить» (Boolean Union): выделенные замкнутые контуры (без выделения — все
+  // видимые) сливаются, внутренние линии исчезают.
+  const handleUnionObjects = useCallback(() => {
+    try {
+      const result = unionDrawObjects(drawObjects, drawSelectedIds);
+      if (!result) {
+        alert(tr("Для объединения выделите минимум два замкнутых контура"));
+        return;
+      }
+      setDrawObjects(result.objects);
+      setDrawSelectedIds(result.created.slice(0, 1));
+      setDrawSelectedVertex(null);
+    } catch (e) {
+      alert(tr("Не удалось объединить контуры") + ": " + (e.message || e));
+    }
+  }, [drawObjects, drawSelectedIds]);
 
   const handleDeleteVertex = () => {
     if (drawSelectedVertex == null || !drawSelectedId) return;
@@ -920,7 +974,7 @@ export default function DatasheetConstructor() {
               onSelectObject={selectDrawObject}
               onEditObject={updateDrawObject}
               onCreateObject={addDrawObject}
-              onCutObjects={handleCutObjects}
+              onTrimAt={handleTrimAt}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}
@@ -1221,7 +1275,19 @@ export default function DatasheetConstructor() {
       </header>
 
       <div className="flex-1 flex min-h-0">
-        <aside className="ui-panel relative shrink-0 border-r border-zinc-200 bg-white flex flex-col min-h-0">
+        <aside
+          ref={leftPanelRef}
+          style={leftWidth ? { width: leftWidth } : undefined}
+          className="ui-panel relative shrink-0 border-r border-zinc-200 bg-white flex flex-col min-h-0"
+        >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            title={tr("Потяните, чтобы изменить ширину панели. Двойной клик — исходная ширина")}
+            onPointerDown={(e) => startPanelResize(e, leftPanelRef.current, setLeftWidth)}
+            onDoubleClick={() => setLeftWidth(null)}
+            className="absolute inset-y-0 -right-1 z-40 w-2 cursor-col-resize hover:bg-blue-400/40 active:bg-blue-500/50"
+          />
           {drawMode ? (
             <>
               <div className="shrink-0 px-4 py-3 border-b border-zinc-200">
@@ -1358,7 +1424,7 @@ export default function DatasheetConstructor() {
               onSelectObject={selectDrawObject}
               onEditObject={updateDrawObject}
               onCreateObject={addDrawObject}
-              onCutObjects={handleCutObjects}
+              onTrimAt={handleTrimAt}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}
@@ -1383,13 +1449,16 @@ export default function DatasheetConstructor() {
                 onAddCircle={handleAddCircle}
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
-                splitOpen={splitPanelOpen}
-                onToggleSplit={() => setSplitPanelOpen((v) => !v)}
+                onUnion={handleUnionObjects}
+                position={toolbarPos}
+                onMove={setToolbarPos}
                 showDims={showDims}
                 onToggleDims={() => setShowDims((v) => !v)}
               />
               {splitPanelOpen && (
                 <DrawSplitPanel
+                  anchor={toolbarPos}
+                  onClose={() => handleSelectTool("split")}
                   vertexCount={splitVertexCount}
                   onAddLine={handleSplitAddLine}
                   onApplySymmetric={handleSplitSymmetric}

@@ -1,4 +1,4 @@
-// Cloudflare Worker məntiqi. Ofis serveri ilə eyni auth.mjs və ai.mjs işləyir:
+// Cloudflare Worker məntiqi. Lokal dev serveri ilə eyni auth.mjs və ai.mjs işləyir:
 // onlar Node-un req/res formasını gözlədiyi üçün Fetch sorğusu bu formaya çevrilir.
 import path from 'node:path';
 import { Readable } from 'node:stream';

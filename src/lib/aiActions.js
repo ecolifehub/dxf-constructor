@@ -3,6 +3,8 @@
 import { createReverseContour } from "@/lib/reverseContour";
 import { autoNest } from "@/lib/autoNest";
 import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
+import { unionFigures } from "@/lib/shapeUnion";
+import { figuresToObjects, objectBounds } from "@/lib/drawObjects";
 import { tr } from "@/lib/i18n";
 
 const MAX_MM = 100000;
@@ -134,6 +136,11 @@ function cleanAction(raw) {
       if (!optional(raw.gap, (g) => isNumber(g, 0, 10000))) return null;
       return { type, index, lines: raw.lines.map((l) => ({ axis: l.axis, offset: l.offset })), gap: raw.gap };
     }
+    case "union_figures": {
+      if (!Array.isArray(raw.indices) || !raw.indices.every(isIndex)) return null;
+      const indices = [...new Set(raw.indices)];
+      return indices.length >= 2 ? { type, indices } : null;
+    }
     case "auto_nest":
       if (!isIndex(raw.source) || !isIndex(raw.target) || raw.source === raw.target || !optional(raw.gap, (g) => isNumber(g, 0, 10000))) return null;
       return { type, source: raw.source, target: raw.target, gap: raw.gap };
@@ -190,6 +197,7 @@ export function describeAction(action) {
     case "set_holes": return `${tr("Отверстия вдоль контура")}${n}`;
     case "split_figure": return `${tr("Разделить на части")}${n}`;
     case "clear_split": return `${tr("Убрать разделение")}${n}`;
+    case "union_figures": return `${tr("Объединить фигуры")}: ${action.indices.join(", ")}`;
     case "auto_nest": return `${tr("Автораскладка")}: ${action.source} → ${action.target}`;
     case "load_template": return `${tr("Загрузить шаблон")}: ${action.name}`;
     case "save_template": return `${tr("Сохранить шаблон")}: ${action.name}`;
@@ -298,6 +306,21 @@ function applyOne(state, action, deps) {
       state.activeIndex = 0;
       break;
     }
+    case "union_figures": {
+      const positions = action.indices.map((index) => pickFigure(state, index));
+      const sources = positions.map((p) => state.figures[p]);
+      const { polygons, transform } = unionFigures(sources);
+      const name = tr("Объединение");
+      const figure = makeFigure({ ...baseData, construction_type: "custom", custom_contour: { polygons }, model: name, name, side_lengths: [], angles: [], filled: true });
+      figure.transform = transform;
+      figure.color = sources[0].color ?? null;
+      const first = Math.min(...positions);
+      const rest = state.figures.filter((_, i) => !positions.includes(i));
+      rest.splice(first, 0, figure);
+      state.figures = rest;
+      state.activeIndex = first;
+      break;
+    }
     case "auto_nest": {
       const source = state.figures[pickFigure(state, action.source)];
       const target = state.figures[pickFigure(state, action.target)];
@@ -341,6 +364,22 @@ export function applyActions(snapshot, actions, deps) {
 
 const FIGURE_FIELDS = ["construction_type", "side_lengths", "angles", "filled", "rounded_corners", "corner_radius_mm", "ring_radius_mm", "ellipse_rx_mm", "ellipse_ry_mm", "egg_width_mm", "egg_height_mm", "egg_sharpness_k", "width_mm"];
 
+// Габарит фигуры на плане (мм, после переноса и поворота): по нему модель видит,
+// где фигуры лежат и пересекаются ли они.
+function worldBounds(figure) {
+  try {
+    const objects = figuresToObjects([figure]);
+    if (!objects.length) return undefined;
+    const b = objects.map(objectBounds).reduce((a, c) => ({
+      minX: Math.min(a.minX, c.minX), maxX: Math.max(a.maxX, c.maxX), minY: Math.min(a.minY, c.minY), maxY: Math.max(a.maxY, c.maxY),
+    }));
+    const r = (v) => Math.round(v * 10) / 10 + 0;
+    return { minX: r(b.minX), minY: r(b.minY), maxX: r(b.maxX), maxY: r(b.maxY) };
+  } catch {
+    return undefined;
+  }
+}
+
 export function buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang }) {
   return {
     lang,
@@ -357,6 +396,7 @@ export function buildAiContext({ figures, activeIndex, workPlane, viewMode, temp
         data,
         customRegions: polygons ? polygons.length : undefined,
         transform: figure.transform,
+        bounds: worldBounds(figure),
         color: figure.color,
         holes: Boolean(figure.exportState?.addHoles),
         cutLines: (figure.exportState?.cutLines || []).length,
