@@ -447,6 +447,8 @@ export const AZ = {
   "Снизу": "Aşağıdan",
   "Создать макет": "Maket yarat",
   "Сетка": "Tor",
+  "Линейка": "Xətkeş",
+  "Линейки сверху и слева в сантиметрах (в виде сверху)": "Yuxarıda və solda santimetrlə xətkeş (yuxarıdan görünüşdə)",
   "Показать сетку: клетка 1 мм, крупная — 10 мм": "Toru göstər: xana 1 mm, iri xana 10 mm",
   "Показать сетку: клетка 1 см, крупная — 10 см": "Toru göstər: xana 1 sm, iri xana 10 sm",
   "Применить к модели": "Modelə tətbiq et",

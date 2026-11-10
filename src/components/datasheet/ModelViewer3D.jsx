@@ -153,10 +153,14 @@ export default function ModelViewer3D({
 }) {
   const mountRef = useRef(null);
   const overlayRef = useRef(null);
+  const topRulerRef = useRef(null);
+  const leftRulerRef = useRef(null);
   const offsetOverlayRef = useRef(null);
   const [offsetChip, setOffsetChip] = useState(null);
   // Сетка рабочей плоскости в реальных единицах: "mm" (клетка 1 мм), "cm" (1 см) или выключена.
   const [gridUnit, setGridUnit] = useStoredState("dxf.gridUnit", null, (v) => v === null || v === "mm" || v === "cm");
+  // Линейки сверху и слева (в см) — только в виде сверху.
+  const [showRuler, setShowRuler] = useStoredState("dxf.showRuler", false, (v) => typeof v === "boolean");
   const stateRef = useRef({ renderer: null, scene: null, camera: null, figGroups: [], raf: null, azimuth: 0, polar: 0, dragging: false, lastX: 0, lastY: 0, dragMode: null, sceneToMm: null, mmToScene: null, topY: 0, handlePos: null, commonScale: 1, orbitCenter: null, orbitRadius: 600, orthoHalfH: 200, fitCamera: null, applyCamera: null, draggingFigure: null });
 
   const activeData = figures[activeIndex]?.data || figures[0]?.data || null;
@@ -272,12 +276,106 @@ export default function ModelViewer3D({
     if (cand && Math.abs(value) >= 0.5) st.onCreateObject?.(cand, closed, base && base.ellipse ? { ellipse: true } : null);
   }, [clearDrawOffset]);
 
+  useEffect(() => {
+    stateRef.current.showRuler = showRuler;
+    stateRef.current.rulerKey = null;
+  }, [showRuler]);
+
   // Смена инструмента или объекта не должна тянуть за собой начатую копию.
   useEffect(() => {
     clearDrawOffset();
     clearMeasurePreview();
      
   }, [drawTool, drawSelectedId, drawMode]);
+
+  // Линейки: экранные координаты левого верхнего угла рабочей плоскости и масштаб
+  // (px на мм) берутся из камеры. Перерисовка — только когда вид изменился.
+  const updateRulers = useCallback((camera, rect) => {
+    const st = stateRef.current;
+    const top = topRulerRef.current, left = leftRulerRef.current;
+    if (!top || !left) return;
+    const pc = st.planeCorner;
+    const isTop = camera.isOrthographicCamera && Math.abs(st.polar || 0) < 1e-6;
+    const show = !!st.showRuler && !!pc && isTop;
+    top.style.display = show ? "block" : "none";
+    left.style.display = show ? "block" : "none";
+    if (!show) { st.rulerKey = null; return; }
+    const toScreen = (x, z) => {
+      const v = new THREE.Vector3(x, pc.y, z).project(camera);
+      return { x: (v.x * 0.5 + 0.5) * rect.width, y: (-v.y * 0.5 + 0.5) * rect.height };
+    };
+    const o = toScreen(pc.x, pc.z);
+    const ax = toScreen(pc.x + pc.dirX * 100 * pc.scale, pc.z);
+    const az = toScreen(pc.x, pc.z + pc.dirZ * 100 * pc.scale);
+    // Какая ось плоскости идёт по экрану горизонтально.
+    const xHoriz = Math.abs(ax.x - o.x) >= Math.abs(az.x - o.x);
+    const h = xHoriz ? { d: (ax.x - o.x) / 100, len: pc.wMm } : { d: (az.x - o.x) / 100, len: pc.hMm };
+    const v = xHoriz ? { d: (az.y - o.y) / 100, len: pc.hMm } : { d: (ax.y - o.y) / 100, len: pc.wMm };
+    const key = [o.x, o.y, h.d, v.d, rect.width, rect.height].map((n) => Math.round(n * 100)).join(",");
+    if (key === st.rulerKey) return;
+    st.rulerKey = key;
+    const SIZE = 20;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const draw = (canvas, length, origin, pxPerMm, planeLen, vertical) => {
+      const w = vertical ? SIZE : length, hh = vertical ? length : SIZE;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(hh * dpr);
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${hh}px`;
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(0, 0, w, hh);
+      const pxPerCm = Math.abs(pxPerMm) * 10;
+      if (!(pxPerCm > 0)) return;
+      // Участок рабочей плоскости на линейке — белый.
+      const a = origin, b = origin + pxPerMm * planeLen;
+      ctx.fillStyle = "#ffffff";
+      if (vertical) ctx.fillRect(0, Math.min(a, b), SIZE, Math.abs(b - a));
+      else ctx.fillRect(Math.min(a, b), 0, Math.abs(b - a), SIZE);
+      const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+      const labelStep = steps.find((cm) => cm * pxPerCm >= 50) || 1000;
+      const tickStep = steps.find((cm) => cm * pxPerCm >= 6) || labelStep;
+      const midStep = steps.find((cm) => cm >= tickStep && labelStep % cm === 0 && cm * 2 <= labelStep && cm * pxPerCm >= 12) || tickStep;
+      const cmAt = (p) => (p - origin) / (pxPerMm * 10);
+      const c0 = cmAt(0), c1 = cmAt(length);
+      const from = Math.ceil(Math.min(c0, c1) / tickStep) * tickStep;
+      const to = Math.max(c0, c1);
+      ctx.strokeStyle = "#94a3b8";
+      ctx.fillStyle = "#475569";
+      ctx.font = "9px ui-sans-serif, system-ui, sans-serif";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let cm = from; cm <= to; cm += tickStep) {
+        const p = Math.round(origin + cm * 10 * pxPerMm) + 0.5;
+        const isLabel = Math.abs(cm / labelStep - Math.round(cm / labelStep)) < 1e-9;
+        const isMid = !isLabel && Math.abs(cm / midStep - Math.round(cm / midStep)) < 1e-9;
+        const t = isLabel ? SIZE : isMid ? SIZE * 0.45 : SIZE * 0.25;
+        if (vertical) { ctx.moveTo(SIZE - t, p); ctx.lineTo(SIZE, p); }
+        else { ctx.moveTo(p, SIZE - t); ctx.lineTo(p, SIZE); }
+        if (isLabel) {
+          const text = String(Math.round(cm));
+          if (vertical) {
+            ctx.save();
+            ctx.translate(9, p + 2);
+            ctx.rotate(-Math.PI / 2);
+            ctx.fillText(text, 0, 0);
+            ctx.restore();
+          } else {
+            ctx.fillText(text, p + 2, 9);
+          }
+        }
+      }
+      ctx.stroke();
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.beginPath();
+      if (vertical) { ctx.moveTo(SIZE - 0.5, 0); ctx.lineTo(SIZE - 0.5, hh); }
+      else { ctx.moveTo(0, SIZE - 0.5); ctx.lineTo(w, SIZE - 0.5); }
+      ctx.stroke();
+    };
+    draw(top, rect.width, o.x, h.d, h.len, false);
+    draw(left, rect.height, o.y, v.d, v.len, true);
+  }, []);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -407,6 +505,7 @@ export default function ModelViewer3D({
         ug.major.visible = px * 10 >= 4;
       }
       renderer.render(scene, camera);
+      updateRulers(camera, rect);
       const overlay = overlayRef.current;
       const hp = stateRef.current.handlePos;
       if (overlay && hp) {
@@ -1323,8 +1422,26 @@ export default function ModelViewer3D({
     scene.add(wpGroup);
     stateRef.current.workPlaneGroup = wpGroup;
 
-    // Сетка в реальных единицах по рабочей плоскости: линии кратны шагу от центра
-    // (там же ноль координат рисунка), каждая 10-я и 100-я линия темнее. Самые
+    // Угол рабочей плоскости, который на экране левый верхний: от него идут сетка
+    // и линейки (ноль). Вид сверху не вращается, поэтому угол считается один раз.
+    {
+      const cam = stateRef.current.camera;
+      const gy0 = wpY + 0.3;
+      const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([kx, kz]) => {
+        const v = new THREE.Vector3(kx * wpW / 2, gy0, kz * wpH / 2);
+        if (cam) v.project(cam);
+        return { kx, kz, score: cam ? v.x - v.y : kx + kz };
+      });
+      const best = corners.reduce((a, b) => (b.score < a.score ? b : a));
+      stateRef.current.planeCorner = {
+        x: best.kx * wpW / 2, z: best.kz * wpH / 2, y: gy0,
+        dirX: -best.kx, dirZ: -best.kz, scale: commonScale,
+        wMm: Math.max(Number(workPlane.width) || 0, 1), hMm: Math.max(Number(workPlane.height) || 0, 1),
+      };
+    }
+
+    // Сетка в реальных единицах по рабочей плоскости: линии идут от левого верхнего
+    // угла с шагом 1 мм или 1 см, каждая 10-я и 100-я линия темнее. Самые
     // крупные (100 клеток) видны всегда, мелкие — при достаточном увеличении.
     if (stateRef.current.unitGrid) {
       scene.remove(stateRef.current.unitGrid.group);
@@ -1333,19 +1450,17 @@ export default function ModelViewer3D({
     }
     if (gridUnit === "mm" || gridUnit === "cm") {
       const stepMm = gridUnit === "cm" ? 10 : 1;
-      const wMm = Math.max(Number(workPlane.width) || 0, 1);
-      const hMm = Math.max(Number(workPlane.height) || 0, 1);
-      const gy = wpY + 0.3;
+      const pc = stateRef.current.planeCorner;
+      const gy = pc.y;
       const minorPos = [], majorPos = [], superPos = [];
-      const x0 = Math.ceil(-wMm / 2 / stepMm), x1 = Math.floor(wMm / 2 / stepMm);
-      for (let k = x0; k <= x1; k++) {
-        const x = k * stepMm * commonScale;
-        (k % 100 === 0 ? superPos : k % 10 === 0 ? majorPos : minorPos).push(x, gy, -wpH / 2, x, gy, wpH / 2);
+      const pick = (k) => (k % 100 === 0 ? superPos : k % 10 === 0 ? majorPos : minorPos);
+      for (let k = 0; k * stepMm <= pc.wMm + 1e-6; k++) {
+        const x = pc.x + pc.dirX * k * stepMm * commonScale;
+        pick(k).push(x, gy, -wpH / 2, x, gy, wpH / 2);
       }
-      const z0 = Math.ceil(-hMm / 2 / stepMm), z1 = Math.floor(hMm / 2 / stepMm);
-      for (let k = z0; k <= z1; k++) {
-        const z = k * stepMm * commonScale;
-        (k % 100 === 0 ? superPos : k % 10 === 0 ? majorPos : minorPos).push(-wpW / 2, gy, z, wpW / 2, gy, z);
+      for (let k = 0; k * stepMm <= pc.hMm + 1e-6; k++) {
+        const z = pc.z + pc.dirZ * k * stepMm * commonScale;
+        pick(k).push(-wpW / 2, gy, z, wpW / 2, gy, z);
       }
       const makeLines = (pos, color) => {
         const geo = new THREE.BufferGeometry();
@@ -1981,11 +2096,23 @@ export default function ModelViewer3D({
     <div className="relative w-full h-full overflow-hidden">
       <div ref={mountRef} className="w-full h-full overflow-hidden" />
       {orthoMode && (
-        <div className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-700 text-[11px] font-medium pointer-events-none">
+        <div className={`absolute ${showRuler ? "top-7 left-7" : "top-2 left-2"} z-20 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-700 text-[11px] font-medium pointer-events-none`}>
           {tr("ОРТО (F8)")}
         </div>
       )}
-      <div className="absolute top-2 right-2 z-20 flex items-center gap-1 rounded-md border border-zinc-200 bg-white/90 px-1.5 py-1 shadow-sm text-[11px]">
+      <canvas ref={topRulerRef} className="absolute top-0 left-0 z-10 pointer-events-none" style={{ display: "none" }} />
+      <canvas ref={leftRulerRef} className="absolute top-0 left-0 z-10 pointer-events-none" style={{ display: "none" }} />
+      {showRuler && <div className="absolute top-0 left-0 z-10 w-5 h-5 bg-slate-100 border-r border-b border-slate-300 pointer-events-none" />}
+      <div className={`absolute ${showRuler ? "top-7" : "top-2"} right-2 z-20 flex items-center gap-1 rounded-md border border-zinc-200 bg-white/90 px-1.5 py-1 shadow-sm text-[11px]`}>
+        <button
+          type="button"
+          onClick={() => setShowRuler(!showRuler)}
+          title={tr("Линейки сверху и слева в сантиметрах (в виде сверху)")}
+          aria-pressed={showRuler}
+          className={`rounded px-1.5 py-0.5 font-medium border ${showRuler ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-300 hover:bg-zinc-50"}`}
+        >
+          {tr("Линейка")}
+        </button>
         <span className="px-1 text-zinc-500">{tr("Сетка")}</span>
         {["mm", "cm"].map((u) => (
           <button
