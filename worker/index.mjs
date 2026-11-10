@@ -52,7 +52,8 @@ export default {
   fetch(request, env) {
     if (!env.SESSION_SECRET) return new Response('Server sazlanmayib', { status: 503 });
     const guard = env.GUARD.get(env.GUARD.idFromName('main'));
-    const users = parseUsers(env.DXF_USERS || '');
+    // DXF_CI_USERS — yalnız sınaq Worker-ində: GitHub Actions hər yoxlamada təsadüfi parolla yazır.
+    const users = parseUsers(`${env.DXF_USERS || ''}\n${env.DXF_CI_USERS || ''}`);
     return handleRequest(request, {
       auth: createAuth({ source: { getUsers: () => users, secret: env.SESSION_SECRET }, guard }),
       ai: createAi({ env, guard }),
