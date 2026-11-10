@@ -184,9 +184,9 @@ export default function ModelViewer3D({
   const offsetOverlayRef = useRef(null);
   const [offsetChip, setOffsetChip] = useState(null);
   // Сетка рабочей плоскости в реальных единицах: "mm" (клетка 1 мм), "cm" (1 см) или выключена.
-  const [gridUnit, setGridUnit] = useStoredState("dxf.gridUnit", null, (v) => v === null || v === "mm" || v === "cm");
+  const [gridUnit, setGridUnit] = useStoredState("dxf.gridUnit.v2", "cm", (v) => v === null || v === "mm" || v === "cm");
   // Линейки вдоль верхнего и левого края рабочей плоскости (в см) — только в виде сверху.
-  const [showRuler, setShowRuler] = useStoredState("dxf.showRuler", false, (v) => typeof v === "boolean");
+  const [showRuler, setShowRuler] = useStoredState("dxf.showRuler.v2", true, (v) => typeof v === "boolean");
   const stateRef = useRef({ renderer: null, scene: null, camera: null, figGroups: [], raf: null, azimuth: 0, polar: 0, dragging: false, lastX: 0, lastY: 0, dragMode: null, sceneToMm: null, mmToScene: null, topY: 0, handlePos: null, commonScale: 1, orbitCenter: null, orbitRadius: 600, orthoHalfH: 200, fitCamera: null, applyCamera: null, draggingFigure: null });
 
   const activeData = figures[activeIndex]?.data || figures[0]?.data || null;
@@ -449,15 +449,7 @@ export default function ModelViewer3D({
 
     scene.add(new THREE.AmbientLight(0xffffff, 1.0));
 
-    const grid = new THREE.GridHelper(800, 80, 0xcbd5e1, 0xe2e8f0);
-    grid.position.y = -60;
-    // Top view looks from below (−Y); the grid sits between camera and model,
-    // so disable depth testing and render it behind everything to avoid occlusion.
-    const gridMats = Array.isArray(grid.material) ? grid.material : [grid.material];
-    gridMats.forEach((m) => { m.depthTest = false; m.depthWrite = false; });
-    grid.renderOrder = -1;
-    scene.add(grid);
-    stateRef.current.bgGrid = grid;
+    // Сетка есть только на рабочей плоскости (кнопки «мм»/«см»), фоновой сетки на весь экран нет.
 
     stateRef.current.renderer = renderer;
     stateRef.current.scene = scene;
@@ -533,9 +525,7 @@ export default function ModelViewer3D({
       const rect = renderer.domElement.getBoundingClientRect();
       // Сетка в мм/см: мелкие линии видны, только когда клетка на экране ≥ 4 px,
       // каждая 10-я — когда её шаг ≥ 4 px; каждая 100-я видна всегда.
-      // Без неё — обычная фоновая сетка.
       const ug = stateRef.current.unitGrid;
-      if (stateRef.current.bgGrid) stateRef.current.bgGrid.visible = !ug;
       if (ug) {
         ug.a.set(0, ug.y, 0).project(camera);
         ug.b.set(ug.step, ug.y, 0).project(camera);
