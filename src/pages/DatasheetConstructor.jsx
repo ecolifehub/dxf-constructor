@@ -715,20 +715,31 @@ export default function DatasheetConstructor() {
 
   // attachment: { kind, name, actions } — контуры CAD-файла добавляются к рисунку
   // ещё до ответа модели, чтобы она видела их номера.
-  const getAiContext = (attachment = null) => {
-    let objects = drawMode || attachment ? aiDrawBase() : drawObjects;
+  // draftActions — ещё не применённый ответ, который пользователь уточняет
+  // следующим сообщением: модель видит его результат и правит его.
+  const getAiContext = (attachment = null, draftActions = []) => {
+    const draft = draftActions.length > 0;
+    const usesDrawing = drawMode || !!attachment || draftActions.some((a) => a.type.startsWith("draw_"));
+    let state = { figures, activeIndex, workPlane, viewMode, drawObjects: usesDrawing ? aiDrawBase() : drawObjects };
+    const before = state.drawObjects.length;
+    if (draft) {
+      state = applyActions(state, draftActions, { makeFigure, baseData: DEFAULT_DATA, emptyData: EMPTY_DATA, exportDefaults: DEFAULT_EXPORT_STATE, templates });
+    }
+    const afterDraft = state.drawObjects.length;
     let info;
     if (attachment) {
-      const before = objects.length;
-      if (attachment.actions?.length) objects = applyActions({ figures, activeIndex, workPlane, viewMode, drawObjects: objects }, attachment.actions, {}).drawObjects;
+      if (attachment.actions?.length) state = applyActions(state, attachment.actions, {});
       info = {
         kind: attachment.kind,
         name: attachment.name,
-        objects: attachment.actions?.length ? [before + 1, objects.length] : undefined,
+        objects: attachment.actions?.length ? [afterDraft + 1, state.drawObjects.length] : undefined,
         size: attachment.width ? { width: attachment.width, height: attachment.height } : undefined,
       };
     }
-    return buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang: getLanguage(), drawObjects: objects, drawSelectedIds: drawMode ? drawSelectedIds : [], attachment: info });
+    const context = buildAiContext({ ...state, viewMode: usesDrawing ? "draw" : viewMode, templates, lang: getLanguage(), drawSelectedIds: drawMode ? drawSelectedIds : [], attachment: info });
+    if (draft) context.draft = { applied: false };
+    if (draft && context.drawing) context.drawing.draft = { applied: false, newObjects: afterDraft > before ? [before + 1, afterDraft] : undefined };
+    return context;
   };
 
   // «Применить» в AI-помощнике: проект меняется целиком, поэтому отмена — один снимок.

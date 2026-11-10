@@ -544,3 +544,23 @@ test('AI əlavələri: CAD konturları draw_add olur və rəsmə düşür', () =
   assert.deepEqual(ctx.drawing.objects.map((o) => [o.kind, o.width]), [['rect', 100], ['rect', 20]]);
   assert.equal(ctx.attachment.kind, 'cad');
 });
+
+test('rəsm: yarıq (slot) çəkilir, tanınır və ölçüsü dəqiq dəyişir', () => {
+  const { actions, rejected } = validateActions([
+    { type: 'draw_add', shape: 'slot', x: 0, y: 0, length: 1800, diameter: 600, angle: 90 },
+    { type: 'draw_add', shape: 'slot', x: 0, y: 0, length: 840, diameter: 220, angle: 90 },
+    { type: 'draw_add', shape: 'slot', length: 100, diameter: 200 },
+  ]);
+  assert.equal(rejected, 1, 'uzunluq diametrdən kiçik ola bilməz');
+  const state = applyActions({ ...project(), drawObjects: [] }, actions, deps);
+  const [outer, inner] = buildAiContext({ ...state, viewMode: 'draw', templates: [], lang: 'ru' }).drawing.objects;
+  assert.deepEqual([outer.kind, outer.length, outer.diameter, outer.angle], ['slot', 1800, 600, 90]);
+  assert.deepEqual([inner.kind, inner.length, inner.diameter], ['slot', 840, 220]);
+  assert.deepEqual([outer.bounds.minY, outer.bounds.maxY, outer.bounds.minX], [-900, 900, -300]);
+  const next = applyActions(state, validateActions([{ type: 'draw_resize', index: 2, length: 800, diameter: 200 }]).actions, deps);
+  const resized = buildAiContext({ ...next, viewMode: 'draw', templates: [], lang: 'ru' }).drawing.objects[1];
+  assert.deepEqual([resized.kind, resized.length, resized.diameter, resized.x, resized.y], ['slot', 800, 200, 0, 0]);
+  const byAxes = applyActions(state, validateActions([{ type: 'draw_resize', index: 2, width: 300, height: 1000 }]).actions, deps);
+  const axes = buildAiContext({ ...byAxes, viewMode: 'draw', templates: [], lang: 'ru' }).drawing.objects[1];
+  assert.deepEqual([axes.length, axes.diameter], [1000, 300], 'şaquli yarıqda hündürlük uzunluqdur');
+});

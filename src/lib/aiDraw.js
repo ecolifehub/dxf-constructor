@@ -10,7 +10,7 @@ const MAX_MM = 100000;
 const MAX_POINTS = 2000;
 const MAX_CONTEXT = 14000;
 const COLOR = /^#[0-9a-fA-F]{6}$/;
-const SHAPES = ["rect", "circle", "ellipse", "polyline"];
+const SHAPES = ["rect", "circle", "ellipse", "slot", "polyline"];
 
 const isNumber = (v, min = -MAX_MM, max = MAX_MM) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
 const optional = (v, check) => v === undefined || check(v);
@@ -40,6 +40,36 @@ function rectPoints(cx, cy, w, h, angle = 0) {
   return [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map(([x, y]) => ({ x: cx + x * c - y * s, y: cy + x * s + y * c }));
 }
 
+// Паз (овал с прямыми сторонами, «стадион»): две параллельные равные прямые и
+// две полуокружности. Задаётся общей длиной, диаметром (шириной) и углом.
+function slotInfo(obj) {
+  const p = obj.points;
+  if (!obj.closed || obj.ellipse || p.length !== 4) return null;
+  const arc = (i) => Math.abs(Math.abs(Number(p[i].bulge) || 0) - 1) < 1e-3;
+  const line = (i) => !Number(p[i].bulge);
+  const s = line(0) && arc(1) && line(2) && arc(3) ? 0 : arc(0) && line(1) && arc(2) && line(3) ? 1 : -1;
+  if (s < 0) return null;
+  const a = p[s], b = p[(s + 1) % 4], c = p[(s + 2) % 4], d = p[(s + 3) % 4];
+  const straight = Math.hypot(b.x - a.x, b.y - a.y);
+  const straight2 = Math.hypot(d.x - c.x, d.y - c.y);
+  const diameter = Math.hypot(c.x - b.x, c.y - b.y);
+  const diameter2 = Math.hypot(a.x - d.x, a.y - d.y);
+  if (straight < 1e-6 || Math.abs(straight - straight2) > 1e-3 * Math.max(1, straight) || Math.abs(diameter - diameter2) > 1e-3 * Math.max(1, diameter)) return null;
+  const ux = (b.x - a.x) / straight, uy = (b.y - a.y) / straight;
+  if (Math.abs(ux * (c.x - b.x) + uy * (c.y - b.y)) > 1e-3 * Math.max(1, diameter)) return null;
+  let angle = (Math.atan2(uy, ux) * 180) / Math.PI;
+  angle = ((angle % 180) + 180) % 180;
+  if (angle > 90) angle -= 180;
+  return { cx: (a.x + b.x + c.x + d.x) / 4, cy: (a.y + b.y + c.y + d.y) / 4, length: straight + diameter, diameter, angle };
+}
+
+function slotPoints(cx, cy, length, diameter, angle = 0) {
+  const r = diameter / 2, h = Math.max(length / 2 - r, 0.001);
+  const t = (angle * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
+  const at = (x, y, bulge) => ({ x: cx + x * c - y * s, y: cy + x * s + y * c, bulge });
+  return [at(-h, -r), at(h, -r, 1), at(h, r), at(-h, r, 1)].map((q) => (q.bulge ? q : { x: q.x, y: q.y }));
+}
+
 // Описание объекта для модели.
 export function describeDrawObject(obj, i) {
   const b = objectBounds(obj);
@@ -50,6 +80,8 @@ export function describeDrawObject(obj, i) {
     const e = ellipseAxes(obj.points);
     if (e) return { ...base, kind: "ellipse", x: r1(e.cx), y: r1(e.cy), rx: r1(e.rx), ry: r1(e.ry) };
   }
+  const slot = slotInfo(obj);
+  if (slot) return { ...base, kind: "slot", x: r1(slot.cx), y: r1(slot.cy), length: r1(slot.length), diameter: r1(slot.diameter), angle: r1(slot.angle) || undefined };
   const rect = rectInfo(obj);
   if (rect) return { ...base, kind: "rect", x: r1(rect.cx), y: r1(rect.cy), width: r1(rect.width), height: r1(rect.height), angle: r1(rect.angle) || undefined };
   const out = { ...base, kind: obj.closed ? "contour" : (obj.points.length === 2 && !obj.points[0].bulge ? "line" : "polyline"), closed: obj.closed };
@@ -101,6 +133,7 @@ export function cleanDrawAction(raw) {
       const common = { type, shape, color: raw.color, x: raw.x || 0, y: raw.y || 0 };
       if (shape === "rect") return isNumber(raw.width, 0.1) && isNumber(raw.height, 0.1) ? { ...common, width: raw.width, height: raw.height, angle: raw.angle || 0 } : null;
       if (shape === "circle") return isNumber(raw.diameter, 0.1) ? { ...common, diameter: raw.diameter } : null;
+      if (shape === "slot") return isNumber(raw.length, 0.1) && isNumber(raw.diameter, 0.1) && raw.length > raw.diameter ? { ...common, length: raw.length, diameter: raw.diameter, angle: raw.angle || 0 } : null;
       if (shape === "ellipse") return isNumber(raw.rx, 0.1) && isNumber(raw.ry, 0.1) ? { ...common, rx: raw.rx, ry: raw.ry } : null;
       const points = cleanPoints(raw.points);
       if (!points || (raw.closed && points.length < 3 && !points.every((p) => p.bulge))) return null;
@@ -151,8 +184,8 @@ export function describeDrawAction(action) {
     .join(", ");
   switch (action.type) {
     case "draw_add": {
-      const what = { rect: tr("Прямоугольник"), circle: tr("Окружность"), ellipse: tr("Эллипс"), polyline: action.closed ? tr("Контур") : tr("Отрезок") }[action.shape];
-      const size = action.shape === "rect" ? ` ${action.width}×${action.height}` : action.shape === "circle" ? ` Ø${action.diameter}` : action.shape === "ellipse" ? ` ${action.rx * 2}×${action.ry * 2}` : "";
+      const what = { rect: tr("Прямоугольник"), circle: tr("Окружность"), ellipse: tr("Эллипс"), slot: tr("Паз (овал)"), polyline: action.closed ? tr("Контур") : tr("Отрезок") }[action.shape];
+      const size = action.shape === "rect" ? ` ${action.width}×${action.height}` : action.shape === "slot" ? ` ${action.length}×Ø${action.diameter}` : action.shape === "circle" ? ` Ø${action.diameter}` : action.shape === "ellipse" ? ` ${action.rx * 2}×${action.ry * 2}` : "";
       return `${tr("Нарисовать")}: ${what}${size}`;
     }
     case "draw_resize": return `${tr("Размер объекта")}${n}: ${sizes} ${tr("мм")}`;
@@ -227,6 +260,15 @@ function resize(obj, action) {
       { x: e.cx - vx * ry, y: e.cy - vy * ry },
     ]);
   }
+  const slot = slotInfo(obj);
+  if (slot) {
+    // width/height — по осям листа: у горизонтального паза ширина — это длина.
+    const horizontal = Math.abs(slot.angle) <= 45;
+    const length = action.length ?? (horizontal ? action.width : action.height) ?? slot.length;
+    const diameter = action.diameter ?? (horizontal ? action.height : action.width) ?? slot.diameter;
+    if (length <= diameter) throw new Error(tr("Длина паза должна быть больше его диаметра"));
+    return withPoints(obj, slotPoints(slot.cx, slot.cy, length, diameter, slot.angle));
+  }
   const rect = rectInfo(obj);
   if (rect) {
     const w = action.width ?? rect.width, h = action.height ?? rect.height;
@@ -285,6 +327,7 @@ export function applyDrawAction(objects, action) {
     case "draw_add": {
       let points, opts = { closed: true, color: action.color || null };
       if (action.shape === "rect") points = rectPoints(action.x, action.y, action.width, action.height, action.angle);
+      else if (action.shape === "slot") points = slotPoints(action.x, action.y, action.length, action.diameter, action.angle);
       else if (action.shape === "circle") points = circleContour(action.x, action.y, action.diameter / 2);
       else if (action.shape === "ellipse") { points = ellipseAxisPoints(action.x, action.y, action.rx, action.ry); opts.ellipse = true; }
       else { points = action.points; opts.closed = action.closed; }

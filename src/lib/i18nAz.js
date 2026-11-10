@@ -662,4 +662,7 @@ export const AZ = {
   "В PDF нет страниц.": "PDF-də səhifə yoxdur.",
   "Отправлены первые {0} стр. из {1}.": "{1} səhifədən ilk {0} göndərildi.",
   "В файле не найдено замкнутых контуров.": "Faylda qapalı kontur tapılmadı.",
+  "Паз (овал)": "Yarıq (oval)",
+  "Длина паза должна быть больше его диаметра": "Yarığın uzunluğu diametrindən böyük olmalıdır",
+  "Уточнено ниже: применяйте последний ответ.": "Aşağıda dəqiqləşdirilib: son cavabı tətbiq edin.",
 };

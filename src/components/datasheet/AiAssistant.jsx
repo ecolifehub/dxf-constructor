@@ -70,6 +70,7 @@ function AssistantMessage({ message, onApply, onUndo, onChoose, onRetry, busy })
             </Button>
           )}
           {message.state === "undone" && <p className="text-xs text-zinc-500">{tr("Отменено.")}</p>}
+          {message.state === "merged" && <p className="text-xs text-zinc-500">{tr("Уточнено ниже: применяйте последний ответ.")}</p>}
         </div>
       )}
       {onChoose && message.options?.length > 0 && (
@@ -167,8 +168,20 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
     const typed = value.trim();
     const text = typed || (att ? tr(DEFAULT_ATTACHMENT_REQUEST) : "");
     if (!text || loading || attachBusy) return;
-    const userMessage = { id: Date.now(), role: "user", content: text, attachment: att ? { kind: att.kind, name: att.name, preview: att.images?.[0]?.preview } : null };
+    // Черновик: последний ответ с действиями, ещё не применённый. Новое сообщение
+    // его уточняет — модель видит его результат, и ответы складываются в один.
+    const lastAssistant = [...base].reverse().find((m) => m.role === "assistant");
+    const draft = lastAssistant?.state === "ready" && lastAssistant.actions.length ? lastAssistant : null;
+    const draftActions = draft ? draft.actions : [];
+    // Рисунок последнего вложения снова уходит модели, пока идёт уточнение.
+    const recent = base.slice(-8).reverse().find((m) => m.role === "user" && m.images?.length);
+    const images = att?.images || (recent ? recent.images : null);
+    const userMessage = { id: Date.now(), role: "user", content: text, images: att?.images, attachment: att ? { kind: att.kind, name: att.name, preview: att.images?.[0]?.preview } : null };
     const history = [...base, userMessage];
+    const merge = (actions) => {
+      if (draft && actions.length) setMessages((prev) => prev.map((m) => (m.id === draft.id ? { ...m, state: "merged" } : m)));
+      return draft && actions.length ? [...draftActions, ...actions] : actions;
+    };
     setMessages(history);
     if (value === input) {
       setInput("");
@@ -176,8 +189,9 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
       setAttachError("");
     }
     if (att?.kind === "cad" && !typed) {
+      const actions = merge(att.actions);
       setMessages((prev) => [...prev, {
-        id: Date.now() + 1, role: "assistant", steps: [], options: [], rejected: 0, state: "ready", actions: att.actions,
+        id: Date.now() + 1, role: "assistant", steps: [], options: [], rejected: 0, state: "ready", actions,
         content: tr("Из файла «{0}» прочитано контуров: {1}, габарит {2}×{3} мм. «Применить» добавит их в рисунок по центру листа.", att.name, att.actions.length, att.width, att.height),
       }]);
       return;
@@ -192,15 +206,15 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
             role: m.role,
             content: m.attachment ? `${historyContent(m)}\n[${tr("Вложение")}: ${m.attachment.name}]` : historyContent(m),
           })),
-          context: getContext(att),
-          images: att?.images?.map(({ media, data }) => ({ media, data })),
+          context: getContext(att, draftActions),
+          images: images?.map(({ media, data }) => ({ media, data })),
         }),
       });
       const body = await res.json().catch(() => ({ error: "bad_reply" }));
       if (!res.ok) throw Object.assign(new Error(body.error), { retryAfter: body.retryAfter });
       const { actions, rejected } = validateActions(body.actions);
       // Контуры CAD уже стоят в рисунке, который видела модель: они идут первыми.
-      const all = att?.kind === "cad" ? [...att.actions, ...actions] : actions;
+      const all = merge(att?.kind === "cad" ? [...att.actions, ...actions] : actions);
       setMessages((prev) => [...prev, { id: Date.now() + 1, role: "assistant", content: body.reply, steps: body.steps || [], actions: all, options: body.options || [], rejected, state: "ready" }]);
     } catch (error) {
       setMessages((prev) => [...prev, { id: Date.now() + 1, role: "assistant", content: "", steps: [], actions: [], rejected: 0, state: "ready", error: errorText(error.message, error.retryAfter), retryText: typed, retryAttachment: att, userId: userMessage.id }]);
