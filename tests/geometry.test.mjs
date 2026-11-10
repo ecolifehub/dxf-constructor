@@ -35,12 +35,32 @@ const circle = (x, y, r) => g.makeDrawObject(g.circleContour(x, y, r), { closed:
 const line = (x1, y1, x2, y2) => g.makeDrawObject([{ x: x1, y: y1 }, { x: x2, y: y2 }], { closed: false });
 const round = (pts) => pts.map((p) => [Math.round(p.x) + 0, Math.round(p.y) + 0]);
 
-test('trim: dairənin içindəki xətt hissəsi kliklə silinir, qıraqlar qalır', () => {
+const straight = (o) => !o.closed && o.points.length === 2 && !o.points.some((p) => p.bulge);
+const sweepDeg = (o) => Math.abs(o.points.reduce((sum, p) => sum + 4 * Math.atan(p.bulge || 0), 0)) * 180 / Math.PI;
+
+test('trim: dairənin içindəki xətt hissəsi kliklə silinir, qıraqlar qalır, dairə iki qövsə bölünür', () => {
   const objs = [circle(0, 0, 100), line(-500, 0, 500, 0)];
   const out = g.trimAt(objs, { x: 10, y: 1 }, 2);
-  const lines = out.filter((o) => !o.closed).map((o) => round(o.points));
+  const lines = out.filter(straight).map((o) => round(o.points));
   assert.deepEqual(lines.sort(), [[[-500, 0], [-100, 0]], [[100, 0], [500, 0]]].sort());
-  assert.ok(out.some((o) => g.isCircleObject(o)), 'dairəyə toxunulmur');
+  const arcs = out.filter((o) => !straight(o));
+  assert.equal(arcs.length, 2, 'dairə kəsişmə nöqtələrində iki yarımdairəyə bölünür');
+  for (const a of arcs) assert.ok(Math.abs(sweepDeg(a) - 180) < 0.5);
+});
+
+test('trim: iki kəsişən dairə dörd qövs verir, hər klik yalnız bir qövsü silir', () => {
+  // Dairələrin kəsişmə nöqtələri (50, ±86.6).
+  let objs = [circle(0, 0, 100), circle(100, 0, 100)];
+  const clicks = [{ x: -100, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 0 }, { x: 200, y: 0 }];
+  const left = [3, 2, 1, 0];
+  clicks.forEach((c, i) => {
+    objs = g.trimAt(objs, c, 2);
+    assert.ok(objs, `${i + 1}-ci klik nəsə silir`);
+    assert.equal(objs.length, left[i], `${i + 1}-ci klikdən sonra ${left[i]} qövs qalır`);
+  });
+  // İlk klikdən sonra: 1-ci dairənin daxili qövsü 120°, 2-ci dairənin iki qövsü 120° və 240°.
+  const first = g.trimAt([circle(0, 0, 100), circle(100, 0, 100)], clicks[0], 2);
+  assert.deepEqual(first.map((o) => Math.round(sweepDeg(o))).sort((a, b) => a - b), [120, 120, 240]);
 });
 
 test('trim: dairənin kliklənən qövsü silinir, qalan hissə qövs olaraq qalır', () => {
@@ -57,12 +77,11 @@ test('trim: üç kəsişən dairədə daxili qövs silinir', () => {
   // 1-ci dairənin -30° nöqtəsi 2-ci dairənin içindədir. Kəsişmələr: -60°, 0°, 60°, 120°.
   const click = { x: 300 * Math.cos(-Math.PI / 6), y: 300 * Math.sin(-Math.PI / 6) };
   const out = g.trimAt(objs, click, 2);
-  assert.equal(out.length, 3);
-  const cut = out.find((o) => !o.closed);
-  assert.ok(cut, 'dairə açıq qövsə çevrilir');
-  assert.ok(cut.points.every((p) => Math.abs(Math.hypot(p.x, p.y) - 300) < 1e-6), 'qalan hissə eyni dairənin üstündədir');
-  const sweep = cut.points.reduce((sum, p) => sum + 4 * Math.atan(p.bulge || 0), 0);
-  assert.ok(Math.abs(Math.abs(sweep) * 180 / Math.PI - 300) < 0.5, `yalnız -60°..0° arası silinir, qalan: ${Math.abs(sweep) * 180 / Math.PI}°`);
+  // 1-ci dairə 4 kəsişmədə 4 qövsə bölünür, biri silinir (3 qalır); 2-ci və 3-cü
+  // dairələr 1-ci ilə kəsişmə nöqtələrində ikiyə bölünür (2 + 2).
+  assert.equal(out.length, 7);
+  const total = out.reduce((sum, o) => sum + sweepDeg(o), 0);
+  assert.ok(Math.abs(total - (300 + 360 + 360)) < 0.5, `yalnız -60°..0° arası silinir, cəmi: ${total}°`);
 });
 
 test('trim: heç nə ilə kəsişməyən xətt tam silinir, boş yerə klik heç nə etmir', () => {
@@ -73,7 +92,7 @@ test('trim: heç nə ilə kəsişməyən xətt tam silinir, boş yerə klik heç
 
 test('trim: dairəni kəsən xəttin içəridəki hissəsi kəsişmə nöqtələrinə qədər silinir', () => {
   const out = g.trimAt([circle(0, 0, 100), line(-200, 50, 200, 50)], { x: 0, y: 50 }, 2);
-  const lines = out.filter((o) => !o.closed).map((o) => round(o.points));
+  const lines = out.filter(straight).map((o) => round(o.points));
   const x = Math.round(Math.sqrt(100 * 100 - 50 * 50));
   assert.deepEqual(lines.sort(), [[[-200, 50], [-x, 50]], [[x, 50], [200, 50]]].sort());
 });
