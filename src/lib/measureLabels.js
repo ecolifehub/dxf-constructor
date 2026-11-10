@@ -35,14 +35,28 @@ export function makeTextSprite(text, { height = 10, color = "#0f172a", bg = "rgb
 export function drawLabel(sprite, text) {
   const cfg = sprite.userData?.label;
   if (!cfg) return;
-  const { canvas, texture, height, color, bg, border } = cfg;
+  const { canvas, height, color, bg, border } = cfg;
   const font = "bold 40px sans-serif";
   const ctx = canvas.getContext("2d");
   ctx.font = font;
   const w = Math.max(56, Math.ceil(ctx.measureText(text).width) + 30);
   const h = 64;
-  canvas.width = w;
-  canvas.height = h;
+  // Размер текстуры в WebGL неизменяем: если надпись стала длиннее или короче,
+  // старая текстура не примет новую картинку и на экране останется прежнее
+  // значение (например, при протягивании измерения). Тогда текстура пересоздаётся.
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+    if (sprite.material.map) {
+      sprite.material.map.dispose();
+      cfg.texture = new THREE.CanvasTexture(canvas);
+      sprite.material.map = cfg.texture;
+      sprite.material.needsUpdate = true;
+    }
+  } else {
+    ctx.clearRect(0, 0, w, h);
+  }
+  const { texture } = cfg;
   ctx.font = font;
   ctx.fillStyle = bg;
   ctx.strokeStyle = border;
