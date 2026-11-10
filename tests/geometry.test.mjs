@@ -17,7 +17,7 @@ await build({
       export { circleContour } from '@/lib/contourArcs';
       export { symmetricCuts, splitObjectsWithLines } from '@/lib/drawDividers';
       export { objectPolyline, figuresToObjects } from '@/lib/drawObjects';
-      export { drawingToFigures } from '@/lib/drawToModel';
+      export { drawingToFigures, drawRegions } from '@/lib/drawToModel';
     `,
     resolveDir: root,
   },
@@ -152,9 +152,8 @@ test('modelə tətbiq: qapalı konturlar fiqur olur, daxili kontur deşikdir, a�
   let seq = 0;
   const makeFigure = (data) => ({ id: ++seq, data: { ...data }, transform: { offsetX: 0, offsetY: 0, angle: 0 }, color: null });
   const objs = [circle(1000, 500, 300), circle(1000, 500, 100), circle(-800, 0, 50), line(0, 0, 100, 0)];
-  const { figures, skipped } = g.drawingToFigures(objs, { baseData: { profile_type: 'rectangular', length: 1000 }, baseColor: '#2563eb', makeFigure });
-  assert.equal(skipped, 1);
-  assert.equal(figures.length, 2);
+  const { figures } = g.drawingToFigures(objs, { baseData: { profile_type: 'rectangular', length: 1000 }, baseColor: '#2563eb', makeFigure });
+  assert.equal(figures.length, 2, 'ayrıca xətt fiqur vermir');
   const big = figures.find((f) => f.transform.offsetX === 1000);
   assert.ok(big, 'fiqur rəsmdəki yerində qalır');
   assert.equal(big.transform.offsetY, 500);
@@ -166,4 +165,29 @@ test('modelə tətbiq: qapalı konturlar fiqur olur, daxili kontur deşikdir, a�
   const back = g.figuresToObjects(figures);
   const xs = back.flatMap((o) => g.objectPolyline(o).map((p) => p.x));
   assert.ok(Math.abs(Math.max(...xs) - 1300) < 1 && Math.abs(Math.min(...xs) + 850) < 1);
+});
+
+test('modelə tətbiq: bir dairənin daxili qövsü kəsiləndə iki sahə qalır — aypara və dairə', () => {
+  let objs = [circle(0, 0, 100), circle(100, 0, 100)];
+  objs = g.trimAt(objs, { x: 100, y: 0 }, 2);
+  assert.ok(objs.every((o) => !o.closed), 'hamısı açıq qövslərdir');
+  const regions = g.drawRegions(objs);
+  assert.equal(regions.length, 2);
+  const areas = regions.map((r) => {
+    let a = 0;
+    for (let i = 0; i < r.outer.length; i++) {
+      const p = r.outer[i], q = r.outer[(i + 1) % r.outer.length];
+      a += p.x * q.y - q.x * p.y;
+    }
+    return Math.abs(a) / 2;
+  }).sort((a, b) => a - b);
+  // Dairə: π·100² = 31416; aypara: dairə − lens (lens = 2·(r²·(π/3) − r²·sin(2π/3)/2) ≈ 12283).
+  assert.ok(Math.abs(areas[1] - Math.PI * 1e4) < 150, `dairə sahəsi ${areas[1]}`);
+  assert.ok(Math.abs(areas[0] - (Math.PI * 1e4 - 12283)) < 150, `aypara sahəsi ${areas[0]}`);
+  assert.ok(regions.every((r) => !r.holes.length));
+});
+
+test('modelə tətbiq: dairəni kəsən xətt iki yarımdairə verir, kəsişməyən xətt nəzərə alınmır', () => {
+  const regions = g.drawRegions([circle(0, 0, 100), line(-200, 0, 200, 0), line(500, 500, 600, 500)]);
+  assert.equal(regions.length, 2);
 });

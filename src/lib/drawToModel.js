@@ -1,32 +1,141 @@
 // «Применить к модели»: рисунок переносится обратно в макеты 3D-модели и «Все DXF».
-// Каждый замкнутый контур (со вложенными отверстиями) становится отдельной фигурой
-// «Произвольный контур»; открытые линии в модель не попадают.
+// Каждая замкнутая область, которую образуют линии (со вложенными отверстиями),
+// становится отдельной фигурой «Произвольный контур». Линии, которые не замыкают
+// ни одной области, в модель не попадают.
 import { objectPolyline } from "./drawObjects";
 import { pointInPolygon } from "./dxfSplit";
+import { splitAtIntersections } from "./drawTrim";
 
-function polygonArea(pts = []) {
+const signedArea = (pts) => {
   let a = 0;
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i], q = pts[(i + 1) % pts.length];
     a += p.x * q.y - q.x * p.y;
   }
-  return Math.abs(a) / 2;
+  return a / 2;
+};
+
+function dropClosingDuplicate(pts) {
+  const out = pts.slice();
+  while (out.length > 1 && Math.hypot(out[0].x - out[out.length - 1].x, out[0].y - out[out.length - 1].y) < 1e-6) out.pop();
+  return out;
 }
 
-// Замкнутые контуры → области: внешний контур и его отверстия (чётная глубина
-// вложенности — внешний, нечётная — отверстие). Координаты — как в рисунке.
+function pieceLength(pts) {
+  let len = 0;
+  for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  return len;
+}
+
+// Замкнутые области, которые образуют линии рисунка (как заливка в CAD): куски
+// между пересечениями — рёбра плоского графа, грани графа — области. Пример: круг,
+// у которого обрезана часть, и второй круг дают два контура — «полумесяц» и круг.
+export function drawFaceRings(objects = [], tol = 1e-3) {
+  const pieces = splitAtIntersections(objects);
+  const rings = [];
+  const nodes = [];
+  const nodeOf = (p) => {
+    let n = nodes.find((q) => Math.hypot(q.x - p.x, q.y - p.y) <= tol);
+    if (!n) nodes.push((n = { x: p.x, y: p.y, out: [] }));
+    return n;
+  };
+
+  const edges = [];
+  for (const piece of pieces) {
+    const poly = objectPolyline({ points: piece.points, closed: piece.closed });
+    if (piece.closed) {
+      const pts = dropClosingDuplicate(poly);
+      if (pts.length >= 3) rings.push({ pts, color: piece.color });
+      continue;
+    }
+    if (poly.length < 2) continue;
+    const a = nodeOf(poly[0]);
+    const b = nodeOf(poly[poly.length - 1]);
+    const edge = { poly, color: piece.color, length: pieceLength(poly), alive: true };
+    const fwd = { edge, from: a, to: b, pts: poly };
+    const rev = { edge, from: b, to: a, pts: poly.slice().reverse() };
+    fwd.twin = rev;
+    rev.twin = fwd;
+    a.out.push(fwd);
+    b.out.push(rev);
+    edges.push(edge);
+  }
+
+  // Висячие концы (линия, которая никуда не ведёт) в области не входят.
+  let pruned = true;
+  while (pruned) {
+    pruned = false;
+    for (const n of nodes) {
+      const live = n.out.filter((h) => h.edge.alive);
+      if (live.length === 1 && live[0].to !== n) {
+        live[0].edge.alive = false;
+        pruned = true;
+      }
+    }
+  }
+
+  // Направление выхода полуребра: на точку чуть дальше по линии.
+  for (const n of nodes) {
+    n.out = n.out.filter((h) => h.edge.alive);
+    for (const h of n.out) {
+      const q = h.pts.find((p) => Math.hypot(p.x - n.x, p.y - n.y) > tol) || h.pts[h.pts.length - 1];
+      h.angle = Math.atan2(q.y - n.y, q.x - n.x);
+    }
+    n.out.sort((a, b) => a.angle - b.angle);
+  }
+
+  // Обход граней: из узла v берём ребро, ближайшее по часовой стрелке после
+  // обратного. Грани против часовой стрелки (площадь > 0) — внутренние области.
+  const visited = new Set();
+  for (const n of nodes) {
+    for (const start of n.out) {
+      if (visited.has(start)) continue;
+      const cycle = [];
+      let h = start;
+      let guard = 0;
+      while (h && !visited.has(h) && guard++ < 10000) {
+        visited.add(h);
+        cycle.push(h);
+        const v = h.to;
+        const k = v.out.length;
+        const i = v.out.indexOf(h.twin);
+        h = k ? v.out[(i - 1 + k) % k] : null;
+      }
+      if (h !== start) continue;
+      const pts = [];
+      for (const he of cycle) pts.push(...he.pts.slice(0, -1));
+      if (pts.length < 3 || signedArea(pts) <= 1e-6) continue;
+      const main = cycle.reduce((best, he) => (he.edge.length > best.edge.length ? he : best), cycle[0]);
+      rings.push({ pts, color: main.edge.color });
+    }
+  }
+  return rings;
+}
+
+// Лежит ли кольцо a внутри кольца b: проверяется точка a, не лежащая на границе b.
+function ringInside(a, b) {
+  const onBoundary = (p) => b.some((q, i) => {
+    const r = b[(i + 1) % b.length];
+    const dx = r.x - q.x, dy = r.y - q.y;
+    const len2 = dx * dx + dy * dy || 1e-18;
+    const t = Math.max(0, Math.min(1, ((p.x - q.x) * dx + (p.y - q.y) * dy) / len2));
+    return Math.hypot(p.x - q.x - dx * t, p.y - q.y - dy * t) < 1e-3;
+  });
+  const p = a.find((pt) => !onBoundary(pt));
+  return p ? pointInPolygon(p, b) : false;
+}
+
+// Области → внешний контур и его отверстия (чётная глубина вложенности — внешний,
+// нечётная — отверстие). Координаты — как в рисунке.
 export function drawRegions(objects = []) {
-  const rings = objects
-    .filter((o) => !o.hidden && o.closed && (o.points || []).length >= 2)
-    .map((o) => ({ pts: objectPolyline(o), color: o.color || null }))
-    .filter((r) => r.pts.length >= 3)
-    .map((r) => ({ ...r, area: polygonArea(r.pts) }))
+  const rings = drawFaceRings(objects)
+    .map((r) => ({ ...r, area: Math.abs(signedArea(r.pts)) }))
     .sort((a, b) => b.area - a.area);
   const depth = rings.map(() => 0);
   const parent = rings.map(() => -1);
   for (let i = 0; i < rings.length; i++) {
     for (let j = i - 1; j >= 0; j--) {
-      if (pointInPolygon(rings[i].pts[0], rings[j].pts)) {
+      if (ringInside(rings[i].pts, rings[j].pts)) {
         parent[i] = j;
         depth[i] = depth[j] + 1;
         break;
@@ -53,7 +162,6 @@ const round = (v) => Math.round(v * 100) / 100;
 // центра, а положение — в transform, поэтому в рисунке она встаёт на то же место.
 export function drawingToFigures(objects = [], { baseData = {}, baseColor = null, makeFigure }) {
   const regions = drawRegions(objects);
-  const skipped = objects.filter((o) => !o.hidden && !o.closed && (o.points || []).length >= 2).length;
   const figures = regions.map((r) => {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const p of r.outer) {
@@ -74,5 +182,5 @@ export function drawingToFigures(objects = [], { baseData = {}, baseColor = null
     });
     return { ...figure, color: r.color || baseColor, transform: { offsetX: cx, offsetY: cy, angle: 0 } };
   });
-  return { figures, skipped };
+  return { figures };
 }

@@ -330,3 +330,28 @@ export function closeLoops(objects, tol = 1e-3) {
   }
   return out;
 }
+
+// Все видимые объекты делятся во всех точках взаимного пересечения (и касания
+// концом). Возвращает куски: { points, closed, color }. Объект без пересечений
+// остаётся как есть. Нужно, чтобы найти замкнутые области, которые образуют линии.
+export function splitAtIntersections(objects = []) {
+  const visible = objects.filter((o) => !o.hidden && (o.points || []).length >= 2);
+  const out = [];
+  for (const o of visible) {
+    const chain = objectChain(o);
+    const edges = chainEdges(chain);
+    const m = edges.length;
+    if (!m) continue;
+    let cuts = cutParams(visible, o, chain, edges);
+    if (!chain.closed) cuts = cuts.filter((s) => s > 1e-9 && s < m - 1e-9);
+    if (!cuts.length) {
+      out.push({ points: chain.pts.map((p) => ({ ...p })), closed: chain.closed, color: o.color || null });
+      continue;
+    }
+    for (const { from, to } of spans(chain, m, cuts)) {
+      const pts = extract(chain, edges, from, to);
+      if (pts.length >= 2 && chainLength(pts) > 1e-3) out.push({ points: pts, closed: false, color: o.color || null });
+    }
+  }
+  return out;
+}
