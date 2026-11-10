@@ -155,11 +155,12 @@ export default function ModelViewer3D({
   const overlayRef = useRef(null);
   const topRulerRef = useRef(null);
   const leftRulerRef = useRef(null);
+  const rulerCornerRef = useRef(null);
   const offsetOverlayRef = useRef(null);
   const [offsetChip, setOffsetChip] = useState(null);
   // Сетка рабочей плоскости в реальных единицах: "mm" (клетка 1 мм), "cm" (1 см) или выключена.
   const [gridUnit, setGridUnit] = useStoredState("dxf.gridUnit", null, (v) => v === null || v === "mm" || v === "cm");
-  // Линейки сверху и слева (в см) — только в виде сверху.
+  // Линейки вдоль верхнего и левого края рабочей плоскости (в см) — только в виде сверху.
   const [showRuler, setShowRuler] = useStoredState("dxf.showRuler", false, (v) => typeof v === "boolean");
   const stateRef = useRef({ renderer: null, scene: null, camera: null, figGroups: [], raf: null, azimuth: 0, polar: 0, dragging: false, lastX: 0, lastY: 0, dragMode: null, sceneToMm: null, mmToScene: null, topY: 0, handlePos: null, commonScale: 1, orbitCenter: null, orbitRadius: 600, orthoHalfH: 200, fitCamera: null, applyCamera: null, draggingFigure: null });
 
@@ -288,7 +289,7 @@ export default function ModelViewer3D({
      
   }, [drawTool, drawSelectedId, drawMode]);
 
-  // Линейки: экранные координаты левого верхнего угла рабочей плоскости и масштаб
+  // Линейки рабочей плоскости: экранные координаты её левого верхнего угла и масштаб
   // (px на мм) берутся из камеры. Перерисовка — только когда вид изменился.
   const updateRulers = useCallback((camera, rect) => {
     const st = stateRef.current;
@@ -297,9 +298,13 @@ export default function ModelViewer3D({
     const pc = st.planeCorner;
     const isTop = camera.isOrthographicCamera && Math.abs(st.polar || 0) < 1e-6;
     const show = !!st.showRuler && !!pc && isTop;
-    top.style.display = show ? "block" : "none";
-    left.style.display = show ? "block" : "none";
-    if (!show) { st.rulerKey = null; return; }
+    if (!show) {
+      top.style.display = "none";
+      left.style.display = "none";
+      if (rulerCornerRef.current) rulerCornerRef.current.style.display = "none";
+      st.rulerKey = null;
+      return;
+    }
     const toScreen = (x, z) => {
       const v = new THREE.Vector3(x, pc.y, z).project(camera);
       return { x: (v.x * 0.5 + 0.5) * rect.width, y: (-v.y * 0.5 + 0.5) * rect.height };
@@ -316,28 +321,38 @@ export default function ModelViewer3D({
     st.rulerKey = key;
     const SIZE = 20;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const draw = (canvas, length, origin, pxPerMm, planeLen, vertical) => {
+    // Лист на экране. Линейки стоят вплотную к его верхнему и левому краю и
+    // занимают только его длину; край вне экрана — линейка прижимается к краю вида.
+    const sx0 = Math.min(o.x, o.x + h.d * h.len), sx1 = Math.max(o.x, o.x + h.d * h.len);
+    const sy0 = Math.min(o.y, o.y + v.d * v.len), sy1 = Math.max(o.y, o.y + v.d * v.len);
+    const clamp = (val, lo, hi) => Math.max(lo, Math.min(hi, val));
+    const topY = clamp(sy0 - SIZE, 0, rect.height - SIZE);
+    const leftX = clamp(sx0 - SIZE, 0, rect.width - SIZE);
+    const tx0 = clamp(sx0, leftX + SIZE, rect.width), tx1 = clamp(sx1, leftX + SIZE, rect.width);
+    const ly0 = clamp(sy0, topY + SIZE, rect.height), ly1 = clamp(sy1, topY + SIZE, rect.height);
+    const draw = (canvas, pos, start, length, origin, pxPerMm, vertical) => {
+      if (length < 2) { canvas.style.display = "none"; return; }
       const w = vertical ? SIZE : length, hh = vertical ? length : SIZE;
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(hh * dpr);
       canvas.style.width = `${w}px`;
       canvas.style.height = `${hh}px`;
+      canvas.style.left = `${vertical ? pos : start}px`;
+      canvas.style.top = `${vertical ? start : pos}px`;
       const ctx = canvas.getContext("2d");
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = "#f8fafc";
+      ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, w, hh);
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.strokeRect(0.5, 0.5, w - 1, hh - 1);
       const pxPerCm = Math.abs(pxPerMm) * 10;
       if (!(pxPerCm > 0)) return;
-      // Участок рабочей плоскости на линейке — белый.
-      const a = origin, b = origin + pxPerMm * planeLen;
-      ctx.fillStyle = "#ffffff";
-      if (vertical) ctx.fillRect(0, Math.min(a, b), SIZE, Math.abs(b - a));
-      else ctx.fillRect(Math.min(a, b), 0, Math.abs(b - a), SIZE);
       const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
       const labelStep = steps.find((cm) => cm * pxPerCm >= 50) || 1000;
       const tickStep = steps.find((cm) => cm * pxPerCm >= 6) || labelStep;
       const midStep = steps.find((cm) => cm >= tickStep && labelStep % cm === 0 && cm * 2 <= labelStep && cm * pxPerCm >= 12) || tickStep;
-      const cmAt = (p) => (p - origin) / (pxPerMm * 10);
+      const o0 = origin - start; // ноль листа в координатах линейки
+      const cmAt = (p) => (p - o0) / (pxPerMm * 10);
       const c0 = cmAt(0), c1 = cmAt(length);
       const from = Math.ceil(Math.min(c0, c1) / tickStep) * tickStep;
       const to = Math.max(c0, c1);
@@ -346,8 +361,8 @@ export default function ModelViewer3D({
       ctx.font = "9px ui-sans-serif, system-ui, sans-serif";
       ctx.lineWidth = 1;
       ctx.beginPath();
-      for (let cm = from; cm <= to; cm += tickStep) {
-        const p = Math.round(origin + cm * 10 * pxPerMm) + 0.5;
+      for (let cm = from; cm <= to + 1e-9; cm += tickStep) {
+        const p = Math.round(o0 + cm * 10 * pxPerMm) + 0.5;
         const isLabel = Math.abs(cm / labelStep - Math.round(cm / labelStep)) < 1e-9;
         const isMid = !isLabel && Math.abs(cm / midStep - Math.round(cm / midStep)) < 1e-9;
         const t = isLabel ? SIZE : isMid ? SIZE * 0.45 : SIZE * 0.25;
@@ -367,14 +382,17 @@ export default function ModelViewer3D({
         }
       }
       ctx.stroke();
-      ctx.strokeStyle = "#cbd5e1";
-      ctx.beginPath();
-      if (vertical) { ctx.moveTo(SIZE - 0.5, 0); ctx.lineTo(SIZE - 0.5, hh); }
-      else { ctx.moveTo(0, SIZE - 0.5); ctx.lineTo(w, SIZE - 0.5); }
-      ctx.stroke();
     };
-    draw(top, rect.width, o.x, h.d, h.len, false);
-    draw(left, rect.height, o.y, v.d, v.len, true);
+    top.style.display = "block";
+    left.style.display = "block";
+    draw(top, topY, tx0, tx1 - tx0, o.x, h.d, false);
+    draw(left, leftX, ly0, ly1 - ly0, o.y, v.d, true);
+    const corner = rulerCornerRef.current;
+    if (corner) {
+      corner.style.display = "block";
+      corner.style.left = `${leftX}px`;
+      corner.style.top = `${topY}px`;
+    }
   }, []);
 
   useEffect(() => {
@@ -2096,14 +2114,14 @@ export default function ModelViewer3D({
     <div className="relative w-full h-full overflow-hidden">
       <div ref={mountRef} className="w-full h-full overflow-hidden" />
       {orthoMode && (
-        <div className={`absolute ${showRuler ? "top-7 left-7" : "top-2 left-2"} z-20 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-700 text-[11px] font-medium pointer-events-none`}>
+        <div className={`absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-700 text-[11px] font-medium pointer-events-none`}>
           {tr("ОРТО (F8)")}
         </div>
       )}
       <canvas ref={topRulerRef} className="absolute top-0 left-0 z-10 pointer-events-none" style={{ display: "none" }} />
       <canvas ref={leftRulerRef} className="absolute top-0 left-0 z-10 pointer-events-none" style={{ display: "none" }} />
-      {showRuler && <div className="absolute top-0 left-0 z-10 w-5 h-5 bg-slate-100 border-r border-b border-slate-300 pointer-events-none" />}
-      <div className={`absolute ${showRuler ? "top-7" : "top-2"} right-2 z-20 flex items-center gap-1 rounded-md border border-zinc-200 bg-white/90 px-1.5 py-1 shadow-sm text-[11px]`}>
+      <div ref={rulerCornerRef} className="absolute z-10 w-5 h-5 bg-slate-100 border border-slate-300 pointer-events-none" style={{ display: "none" }} />
+      <div className={`absolute top-2 right-2 z-20 flex items-center gap-1 rounded-md border border-zinc-200 bg-white/90 px-1.5 py-1 shadow-sm text-[11px]`}>
         <button
           type="button"
           onClick={() => setShowRuler(!showRuler)}
