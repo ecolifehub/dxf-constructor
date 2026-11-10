@@ -29,6 +29,7 @@ import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { circleContour, getFullCircle } from '@/lib/contourArcs';
 import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
+import { drawingToFigures } from '@/lib/drawToModel';
 import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
 import { splitObjectsWithLines, splitLineForBox, symmetricCuts } from '@/lib/drawDividers';
@@ -49,7 +50,7 @@ import { getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside } from "@/lib/placement";
 import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
-import { Pencil, Square as SquareIcon } from 'lucide-react';
+import { Pencil, Square as SquareIcon, Box } from 'lucide-react';
 
 const DEFAULT_DATA = {
   luminaire_type: "linear",
@@ -925,12 +926,63 @@ export default function DatasheetConstructor() {
     setDrawSelectedVertex(null);
   }, [drawObjects, drawSelectedId, drawSelectedVertex]);
 
+  // «Применить к модели»: замкнутые контуры рисунка заменяют фигуры 3D-модели и
+  // «Все DXF». Настройки профиля берутся у первой фигуры. После применения рисунок
+  // считается совпадающим с моделью — при возврате в рисование он не пересобирается.
+  const drawDeclinedRef = useRef(null);
+  const drawChangedSinceSync = useCallback(() => {
+    if (!drawObjects.length || drawObjects === drawSourceRef.current.objects || drawObjects === drawDeclinedRef.current) return false;
+    return drawObjects.some((o) => !o.hidden && o.closed);
+  }, [drawObjects]);
+
+  const applyDrawingToModel = useCallback(() => {
+    const base = figures[0] || makeFigure(EMPTY_DATA);
+    const { figures: next, skipped } = drawingToFigures(drawObjects, {
+      baseData: base.data, baseColor: base.color, makeFigure,
+    });
+    if (!next.length) {
+      notify(tr("В рисунке нет замкнутых контуров — модель не изменена."), "info");
+      return false;
+    }
+    setFigures(next);
+    setActiveIndex(0);
+    drawSourceRef.current = { figures: next, objects: drawObjects };
+    drawDeclinedRef.current = null;
+    notify(
+      skipped
+        ? tr("Модель обновлена: фигур — {0}. Открытые линии не перенесены: {1}.", next.length, skipped)
+        : tr("Модель обновлена: фигур — {0}.", next.length),
+      "success",
+    );
+    return true;
+  }, [figures, drawObjects]);
+
+  const handleApplyDrawing = useCallback(async () => {
+    const ok = await confirmDialog({
+      title: tr("Применить рисунок к модели?"),
+      description: tr("Фигуры 3D-модели и «Все DXF» будут заменены замкнутыми контурами рисунка. Открытые линии не переносятся."),
+      confirmText: tr("Применить"),
+    });
+    if (ok) applyDrawingToModel();
+  }, [applyDrawingToModel]);
+
   // «Рисование» — такой же режим, как 3D-модель или все DXF: при входе макеты
   // раскладываются на независимые контуры и отрезки (переносы и повороты учтены),
   // дальше работа идёт только с ними — понятий «фигура» и «внутренний контур» нет.
   // Rəsm macetlərdən qurulur. Macetlər dəyişməyibsə əvvəlki rəsm olduğu kimi qalır;
   // dəyişibsə və rəsmdə öz düzəlişlər varsa, istifadəçidən soruşulur — rəsm səssizcə silinmir.
   const handleViewMode = useCallback(async (mode) => {
+    // Выход из рисования с неприменёнными правками: спросить, переносить ли их в модель.
+    if (viewMode === "draw" && mode !== "draw" && drawChangedSinceSync()) {
+      const ok = await confirmDialog({
+        title: tr("Применить изменения рисунка к модели?"),
+        description: tr("Рисунок отличается от 3D-модели. Фигуры модели будут заменены замкнутыми контурами рисунка."),
+        confirmText: tr("Применить"),
+        cancelText: tr("Оставить модель без изменений"),
+      });
+      if (ok) applyDrawingToModel();
+      else drawDeclinedRef.current = drawObjects;
+    }
     if (mode === "draw" && viewMode !== "draw") {
       const source = drawSourceRef.current;
       const edited = drawObjects.length > 0 && drawObjects !== source.objects;
@@ -957,7 +1009,7 @@ export default function DatasheetConstructor() {
       setViewResetVersion((v) => v + 1);
     }
     setViewMode(mode);
-  }, [figures, drawObjects, viewMode]);
+  }, [figures, drawObjects, viewMode, drawChangedSinceSync, applyDrawingToModel]);
 
   // Rəsmdə geri al / irəli al: hər dəyişiklik (trim, union, bölmə, təpə, silmə) bir addımdır.
   const drawHistoryRef = useRef({ past: [], future: [], last: null, skip: false });
@@ -1230,6 +1282,10 @@ export default function DatasheetConstructor() {
                       ? (layoutDraft.kind === "ring" ? tr("Макет между контурами.") : tr("Заполненный макет по контуру."))
                       : tr("Выделите один замкнутый контур либо два — один внутри другого.")}
                   </p>
+                  <Button variant="outline" className="w-full gap-1.5" onClick={handleApplyDrawing} title={tr("Замкнутые контуры рисунка заменят фигуры 3D-модели и «Все DXF»")}>
+                    <Box className="w-4 h-4" />
+                    {tr("Применить к модели")}
+                  </Button>
                   <div className="grid grid-cols-2 gap-2">
                     <Button variant="outline" onClick={exportDrawDxf}>DXF</Button>
                     <Button onClick={exportDrawPdf}>PDF</Button>
@@ -1693,6 +1749,10 @@ export default function DatasheetConstructor() {
                       : tr("Заполненный макет по выделенному замкнутому контуру."))
                     : tr("Выделите один замкнутый контур либо два — один внутри другого.")}
                 </p>
+                <Button variant="outline" className="w-full gap-1.5" onClick={handleApplyDrawing} title={tr("Замкнутые контуры рисунка заменят фигуры 3D-модели и «Все DXF»")}>
+                  <Box className="w-4 h-4" />
+                  {tr("Применить к модели")}
+                </Button>
                 <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground pt-1">{tr("Экспорт всего видимого")}</div>
                 <div className="grid grid-cols-2 gap-2">
                   <Button variant="outline" onClick={exportDrawDxf}>DXF</Button>

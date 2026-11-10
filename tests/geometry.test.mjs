@@ -16,7 +16,8 @@ await build({
       export { makeDrawObject, isCircleObject } from '@/lib/drawObjects';
       export { circleContour } from '@/lib/contourArcs';
       export { symmetricCuts, splitObjectsWithLines } from '@/lib/drawDividers';
-      export { objectPolyline } from '@/lib/drawObjects';
+      export { objectPolyline, figuresToObjects } from '@/lib/drawObjects';
+      export { drawingToFigures } from '@/lib/drawToModel';
     `,
     resolveDir: root,
   },
@@ -145,4 +146,24 @@ test('union: qövssüz iki kəsişən kvadrat bir L-şəkilli kontur verir', () 
   const [outline] = res.objects;
   assert.equal(outline.points.length, 8, 'səkkiz künc');
   assert.ok(outline.points.every((p) => !p.bulge));
+});
+
+test('modelə tətbiq: qapalı konturlar fiqur olur, daxili kontur deşikdir, açıq xətlər sayılır', () => {
+  let seq = 0;
+  const makeFigure = (data) => ({ id: ++seq, data: { ...data }, transform: { offsetX: 0, offsetY: 0, angle: 0 }, color: null });
+  const objs = [circle(1000, 500, 300), circle(1000, 500, 100), circle(-800, 0, 50), line(0, 0, 100, 0)];
+  const { figures, skipped } = g.drawingToFigures(objs, { baseData: { profile_type: 'rectangular', length: 1000 }, baseColor: '#2563eb', makeFigure });
+  assert.equal(skipped, 1);
+  assert.equal(figures.length, 2);
+  const big = figures.find((f) => f.transform.offsetX === 1000);
+  assert.ok(big, 'fiqur rəsmdəki yerində qalır');
+  assert.equal(big.transform.offsetY, 500);
+  assert.equal(big.data.construction_type, 'custom');
+  assert.equal(big.data.custom_contour.polygons[0].holes.length, 1, 'daxili dairə deşikdir');
+  assert.equal(big.data.length, 1000, 'profil parametrləri saxlanır');
+  assert.equal(big.color, '#2563eb');
+  // Geri rəsmə: eyni yer və ölçü.
+  const back = g.figuresToObjects(figures);
+  const xs = back.flatMap((o) => g.objectPolyline(o).map((p) => p.x));
+  assert.ok(Math.abs(Math.max(...xs) - 1300) < 1 && Math.abs(Math.min(...xs) + 850) < 1);
 });
