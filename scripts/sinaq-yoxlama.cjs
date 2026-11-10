@@ -4,7 +4,8 @@
 //   node scripts/sinaq-yoxlama.cjs ai         — real AI ilə 12 tapşırıq (hər birini tətbiq edir)
 //   node scripts/sinaq-yoxlama.cjs ai "mətn1" "mətn2"   — öz tapşırıqlarınız
 // Ünvan/hesab: DXF_URL (susmaya görə sınaq saytı), DXF_USER, DXF_PASS — sınaq hesabı.
-// Parol repoda saxlanmır: istifadəçidən soruşulur və yalnız mühit dəyişəni kimi verilir.
+// Parol repoda saxlanmır. GitHub Actions hər PR-da DXF_CI_USERS-ə təsadüfi parol yazıb bu skripti özü işlədir;
+// əl ilə işlətmək üçün sınaq hesabının parolu DXF_PASS kimi verilir. Xəta olanda çıxış kodu 1-dir.
 // Ekran görüntüləri: DXF_SHOTS qovluğuna (susmaya görə ./sinaq-shots, git-ə düşmür).
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -14,7 +15,7 @@ const URL = process.env.DXF_URL || 'https://ecolife-dxf-test.ecolife-lighting.wo
 const USER = process.env.DXF_USER || 'sinaq';
 const PASS = process.env.DXF_PASS;
 if (!PASS) {
-  console.error('DXF_PASS verilməyib: sınaq hesabının parolunu istifadəçidən soruşun (repoda saxlanmır).');
+  console.error('DXF_PASS verilməyib. Adətən yoxlamanı GitHub Actions özü edir (PR-ın "Sınaq saytının yoxlanması" addımı).');
   process.exit(2);
 }
 const SHOTS = process.env.DXF_SHOTS || path.join(process.cwd(), 'sinaq-shots');
@@ -64,7 +65,10 @@ async function ui() {
   const left = page.locator('aside').first();
   const right = page.locator('aside').nth(1);
   const count = () => left.locator('h3 + span').first().innerText();
-  const check = (name, ok, extra = '') => console.log(`${ok ? '✅' : '❌'} ${name}${extra ? ` — ${extra}` : ''}`);
+  const check = (name, ok, extra = '') => {
+    console.log(`${ok ? '✅' : '❌'} ${name}${extra ? ` — ${extra}` : ''}`);
+    if (!ok) process.exitCode = 1; // CI-da yoxlama qırmızı olsun.
+  };
 
   await shot(page, 'ui-1-bos');
   check('ilk açılış kartı', await page.getByText(/Haradan başlamaq|С чего начать/).count() === 1);
@@ -148,6 +152,7 @@ async function ai(tasks) {
     await shot(page, `ai-${i}`);
   }
   console.log(`\nNəticə: ${ok}/${tasks.length} xətasız. Brauzer xətaları: ${log.errors.length}`);
+  if (ok < tasks.length || log.errors.length) process.exitCode = 1;
   await browser.close();
 }
 

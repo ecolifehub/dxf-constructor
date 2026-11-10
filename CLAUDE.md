@@ -1,22 +1,24 @@
 # DXF Konstruktor — iş qaydaları
 
 ## Ünsiyyət
-- İstifadəçi ilə həmişə **Azərbaycan dilində** danış.
-- Commit mətnləri və PR təsvirləri də Azərbaycan dilindədir.
+- İstifadəçi (CEO) ilə həmişə **rus dilində** danış (2026-11-10-dan, istifadəçinin tələbi). İstifadəçi azərbaycanca yazsa da, cavab rusca olur.
+- Commit mətnləri və PR təsvirləri də rus dilindədir.
+- **CEO əl ilə heç nə etmir**: yalnız tapşırıq və "deploy et" əmrini verir. Test, sınaq saytının yoxlanması, merge, canlı deploy və canlının yoxlanması Claude-un və GitHub Actions-un işidir. CEO-dan parol, kliklər, panel işi istənmir (istisna: yalnız xarici hesablar — məsələn, Resend-də domen təsdiqi; bunu da əvvəlcədən aydın izah et).
 
 ## Dəyişiklik və deploy qaydası (məcburi)
 1. Hər dəyişiklik ayrıca branch-da edilir və PR açılır. `main`-ə birbaşa push edilmir.
 2. PR açılanda və ya yenilənəndə GitHub Actions (`.github/workflows/deploy.yml`) testləri işlədir və **sınaq saytını** yeniləyir:
    https://ecolife-dxf-test.ecolife-lighting.workers.dev/dxf/
-3. Sınaq saytında özün yoxla (Playwright ilə), sonra istifadəçiyə linki və nəyin dəyişdiyini təqdim et.
-4. **Canlı sayta yalnız istifadəçi "deploy et" deyəndə** göndərilir: PR `main`-ə merge olunur, workflow canlı saytı avtomatik yeniləyir. Bu sözü deməyibsə, PR merge edilmir.
-5. Merge-dən sonra canlı saytın açıldığını yoxla (`https://ecolife.az/dxf/login`, `https://dxf.ecolife.az/dxf/login`).
+   Eyni workflow sınaq saytını Playwright ilə özü yoxlayır: birdəfəlik `ci` hesabı yaradır (`DXF_CI_USERS`, təsadüfi parol, yalnız sınaq Worker-i), `scripts/sinaq-yoxlama.cjs`-i işlədir, AI faylları (`server/ai*`, `src/lib/aiActions*`) dəyişibsə 12 AI tapşırığını da işlədir, ekran görüntülərini `sinaq-shots` artifact-ı kimi saxlayır və sonda parolu dəyişir.
+3. Workflow-un nəticəsinə (Actions logları, `sinaq-shots`) bax, sonra istifadəçiyə linki və nəyin dəyişdiyini təqdim et.
+4. **Canlı sayta yalnız istifadəçi "deploy et" (və ya "deploy", "деплой", "выкладывай") deyəndə** göndərilir: Claude PR-ı özü `main`-ə merge edir (GitHub MCP `merge_pull_request`, merge üsulu "merge"), workflow canlı saytı avtomatik yeniləyir. Bu əmr verilməyibsə, PR merge edilmir.
+5. Workflow merge-dən sonra canlı saytın açıldığını özü yoxlayır (`https://ecolife.az/dxf/login`, `https://dxf.ecolife.az/dxf/login` → 200). Claude workflow-un yaşıl bitdiyini yoxlayıb nəticəni istifadəçiyə bildirir.
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-10):** `main` canlıdadır (PR #3, #4, #5). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
-- **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
-- **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
+- **İndiki vəziyyət (2026-11-10):** `main` canlıdadır (PR #3, #4, #5); PR #6 — tam avtomatik test/deploy və rus dili. Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, workflow-un (test + sınaq deploy + brauzer yoxlaması) nəticəsini oxu, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə, sonra özün merge et və canlı yoxlamanın yaşıl olduğunu bildir.
+- **Sınaq saytına giriş:** CI üçün parol lazım deyil (yuxarıya bax). Əl ilə yoxlama üçün `sinaq` hesabı da var, amma parolu Claude-da yoxdur və istifadəçidən **soruşulmur** — CI yoxlaması kifayətdir. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
   - GitHub: `ecolifehub/dxf-constructor` reposuna giriş (PR, Actions logları, merge).
   - Cloudflare API token `api.cloudflare.com` üçün network credential kimi: `request_credential` ilə istə (dəyər çatda yox, formada daxil edilir). İcazələri: Workers Edit + **D1 Edit**; GitHub-dakı `CLOUDFLARE_API_TOKEN` ilə eyni tokendir. Wrangler-i `CLOUDFLARE_API_TOKEN=proxy-injected npx wrangler ...` ilə işlət (proksi əsl tokeni qoyur). Bu token diaqnostika üçündür: `wrangler tail ecolife-dxf-test --format json`, `wrangler versions list [--env test]`, `wrangler deployments list`, D1. Deploy yalnız GitHub Actions ilədir.

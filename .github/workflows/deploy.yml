@@ -1,5 +1,6 @@
-# Testlər və Cloudflare Worker deploy-u.
-# PR: testlər + sınaq Worker-i (ecolife-dxf-test). main: testlər + canlı sayt (ecolife-dxf).
+# Testlər və Cloudflare Worker deploy-u. Hamısı avtomatikdir, əl ilə heç nə lazım deyil.
+# PR: testlər + sınaq Worker-i (ecolife-dxf-test) + sınaq saytının brauzerlə yoxlanması.
+# main: testlər + canlı sayt (ecolife-dxf) + canlı saytın açıldığının yoxlanması.
 # Lazım olan secret: CLOUDFLARE_API_TOKEN ("Edit Cloudflare Workers" şablonu).
 name: Test və deploy
 
@@ -16,7 +17,8 @@ on:
         default: test
 
 concurrency:
-  group: deploy-${{ github.ref }}
+  # Sınaq saytı birdir: PR-lar növbə ilə deploy və yoxlanır.
+  group: ${{ github.event_name == 'pull_request' && 'deploy-test' || format('deploy-{0}', github.ref) }}
   cancel-in-progress: false
 
 env:
@@ -42,6 +44,8 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -55,5 +59,65 @@ jobs:
       - name: Canlı sayt
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.target == 'production')
         run: npm run deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Canlı saytın açıldığının yoxlanması
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.target == 'production')
+        run: |
+          for url in https://ecolife.az/dxf/login https://dxf.ecolife.az/dxf/login; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --retry 5 --retry-delay 5 --retry-all-errors "$url")
+            echo "$url → $code"
+            [ "$code" = 200 ] || exit 1
+          done
+
+      # Sınaq saytının brauzerlə yoxlanması: CI özünə birdəfəlik hesab yaradır (DXF_CI_USERS, yalnız sınaq Worker-i).
+      - name: Sınaq hesabı (təsadüfi parol)
+        id: ci_user
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.target == 'test')
+        run: |
+          pass=$(openssl rand -hex 24)
+          echo "::add-mask::$pass"
+          echo "pass=$pass" >> "$GITHUB_OUTPUT"
+          printf 'ci:%s:user\n' "$pass" | npx wrangler secret put DXF_CI_USERS --env test
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Playwright
+        if: steps.ci_user.outcome == 'success'
+        run: |
+          npm i --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Sınaq saytının yoxlanması (UI)
+        if: steps.ci_user.outcome == 'success'
+        run: |
+          sleep 10
+          node scripts/sinaq-yoxlama.cjs
+        env:
+          DXF_USER: ci
+          DXF_PASS: ${{ steps.ci_user.outputs.pass }}
+          DXF_SHOTS: sinaq-shots
+      - name: AI dəyişibmi
+        id: ai_changed
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^(server/ai|src/lib/aiActions)'; then
+            echo "yes=1" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Sınaq saytının yoxlanması (AI, 12 tapşırıq)
+        if: steps.ci_user.outcome == 'success' && steps.ai_changed.outputs.yes == '1'
+        run: node scripts/sinaq-yoxlama.cjs ai
+        env:
+          DXF_USER: ci
+          DXF_PASS: ${{ steps.ci_user.outputs.pass }}
+          DXF_SHOTS: sinaq-shots
+      - name: Ekran görüntüləri
+        if: always() && steps.ci_user.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sinaq-shots
+          path: sinaq-shots
+          retention-days: 14
+      - name: Sınaq hesabını bağla
+        if: always() && steps.ci_user.outcome == 'success'
+        run: printf 'ci:%s:user\n' "$(openssl rand -hex 24)" | npx wrangler secret put DXF_CI_USERS --env test
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
