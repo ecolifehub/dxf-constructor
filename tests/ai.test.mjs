@@ -448,3 +448,42 @@ test('Amazon Bedrock Converse: mesajlar Converse formatında gedir, cavab mətni
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('rəsm rejimi: draw_* əməliyyatları yoxlanır və rəsmi dəyişir', () => {
+  const { actions, rejected } = validateActions([
+    { type: 'draw_add', shape: 'rect', x: 0, y: 0, width: 500, height: 300 },
+    { type: 'draw_add', shape: 'circle', x: 100, y: 200, diameter: 400 },
+    { type: 'draw_add', shape: 'polyline', points: [{ x: 0, y: 0 }, { x: 300, y: 0 }], closed: false },
+    { type: 'draw_resize', index: 1, width: 800, anchor: 'left' },
+    { type: 'draw_resize', index: 2, diameter: 600 },
+    { type: 'draw_resize', index: 3, length: 1000 },
+    { type: 'draw_move', index: 2, x: -100, y: 50 },
+    { type: 'draw_add', shape: 'triangle', x: 0 },
+    { type: 'draw_add', shape: 'circle', diameter: -5 },
+    { type: 'draw_resize', index: 1 },
+    { type: 'draw_delete', index: 0 },
+  ]);
+  assert.equal(rejected, 4);
+  const state = applyActions({ ...project(), viewMode: 'draw', drawObjects: [] }, actions, deps);
+  assert.equal(state.drawChanged, true);
+  assert.equal(state.figures.length, 1, 'fiqurlar dəyişmir');
+  const ctx = buildAiContext({ ...state, templates: [], lang: 'ru', drawSelectedIds: [state.drawObjects[1].id] }).drawing;
+  assert.deepEqual(ctx.selected, [2]);
+  const [r, c, l] = ctx.objects;
+  assert.equal(r.kind, 'rect');
+  assert.equal(r.width, 800);
+  assert.equal(r.height, 300);
+  assert.equal(r.x, 150, 'sol tərəf yerində qalır');
+  assert.equal(c.kind, 'circle');
+  assert.equal(c.diameter, 600);
+  assert.deepEqual([c.x, c.y], [-100, 50]);
+  assert.equal(l.kind, 'line');
+  assert.equal(l.length, 1000);
+  assert.deepEqual(l.points[0], { x: 0, y: 0 });
+
+  const after = applyActions(state, validateActions([{ type: 'draw_delete', index: 1 }, { type: 'draw_resize', index: 2, width: 500 }]).actions, deps);
+  assert.equal(after.drawObjects.length, 2);
+  assert.equal(buildAiContext({ ...after, templates: [], lang: 'ru' }).drawing.objects[1].length, 500);
+  assert.throws(() => applyActions(state, validateActions([{ type: 'draw_delete', index: 9 }]).actions, deps));
+  assert.equal(buildAiContext({ ...state, viewMode: 'model', templates: [], lang: 'ru' }).drawing, undefined);
+});

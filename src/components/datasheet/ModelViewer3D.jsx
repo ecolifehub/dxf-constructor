@@ -1545,7 +1545,9 @@ export default function ModelViewer3D({
       const makeLines = (pos, color) => {
         const geo = new THREE.BufferGeometry();
         geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-        const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
+        // Непрозрачный материал: прозрачные рисуются после всего остального и
+        // закрывали бы линии рисунка, которые совпадают с линиями сетки.
+        const mat = new THREE.LineBasicMaterial({ color, depthTest: false, depthWrite: false });
         const lines = new THREE.LineSegments(geo, mat);
         lines.renderOrder = -0.5;
         return lines;

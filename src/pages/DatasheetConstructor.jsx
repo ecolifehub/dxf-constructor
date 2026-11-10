@@ -638,7 +638,7 @@ export default function DatasheetConstructor() {
     }).then((ok) => { if (ok) setLanguage(value); });
   };
 
-  const getAiContext = () => buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang: getLanguage() });
+  const getAiContext = () => buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang: getLanguage(), drawObjects, drawSelectedIds });
 
   // «Применить» в AI-помощнике: проект меняется целиком, поэтому отмена — один снимок.
   const applyAiActions = (actions) => {
@@ -651,15 +651,22 @@ export default function DatasheetConstructor() {
     setWorkPlane(next.workPlane);
     // В режиме рисования результат AI сразу виден: рисунок пересобирается из макетов
     // (отмена возвращает прежний рисунок).
-    if (drawMode && next.viewMode === "draw") {
+    // Действия draw_* меняют сам рисунок: он не пересобирается, вид не сбрасывается.
+    if (drawMode && next.drawChanged) {
+      setDrawObjects(next.drawObjects);
+      setDrawSelectedIds([]);
+      setDrawSelectedVertex(null);
+    } else if (drawMode && next.viewMode === "draw") {
       const objects = figuresToObjects(next.figures);
       drawSourceRef.current = { figures: next.figures, objects };
       setDrawObjects(objects);
       setDrawSelectedIds([]);
       setDrawSelectedVertex(null);
     }
-    setViewResetVersion((v) => v + 1);
-    setCustomView(false);
+    if (!next.drawChanged || next.figures !== figures) {
+      setViewResetVersion((v) => v + 1);
+      setCustomView(false);
+    }
     setAiEffects(next.effects);
     return snapshot;
   };
