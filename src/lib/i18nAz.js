@@ -665,4 +665,5 @@ export const AZ = {
   "Паз (овал)": "Yarıq (oval)",
   "Длина паза должна быть больше его диаметра": "Yarığın uzunluğu diametrindən böyük olmalıdır",
   "Уточнено ниже: применяйте последний ответ.": "Aşağıda dəqiqləşdirilib: son cavabı tətbiq edin.",
+  "прямая часть": "düz hissə",
 };

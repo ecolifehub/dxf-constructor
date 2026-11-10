@@ -75,13 +75,13 @@ export function describeDrawObject(obj, i) {
   const b = objectBounds(obj);
   const base = { index: i + 1, color: obj.color || undefined, hidden: obj.hidden || undefined, bounds: { minX: r1(b.minX), minY: r1(b.minY), maxX: r1(b.maxX), maxY: r1(b.maxY) } };
   const circle = obj.closed ? getFullCircle(obj.points) : null;
-  if (circle) return { ...base, kind: "circle", x: r1(circle.cx), y: r1(circle.cy), diameter: r1(circle.r * 2) };
+  if (circle) return { ...base, kind: "circle", x: r1(circle.cx), y: r1(circle.cy), diameter: r1(circle.r * 2), radius: r1(circle.r) };
   if (obj.ellipse) {
     const e = ellipseAxes(obj.points);
     if (e) return { ...base, kind: "ellipse", x: r1(e.cx), y: r1(e.cy), rx: r1(e.rx), ry: r1(e.ry) };
   }
   const slot = slotInfo(obj);
-  if (slot) return { ...base, kind: "slot", x: r1(slot.cx), y: r1(slot.cy), length: r1(slot.length), diameter: r1(slot.diameter), angle: r1(slot.angle) || undefined };
+  if (slot) return { ...base, kind: "slot", x: r1(slot.cx), y: r1(slot.cy), length: r1(slot.length), straight: r1(slot.length - slot.diameter), diameter: r1(slot.diameter), radius: r1(slot.diameter / 2), angle: r1(slot.angle) || undefined };
   const rect = rectInfo(obj);
   if (rect) return { ...base, kind: "rect", x: r1(rect.cx), y: r1(rect.cy), width: r1(rect.width), height: r1(rect.height), angle: r1(rect.angle) || undefined };
   const out = { ...base, kind: obj.closed ? "contour" : (obj.points.length === 2 && !obj.points[0].bulge ? "line" : "polyline"), closed: obj.closed };
@@ -132,8 +132,17 @@ export function cleanDrawAction(raw) {
       if (![raw.x, raw.y].every((v) => optional(v, isNumber)) || !optional(raw.angle, (a) => isNumber(a, -3600, 3600))) return null;
       const common = { type, shape, color: raw.color, x: raw.x || 0, y: raw.y || 0 };
       if (shape === "rect") return isNumber(raw.width, 0.1) && isNumber(raw.height, 0.1) ? { ...common, width: raw.width, height: raw.height, angle: raw.angle || 0 } : null;
-      if (shape === "circle") return isNumber(raw.diameter, 0.1) ? { ...common, diameter: raw.diameter } : null;
-      if (shape === "slot") return isNumber(raw.length, 0.1) && isNumber(raw.diameter, 0.1) && raw.length > raw.diameter ? { ...common, length: raw.length, diameter: raw.diameter, angle: raw.angle || 0 } : null;
+      if (shape === "circle") {
+        const diameter = raw.diameter ?? (isNumber(raw.radius, 0.05) ? raw.radius * 2 : undefined);
+        return isNumber(diameter, 0.1) ? { ...common, diameter } : null;
+      }
+      if (shape === "slot") {
+        // Паз можно задать общей длиной или длиной прямой части, диаметром или радиусом.
+        if (![raw.length, raw.straight, raw.diameter, raw.radius].every((v) => optional(v, (n) => isNumber(n, 0.1)))) return null;
+        const diameter = raw.diameter ?? (raw.radius !== undefined ? raw.radius * 2 : undefined);
+        const length = raw.length ?? (raw.straight !== undefined && diameter !== undefined ? raw.straight + diameter : undefined);
+        return length !== undefined && diameter !== undefined && length > diameter ? { ...common, length, diameter, angle: raw.angle || 0 } : null;
+      }
       if (shape === "ellipse") return isNumber(raw.rx, 0.1) && isNumber(raw.ry, 0.1) ? { ...common, rx: raw.rx, ry: raw.ry } : null;
       const points = cleanPoints(raw.points);
       if (!points || (raw.closed && points.length < 3 && !points.every((p) => p.bulge))) return null;
@@ -142,7 +151,7 @@ export function cleanDrawAction(raw) {
     case "draw_resize": {
       if (!isIdx(raw.index)) return null;
       const out = { type, index: raw.index };
-      for (const key of ["width", "height", "diameter", "rx", "ry", "length"]) {
+      for (const key of ["width", "height", "diameter", "radius", "rx", "ry", "length", "straight"]) {
         if (raw[key] === undefined) continue;
         if (!isNumber(raw[key], 0.1)) return null;
         out[key] = raw[key];
@@ -151,7 +160,7 @@ export function cleanDrawAction(raw) {
         if (!["center", "start", "left", "right", "top", "bottom"].includes(raw.anchor)) return null;
         out.anchor = raw.anchor;
       }
-      return Object.keys(out).some((k) => ["width", "height", "diameter", "rx", "ry", "length"].includes(k)) ? out : null;
+      return Object.keys(out).some((k) => ["width", "height", "diameter", "radius", "rx", "ry", "length", "straight"].includes(k)) ? out : null;
     }
     case "draw_move": {
       if (!isIdx(raw.index)) return null;
@@ -178,9 +187,9 @@ export function cleanDrawAction(raw) {
 
 export function describeDrawAction(action) {
   const n = action.index ? ` №${action.index}` : "";
-  const sizes = ["width", "height", "diameter", "rx", "ry", "length"]
+  const sizes = ["width", "height", "diameter", "radius", "rx", "ry", "length", "straight"]
     .filter((k) => action[k] !== undefined)
-    .map((k) => (k === "diameter" ? `Ø${action[k]}` : `${{ width: tr("ширина"), height: tr("высота"), rx: "Rx", ry: "Ry", length: tr("длина") }[k]} ${action[k]}`))
+    .map((k) => (k === "diameter" ? `Ø${action[k]}` : k === "radius" ? `R${action[k]}` : `${{ width: tr("ширина"), height: tr("высота"), rx: "Rx", ry: "Ry", length: tr("длина"), straight: tr("прямая часть") }[k]} ${action[k]}`))
     .join(", ");
   switch (action.type) {
     case "draw_add": {
@@ -244,7 +253,7 @@ function anchorPoint(b, anchor) {
 function resize(obj, action) {
   const circle = obj.closed ? getFullCircle(obj.points) : null;
   if (circle) {
-    const d = action.diameter ?? action.width ?? action.height;
+    const d = action.diameter ?? (action.radius !== undefined ? action.radius * 2 : undefined) ?? action.width ?? action.height;
     if (!d) throw new Error(tr("Для окружности укажите диаметр"));
     return withPoints(obj, circleContour(circle.cx, circle.cy, d / 2));
   }
@@ -264,8 +273,8 @@ function resize(obj, action) {
   if (slot) {
     // width/height — по осям листа: у горизонтального паза ширина — это длина.
     const horizontal = Math.abs(slot.angle) <= 45;
-    const length = action.length ?? (horizontal ? action.width : action.height) ?? slot.length;
-    const diameter = action.diameter ?? (horizontal ? action.height : action.width) ?? slot.diameter;
+    const diameter = action.diameter ?? (action.radius !== undefined ? action.radius * 2 : undefined) ?? (horizontal ? action.height : action.width) ?? slot.diameter;
+    const length = action.length ?? (action.straight !== undefined ? action.straight + diameter : undefined) ?? (horizontal ? action.width : action.height) ?? (slot.length - slot.diameter + diameter);
     if (length <= diameter) throw new Error(tr("Длина паза должна быть больше его диаметра"));
     return withPoints(obj, slotPoints(slot.cx, slot.cy, length, diameter, slot.angle));
   }

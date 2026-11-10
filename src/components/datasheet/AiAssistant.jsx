@@ -174,7 +174,7 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
     const draft = lastAssistant?.state === "ready" && lastAssistant.actions.length ? lastAssistant : null;
     const draftActions = draft ? draft.actions : [];
     // Рисунок последнего вложения снова уходит модели, пока идёт уточнение.
-    const recent = base.slice(-8).reverse().find((m) => m.role === "user" && m.images?.length);
+    const recent = base.slice(-20).reverse().find((m) => m.role === "user" && m.images?.length);
     const images = att?.images || (recent ? recent.images : null);
     const userMessage = { id: Date.now(), role: "user", content: text, images: att?.images, attachment: att ? { kind: att.kind, name: att.name, preview: att.images?.[0]?.preview } : null };
     const history = [...base, userMessage];

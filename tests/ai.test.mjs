@@ -564,3 +564,19 @@ test('rəsm: yarıq (slot) çəkilir, tanınır və ölçüsü dəqiq dəyişir'
   const axes = buildAiContext({ ...byAxes, viewMode: 'draw', templates: [], lang: 'ru' }).drawing.objects[1];
   assert.deepEqual([axes.length, axes.diameter], [1000, 300], 'şaquli yarıqda hündürlük uzunluqdur');
 });
+
+test('rəsm: yarıq düz hissə və radiusla verilir (1800 düz + R600)', () => {
+  const { actions, rejected } = validateActions([
+    { type: 'draw_add', shape: 'slot', straight: 1800, radius: 600, angle: 90 },
+    { type: 'draw_add', shape: 'circle', radius: 50 },
+    { type: 'draw_add', shape: 'slot', straight: 100 },
+  ]);
+  assert.equal(rejected, 1);
+  const state = applyActions({ ...project(), drawObjects: [] }, actions, deps);
+  const [slot, circle] = buildAiContext({ ...state, viewMode: 'draw', templates: [], lang: 'ru' }).drawing.objects;
+  assert.deepEqual([slot.length, slot.straight, slot.diameter, slot.radius], [3000, 1800, 1200, 600]);
+  assert.equal(circle.diameter, 100);
+  const next = applyActions(state, validateActions([{ type: 'draw_resize', index: 1, radius: 300 }]).actions, deps);
+  const r = buildAiContext({ ...next, viewMode: 'draw', templates: [], lang: 'ru' }).drawing.objects[0];
+  assert.deepEqual([r.straight, r.radius, r.length], [1800, 300, 2400], 'radius dəyişəndə düz hissə saxlanır');
+});
