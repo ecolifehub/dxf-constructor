@@ -52,20 +52,53 @@ export function parseUsers(text) {
   return users;
 }
 
-function loginPage({ error = '', notice = '' }) {
+// Giriş səhifəsinin dili: ?lang=az|ru, sonra dxf_lang cookie-si (tətbiq də onu yazır), susmaya görə az.
+const LANG_COOKIE = 'dxf_lang';
+const LOGIN_TEXT = {
+  az: {
+    title: 'Giriş - DXF Konstruktor', heading: 'DXF Konstruktor', subtitle: 'Davam etmək üçün daxil olun',
+    username: 'İstifadəçi adı', password: 'Parol', submit: 'Daxil ol',
+    tooLarge: 'Sorğu çox böyükdür.', locked: 'Çox sayda uğursuz cəhd. 15 dəqiqədən sonra təkrarlayın.',
+    wrong: 'İstifadəçi adı və ya parol yanlışdır.', noUsers: 'Hələ istifadəçi yoxdur. data\\users.txt faylına hesab əlavə edin.',
+  },
+  ru: {
+    title: 'Вход - DXF Конструктор', heading: 'DXF Конструктор', subtitle: 'Войдите, чтобы продолжить',
+    username: 'Имя пользователя', password: 'Пароль', submit: 'Войти',
+    tooLarge: 'Слишком большой запрос.', locked: 'Слишком много неудачных попыток. Повторите через 15 минут.',
+    wrong: 'Неверное имя пользователя или пароль.', noUsers: 'Пользователей пока нет. Добавьте учётную запись в файл data\\users.txt.',
+  },
+};
+
+function readCookie(req, name) {
+  const item = (req.headers.cookie || '').split(';').map((c) => c.trim()).find((c) => c.startsWith(`${name}=`));
+  return item ? item.slice(name.length + 1) : '';
+}
+
+export function loginLanguage(req) {
+  const query = new URL(req.url, 'http://localhost').searchParams.get('lang');
+  if (query && LOGIN_TEXT[query]) return query;
+  const saved = readCookie(req, LANG_COOKIE);
+  return LOGIN_TEXT[saved] ? saved : 'az';
+}
+
+function loginPage({ error = '', notice = '', lang = 'az' }) {
+  const t = LOGIN_TEXT[lang] || LOGIN_TEXT.az;
   const message = error || notice;
+  const langLink = (code, label) => (code === lang
+    ? `<span aria-current="true">${label}</span>`
+    : `<a href="${BASE_PATH}/login?lang=${code}" hreflang="${code}">${label}</a>`);
   return `<!doctype html>
-<html lang="ru">
+<html lang="${lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Вход - DXF Конструктор</title>
+<title>${t.title}</title>
 <link rel="icon" type="image/png" href="${BASE_PATH}/ecolife-favicon.png">
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px;
     background: #f4f4f5; color: #18181b; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { width: 100%; max-width: 360px; padding: 28px; background: #fff; border: 1px solid #e4e4e7; border-radius: 12px; }
+  main { position: relative; width: 100%; max-width: 360px; padding: 28px; background: #fff; border: 1px solid #e4e4e7; border-radius: 12px; }
   img { display: block; height: 44px; margin-bottom: 18px; }
   h1 { margin: 0; font-size: 20px; }
   p { margin: 4px 0 20px; color: #71717a; }
@@ -77,22 +110,27 @@ function loginPage({ error = '', notice = '' }) {
     background: #18181b; border: 0; border-radius: 8px; cursor: pointer; }
   button:hover { background: #3f3f46; }
   .message { margin-bottom: 16px; padding: 10px 12px; color: #b91c1c; background: #fef2f2; border-radius: 8px; }
+  .lang { position: absolute; top: 28px; right: 28px; display: flex; gap: 2px; padding: 2px; border: 1px solid #e4e4e7; border-radius: 8px; font-size: 12px; font-weight: 600; }
+  .lang a, .lang span { padding: 3px 8px; border-radius: 6px; text-decoration: none; color: #52525b; }
+  .lang a:hover { background: #f4f4f5; }
+  .lang span { color: #fff; background: #18181b; }
 </style>
 </head>
 <body>
 <main>
+  <nav class="lang" aria-label="Dil / Язык">${langLink('az', 'AZ')}${langLink('ru', 'RU')}</nav>
   <img src="${BASE_PATH}/ecolife-logo.png" alt="Ecolife">
-  <h1>DXF Конструктор</h1>
-  <p>Войдите, чтобы продолжить</p>
+  <h1>${t.heading}</h1>
+  <p>${t.subtitle}</p>
   ${message ? `<div class="message" role="alert">${message}</div>` : ''}
   <form method="post" action="${BASE_PATH}/login">
-    <label>Имя пользователя
+    <label>${t.username}
       <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
     </label>
-    <label>Пароль
+    <label>${t.password}
       <input name="password" type="password" autocomplete="current-password" required>
     </label>
-    <button type="submit">Войти</button>
+    <button type="submit">${t.submit}</button>
   </form>
 </main>
 </body>
@@ -172,13 +210,18 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
     return (local && req.headers['cf-connecting-ip']) || remote;
   }
 
-  function sendLogin(res, status, options) {
+  // Dil cookie-si HttpOnly deyil: tətbiq onu oxuyur və dəyişəndə özü yazır.
+  function sendLogin(req, res, status, options) {
+    const lang = loginLanguage(req);
+    // Cookie yalnız dil düyməsi basılanda (?lang=) yazılır: giriş cavabları sessiya cookie-si qoymur.
+    const chosen = new URL(req.url, 'http://localhost').searchParams.has('lang');
     res.writeHead(status, {
+      ...(chosen ? { 'Set-Cookie': `${LANG_COOKIE}=${lang}; Path=${BASE_PATH}; SameSite=Lax; Max-Age=31536000` } : {}),
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
       'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
     });
-    res.end(loginPage(options));
+    res.end(loginPage({ ...options, lang }));
   }
 
   function redirect(res, location, headers = {}) {
@@ -196,7 +239,7 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
     try {
       form = new URLSearchParams(await readBody(req));
     } catch {
-      sendLogin(res, 413, { error: 'Слишком большой запрос.' });
+      sendLogin(req, res, 413, { error: LOGIN_TEXT[loginLanguage(req)].tooLarge });
       return;
     }
     const username = (form.get('username') || '').trim().toLowerCase();
@@ -205,7 +248,7 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
     const accountKey = `account|${username}`;
 
     if (await guard.isLocked(key) || await guard.isLocked(accountKey)) {
-      sendLogin(res, 429, { error: 'Слишком много неудачных попыток. Повторите через 15 минут.' });
+      sendLogin(req, res, 429, { error: LOGIN_TEXT[loginLanguage(req)].locked });
       return;
     }
     const user = getUsers().get(username);
@@ -214,7 +257,7 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
     if (!user || !passwordOk) {
       await guard.recordFailure(key, MAX_FAILURES);
       await guard.recordFailure(accountKey, MAX_ACCOUNT_FAILURES);
-      sendLogin(res, 401, { error: 'Неверное имя пользователя или пароль.' });
+      sendLogin(req, res, 401, { error: LOGIN_TEXT[loginLanguage(req)].wrong });
       return;
     }
     await guard.clearFailure(key);
@@ -240,8 +283,8 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
       } else if (user) {
         redirect(res, `${BASE_PATH}/`);
       } else {
-        const notice = getUsers().size === 0 ? 'Пользователей пока нет. Добавьте учётную запись в файл data\\users.txt.' : '';
-        sendLogin(res, 200, { notice });
+        const notice = getUsers().size === 0 ? LOGIN_TEXT[loginLanguage(req)].noUsers : '';
+        sendLogin(req, res, 200, { notice });
       }
       return true;
     }

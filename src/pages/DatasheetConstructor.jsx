@@ -46,7 +46,7 @@ import BuiltinTemplateList from "@/components/datasheet/BuiltinTemplateList";
 import { applyActions, buildAiContext } from "@/lib/aiActions";
 import SettingsDialog from "@/components/datasheet/SettingsDialog";
 import { appUrl } from "@/lib/appUrl";
-import { getLanguage, setLanguage, tr } from "@/lib/i18n";
+import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside } from "@/lib/placement";
 import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
@@ -145,6 +145,48 @@ function buildLayoutDraft(objects = [], selectedIds = []) {
 }
 
 const DRAW_GROUP = "Рисование";
+
+// Смена языка перезагружает страницу: проект на это время кладётся в sessionStorage
+// и сразу восстанавливается, поэтому работа не теряется.
+const LANGUAGE_CARRY_KEY = "dxf.languageCarry";
+
+function takeLanguageCarry() {
+  try {
+    const raw = sessionStorage.getItem(LANGUAGE_CARRY_KEY);
+    sessionStorage.removeItem(LANGUAGE_CARRY_KEY);
+    if (!raw) return null;
+    const carry = JSON.parse(raw);
+    if (!Array.isArray(carry?.figures) || !carry.figures.length) return null;
+    const figures = carry.figures.map((f) => {
+      const fig = makeFigure(f.data);
+      fig.transform = { offsetX: 0, offsetY: 0, angle: 0, ...(f.transform || {}) };
+      fig.color = f.color ?? null;
+      fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
+      fig.isReverse = f.isReverse === true;
+      return fig;
+    });
+    return {
+      figures,
+      activeIndex: Math.min(Math.max(Number(carry.activeIndex) || 0, 0), figures.length - 1),
+      workPlane: carry.workPlane?.width > 0 && carry.workPlane?.height > 0 ? carry.workPlane : null,
+      viewMode: ["model", "all", "active", "pieces", "draw"].includes(carry.viewMode) ? carry.viewMode : "model",
+      drawObjects: Array.isArray(carry.drawObjects) ? carry.drawObjects : [],
+      drawSynced: carry.drawSynced === true,
+      projectTemplateId: carry.projectTemplateId ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function putLanguageCarry(project) {
+  try {
+    sessionStorage.setItem(LANGUAGE_CARRY_KEY, JSON.stringify(project));
+    return true;
+  } catch {
+    return false;
+  }
+}
 // Bir neçə fiqurlu layihələr şablon siyahısında ayrıca qrupdadır.
 const PROJECT_GROUP = "Проекты";
 
@@ -196,16 +238,17 @@ export default function DatasheetConstructor() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [figures, setFigures] = useState([makeFigure(EMPTY_DATA)]);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [carry] = useState(takeLanguageCarry);
+  const [figures, setFigures] = useState(() => carry?.figures || [makeFigure(EMPTY_DATA)]);
+  const [activeIndex, setActiveIndex] = useState(() => carry?.activeIndex || 0);
   const [templates, setTemplates] = useState([]);
   // Bir neçə fiqurlu layihə bütöv şablon kimi saxlanılır; yüklənmiş layihənin id-si.
-  const [projectTemplateId, setProjectTemplateId] = useState(null);
+  const [projectTemplateId, setProjectTemplateId] = useState(() => carry?.projectTemplateId ?? null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [vizData, setVizData] = useState({ holes: [], cutLines: [] });
-  const [workPlane, setWorkPlane] = useState({ width: 1222, height: 2444 });
-  const [viewMode, setViewMode] = useState("model"); // "model" | "all" | "active"
+  const [workPlane, setWorkPlane] = useState(() => carry?.workPlane || { width: 1222, height: 2444 });
+  const [viewMode, setViewMode] = useState(() => carry?.viewMode || "model"); // "model" | "all" | "active"
   const [customView, setCustomView] = useState(false);
   const [viewResetVersion, setViewResetVersion] = useState(0);
   const [reverseError, setReverseError] = useState('');
@@ -217,9 +260,9 @@ export default function DatasheetConstructor() {
   const [copyDirX, setCopyDirX] = useState(null);
   const [copyDirY, setCopyDirY] = useState(null);
   const [activeTool, setActiveTool] = useState(null);
-  const [drawObjects, setDrawObjects] = useState([]);
+  const [drawObjects, setDrawObjects] = useState(() => carry?.drawObjects || []);
   // Rəsm hansı macetlərdən qurulub: macetlər dəyişməyibsə rəsm yenidən qurulmur.
-  const drawSourceRef = useRef({ figures: null, objects: null });
+  const drawSourceRef = useRef(carry?.drawSynced ? { figures, objects: drawObjects } : { figures: null, objects: null });
   const [drawSelectedIds, setDrawSelectedIds] = useState([]);
   // Основной объект — последний выбранный: у него показываются вершины и размеры.
   const drawSelectedId = drawSelectedIds.length ? drawSelectedIds[drawSelectedIds.length - 1] : null;
@@ -630,13 +673,41 @@ export default function DatasheetConstructor() {
 
   const changeLanguage = (value) => {
     if (value === getLanguage()) return;
-    // Смена языка перезагружает страницу, а несохранённая работа живёт только в памяти.
+    // Проект переживает перезагрузку через sessionStorage; если он туда не влез —
+    // предупреждаем, что несохранённое пропадёт.
+    const saved = putLanguageCarry({
+      figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse })),
+      activeIndex, workPlane, viewMode, drawObjects, projectTemplateId,
+      drawSynced: drawObjects.length > 0 && drawObjects === drawSourceRef.current.objects,
+    });
+    if (saved) {
+      setLanguage(value);
+      return;
+    }
     confirmDialog({
       title: tr("Сменить язык?"),
       description: tr("Страница перезагрузится, несохранённые фигуры будут потеряны. Продолжить?"),
       confirmText: tr("Продолжить"),
     }).then((ok) => { if (ok) setLanguage(value); });
   };
+
+  // Переключатель языка AZ / RU — виден в шапке, а не только в настройках.
+  const languageSwitch = (
+    <div role="group" aria-label={tr("Язык")} className="flex items-center gap-0.5 rounded-md border border-zinc-200 bg-zinc-50 p-0.5 text-[11px] font-semibold">
+      {LANGUAGES.map((l) => (
+        <button
+          key={l.value}
+          type="button"
+          title={l.label}
+          aria-pressed={l.value === getLanguage()}
+          onClick={() => changeLanguage(l.value)}
+          className={`rounded px-2 py-1 ${l.value === getLanguage() ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-200"}`}
+        >
+          {l.value.toUpperCase()}
+        </button>
+      ))}
+    </div>
+  );
 
   const getAiContext = () => buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang: getLanguage(), drawObjects, drawSelectedIds });
 
@@ -1394,6 +1465,7 @@ export default function DatasheetConstructor() {
             <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setSettingsOpen(true)}>
               <Settings className="w-3.5 h-3.5" /> {tr("Настройки")}
             </Button>
+            {languageSwitch}
             <Button size="sm" variant="outline" className="ml-auto gap-1.5 text-destructive" onClick={() => logout(true)}>
               <LogOut className="w-3.5 h-3.5" /> {tr("Выход")}
             </Button>
@@ -1473,6 +1545,7 @@ export default function DatasheetConstructor() {
           </Button>
 
           <div className="h-6 w-px bg-zinc-200 mx-1" />
+          {languageSwitch}
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
