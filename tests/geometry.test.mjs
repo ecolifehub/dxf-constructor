@@ -50,17 +50,29 @@ test('trim: dairənin içindəki xətt hissəsi kliklə silinir, qıraqlar qalı
 
 test('trim: iki kəsişən dairə dörd qövs verir, hər klik yalnız bir qövsü silir', () => {
   // Dairələrin kəsişmə nöqtələri (50, ±86.6).
-  let objs = [circle(0, 0, 100), circle(100, 0, 100)];
-  const clicks = [{ x: -100, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 0 }, { x: 200, y: 0 }];
-  const left = [3, 2, 1, 0];
-  clicks.forEach((c, i) => {
-    objs = g.trimAt(objs, c, 2);
-    assert.ok(objs, `${i + 1}-ci klik nəsə silir`);
-    assert.equal(objs.length, left[i], `${i + 1}-ci klikdən sonra ${left[i]} qövs qalır`);
-  });
+  const two = () => [circle(0, 0, 100), circle(100, 0, 100)];
   // İlk klikdən sonra: 1-ci dairənin daxili qövsü 120°, 2-ci dairənin iki qövsü 120° və 240°.
-  const first = g.trimAt([circle(0, 0, 100), circle(100, 0, 100)], clicks[0], 2);
+  const first = g.trimAt(two(), { x: -100, y: 0 }, 2);
   assert.deepEqual(first.map((o) => Math.round(sweepDeg(o))).sort((a, b) => a - b), [120, 120, 240]);
+  // 1-ci dairə tam silinəndə 2-ci dairənin qövsləri yenə bir qapalı kontur olur.
+  const second = g.trimAt(first, { x: 100, y: 0 }, 2);
+  assert.equal(second.length, 1);
+  assert.ok(second[0].closed);
+  assert.equal(g.trimAt(second, { x: 0, y: 0 }, 2).length, 0);
+});
+
+test('trim: iki dairənin daxili qövsləri silinəndə bir qapalı xarici kontur qalır', () => {
+  let objs = [circle(0, 0, 250), circle(330, -80, 250)];
+  objs = g.trimAt(objs, { x: 250, y: 0 }, 3);
+  assert.equal(objs.length, 3);
+  objs = g.trimAt(objs, { x: 80, y: -80 }, 3);
+  assert.equal(objs.length, 1, 'iki xarici qövs bir obyektdir');
+  const [outline] = objs;
+  assert.ok(outline.closed, 'kontur qapalıdır');
+  assert.ok(outline.points.every((p) => Number(p.bulge)), 'bütün tillər qövsdür');
+  // Mərkəzlər arası d = 339.6: hər dairənin daxili qövsü 2·acos(d/2/250) = 94.45°, xarici 265.55°.
+  const outer = 2 * (360 - 2 * Math.acos(Math.hypot(330, 80) / 2 / 250) * 180 / Math.PI);
+  assert.ok(Math.abs(sweepDeg(outline) - outer) < 0.5, `xarici qövslərin cəmi: ${sweepDeg(outline)}°`);
 });
 
 test('trim: dairənin kliklənən qövsü silinir, qalan hissə qövs olaraq qalır', () => {

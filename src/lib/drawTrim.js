@@ -2,7 +2,7 @@
 // клик удаляет кликнутый кусок. Дуги остаются дугами.
 import { arcFromBulge } from "./contourArcs";
 import { ellipsePolyline } from "./drawEllipse";
-import { makeDrawObject } from "./drawObjects";
+import { makeDrawObject, reversePolyline } from "./drawObjects";
 
 const EPS = 1e-7;
 const TAU = Math.PI * 2;
@@ -262,5 +262,71 @@ export function trimAt(objects = [], p, tol = 2) {
     if (!oc.length) { next.push(o); continue; }
     next.push(...toObjects(oChain, oEdges, spans(oChain, om, oc), o.color));
   }
-  return next;
+  return closeLoops(next);
+}
+
+// Открытые куски, которые однозначно замыкаются в кольцо (в каждой точке стыка
+// сходятся ровно два конца), снова становятся одним замкнутым контуром. Например,
+// после обрезки внутренних дуг двух кругов остаётся один внешний контур.
+export function closeLoops(objects, tol = 1e-3) {
+  const open = objects.filter((o) => !o.closed && !o.hidden && !o.ellipse && (o.points || []).length >= 2);
+  const nodes = [];
+  const nodeOf = (p) => {
+    let n = nodes.find((q) => Math.hypot(q.x - p.x, q.y - p.y) <= tol);
+    if (!n) nodes.push((n = { x: p.x, y: p.y, ends: [] }));
+    return n;
+  };
+  const ends = new Map();
+  for (const o of open) {
+    const s = nodeOf(o.points[0]);
+    const e = nodeOf(o.points[o.points.length - 1]);
+    s.ends.push({ obj: o, at: "s" });
+    e.ends.push({ obj: o, at: "e" });
+    ends.set(o, { s, e });
+  }
+
+  const used = new Set();
+  const loops = [];
+  for (const o of open) {
+    if (used.has(o)) continue;
+    const start = ends.get(o).s;
+    if (start.ends.length !== 2) continue;
+    const seq = [{ obj: o, rev: false }];
+    const seen = new Set([o]);
+    let node = ends.get(o).e;
+    let closed = false;
+    for (;;) {
+      if (node === start) { closed = true; break; }
+      if (node.ends.length !== 2) break;
+      const last = seq[seq.length - 1];
+      const exit = last.rev ? "s" : "e";
+      const nxt = node.ends.find((en) => !(en.obj === last.obj && en.at === exit));
+      if (!nxt || seen.has(nxt.obj)) break;
+      seen.add(nxt.obj);
+      const rev = nxt.at === "e";
+      seq.push({ obj: nxt.obj, rev });
+      node = rev ? ends.get(nxt.obj).s : ends.get(nxt.obj).e;
+    }
+    if (!closed) continue;
+    const pts = [];
+    seq.forEach(({ obj, rev }, i) => {
+      const part = rev ? reversePolyline(obj.points) : obj.points.map((p) => ({ ...p }));
+      // Стык: точка конца предыдущего куска заменяется началом следующего (с его дугой).
+      if (i) pts.pop();
+      pts.push(...part);
+    });
+    pts.pop();
+    if (pts.length < 2) continue;
+    for (const { obj } of seq) used.add(obj);
+    loops.push({ seq, obj: makeDrawObject(pts, { closed: true, color: o.color }) });
+  }
+  if (!loops.length) return objects;
+
+  const first = new Map(loops.map((l) => [l.seq[0].obj, l.obj]));
+  const out = [];
+  for (const o of objects) {
+    if (first.has(o)) out.push(first.get(o));
+    else if (!used.has(o)) out.push(o);
+  }
+  return out;
 }
