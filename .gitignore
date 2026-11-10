@@ -34,3 +34,6 @@ dist-ssr
 # İstifadəçi hesabları və sessiya açarı
 /data
 .wrangler
+
+# Sınaq skriptinin ekran görüntüləri
+sinaq-shots/
