@@ -1266,13 +1266,19 @@ export default function DatasheetConstructor() {
       if (e.key !== 'Delete' && e.key !== 'Backspace') return;
       const tag = (e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      if (drawSelectedVertex == null) return;
-      e.preventDefault();
-      handleDeleteVertex();
+      // Выбрана вершина — удаляется вершина; иначе — все выделенные объекты
+      // (кликом или рамкой). Вернуть можно Ctrl+Z.
+      if (drawSelectedVertex != null) {
+        e.preventDefault();
+        handleDeleteVertex();
+      } else if (drawSelectedIds.length) {
+        e.preventDefault();
+        deleteSelectedObjects();
+      }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [drawMode, drawSelectedVertex, handleDeleteVertex]);
+  }, [drawMode, drawSelectedVertex, handleDeleteVertex, drawSelectedIds, deleteSelectedObjects]);
 
   const can = { delete: true, rename: true };
 
