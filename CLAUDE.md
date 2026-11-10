@@ -1,8 +1,8 @@
 # DXF Konstruktor — iş qaydaları
 
 ## Ünsiyyət
-- İstifadəçi ilə həmişə **Azərbaycan dilində** danış.
-- Commit mətnləri və PR təsvirləri də Azərbaycan dilindədir.
+- İstifadəçi ilə həmişə **rus dilində** danış və rus dilində düşün (istifadəçinin istəyi, 2026-11-10). / Общайся с пользователем и рассуждай **на русском языке**.
+- Commit mətnləri və PR təsvirləri Azərbaycan dilində qalır.
 
 ## Dəyişiklik və deploy qaydası (məcburi)
 1. Hər dəyişiklik ayrıca branch-da edilir və PR açılır. `main`-ə birbaşa push edilmir.
