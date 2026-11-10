@@ -432,12 +432,13 @@ function worldBounds(figure) {
   }
 }
 
-export function buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang, drawObjects, drawSelectedIds }) {
+export function buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang, drawObjects, drawSelectedIds, attachment }) {
   return {
     lang,
     workPlane,
     viewMode,
-    drawing: viewMode === "draw" ? buildDrawContext(drawObjects || [], drawSelectedIds || []) : undefined,
+    attachment,
+    drawing: viewMode === "draw" || attachment ? buildDrawContext(drawObjects || [], drawSelectedIds || []) : undefined,
     selectedFigure: activeIndex + 1,
     figures: figures.slice(0, 60).map((figure, i) => {
       const data = {};

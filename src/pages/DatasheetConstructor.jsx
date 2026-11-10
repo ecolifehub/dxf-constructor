@@ -709,12 +709,34 @@ export default function DatasheetConstructor() {
     </div>
   );
 
-  const getAiContext = () => buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang: getLanguage(), drawObjects, drawSelectedIds });
+  // Рисунок, с которым работает AI: в рисовании — сам рисунок, иначе тот, что
+  // получится при входе в рисование (из макетов).
+  const aiDrawBase = () => (drawMode ? drawObjects : figuresToObjects(figures));
+
+  // attachment: { kind, name, actions } — контуры CAD-файла добавляются к рисунку
+  // ещё до ответа модели, чтобы она видела их номера.
+  const getAiContext = (attachment = null) => {
+    let objects = drawMode || attachment ? aiDrawBase() : drawObjects;
+    let info;
+    if (attachment) {
+      const before = objects.length;
+      if (attachment.actions?.length) objects = applyActions({ figures, activeIndex, workPlane, viewMode, drawObjects: objects }, attachment.actions, {}).drawObjects;
+      info = {
+        kind: attachment.kind,
+        name: attachment.name,
+        objects: attachment.actions?.length ? [before + 1, objects.length] : undefined,
+        size: attachment.width ? { width: attachment.width, height: attachment.height } : undefined,
+      };
+    }
+    return buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang: getLanguage(), drawObjects: objects, drawSelectedIds: drawMode ? drawSelectedIds : [], attachment: info });
+  };
 
   // «Применить» в AI-помощнике: проект меняется целиком, поэтому отмена — один снимок.
   const applyAiActions = (actions) => {
     const snapshot = { figures, activeIndex, workPlane, viewMode, drawObjects };
-    const next = applyActions(snapshot, actions, {
+    const touchesDrawing = actions.some((a) => a.type.startsWith("draw_"));
+    const base = touchesDrawing ? aiDrawBase() : drawObjects;
+    const next = applyActions({ ...snapshot, drawObjects: base }, actions, {
       makeFigure, baseData: DEFAULT_DATA, emptyData: EMPTY_DATA, exportDefaults: DEFAULT_EXPORT_STATE, templates,
     });
     setFigures(next.figures);
@@ -723,7 +745,13 @@ export default function DatasheetConstructor() {
     // В режиме рисования результат AI сразу виден: рисунок пересобирается из макетов
     // (отмена возвращает прежний рисунок).
     // Действия draw_* меняют сам рисунок: он не пересобирается, вид не сбрасывается.
-    if (drawMode && next.drawChanged) {
+    if (next.drawChanged) {
+      // Вне рисования (вложение в AI) открываем рисование с результатом; рисунок
+      // считается не перенесённым в модель.
+      if (!drawMode) {
+        drawSourceRef.current = { figures: next.figures, objects: base };
+        setViewMode("draw");
+      }
       setDrawObjects(next.drawObjects);
       setDrawSelectedIds([]);
       setDrawSelectedVertex(null);

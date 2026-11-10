@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
-import { createAi, isStructuredReply, parseModelReply } from '../server/ai.mjs';
+import { cleanImages, createAi, isStructuredReply, parseModelReply } from '../server/ai.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outfile = path.join(root, 'node_modules', '.cache', 'ai-tests', 'bundle.mjs');
@@ -16,6 +16,7 @@ await build({
   stdin: {
     contents: `
       export * from '@/lib/aiActions';
+      export { cadToActions } from '@/lib/aiAttachments';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { buildDxf } from '@/lib/exportDxf';
       export { buildPlt } from '@/lib/exportPlt';
@@ -33,7 +34,7 @@ await build({
   logLevel: 'error',
 });
 
-const { validateActions, applyActions, buildAiContext, historyContent, BUILTIN_TEMPLATES, buildDxf, buildPlt, computeFigureExport } = await import(pathToFileURL(outfile).href);
+const { validateActions, applyActions, buildAiContext, historyContent, cadToActions, BUILTIN_TEMPLATES, buildDxf, buildPlt, computeFigureExport } = await import(pathToFileURL(outfile).href);
 
 const baseData = { construction_type: 'polygon', side_lengths: [100, 100, 100], angles: [60, 60, 60], filled: true, width_mm: 10 };
 const emptyData = { construction_type: 'custom', custom_contour: { polygons: [] }, side_lengths: [], angles: [] };
@@ -486,4 +487,60 @@ test('rəsm rejimi: draw_* əməliyyatları yoxlanır və rəsmi dəyişir', () 
   assert.equal(buildAiContext({ ...after, templates: [], lang: 'ru' }).drawing.objects[1].length, 500);
   assert.throws(() => applyActions(state, validateActions([{ type: 'draw_delete', index: 9 }]).actions, deps));
   assert.equal(buildAiContext({ ...state, viewMode: 'model', templates: [], lang: 'ru' }).drawing, undefined);
+});
+
+test('AI əlavələri: şəkillər yoxlanır və modelə gedir (OpenAI və Converse)', async () => {
+  const img = { media: 'image/jpeg', data: 'QUJD' };
+  assert.deepEqual(cleanImages(undefined), []);
+  assert.deepEqual(cleanImages([img]), [img]);
+  assert.equal(cleanImages([{ media: 'image/svg+xml', data: 'QUJD' }]), null);
+  assert.equal(cleanImages([{ media: 'image/png', data: 'not base64!' }]), null);
+  assert.equal(cleanImages([img, img, img]), null);
+
+  for (const style of ['openai', 'converse']) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dxfai-'));
+    const received = [];
+    const model = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        received.push(JSON.parse(body));
+        const reply = '{"reply":"ok","actions":[]}';
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(style === 'converse'
+          ? { output: { message: { role: 'assistant', content: [{ text: reply }] } } }
+          : { choices: [{ message: { content: reply } }] }));
+      });
+    });
+    await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
+    try {
+      writeFileSync(path.join(dir, 'ai.env'), `AI_BASE_URL=http://127.0.0.1:${model.address().port}\nAI_API_KEY=k\nAI_MODEL=m\nAI_API_STYLE=${style}\n`);
+      const ai = createAi({ dataDir: dir });
+      const ok = await call(ai, '/dxf/api/ai/chat', 'POST', { messages: [{ role: 'user', content: 'çək' }], context: {}, images: [img] });
+      assert.equal(ok.status, 200);
+      const last = (style === 'converse' ? received[0].messages : received[0].messages).at(-1);
+      if (style === 'converse') {
+        assert.deepEqual(last.content[1], { image: { format: 'jpeg', source: { bytes: 'QUJD' } } });
+      } else {
+        assert.deepEqual(last.content[1], { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,QUJD' } });
+      }
+      const bad = await call(ai, '/dxf/api/ai/chat', 'POST', { messages: [{ role: 'user', content: 'x' }], images: [{ media: 'text/html', data: 'QUJD' }] });
+      assert.equal(bad.status, 400);
+    } finally {
+      model.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('AI əlavələri: CAD konturları draw_add olur və rəsmə düşür', () => {
+  const square = [{ x: -50, y: -50 }, { x: 50, y: -50 }, { x: 50, y: 50 }, { x: -50, y: 50 }];
+  const hole = [{ x: -10, y: -10 }, { x: 10, y: -10 }, { x: 10, y: 10 }, { x: -10, y: 10 }];
+  const actions = cadToActions({ custom_contour: { polygons: [{ outer: square, holes: [hole] }] } });
+  assert.equal(actions.length, 2);
+  assert.ok(actions.every((a) => a.type === 'draw_add' && a.closed));
+  const state = applyActions({ ...project(), drawObjects: [] }, actions, deps);
+  const ctx = buildAiContext({ ...state, templates: [], lang: 'ru', attachment: { kind: 'cad', name: 'a.dxf', objects: [1, 2] } });
+  assert.deepEqual(ctx.drawing.objects.map((o) => [o.kind, o.width]), [['rect', 100], ['rect', 20]]);
+  assert.equal(ctx.attachment.kind, 'cad');
 });
