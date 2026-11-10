@@ -111,6 +111,30 @@ function getMmBounds(data) {
   return { minX, maxX, minY, maxY };
 }
 
+// Рамка выделения (мм): window — все точки объекта внутри; crossing — объект
+// задевает рамку (точка внутри или ребро пересекает её сторону).
+function objectInBox(pts, r, crossing, closed) {
+  if (!pts.length) return false;
+  const inside = (p) => p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1;
+  if (!crossing) return pts.every(inside);
+  if (pts.some(inside)) return true;
+  const segHits = (a, b, c, d) => {
+    const den = (b.x - a.x) * (d.y - c.y) - (b.y - a.y) * (d.x - c.x);
+    if (Math.abs(den) < 1e-12) return false;
+    const t = ((c.x - a.x) * (d.y - c.y) - (c.y - a.y) * (d.x - c.x)) / den;
+    const u = ((c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x)) / den;
+    return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+  };
+  const corners = [{ x: r.x0, y: r.y0 }, { x: r.x1, y: r.y0 }, { x: r.x1, y: r.y1 }, { x: r.x0, y: r.y1 }];
+  const n = pts.length;
+  const count = closed ? n : n - 1;
+  for (let i = 0; i < count; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    for (let k = 0; k < 4; k++) if (segHits(a, b, corners[k], corners[(k + 1) % 4])) return true;
+  }
+  return false;
+}
+
 export default function ModelViewer3D({
   figures = [],
   activeIndex = 0,
@@ -156,6 +180,7 @@ export default function ModelViewer3D({
   const topRulerRef = useRef(null);
   const leftRulerRef = useRef(null);
   const rulerCornerRef = useRef(null);
+  const selectBoxRef = useRef(null);
   const offsetOverlayRef = useRef(null);
   const [offsetChip, setOffsetChip] = useState(null);
   // Сетка рабочей плоскости в реальных единицах: "mm" (клетка 1 мм), "cm" (1 см) или выключена.
@@ -823,6 +848,8 @@ export default function ModelViewer3D({
               stateRef.current.onSelectObject?.(null);
               stateRef.current.onSelectVertex?.(null);
             }
+            // Протягивание с пустого места — выделение рамкой.
+            stateRef.current.boxSelect = { startClient: { x: e.clientX, y: e.clientY }, startMm: mm, additive, active: false };
             return;
           }
           // Клик выделяет объект и не меняет геометрию: перенос включается только
@@ -975,6 +1002,30 @@ export default function ModelViewer3D({
       stateRef.current.lastY = e.clientY;
     };
     const onMove = (e) => {
+      // Рамка выделения: слева направо — сплошная (объекты целиком внутри),
+      // справа налево — пунктир (всё, что рамка задевает), как в CAD.
+      const bs = stateRef.current.boxSelect;
+      if (bs) {
+        const dx = e.clientX - bs.startClient.x, dy = e.clientY - bs.startClient.y;
+        if (!bs.active && Math.hypot(dx, dy) < 4) return;
+        bs.active = true;
+        const box = selectBoxRef.current;
+        if (box) {
+          const r = renderer.domElement.getBoundingClientRect();
+          const x0 = Math.min(e.clientX, bs.startClient.x) - r.left;
+          const y0 = Math.min(e.clientY, bs.startClient.y) - r.top;
+          const crossing = dx < 0;
+          box.style.display = "block";
+          box.style.left = `${x0}px`;
+          box.style.top = `${y0}px`;
+          box.style.width = `${Math.abs(dx)}px`;
+          box.style.height = `${Math.abs(dy)}px`;
+          box.style.borderStyle = crossing ? "dashed" : "solid";
+          box.style.borderColor = crossing ? "#16a34a" : "#2563eb";
+          box.style.background = crossing ? "rgba(22,163,74,0.08)" : "rgba(37,99,235,0.08)";
+        }
+        return;
+      }
       // Перетаскивание надписи значения: она уходит туда, куда её отвели мышью.
       if (stateRef.current.draggingLabel) {
         const d = stateRef.current.draggingLabel;
@@ -1209,6 +1260,27 @@ export default function ModelViewer3D({
       applyCamera();
     };
     const onUp = (e) => {
+      const bs = stateRef.current.boxSelect;
+      if (bs) {
+        stateRef.current.boxSelect = null;
+        if (selectBoxRef.current) selectBoxRef.current.style.display = "none";
+        const end = bs.active ? screenToMm(e) : null;
+        if (end) {
+          const rect = {
+            x0: Math.min(bs.startMm.x, end.x), x1: Math.max(bs.startMm.x, end.x),
+            y0: Math.min(bs.startMm.y, end.y), y1: Math.max(bs.startMm.y, end.y),
+          };
+          const crossing = e.clientX < bs.startClient.x;
+          const ids = (stateRef.current.drawObjects || [])
+            .filter((o) => !o.hidden && objectInBox(objectPolyline(o), rect, crossing, !!o.closed))
+            .map((o) => o.id);
+          if (ids.length) {
+            stateRef.current.onSelectObject?.(ids, bs.additive);
+            stateRef.current.onSelectVertex?.(null);
+          }
+        }
+        return;
+      }
       const wasVertexDrag = stateRef.current.draggingVertex != null;
       const wasObjectDrag = stateRef.current.draggingObject != null;
       const wasOffsetCopy = stateRef.current.offsetDrag != null;
@@ -2120,6 +2192,7 @@ export default function ModelViewer3D({
       )}
       <canvas ref={topRulerRef} className="absolute top-0 left-0 z-10 pointer-events-none" style={{ display: "none" }} />
       <canvas ref={leftRulerRef} className="absolute top-0 left-0 z-10 pointer-events-none" style={{ display: "none" }} />
+      <div ref={selectBoxRef} className="absolute z-20 border pointer-events-none" style={{ display: "none" }} />
       <div ref={rulerCornerRef} className="absolute z-10 w-5 h-5 bg-slate-100 border border-slate-300 pointer-events-none" style={{ display: "none" }} />
       <div className={`absolute top-2 right-2 z-20 flex items-center gap-1 rounded-md border border-zinc-200 bg-white/90 px-1.5 py-1 shadow-sm text-[11px]`}>
         <button

@@ -96,6 +96,7 @@ export const AZ = {
   "Выделите один замкнутый контур либо два — один внутри другого.": "Bir qapalı kontur və ya biri digərinin içində olan iki kontur seçin.",
   "Выделить": "Seç",
   "Выделить контур или отрезок одним кликом": "Kontur və ya xətti bir kliklə seç",
+  "Выделить: клик по объекту или рамка мышью (слева направо — целиком внутри, справа налево — всё задетое; Ctrl — добавить)": "Seç: obyektə klik və ya siçanla çərçivə (soldan sağa — tam içəridəkilər, sağdan sola — toxunulanların hamısı; Ctrl — əlavə et)",
   "Выйдите и войдите снова": "Çıxıb yenidən daxil olun",
   "Выйти": "Çıx",
   "Высота": "Hündürlük",

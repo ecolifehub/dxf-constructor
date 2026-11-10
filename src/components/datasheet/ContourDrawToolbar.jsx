@@ -105,7 +105,7 @@ export default function ContourDrawToolbar({
       </div>
       <ToolButton
         icon={PenLine}
-        label={tr("Выделить контур или отрезок одним кликом")}
+        label={tr("Выделить: клик по объекту или рамка мышью (слева направо — целиком внутри, справа налево — всё задетое; Ctrl — добавить)")}
         active={drawTool === "select"}
         onClick={() => onToolChange?.("select")}
       />

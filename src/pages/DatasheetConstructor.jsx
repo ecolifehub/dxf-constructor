@@ -755,6 +755,12 @@ export default function DatasheetConstructor() {
   // Ctrl+клик добавляет объект к выделению — так выбирается несколько контуров
   // и/или отрезков сразу.
   const selectDrawObject = useCallback((id, additive = false) => {
+    // Выделение рамкой приходит списком: без Ctrl заменяет выделение, с Ctrl добавляет.
+    if (Array.isArray(id)) {
+      setDrawSelectedIds((prev) => (additive ? [...prev, ...id.filter((x) => !prev.includes(x))] : id));
+      setDrawSelectedVertex(null);
+      return;
+    }
     if (!id) {
       if (!additive) setDrawSelectedIds([]);
       setDrawSelectedVertex(null);
