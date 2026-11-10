@@ -16,6 +16,7 @@ import {
 import ViewerChips from "./ViewerChips";
 import { makeTextSprite, drawLabel, measureText, measureInfo, dimensionLabels, pickLabelSprite, fmtMm } from "@/lib/measureLabels";
 import { tr } from "@/lib/i18n";
+import { useStoredState } from "@/hooks/use-stored-state";
 
 function makeNumberSprite(num, color) {
   const canvas = document.createElement("canvas");
@@ -154,6 +155,8 @@ export default function ModelViewer3D({
   const overlayRef = useRef(null);
   const offsetOverlayRef = useRef(null);
   const [offsetChip, setOffsetChip] = useState(null);
+  // Сетка рабочей плоскости в реальных единицах: "mm" (клетка 1 мм), "cm" (1 см) или выключена.
+  const [gridUnit, setGridUnit] = useStoredState("dxf.gridUnit", null, (v) => v === null || v === "mm" || v === "cm");
   const stateRef = useRef({ renderer: null, scene: null, camera: null, figGroups: [], raf: null, azimuth: 0, polar: 0, dragging: false, lastX: 0, lastY: 0, dragMode: null, sceneToMm: null, mmToScene: null, topY: 0, handlePos: null, commonScale: 1, orbitCenter: null, orbitRadius: 600, orthoHalfH: 200, fitCamera: null, applyCamera: null, draggingFigure: null });
 
   const activeData = figures[activeIndex]?.data || figures[0]?.data || null;
@@ -313,6 +316,7 @@ export default function ModelViewer3D({
     gridMats.forEach((m) => { m.depthTest = false; m.depthWrite = false; });
     grid.renderOrder = -1;
     scene.add(grid);
+    stateRef.current.bgGrid = grid;
 
     stateRef.current.renderer = renderer;
     stateRef.current.scene = scene;
@@ -385,9 +389,25 @@ export default function ModelViewer3D({
 
     const animate = () => {
       stateRef.current.raf = requestAnimationFrame(animate);
+      const rect = renderer.domElement.getBoundingClientRect();
+      // Сетка в мм/см: мелкие линии видны, только когда клетка на экране ≥ 4 px,
+      // каждая 10-я — когда её шаг ≥ 4 px; каждая 100-я видна всегда.
+      // Без неё — обычная фоновая сетка.
+      const ug = stateRef.current.unitGrid;
+      if (stateRef.current.bgGrid) stateRef.current.bgGrid.visible = !ug;
+      if (ug) {
+        ug.a.set(0, ug.y, 0).project(camera);
+        ug.b.set(ug.step, ug.y, 0).project(camera);
+        ug.c.set(0, ug.y, ug.step).project(camera);
+        const px = Math.max(
+          Math.hypot((ug.b.x - ug.a.x) * rect.width / 2, (ug.b.y - ug.a.y) * rect.height / 2),
+          Math.hypot((ug.c.x - ug.a.x) * rect.width / 2, (ug.c.y - ug.a.y) * rect.height / 2),
+        );
+        ug.minor.visible = px >= 4;
+        ug.major.visible = px * 10 >= 4;
+      }
       renderer.render(scene, camera);
       const overlay = overlayRef.current;
-      const rect = renderer.domElement.getBoundingClientRect();
       const hp = stateRef.current.handlePos;
       if (overlay && hp) {
         const v = hp.clone().project(camera);
@@ -1303,6 +1323,51 @@ export default function ModelViewer3D({
     scene.add(wpGroup);
     stateRef.current.workPlaneGroup = wpGroup;
 
+    // Сетка в реальных единицах по рабочей плоскости: линии кратны шагу от центра
+    // (там же ноль координат рисунка), каждая 10-я и 100-я линия темнее. Самые
+    // крупные (100 клеток) видны всегда, мелкие — при достаточном увеличении.
+    if (stateRef.current.unitGrid) {
+      scene.remove(stateRef.current.unitGrid.group);
+      stateRef.current.unitGrid.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+      stateRef.current.unitGrid = null;
+    }
+    if (gridUnit === "mm" || gridUnit === "cm") {
+      const stepMm = gridUnit === "cm" ? 10 : 1;
+      const wMm = Math.max(Number(workPlane.width) || 0, 1);
+      const hMm = Math.max(Number(workPlane.height) || 0, 1);
+      const gy = wpY + 0.3;
+      const minorPos = [], majorPos = [], superPos = [];
+      const x0 = Math.ceil(-wMm / 2 / stepMm), x1 = Math.floor(wMm / 2 / stepMm);
+      for (let k = x0; k <= x1; k++) {
+        const x = k * stepMm * commonScale;
+        (k % 100 === 0 ? superPos : k % 10 === 0 ? majorPos : minorPos).push(x, gy, -wpH / 2, x, gy, wpH / 2);
+      }
+      const z0 = Math.ceil(-hMm / 2 / stepMm), z1 = Math.floor(hMm / 2 / stepMm);
+      for (let k = z0; k <= z1; k++) {
+        const z = k * stepMm * commonScale;
+        (k % 100 === 0 ? superPos : k % 10 === 0 ? majorPos : minorPos).push(-wpW / 2, gy, z, wpW / 2, gy, z);
+      }
+      const makeLines = (pos, color) => {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
+        const lines = new THREE.LineSegments(geo, mat);
+        lines.renderOrder = -0.5;
+        return lines;
+      };
+      const group = new THREE.Group();
+      const minor = makeLines(minorPos, 0xe4e9f0);
+      const major = makeLines(majorPos, 0xc5cfdc);
+      const superLines = makeLines(superPos, 0xa3b1c4);
+      group.add(minor, major, superLines);
+      group.renderOrder = -0.5;
+      scene.add(group);
+      stateRef.current.unitGrid = {
+        group, minor, major, step: stepMm * commonScale, y: gy,
+        a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(),
+      };
+    }
+
     const overallBox = new THREE.Box3();
     overallBox.union(new THREE.Box3().setFromObject(wpGroup));
     let activeParent = null;
@@ -1877,7 +1942,7 @@ export default function ModelViewer3D({
 
     if (fitCamera) fitCamera(overallBox);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
@@ -1920,6 +1985,21 @@ export default function ModelViewer3D({
           {tr("ОРТО (F8)")}
         </div>
       )}
+      <div className="absolute top-2 right-2 z-20 flex items-center gap-1 rounded-md border border-zinc-200 bg-white/90 px-1.5 py-1 shadow-sm text-[11px]">
+        <span className="px-1 text-zinc-500">{tr("Сетка")}</span>
+        {["mm", "cm"].map((u) => (
+          <button
+            key={u}
+            type="button"
+            onClick={() => setGridUnit(gridUnit === u ? null : u)}
+            title={u === "mm" ? tr("Показать сетку: клетка 1 мм, крупная — 10 мм") : tr("Показать сетку: клетка 1 см, крупная — 10 см")}
+            aria-pressed={gridUnit === u}
+            className={`min-w-[30px] rounded px-1.5 py-0.5 font-medium border ${gridUnit === u ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-300 hover:bg-zinc-50"}`}
+          >
+            {u === "mm" ? tr("мм") : tr("см")}
+          </button>
+        ))}
+      </div>
       <ViewerChips
         overlayRef={overlayRef}
         offsetOverlayRef={offsetOverlayRef}
