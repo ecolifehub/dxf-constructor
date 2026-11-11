@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
@@ -26,9 +26,12 @@ import MobileTabBar from '@/components/datasheet/MobileTabBar';
 import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
-import { circleContour, getFullCircle } from '@/lib/contourArcs';
+import { getFullCircle } from '@/lib/contourArcs';
 import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
+import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
+import { alignObjects, distributeObjects, straightenObjects } from '@/lib/drawAlign';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
+import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
 import { splitObjectsWithLines, splitLineForBox, symmetricCuts } from '@/lib/drawDividers';
@@ -45,11 +48,11 @@ import BuiltinTemplateList from "@/components/datasheet/BuiltinTemplateList";
 import { applyActions, buildAiContext } from "@/lib/aiActions";
 import SettingsDialog from "@/components/datasheet/SettingsDialog";
 import { appUrl } from "@/lib/appUrl";
-import { getLanguage, setLanguage, tr } from "@/lib/i18n";
+import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside } from "@/lib/placement";
 import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
-import { Pencil, Square as SquareIcon } from 'lucide-react';
+import { Pencil, Square as SquareIcon, Box } from 'lucide-react';
 import DocumentTabs from "@/components/datasheet/DocumentTabs";
 import { DEFAULT_WORK_PLANE, emptyDrawHistory, isDocumentEmpty, documentTitle, neighbourAfterClose, nextDocumentNumber } from "@/lib/documents";
 
@@ -146,6 +149,48 @@ function buildLayoutDraft(objects = [], selectedIds = []) {
 }
 
 const DRAW_GROUP = "Рисование";
+
+// Смена языка перезагружает страницу: проект на это время кладётся в sessionStorage
+// и сразу восстанавливается, поэтому работа не теряется.
+const LANGUAGE_CARRY_KEY = "dxf.languageCarry";
+
+function takeLanguageCarry() {
+  try {
+    const raw = sessionStorage.getItem(LANGUAGE_CARRY_KEY);
+    sessionStorage.removeItem(LANGUAGE_CARRY_KEY);
+    if (!raw) return null;
+    const carry = JSON.parse(raw);
+    if (!Array.isArray(carry?.figures) || !carry.figures.length) return null;
+    const figures = carry.figures.map((f) => {
+      const fig = makeFigure(f.data);
+      fig.transform = { offsetX: 0, offsetY: 0, angle: 0, ...(f.transform || {}) };
+      fig.color = f.color ?? null;
+      fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
+      fig.isReverse = f.isReverse === true;
+      return fig;
+    });
+    return {
+      figures,
+      activeIndex: Math.min(Math.max(Number(carry.activeIndex) || 0, 0), figures.length - 1),
+      workPlane: carry.workPlane?.width > 0 && carry.workPlane?.height > 0 ? carry.workPlane : null,
+      viewMode: ["model", "all", "active", "pieces", "draw"].includes(carry.viewMode) ? carry.viewMode : "model",
+      drawObjects: Array.isArray(carry.drawObjects) ? carry.drawObjects : [],
+      drawSynced: carry.drawSynced === true,
+      projectTemplateId: carry.projectTemplateId ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function putLanguageCarry(project) {
+  try {
+    sessionStorage.setItem(LANGUAGE_CARRY_KEY, JSON.stringify(project));
+    return true;
+  } catch {
+    return false;
+  }
+}
 // Bir neçə fiqurlu layihələr şablon siyahısında ayrıca qrupdadır.
 const PROJECT_GROUP = "Проекты";
 
@@ -197,20 +242,21 @@ export default function DatasheetConstructor() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [figures, setFigures] = useState([makeFigure(EMPTY_DATA)]);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [carry] = useState(takeLanguageCarry);
+  const [figures, setFigures] = useState(() => carry?.figures || [makeFigure(EMPTY_DATA)]);
+  const [activeIndex, setActiveIndex] = useState(() => carry?.activeIndex || 0);
   const [templates, setTemplates] = useState([]);
   // Bir neçə fiqurlu layihə bütöv şablon kimi saxlanılır; yüklənmiş layihənin id-si.
-  const [projectTemplateId, setProjectTemplateId] = useState(null);
+  const [projectTemplateId, setProjectTemplateId] = useState(() => carry?.projectTemplateId ?? null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [vizData, setVizData] = useState({ holes: [], cutLines: [] });
-  const [workPlane, setWorkPlane] = useState(DEFAULT_WORK_PLANE);
+  const [workPlane, setWorkPlane] = useState(() => carry?.workPlane || DEFAULT_WORK_PLANE);
   // Açıq sənədlər (vərəqlər). Aktiv sənədin vəziyyəti aşağıdakı state-lərdədir,
   // qalanlarının vəziyyəti isə öz "snapshot"-ındadır.
   const [docs, setDocs] = useState(() => [{ id: 1, number: 1, name: "", snapshot: null }]);
   const [activeDocId, setActiveDocId] = useState(1);
-  const [viewMode, setViewMode] = useState("model"); // "model" | "all" | "active"
+  const [viewMode, setViewMode] = useState(() => carry?.viewMode || "model"); // "model" | "all" | "active"
   const [customView, setCustomView] = useState(false);
   const [viewResetVersion, setViewResetVersion] = useState(0);
   const [reverseError, setReverseError] = useState('');
@@ -222,9 +268,9 @@ export default function DatasheetConstructor() {
   const [copyDirX, setCopyDirX] = useState(null);
   const [copyDirY, setCopyDirY] = useState(null);
   const [activeTool, setActiveTool] = useState(null);
-  const [drawObjects, setDrawObjects] = useState([]);
+  const [drawObjects, setDrawObjects] = useState(() => carry?.drawObjects || []);
   // Rəsm hansı macetlərdən qurulub: macetlər dəyişməyibsə rəsm yenidən qurulmur.
-  const drawSourceRef = useRef({ figures: null, objects: null });
+  const drawSourceRef = useRef(carry?.drawSynced ? { figures, objects: drawObjects } : { figures: null, objects: null });
   const [drawSelectedIds, setDrawSelectedIds] = useState([]);
   // Основной объект — последний выбранный: у него показываются вершины и размеры.
   const drawSelectedId = drawSelectedIds.length ? drawSelectedIds[drawSelectedIds.length - 1] : null;
@@ -233,6 +279,11 @@ export default function DatasheetConstructor() {
   const [drawTool, setDrawTool] = useState(null);
   const [drawOffsetScope, setDrawOffsetScope] = useState("contour");
   // Панель инструментов рисования перетаскивается; положение и ширина левой панели запоминаются.
+  // Фигуры протяжкой: от угла или от центра; число сторон многоугольника; радиус скругления.
+  const [shapeFrom, setShapeFrom] = useStoredState("dxf.shapeFrom", "corner", (v) => v === "corner" || v === "center");
+  const [polygonSides, setPolygonSides] = useStoredState("dxf.polygonSides", 6, (v) => Number.isInteger(v) && v >= 3 && v <= 64);
+  const [filletRadius, setFilletRadius] = useStoredState("dxf.filletRadius", 20, (v) => typeof v === "number" && v > 0);
+  const drawShapeOptions = useMemo(() => ({ from: shapeFrom, sides: polygonSides }), [shapeFrom, polygonSides]);
   const [toolbarPos, setToolbarPos] = useStoredState("dxf.drawToolbarPos", { x: 12, y: 12 },
     (v) => v && Number.isFinite(v.x) && Number.isFinite(v.y));
   const [leftWidth, setLeftWidth] = useStoredState("dxf.leftPanelWidth", null,
@@ -644,20 +695,85 @@ export default function DatasheetConstructor() {
 
   const changeLanguage = (value) => {
     if (value === getLanguage()) return;
-    // Смена языка перезагружает страницу, а несохранённая работа живёт только в памяти.
+    // Проект переживает перезагрузку через sessionStorage; если он туда не влез —
+    // предупреждаем, что несохранённое пропадёт.
+    const saved = putLanguageCarry({
+      figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse })),
+      activeIndex, workPlane, viewMode, drawObjects, projectTemplateId,
+      drawSynced: drawObjects.length > 0 && drawObjects === drawSourceRef.current.objects,
+    });
+    // Yenilənmədən yalnız aktiv sənəd keçir; başqa açıq sənədlər bağlanır.
+    const othersOpen = docs.some((d) => d.id !== activeDocId && d.snapshot && !isDocumentEmpty(d.snapshot));
+    if (saved && !othersOpen) {
+      setLanguage(value);
+      return;
+    }
     confirmDialog({
       title: tr("Сменить язык?"),
-      description: tr("Страница перезагрузится, несохранённые фигуры будут потеряны. Продолжить?"),
+      description: saved
+        ? tr("Страница перезагрузится: останется только текущий документ, остальные открытые документы закроются без сохранения. Продолжить?")
+        : tr("Страница перезагрузится, несохранённые фигуры будут потеряны. Продолжить?"),
       confirmText: tr("Продолжить"),
     }).then((ok) => { if (ok) setLanguage(value); });
   };
 
-  const getAiContext = () => buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang: getLanguage() });
+  // Переключатель языка AZ / RU — виден в шапке, а не только в настройках.
+  const languageSwitch = (
+    <div role="group" aria-label={tr("Язык")} className="flex items-center gap-0.5 rounded-md border border-zinc-200 bg-zinc-50 p-0.5 text-[11px] font-semibold">
+      {LANGUAGES.map((l) => (
+        <button
+          key={l.value}
+          type="button"
+          title={l.label}
+          aria-pressed={l.value === getLanguage()}
+          onClick={() => changeLanguage(l.value)}
+          className={`rounded px-2 py-1 ${l.value === getLanguage() ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-200"}`}
+        >
+          {l.value.toUpperCase()}
+        </button>
+      ))}
+    </div>
+  );
+
+  // Рисунок, с которым работает AI: в рисовании — сам рисунок, иначе тот, что
+  // получится при входе в рисование (из макетов).
+  const aiDrawBase = () => (drawMode ? drawObjects : figuresToObjects(figures));
+
+  // attachment: { kind, name, actions } — контуры CAD-файла добавляются к рисунку
+  // ещё до ответа модели, чтобы она видела их номера.
+  // draftActions — ещё не применённый ответ, который пользователь уточняет
+  // следующим сообщением: модель видит его результат и правит его.
+  const getAiContext = (attachment = null, draftActions = []) => {
+    const draft = draftActions.length > 0;
+    const usesDrawing = drawMode || !!attachment || draftActions.some((a) => a.type.startsWith("draw_"));
+    let state = { figures, activeIndex, workPlane, viewMode, drawObjects: usesDrawing ? aiDrawBase() : drawObjects };
+    const before = state.drawObjects.length;
+    if (draft) {
+      state = applyActions(state, draftActions, { makeFigure, baseData: DEFAULT_DATA, emptyData: EMPTY_DATA, exportDefaults: DEFAULT_EXPORT_STATE, templates });
+    }
+    const afterDraft = state.drawObjects.length;
+    let info;
+    if (attachment) {
+      if (attachment.actions?.length) state = applyActions(state, attachment.actions, {});
+      info = {
+        kind: attachment.kind,
+        name: attachment.name,
+        objects: attachment.actions?.length ? [afterDraft + 1, state.drawObjects.length] : undefined,
+        size: attachment.width ? { width: attachment.width, height: attachment.height } : undefined,
+      };
+    }
+    const context = buildAiContext({ ...state, viewMode: usesDrawing ? "draw" : viewMode, templates, lang: getLanguage(), drawSelectedIds: drawMode ? drawSelectedIds : [], attachment: info });
+    if (draft) context.draft = { applied: false };
+    if (draft && context.drawing) context.drawing.draft = { applied: false, newObjects: afterDraft > before ? [before + 1, afterDraft] : undefined };
+    return context;
+  };
 
   // «Применить» в AI-помощнике: проект меняется целиком, поэтому отмена — один снимок.
   const applyAiActions = (actions) => {
     const snapshot = { docId: activeDocId, figures, activeIndex, workPlane, viewMode, drawObjects };
-    const next = applyActions(snapshot, actions, {
+    const touchesDrawing = actions.some((a) => a.type.startsWith("draw_"));
+    const base = touchesDrawing ? aiDrawBase() : drawObjects;
+    const next = applyActions({ ...snapshot, drawObjects: base }, actions, {
       makeFigure, baseData: DEFAULT_DATA, emptyData: EMPTY_DATA, exportDefaults: DEFAULT_EXPORT_STATE, templates,
     });
     setFigures(next.figures);
@@ -665,15 +781,28 @@ export default function DatasheetConstructor() {
     setWorkPlane(next.workPlane);
     // В режиме рисования результат AI сразу виден: рисунок пересобирается из макетов
     // (отмена возвращает прежний рисунок).
-    if (drawMode && next.viewMode === "draw") {
+    // Действия draw_* меняют сам рисунок: он не пересобирается, вид не сбрасывается.
+    if (next.drawChanged) {
+      // Вне рисования (вложение в AI) открываем рисование с результатом; рисунок
+      // считается не перенесённым в модель.
+      if (!drawMode) {
+        drawSourceRef.current = { figures: next.figures, objects: base };
+        setViewMode("draw");
+      }
+      setDrawObjects(next.drawObjects);
+      setDrawSelectedIds([]);
+      setDrawSelectedVertex(null);
+    } else if (drawMode && next.viewMode === "draw") {
       const objects = figuresToObjects(next.figures);
       drawSourceRef.current = { figures: next.figures, objects };
       setDrawObjects(objects);
       setDrawSelectedIds([]);
       setDrawSelectedVertex(null);
     }
-    setViewResetVersion((v) => v + 1);
-    setCustomView(false);
+    if (!next.drawChanged || next.figures !== figures) {
+      setViewResetVersion((v) => v + 1);
+      setCustomView(false);
+    }
     setAiEffects(next.effects);
     return snapshot;
   };
@@ -773,6 +902,12 @@ export default function DatasheetConstructor() {
   // Ctrl+клик добавляет объект к выделению — так выбирается несколько контуров
   // и/или отрезков сразу.
   const selectDrawObject = useCallback((id, additive = false) => {
+    // Выделение рамкой приходит списком: без Ctrl заменяет выделение, с Ctrl добавляет.
+    if (Array.isArray(id)) {
+      setDrawSelectedIds((prev) => (additive ? [...prev, ...id.filter((x) => !prev.includes(x))] : id));
+      setDrawSelectedVertex(null);
+      return;
+    }
     if (!id) {
       if (!additive) setDrawSelectedIds([]);
       setDrawSelectedVertex(null);
@@ -796,6 +931,7 @@ export default function DatasheetConstructor() {
     setDrawObjects((prev) => [...prev, obj]);
     setDrawSelectedId(obj.id);
     setDrawSelectedVertex(null);
+    return obj.id;
   }, []);
 
   const deleteDrawObject = useCallback((id) => {
@@ -944,12 +1080,63 @@ export default function DatasheetConstructor() {
     setDrawSelectedVertex(null);
   }, [drawObjects, drawSelectedId, drawSelectedVertex]);
 
+  // «Применить к модели»: замкнутые контуры рисунка заменяют фигуры 3D-модели и
+  // «Все DXF». Настройки профиля берутся у первой фигуры. После применения рисунок
+  // считается совпадающим с моделью — при возврате в рисование он не пересобирается.
+  const drawDeclinedRef = useRef(null);
+  // Сколько фигур получится в модели из рисунка (замкнутые области).
+  const drawRegionCount = useMemo(() => {
+    if (!drawMode) return 0;
+    try { return drawRegions(drawObjects).length; } catch { return 0; }
+  }, [drawMode, drawObjects]);
+  const drawChangedSinceSync = useCallback(() => {
+    if (!drawObjects.length || drawObjects === drawSourceRef.current.objects || drawObjects === drawDeclinedRef.current) return false;
+    return drawRegionCount > 0;
+  }, [drawObjects, drawRegionCount]);
+
+  const applyDrawingToModel = useCallback(() => {
+    const base = figures[0] || makeFigure(EMPTY_DATA);
+    const { figures: next } = drawingToFigures(drawObjects, {
+      baseData: base.data, baseColor: base.color, makeFigure,
+    });
+    if (!next.length) {
+      notify(tr("В рисунке нет замкнутых контуров — модель не изменена."), "info");
+      return false;
+    }
+    setFigures(next);
+    setActiveIndex(0);
+    drawSourceRef.current = { figures: next, objects: drawObjects };
+    drawDeclinedRef.current = null;
+    notify(tr("Модель обновлена: фигур — {0}.", next.length), "success");
+    return true;
+  }, [figures, drawObjects]);
+
+  const handleApplyDrawing = useCallback(async () => {
+    const ok = await confirmDialog({
+      title: tr("Применить рисунок к модели?"),
+      description: tr("Фигуры 3D-модели и «Все DXF» будут заменены замкнутыми областями рисунка (фигур: {0}).", drawRegionCount),
+      confirmText: tr("Применить"),
+    });
+    if (ok) applyDrawingToModel();
+  }, [applyDrawingToModel, drawRegionCount]);
+
   // «Рисование» — такой же режим, как 3D-модель или все DXF: при входе макеты
   // раскладываются на независимые контуры и отрезки (переносы и повороты учтены),
   // дальше работа идёт только с ними — понятий «фигура» и «внутренний контур» нет.
   // Rəsm macetlərdən qurulur. Macetlər dəyişməyibsə əvvəlki rəsm olduğu kimi qalır;
   // dəyişibsə və rəsmdə öz düzəlişlər varsa, istifadəçidən soruşulur — rəsm səssizcə silinmir.
   const handleViewMode = useCallback(async (mode) => {
+    // Выход из рисования с неприменёнными правками: спросить, переносить ли их в модель.
+    if (viewMode === "draw" && mode !== "draw" && drawChangedSinceSync()) {
+      const ok = await confirmDialog({
+        title: tr("Применить изменения рисунка к модели?"),
+        description: tr("Рисунок отличается от 3D-модели. Фигуры модели будут заменены замкнутыми областями рисунка (фигур: {0}).", drawRegionCount),
+        confirmText: tr("Применить"),
+        cancelText: tr("Оставить модель без изменений"),
+      });
+      if (ok) applyDrawingToModel();
+      else drawDeclinedRef.current = drawObjects;
+    }
     if (mode === "draw" && viewMode !== "draw") {
       const source = drawSourceRef.current;
       const edited = drawObjects.length > 0 && drawObjects !== source.objects;
@@ -976,7 +1163,7 @@ export default function DatasheetConstructor() {
       setViewResetVersion((v) => v + 1);
     }
     setViewMode(mode);
-  }, [figures, drawObjects, viewMode]);
+  }, [figures, drawObjects, viewMode, drawChangedSinceSync, applyDrawingToModel, drawRegionCount]);
 
   // Rəsmdə geri al / irəli al: hər dəyişiklik (trim, union, bölmə, təpə, silmə) bir addımdır.
   const drawHistoryRef = useRef({ past: [], future: [], last: null, skip: false });
@@ -1251,24 +1438,95 @@ export default function DatasheetConstructor() {
     setDrawSelectedVertex(null);
   };
 
-  const handleAddSquare = () => {
-    addDrawObject([
-      { x: -100, y: -100 },
-      { x: 100, y: -100 },
-      { x: 100, y: 100 },
-      { x: -100, y: 100 },
-    ], true);
-  };
+  // Скругление угла инструментом: щелчок по вершине.
+  const handleFilletAt = useCallback((id, index) => {
+    const obj = drawObjects.find((o) => o.id === id);
+    if (!obj) return;
+    const pts = filletVertex(obj.points, obj.closed, index, filletRadius);
+    if (!pts) {
+      notify(tr("Этот угол нельзя скруглить: нужен угол между двумя прямыми рёбрами."), "error");
+      return;
+    }
+    updateDrawObject(id, pts);
+    setDrawSelectedIds([id]);
+    setDrawSelectedVertex(null);
+  }, [drawObjects, filletRadius, updateDrawObject]);
 
-  // Дуга добавляется одной дугой (bulge), а не набором отрезков.
-  const handleAddArc = () => {
-    addDrawObject([{ x: -100, y: 0, bulge: -1 }, { x: 100, y: 0 }], false);
-  };
+  const handleFilletAll = useCallback(() => {
+    if (!drawSelectedIds.length) {
+      notify(tr("Выберите объект, у которого нужно скруглить углы."), "error");
+      return;
+    }
+    setDrawObjects((prev) => prev.map((o) => (drawSelectedIds.includes(o.id) && !o.ellipse
+      ? { ...o, points: filletAll(o.points, o.closed, filletRadius) }
+      : o)));
+    setDrawSelectedVertex(null);
+  }, [drawSelectedIds, filletRadius]);
 
-  // Окружность — настоящая окружность без вершин (две дуги, в DXF — CIRCLE).
-  const handleAddCircle = () => {
-    addDrawObject(circleContour(0, 0, 100), true);
-  };
+  // Правка размера (сторона, угол, радиус, диаметр, полуось) любого объекта:
+  // со щелчка по подписи на холсте или по значению в левой панели.
+  const editObjectDimension = useCallback((id, kind, index, value) => {
+    const obj = drawObjects.find((o) => o.id === id);
+    if (!obj) return tr("Объект не найден");
+    if (!(value > 0)) return tr("Введите положительное число");
+    const pts = editDimension(obj, kind, index, value);
+    if (!pts) {
+      if (kind === "r") return tr("Радиус меньше половины хорды дуги");
+      if (kind === "a") return tr("Угол меняется только между прямыми рёбрами");
+      if (kind === "s") return tr("Длину дуги задайте её радиусом");
+      return tr("Этот размер нельзя изменить");
+    }
+    updateDrawObject(id, pts);
+    return null;
+  }, [drawObjects, updateDrawObject]);
+
+  const handleEditDimensionLabel = useCallback((key, value) => {
+    const k = parseDimensionKey(key);
+    return k ? editObjectDimension(k.id, k.kind, k.index, value) : tr("Этот размер нельзя изменить");
+  }, [editObjectDimension]);
+
+  // Выравнивание и распределение выделенных объектов (Ctrl+Z возвращает).
+  const handleAlign = useCallback((mode, ref) => {
+    const need = ref === "sheet" ? 1 : 2;
+    if (drawSelectedIds.length < need) {
+      notify(ref === "sheet" ? tr("Выделите объекты для выравнивания.") : tr("Выделите два и больше объектов (рамкой или с Ctrl) или выберите «листа»."), "error");
+      return;
+    }
+    setDrawObjects((prev) => alignObjects(prev, drawSelectedIds, mode, ref, workPlane));
+  }, [drawSelectedIds, workPlane]);
+
+  const handleDistribute = useCallback((axis, gap) => {
+    const need = gap === null ? 3 : 2;
+    if (drawSelectedIds.length < need) {
+      notify(gap === null ? tr("Для равных промежутков выделите три и больше объектов или задайте зазор.") : tr("Выделите два и больше объектов."), "error");
+      return;
+    }
+    if (gap !== null && !Number.isFinite(gap)) {
+      notify(tr("Зазор — число в мм."), "error");
+      return;
+    }
+    setDrawObjects((prev) => distributeObjects(prev, drawSelectedIds, axis, gap));
+  }, [drawSelectedIds]);
+
+  const handleStraighten = useCallback((maxDeg) => {
+    const ids = drawSelectedIds.length ? drawSelectedIds : drawObjects.filter((o) => !o.hidden).map((o) => o.id);
+    const res = straightenObjects(drawObjects, ids, maxDeg);
+    if (!res.count) {
+      notify(tr("Перекошенных объектов (до {0}°) нет.", maxDeg));
+      return;
+    }
+    setDrawObjects(res.objects);
+    notify(tr("Выпрямлено объектов: {0}", res.count), "success");
+  }, [drawObjects, drawSelectedIds]);
+
+  // Поворот выделенных объектов на угол (против часовой) вокруг общего центра.
+  const rotateSelectedObjects = useCallback((deg) => {
+    if (!deg || !drawSelectedIds.length) return;
+    const selected = drawObjects.filter((o) => drawSelectedIds.includes(o.id));
+    const c = pointsCenter(selected.flatMap((o) => objectPolyline(o)));
+    setDrawObjects((prev) => prev.map((o) => (drawSelectedIds.includes(o.id) ? { ...o, points: rotatePoints(o.points, c, deg) } : o)));
+    setDrawSelectedVertex(null);
+  }, [drawObjects, drawSelectedIds]);
 
   useEffect(() => {
     if (!drawMode) return;
@@ -1276,13 +1534,19 @@ export default function DatasheetConstructor() {
       if (e.key !== 'Delete' && e.key !== 'Backspace') return;
       const tag = (e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      if (drawSelectedVertex == null) return;
-      e.preventDefault();
-      handleDeleteVertex();
+      // Выбрана вершина — удаляется вершина; иначе — все выделенные объекты
+      // (кликом или рамкой). Вернуть можно Ctrl+Z.
+      if (drawSelectedVertex != null) {
+        e.preventDefault();
+        handleDeleteVertex();
+      } else if (drawSelectedIds.length) {
+        e.preventDefault();
+        deleteSelectedObjects();
+      }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [drawMode, drawSelectedVertex, handleDeleteVertex]);
+  }, [drawMode, drawSelectedVertex, handleDeleteVertex, drawSelectedIds, deleteSelectedObjects]);
 
   const can = { delete: true, rename: true };
 
@@ -1339,6 +1603,9 @@ export default function DatasheetConstructor() {
               measurements={measurements}
               showDims={showDims}
               onAddMeasurement={addMeasurement}
+              drawShapeOptions={drawShapeOptions}
+              onFilletAt={handleFilletAt}
+              onEditDimension={handleEditDimensionLabel}
             />
           )}
           {!activeTab && (
@@ -1404,6 +1671,8 @@ export default function DatasheetConstructor() {
                     index={selectedDrawIndex}
                     selectedVertex={drawSelectedVertex}
                     onSplit={handleSplitDrawObject}
+                    onRotate={rotateSelectedObjects}
+                    onEditDimension={(kind, index, value) => editObjectDimension(selectedDrawObject?.id, kind, index, value)}
                   />
                 </div>
                 <div className="space-y-2 border-t border-zinc-200 pt-3">
@@ -1415,6 +1684,15 @@ export default function DatasheetConstructor() {
                     {layoutDraft
                       ? (layoutDraft.kind === "ring" ? tr("Макет между контурами.") : tr("Заполненный макет по контуру."))
                       : tr("Выделите один замкнутый контур либо два — один внутри другого.")}
+                  </p>
+                  <Button variant="outline" className="w-full gap-1.5" onClick={handleApplyDrawing} disabled={!drawRegionCount} title={tr("Замкнутые контуры рисунка заменят фигуры 3D-модели и «Все DXF»")}>
+                    <Box className="w-4 h-4" />
+                    {tr("Применить к модели")}
+                  </Button>
+                  <p className="text-[11px] leading-tight text-zinc-500">
+                    {drawRegionCount
+                      ? tr("Замкнутых областей в рисунке: {0} — столько фигур будет в модели.", drawRegionCount)
+                      : tr("В рисунке нет замкнутых областей.")}
                   </p>
                   <div className="grid grid-cols-2 gap-2">
                     <Button variant="outline" onClick={exportDrawDxf}>DXF</Button>
@@ -1506,6 +1784,7 @@ export default function DatasheetConstructor() {
             <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setSettingsOpen(true)}>
               <Settings className="w-3.5 h-3.5" /> {tr("Настройки")}
             </Button>
+            {languageSwitch}
             <Button size="sm" variant="outline" className="ml-auto gap-1.5 text-destructive" onClick={() => logout(true)}>
               <LogOut className="w-3.5 h-3.5" /> {tr("Выход")}
             </Button>
@@ -1585,6 +1864,7 @@ export default function DatasheetConstructor() {
           </Button>
 
           <div className="h-6 w-px bg-zinc-200 mx-1" />
+          {languageSwitch}
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1672,6 +1952,8 @@ export default function DatasheetConstructor() {
                   index={selectedDrawIndex}
                   selectedVertex={drawSelectedVertex}
                   onSplit={handleSplitDrawObject}
+                  onRotate={rotateSelectedObjects}
+                  onEditDimension={(kind, index, value) => editObjectDimension(selectedDrawObject?.id, kind, index, value)}
                 />
               </div>
             </>
@@ -1790,6 +2072,9 @@ export default function DatasheetConstructor() {
               measurements={measurements}
               showDims={showDims}
               onAddMeasurement={addMeasurement}
+              drawShapeOptions={drawShapeOptions}
+              onFilletAt={handleFilletAt}
+              onEditDimension={handleEditDimensionLabel}
             />
           )}
           {!drawMode && isEmptyProject && (
@@ -1820,9 +2105,16 @@ export default function DatasheetConstructor() {
                 onClear={clearDrawObjects}
                 onDeleteObject={deleteSelectedObjects}
                 hasSelection={drawSelectedIds.length > 0}
-                onAddSquare={handleAddSquare}
-                onAddArc={handleAddArc}
-                onAddCircle={handleAddCircle}
+                shapeFrom={shapeFrom}
+                onShapeFromChange={setShapeFrom}
+                polygonSides={polygonSides}
+                onPolygonSidesChange={setPolygonSides}
+                filletRadius={filletRadius}
+                onFilletRadiusChange={setFilletRadius}
+                onFilletAll={handleFilletAll}
+                onAlign={handleAlign}
+                onDistribute={handleDistribute}
+                onStraighten={handleStraighten}
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
                 onUnion={handleUnionObjects}
@@ -1879,6 +2171,15 @@ export default function DatasheetConstructor() {
                       ? tr("Макет между контурами: заполнится область между внешним и внутренним.")
                       : tr("Заполненный макет по выделенному замкнутому контуру."))
                     : tr("Выделите один замкнутый контур либо два — один внутри другого.")}
+                </p>
+                <Button variant="outline" className="w-full gap-1.5" onClick={handleApplyDrawing} disabled={!drawRegionCount} title={tr("Замкнутые контуры рисунка заменят фигуры 3D-модели и «Все DXF»")}>
+                  <Box className="w-4 h-4" />
+                  {tr("Применить к модели")}
+                </Button>
+                <p className="text-[11px] leading-tight text-zinc-500">
+                  {drawRegionCount
+                    ? tr("Замкнутых областей в рисунке: {0} — столько фигур будет в модели.", drawRegionCount)
+                    : tr("В рисунке нет замкнутых областей.")}
                 </p>
                 <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground pt-1">{tr("Экспорт всего видимого")}</div>
                 <div className="grid grid-cols-2 gap-2">

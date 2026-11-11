@@ -9,13 +9,30 @@ export const LANGUAGES = [
   { value: "az", label: "Azərbaycan" },
 ];
 
+// Страница входа и приложение делят язык через cookie dxf_lang (её пишет и сервер).
+const COOKIE = "dxf_lang";
+const known = (value) => LANGUAGES.some((l) => l.value === value);
+
+function readCookie() {
+  try {
+    const item = document.cookie.split(";").map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`));
+    return item ? item.slice(COOKIE.length + 1) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Сначала cookie: её пишут и кнопки AZ/RU на странице входа, и приложение.
 function readLanguage() {
+  const cookie = typeof document !== "undefined" ? readCookie() : null;
+  if (known(cookie)) return cookie;
   try {
     const saved = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
-    return LANGUAGES.some((l) => l.value === saved) ? saved : "az";
+    if (known(saved)) return saved;
   } catch {
-    return "az";
+    // localStorage может быть недоступен.
   }
+  return "az";
 }
 
 const language = readLanguage();
@@ -23,11 +40,13 @@ const language = readLanguage();
 export const getLanguage = () => language;
 
 export function setLanguage(value) {
+  if (!known(value)) return;
   try {
     localStorage.setItem(STORAGE_KEY, value);
   } catch {
-    return;
+    // Останется cookie.
   }
+  document.cookie = `${COOKIE}=${value}; path=/dxf; max-age=31536000; samesite=lax`;
   window.location.reload();
 }
 

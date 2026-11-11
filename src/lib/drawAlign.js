@@ -1,0 +1,163 @@
+// Выравнивание в рисовании.
+// 1) Умные направляющие: при переносе объекта, правке вершины и рисовании точка
+//    или габарит «прилипают» к краям, центрам и вершинам других объектов и листа.
+// 2) Кнопки выравнивания и распределения выделенных объектов.
+// 3) Выпрямление слегка перекошенных объектов (импорт, скан, AI по фото).
+import { objectPolyline } from "./drawObjects";
+import { copyContourPoint } from "./contourArcs";
+import { pointsCenter, rotatePoints } from "./drawShapes";
+import { ellipseAxes } from "./drawEllipse";
+
+const round = (v) => Math.round(v * 100) / 100;
+
+export function objectBox(obj) {
+  return pointsCenter(objectPolyline(obj));
+}
+
+// Линии, к которым прилипают: края и центры габаритов, вершины объектов, края
+// и центр листа. exclude(obj, i) — пропустить объект целиком (i = -1) или вершину.
+export function guideTargets(objects = [], { exclude = () => false, sheet = null, maxVertices = 4000 } = {}) {
+  const xs = [], ys = [];
+  let vertexCount = 0;
+  for (const o of objects) {
+    if (!o || o.hidden || exclude(o, -1)) continue;
+    const b = objectBox(o);
+    if (!Number.isFinite(b.minX)) continue;
+    xs.push(b.minX, b.x, b.maxX);
+    ys.push(b.minY, b.y, b.maxY);
+    if (o.ellipse) continue;
+    (o.points || []).forEach((p, i) => {
+      if (exclude(o, i) || vertexCount >= maxVertices) return;
+      vertexCount++;
+      xs.push(p.x);
+      ys.push(p.y);
+    });
+  }
+  if (sheet && sheet.width > 0 && sheet.height > 0) {
+    xs.push(-sheet.width / 2, 0, sheet.width / 2);
+    ys.push(-sheet.height / 2, 0, sheet.height / 2);
+  }
+  return { xs, ys };
+}
+
+function nearest(values, targets, tol) {
+  let best = null;
+  for (const v of values) {
+    for (const t of targets) {
+      const d = t - v;
+      if (Math.abs(d) <= tol && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, at: t };
+    }
+  }
+  return best;
+}
+
+// Перенос габарита: поправка dx/dy, при которой край или центр габарита совпадёт
+// с направляющей, и сами направляющие (gx, gy) для показа.
+export function snapBox(box, targets, tol) {
+  const sx = nearest([box.minX, box.x, box.maxX], targets.xs, tol);
+  const sy = nearest([box.minY, box.y, box.maxY], targets.ys, tol);
+  return { dx: sx ? sx.d : 0, dy: sy ? sy.d : 0, gx: sx ? sx.at : null, gy: sy ? sy.at : null };
+}
+
+// Точка (вершина, угол рисуемой фигуры): x и y прилипают по отдельности.
+export function snapPoint(p, targets, tol) {
+  const sx = nearest([p.x], targets.xs, tol);
+  const sy = nearest([p.y], targets.ys, tol);
+  return { x: sx ? sx.at : p.x, y: sy ? sy.at : p.y, gx: sx ? sx.at : null, gy: sy ? sy.at : null };
+}
+
+const moveObject = (o, dx, dy) => ({
+  ...o,
+  points: o.points.map((p) => ({ ...copyContourPoint(p), x: round(p.x + dx), y: round(p.y + dy) })),
+});
+
+// Выравнивание выделенных: mode — left | hcenter | right | top | vcenter | bottom;
+// ref — selection (общий габарит), first (первый выделенный) или sheet (лист).
+export function alignObjects(objects, ids, mode, ref = "selection", sheet = null) {
+  const sel = objects.filter((o) => ids.includes(o.id));
+  if (!sel.length) return objects;
+  const boxes = new Map(sel.map((o) => [o.id, objectBox(o)]));
+  let target;
+  if (ref === "sheet" && sheet) {
+    target = { minX: -sheet.width / 2, maxX: sheet.width / 2, x: 0, minY: -sheet.height / 2, maxY: sheet.height / 2, y: 0 };
+  } else if (ref === "first") {
+    target = boxes.get(ids.find((id) => boxes.has(id)));
+  } else {
+    target = pointsCenter([...boxes.values()].flatMap((b) => [{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY }]));
+  }
+  return objects.map((o) => {
+    const b = boxes.get(o.id);
+    if (!b) return o;
+    const dx = mode === "left" ? target.minX - b.minX : mode === "right" ? target.maxX - b.maxX : mode === "hcenter" ? target.x - b.x : 0;
+    const dy = mode === "bottom" ? target.minY - b.minY : mode === "top" ? target.maxY - b.maxY : mode === "vcenter" ? target.y - b.y : 0;
+    return dx || dy ? moveObject(o, dx, dy) : o;
+  });
+}
+
+// Распределение по оси x или y. gap = null — равные промежутки между крайними
+// объектами (нужно 3 и больше); gap = число — промежуток в мм от первого объекта.
+export function distributeObjects(objects, ids, axis = "x", gap = null) {
+  const sel = objects.filter((o) => ids.includes(o.id)).map((o) => ({ o, b: objectBox(o) }));
+  if (sel.length < 2 || (gap === null && sel.length < 3)) return objects;
+  const lo = axis === "x" ? "minX" : "minY", hi = axis === "x" ? "maxX" : "maxY";
+  sel.sort((a, b) => a.b[lo] - b.b[lo]);
+  const sizes = sel.map((s) => s.b[hi] - s.b[lo]);
+  const span = sel[sel.length - 1].b[hi] - sel[0].b[lo];
+  const step = gap !== null ? gap : (span - sizes.reduce((s, v) => s + v, 0)) / (sel.length - 1);
+  const shifts = new Map();
+  let pos = sel[0].b[lo];
+  sel.forEach((s, k) => {
+    shifts.set(s.o.id, pos - s.b[lo]);
+    pos += sizes[k] + step;
+  });
+  return objects.map((o) => {
+    const d = shifts.get(o.id);
+    if (!d) return o;
+    return axis === "x" ? moveObject(o, d, 0) : moveObject(o, 0, d);
+  });
+}
+
+// Перекос объекта: угол его самого длинного прямого ребра к ближайшей оси.
+export function skewAngle(obj) {
+  const pts = obj.points || [];
+  // Эллипс: перекос его оси (точки осей задают поворот).
+  if (obj.ellipse) {
+    const a = ellipseAxes(pts);
+    if (!a) return 0;
+    let dev = ((Math.atan2(a.U.y, a.U.x) * 180) / Math.PI) % 90;
+    if (dev > 45) dev -= 90;
+    if (dev < -45) dev += 90;
+    return dev;
+  }
+  const n = pts.length;
+  const count = obj.closed ? n : n - 1;
+  let best = null;
+  for (let i = 0; i < count; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    if (Number(a.bulge)) continue;
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (!best || l > best.l) best = { l, ang: (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI };
+  }
+  if (!best) return 0;
+  let dev = best.ang % 90;
+  if (dev > 45) dev -= 90;
+  if (dev < -45) dev += 90;
+  return dev;
+}
+
+// Выпрямление: объект с перекосом до maxDeg поворачивается вокруг своего центра
+// так, чтобы его главное ребро стало строго горизонтальным или вертикальным.
+export function straightenObjects(objects, ids, maxDeg = 3) {
+  let count = 0;
+  const out = objects.map((o) => {
+    if (!ids.includes(o.id)) return o;
+    const dev = skewAngle(o);
+    if (Math.abs(dev) < 1e-3 || Math.abs(dev) > maxDeg) return o;
+    count++;
+    // Эллипс поворачивается вокруг своего центра, остальные — вокруг центра габарита.
+    const ax = o.ellipse ? ellipseAxes(o.points) : null;
+    const c = ax ? { x: ax.cx, y: ax.cy } : objectBox(o);
+    return { ...o, points: rotatePoints(o.points, c, -dev) };
+  });
+  return { objects: out, count };
+}

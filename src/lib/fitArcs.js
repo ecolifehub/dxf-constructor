@@ -9,6 +9,7 @@ const MIN_POINTS = 4; // в дуге не меньше четырёх точек
 const MIN_BULGE = 0.05; // дуга короче ~11° ничего не меняет
 const MAX_BULGE = 3.5; // развёртка до ~290°: почти полный круг — это уже окружность
 const MAX_STEP = 0.45; // шаг между точками до ~26°: у разбитой дуги шаг мелкий
+const MAX_CHORD_RATIO = 2.5; // у разбитой дуги шаги почти равны; длинная прямая рядом с дугой — не её часть
 
 // Окружность через три точки прогона (начало, середину, конец): для разбитой
 // дуги она совпадает с исходной, поэтому дуга восстанавливается точно.
@@ -64,6 +65,16 @@ function sharpestIndex(pts) {
   return best;
 }
 
+function longestEdgeStart(pts) {
+  let best = 0, bestLen = -1;
+  for (let i = 0; i < pts.length; i++) {
+    const q = pts[(i + 1) % pts.length];
+    const len = Math.hypot(q.x - pts[i].x, q.y - pts[i].y);
+    if (len > bestLen) { bestLen = len; best = i; }
+  }
+  return best;
+}
+
 // points — точки объекта (без дуг). Возвращает точки, где прогоны дуг заменены
 // одним ребром с bulge; если дуг нет, возвращает исходные точки.
 export function fitArcsInPolyline(points, { closed = true } = {}) {
@@ -75,8 +86,11 @@ export function fitArcsInPolyline(points, { closed = true } = {}) {
   let pts = src;
   let seamTurn = 0;
   if (closed) {
-    const s = sharpestIndex(src);
+    let s = sharpestIndex(src);
     seamTurn = turnAt(src, s);
+    // Острого угла нет (скруглённый прямоугольник, паз): шов ставится в начало
+    // самой длинной стороны — это стык прямой и дуги, и дуга не рвётся на шве.
+    if (seamTurn <= 0.6) s = longestEdgeStart(src);
     if (s > 0) pts = [...src.slice(s), ...src.slice(0, s)];
   }
   // Шов на настоящем углу: тогда дуга может занимать весь контур, а замыкающее
@@ -90,10 +104,11 @@ export function fitArcsInPolyline(points, { closed = true } = {}) {
     let best = null;
     // Прогон не выходит за пределы массива: иначе дуга заворачивалась бы через
     // шов и развёртка считалась бы дважды.
-    const maxLen = !closed ? count - i : (i === 0 ? (seamIsCorner ? count : count - 1) : count - i);
+    // У замкнутого контура последняя дуга может закончиться в точке шва.
+    const maxLen = !closed ? count - i : (i === 0 ? (seamIsCorner ? count : count - 1) : count + 1 - i);
     for (let len = MIN_POINTS; len <= maxLen; len++) {
       const run = [];
-      for (let k = 0; k < len; k++) run.push(pts[i + k]);
+      for (let k = 0; k < len; k++) run.push(pts[(i + k) % count]);
       const c = fitCircle(run);
       if (!c) break;
       const tol = Math.max(c.r * TOL_RATIO, TOL_MM);
@@ -112,6 +127,15 @@ export function fitArcsInPolyline(points, { closed = true } = {}) {
       let maxStep = 0;
       for (let k = 1; k < len; k++) maxStep = Math.max(maxStep, Math.abs(sweepOf([run[k - 1], run[k]], c)));
       if (maxStep > MAX_STEP) break; // крупные шаги — это угол многоугольника, а не разбитая дуга
+      // Длинная прямая сторона, касательная к дуге (скруглённый прямоугольник,
+      // паз), иначе попала бы в одну огромную дугу вместе со скруглением.
+      let minChord = Infinity, maxChord = 0;
+      for (let k = 1; k < len; k++) {
+        const ch = Math.hypot(run[k].x - run[k - 1].x, run[k].y - run[k - 1].y);
+        minChord = Math.min(minChord, ch);
+        maxChord = Math.max(maxChord, ch);
+      }
+      if (maxChord > minChord * MAX_CHORD_RATIO) break;
       best = { len, bulge };
     }
     if (best) {

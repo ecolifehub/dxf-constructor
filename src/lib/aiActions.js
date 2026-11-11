@@ -6,6 +6,7 @@ import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
 import { cutHolesInFigure, figureLocalBox, unionFigures } from "@/lib/shapeUnion";
 import { figuresToObjects, objectBounds } from "@/lib/drawObjects";
 import { tr } from "@/lib/i18n";
+import { applyDrawAction, buildDrawContext, cleanDrawAction, describeDrawAction } from "@/lib/aiDraw";
 
 const MAX_MM = 100000;
 const MAX_ACTIONS = 40;
@@ -97,6 +98,7 @@ const optional = (value, check) => value === undefined || check(value);
 function cleanAction(raw) {
   if (!raw || typeof raw !== "object") return null;
   const { type } = raw;
+  if (typeof type === "string" && type.startsWith("draw_")) return cleanDrawAction(raw);
   const index = optional(raw.index, isIndex) ? raw.index : null;
   if (index === null) return null;
   switch (type) {
@@ -205,6 +207,7 @@ export function historyContent(message) {
 }
 
 export function describeAction(action) {
+  if (action.type.startsWith("draw_")) return describeDrawAction(action);
   const n = action.index ? ` №${action.index}` : "";
   switch (action.type) {
     case "new_project": return tr("Новый проект");
@@ -246,6 +249,11 @@ const patchFigure = (state, position, patch) => {
 
 function applyOne(state, action, deps) {
   const { makeFigure, baseData, emptyData, exportDefaults, templates } = deps;
+  if (action.type.startsWith("draw_")) {
+    state.drawObjects = applyDrawAction(state.drawObjects || [], action);
+    state.drawChanged = true;
+    return;
+  }
   switch (action.type) {
     case "new_project":
       state.figures = [makeFigure(emptyData)];
@@ -424,11 +432,13 @@ function worldBounds(figure) {
   }
 }
 
-export function buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang }) {
+export function buildAiContext({ figures, activeIndex, workPlane, viewMode, templates, lang, drawObjects, drawSelectedIds, attachment }) {
   return {
     lang,
     workPlane,
     viewMode,
+    attachment,
+    drawing: viewMode === "draw" || attachment ? buildDrawContext(drawObjects || [], drawSelectedIds || []) : undefined,
     selectedFigure: activeIndex + 1,
     figures: figures.slice(0, 60).map((figure, i) => {
       const data = {};

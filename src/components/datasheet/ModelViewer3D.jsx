@@ -7,7 +7,9 @@ import { transformPiece } from "@/lib/pieceTransform";
 import { pointInPolygon } from "@/lib/dxfSplit";
 import { copyContourPoint, edgePathPoints, getFullCircle } from "@/lib/contourArcs";
 import { objectPolyline, objectBounds, offsetObjectPoints } from "@/lib/drawObjects";
-import { ellipsePolyline, resizeEllipseHandle } from "@/lib/drawEllipse";
+import { ellipseAxisPoints, ellipsePolyline, resizeEllipseHandle } from "@/lib/drawEllipse";
+import { guideTargets, objectBox, snapBox, snapPoint } from "@/lib/drawAlign";
+import { arcThrough, bulgeThrough, circleFromDrag, edgeMidpoint, ellipseFromDrag, parseDimensionKey, pointsCenter, polygonFromDrag, rectFromDrag, rotatePoints, setArcRadius } from "@/lib/drawShapes";
 import {
   createOffsetPreview,
   updateOffsetPreview,
@@ -16,6 +18,7 @@ import {
 import ViewerChips from "./ViewerChips";
 import { makeTextSprite, drawLabel, measureText, measureInfo, dimensionLabels, pickLabelSprite, fmtMm } from "@/lib/measureLabels";
 import { tr } from "@/lib/i18n";
+import { useStoredState } from "@/hooks/use-stored-state";
 
 function makeNumberSprite(num, color) {
   const canvas = document.createElement("canvas");
@@ -110,6 +113,131 @@ function getMmBounds(data) {
   return { minX, maxX, minY, maxY };
 }
 
+// Рамка выделения (мм): window — все точки объекта внутри; crossing — объект
+// задевает рамку (точка внутри или ребро пересекает её сторону).
+function objectInBox(pts, r, crossing, closed) {
+  if (!pts.length) return false;
+  const inside = (p) => p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1;
+  if (!crossing) return pts.every(inside);
+  if (pts.some(inside)) return true;
+  const segHits = (a, b, c, d) => {
+    const den = (b.x - a.x) * (d.y - c.y) - (b.y - a.y) * (d.x - c.x);
+    if (Math.abs(den) < 1e-12) return false;
+    const t = ((c.x - a.x) * (d.y - c.y) - (c.y - a.y) * (d.x - c.x)) / den;
+    const u = ((c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x)) / den;
+    return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+  };
+  const corners = [{ x: r.x0, y: r.y0 }, { x: r.x1, y: r.y0 }, { x: r.x1, y: r.y1 }, { x: r.x0, y: r.y1 }];
+  const n = pts.length;
+  const count = closed ? n : n - 1;
+  for (let i = 0; i < count; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    for (let k = 0; k < 4; k++) if (segHits(a, b, corners[k], corners[(k + 1) % 4])) return true;
+  }
+  return false;
+}
+
+// Точки нарисованной фигуры по введённым размерам: начальная точка протяжки
+// (угол или центр) остаётся на месте, направление протяжки сохраняется.
+function promptPoints(meta, v) {
+  const { tool, p0, sx, sy, fromCenter } = meta;
+  if (tool === "rect" || tool === "ellipse" || (tool === "polygon" && !fromCenter)) {
+    const w = v.w, h = v.h;
+    const p1 = fromCenter ? { x: p0.x + w / 2, y: p0.y + h / 2 } : { x: p0.x + sx * w, y: p0.y + sy * h };
+    if (tool === "rect") return { points: rectFromDrag(p0, p1, { fromCenter }).points };
+    if (tool === "ellipse") {
+      const el = ellipseFromDrag(p0, p1, { fromCenter });
+      return { points: ellipseAxisPoints(el.cx, el.cy, el.rx, el.ry) };
+    }
+    return { points: polygonFromDrag(p0, p1, { fromCenter: false, sides: meta.sides }).points };
+  }
+  if (tool === "circle") {
+    const d = v.d;
+    const p1 = fromCenter ? { x: p0.x + d / 2, y: p0.y } : { x: p0.x + sx * d, y: p0.y + sy * d };
+    return { points: circleFromDrag(p0, p1, { fromCenter }).points };
+  }
+  if (tool === "polygon") {
+    const r = v.d / 2;
+    return { points: polygonFromDrag(p0, { x: p0.x + Math.cos(meta.a0) * r, y: p0.y + Math.sin(meta.a0) * r }, { fromCenter: true, sides: meta.sides }).points };
+  }
+  if (tool === "rotate") return { points: rotatePoints(meta.base, { x: meta.cx, y: meta.cy }, v.ang) };
+  if (tool === "arc") {
+    const a = { x: meta.start.x, y: meta.start.y };
+    const b = { x: Math.round((a.x + meta.dir.x * v.c) * 100) / 100, y: Math.round((a.y + meta.dir.y * v.c) * 100) / 100 };
+    if (!meta.bulge) return { points: [a, b] };
+    const pts = [{ ...a, bulge: meta.bulge }, b];
+    if (v.r === undefined) return { points: pts };
+    const out = setArcRadius(pts, false, 0, v.r);
+    return out ? { points: out } : { error: tr("Радиус меньше половины хорды") };
+  }
+  return null;
+}
+
+// Поля размеров после протяжки: Enter — следующее поле, на последнем — готово;
+// Tab — между полями; Esc — оставить как нарисовано.
+function ShapeSizePrompt({ prompt, onApply, onClose }) {
+  const [values, setValues] = useState(() => Object.fromEntries(prompt.fields.map((f) => [f.key, String(f.value)])));
+  const [step, setStep] = useState(0);
+  const [error, setError] = useState("");
+  const refs = useRef([]);
+  useEffect(() => {
+    const el = refs.current[step];
+    if (el) { el.focus(); el.select(); }
+  }, [step]);
+  // Поля после текущего, помеченные later (радиус дуги), ещё не применяются:
+  // новая хорда сначала сохраняет изгиб, радиус задают следующим шагом.
+  const numbers = (upTo) => Object.fromEntries(prompt.fields
+    .filter((f, i) => !(f.later && i > upTo))
+    .map((f) => [f.key, Number(String(values[f.key]).replace(",", "."))]));
+  const apply = (upTo = prompt.fields.length - 1) => {
+    const nums = numbers(upTo);
+    const bad = prompt.fields.some((f) => f.key in nums && (f.signed ? !Number.isFinite(nums[f.key]) : !(nums[f.key] > 0)));
+    if (bad) { setError(tr("Введите положительное число")); return false; }
+    const err = onApply(nums);
+    if (err) { setError(err); return false; }
+    return true;
+  };
+  return (
+    <div
+      className="absolute z-30 flex items-center gap-1.5 rounded-lg border border-blue-300 bg-white px-2 py-1.5 shadow-lg"
+      style={{ left: prompt.x + 14, top: prompt.y + 14 }}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      {prompt.fields.map((f, i) => (
+        <label key={f.key} className={`flex items-center gap-1 text-[11px] ${i === step ? "text-blue-700" : "text-zinc-500"}`}>
+          {f.label}
+          <input
+            ref={(el) => { refs.current[i] = el; }}
+            value={values[f.key]}
+            inputMode="decimal"
+            onFocus={() => setStep(i)}
+            onChange={(e) => { setValues({ ...values, [f.key]: e.target.value }); setError(""); }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
+              if (e.key !== "Enter") return;
+              e.preventDefault();
+              if (!apply(i)) return;
+              // У дуги новая хорда при том же изгибе меняет и радиус — показываем его.
+              if (prompt.meta?.tool === "arc" && f.key === "c" && prompt.meta.bulge && values.r !== undefined) {
+                const c = Number(String(values.c).replace(",", "."));
+                const r = c / (2 * Math.sin(2 * Math.atan(Math.abs(prompt.meta.bulge))));
+                setValues((v) => ({ ...v, r: String(Math.round(r * 10) / 10) }));
+              }
+              if (i < prompt.fields.length - 1) setStep(i + 1);
+              else onClose();
+            }}
+            className={`w-20 rounded border px-1.5 py-0.5 text-right font-mono text-xs focus:outline-none ${i === step ? "border-blue-600 ring-1 ring-blue-600" : "border-zinc-300"}`}
+          />
+          <span className="text-zinc-400">{f.unit || tr("мм")}</span>
+        </label>
+      ))}
+      <button type="button" title={tr("Готово")} onClick={() => { if (apply()) onClose(); }} className="rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-blue-700">↵</button>
+      <button type="button" title={tr("Оставить как нарисовано (Esc)")} onClick={onClose} className="rounded px-1 text-zinc-400 hover:text-zinc-700">✕</button>
+      {error && <span className="absolute left-0 top-full mt-1 whitespace-nowrap rounded bg-red-600 px-2 py-0.5 text-[11px] text-white">{error}</span>}
+    </div>
+  );
+}
+
 export default function ModelViewer3D({
   figures = [],
   activeIndex = 0,
@@ -149,11 +277,27 @@ export default function ModelViewer3D({
   measurements = [],
   showDims = false,
   onAddMeasurement = () => {},
+  drawShapeOptions = { from: "corner", sides: 6 },
+  onFilletAt = () => {},
+  onEditDimension = null,
+  onShapeDrawn = null,
 }) {
   const mountRef = useRef(null);
   const overlayRef = useRef(null);
+  const topRulerRef = useRef(null);
+  const leftRulerRef = useRef(null);
+  const rulerCornerRef = useRef(null);
+  const selectBoxRef = useRef(null);
   const offsetOverlayRef = useRef(null);
   const [offsetChip, setOffsetChip] = useState(null);
+  // Правка размера щелчком по его подписи: поле ввода на месте подписи.
+  const [labelEdit, setLabelEdit] = useState(null);
+  // Размеры только что нарисованной фигуры: поля по очереди, Enter — дальше.
+  const [shapePrompt, setShapePrompt] = useState(null);
+  // Сетка рабочей плоскости в реальных единицах: "mm" (клетка 1 мм), "cm" (1 см) или выключена.
+  const [gridUnit, setGridUnit] = useStoredState("dxf.gridUnit.v2", "cm", (v) => v === null || v === "mm" || v === "cm");
+  // Линейки вдоль верхнего и левого края рабочей плоскости (в см) — только в виде сверху.
+  const [showRuler, setShowRuler] = useStoredState("dxf.showRuler.v2", true, (v) => typeof v === "boolean");
   const stateRef = useRef({ renderer: null, scene: null, camera: null, figGroups: [], raf: null, azimuth: 0, polar: 0, dragging: false, lastX: 0, lastY: 0, dragMode: null, sceneToMm: null, mmToScene: null, topY: 0, handlePos: null, commonScale: 1, orbitCenter: null, orbitRadius: 600, orthoHalfH: 200, fitCamera: null, applyCamera: null, draggingFigure: null });
 
   const activeData = figures[activeIndex]?.data || figures[0]?.data || null;
@@ -174,6 +318,12 @@ export default function ModelViewer3D({
   stateRef.current.onCreateObject = onCreateObject;
   stateRef.current.onTrimAt = onTrimAt;
   stateRef.current.onAddMeasurement = onAddMeasurement;
+  stateRef.current.drawShapeOptions = drawShapeOptions;
+  stateRef.current.onFilletAt = onFilletAt;
+  stateRef.current.onEditDimension = onEditDimension;
+  stateRef.current.onShapeDrawn = onShapeDrawn;
+  stateRef.current.setLabelEdit = setLabelEdit;
+  stateRef.current.setShapePrompt = setShapePrompt;
   // Смещения надписей и сами надписи: смещения живут до конца сеанса рисования.
   if (!stateRef.current.labelOffsets) stateRef.current.labelOffsets = {};
   if (!stateRef.current.labelSprites) stateRef.current.labelSprites = [];
@@ -181,6 +331,26 @@ export default function ModelViewer3D({
 
   // Размер надписи в единицах сцены: она остаётся читаемой при любом масштабе.
   const labelHeight = () => Math.max((stateRef.current.commonScale || 1) * 45, 4);
+
+  // Предпросмотр рисуемой фигуры (прямоугольник, окружность, дуга...) и её размер.
+  const clearShapePreview = useCallback(() => {
+    const st = stateRef.current;
+    for (const key of ["shapePreviewLine", "shapeLabel"]) {
+      const obj = st[key];
+      if (obj && st.overlayGroup) st.overlayGroup.remove(obj);
+      if (obj?.geometry) obj.geometry.dispose();
+      if (obj?.material) obj.material.dispose();
+      st[key] = null;
+    }
+    st.shapeLabelText = null;
+  }, []);
+
+  const cancelShapeDraft = useCallback(() => {
+    const st = stateRef.current;
+    st.shapeDraft = null;
+    st.arcDraft = null;
+    clearShapePreview();
+  }, [clearShapePreview]);
 
   // Начатое измерение живёт до смены инструмента или объекта.
   const clearMeasurePreview = useCallback(() => {
@@ -269,12 +439,138 @@ export default function ModelViewer3D({
     if (cand && Math.abs(value) >= 0.5) st.onCreateObject?.(cand, closed, base && base.ellipse ? { ellipse: true } : null);
   }, [clearDrawOffset]);
 
+  useEffect(() => {
+    stateRef.current.showRuler = showRuler;
+    stateRef.current.rulerKey = null;
+  }, [showRuler]);
+
   // Смена инструмента или объекта не должна тянуть за собой начатую копию.
   useEffect(() => {
     clearDrawOffset();
     clearMeasurePreview();
      
   }, [drawTool, drawSelectedId, drawMode]);
+
+  // Начатая фигура сбрасывается при смене инструмента и по Esc.
+  useEffect(() => {
+    cancelShapeDraft();
+  }, [drawTool, drawMode, cancelShapeDraft]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      const st = stateRef.current;
+      if (st.shapeDraft || st.arcDraft) cancelShapeDraft();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cancelShapeDraft]);
+
+  // Линейки рабочей плоскости: экранные координаты её левого верхнего угла и масштаб
+  // (px на мм) берутся из камеры. Перерисовка — только когда вид изменился.
+  const updateRulers = useCallback((camera, rect) => {
+    const st = stateRef.current;
+    const top = topRulerRef.current, left = leftRulerRef.current;
+    if (!top || !left) return;
+    const pc = st.planeCorner;
+    const isTop = camera.isOrthographicCamera && Math.abs(st.polar || 0) < 1e-6;
+    const show = !!st.showRuler && !!pc && isTop;
+    if (!show) {
+      top.style.display = "none";
+      left.style.display = "none";
+      if (rulerCornerRef.current) rulerCornerRef.current.style.display = "none";
+      st.rulerKey = null;
+      return;
+    }
+    const toScreen = (x, z) => {
+      const v = new THREE.Vector3(x, pc.y, z).project(camera);
+      return { x: (v.x * 0.5 + 0.5) * rect.width, y: (-v.y * 0.5 + 0.5) * rect.height };
+    };
+    const o = toScreen(pc.x, pc.z);
+    const ax = toScreen(pc.x + pc.dirX * 100 * pc.scale, pc.z);
+    const az = toScreen(pc.x, pc.z + pc.dirZ * 100 * pc.scale);
+    // Какая ось плоскости идёт по экрану горизонтально.
+    const xHoriz = Math.abs(ax.x - o.x) >= Math.abs(az.x - o.x);
+    const h = xHoriz ? { d: (ax.x - o.x) / 100, len: pc.wMm } : { d: (az.x - o.x) / 100, len: pc.hMm };
+    const v = xHoriz ? { d: (az.y - o.y) / 100, len: pc.hMm } : { d: (ax.y - o.y) / 100, len: pc.wMm };
+    const key = [o.x, o.y, h.d, v.d, rect.width, rect.height].map((n) => Math.round(n * 100)).join(",");
+    if (key === st.rulerKey) return;
+    st.rulerKey = key;
+    const SIZE = 20;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Лист на экране. Линейки стоят вплотную к его верхнему и левому краю и
+    // занимают только его длину; край вне экрана — линейка прижимается к краю вида.
+    const sx0 = Math.min(o.x, o.x + h.d * h.len), sx1 = Math.max(o.x, o.x + h.d * h.len);
+    const sy0 = Math.min(o.y, o.y + v.d * v.len), sy1 = Math.max(o.y, o.y + v.d * v.len);
+    const clamp = (val, lo, hi) => Math.max(lo, Math.min(hi, val));
+    const topY = clamp(sy0 - SIZE, 0, rect.height - SIZE);
+    const leftX = clamp(sx0 - SIZE, 0, rect.width - SIZE);
+    const tx0 = clamp(sx0, leftX + SIZE, rect.width), tx1 = clamp(sx1, leftX + SIZE, rect.width);
+    const ly0 = clamp(sy0, topY + SIZE, rect.height), ly1 = clamp(sy1, topY + SIZE, rect.height);
+    const draw = (canvas, pos, start, length, origin, pxPerMm, vertical) => {
+      if (length < 2) { canvas.style.display = "none"; return; }
+      const w = vertical ? SIZE : length, hh = vertical ? length : SIZE;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(hh * dpr);
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${hh}px`;
+      canvas.style.left = `${vertical ? pos : start}px`;
+      canvas.style.top = `${vertical ? start : pos}px`;
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, w, hh);
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.strokeRect(0.5, 0.5, w - 1, hh - 1);
+      const pxPerCm = Math.abs(pxPerMm) * 10;
+      if (!(pxPerCm > 0)) return;
+      const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+      const labelStep = steps.find((cm) => cm * pxPerCm >= 50) || 1000;
+      const tickStep = steps.find((cm) => cm * pxPerCm >= 6) || labelStep;
+      const midStep = steps.find((cm) => cm >= tickStep && labelStep % cm === 0 && cm * 2 <= labelStep && cm * pxPerCm >= 12) || tickStep;
+      const o0 = origin - start; // ноль листа в координатах линейки
+      const cmAt = (p) => (p - o0) / (pxPerMm * 10);
+      const c0 = cmAt(0), c1 = cmAt(length);
+      const from = Math.ceil(Math.min(c0, c1) / tickStep) * tickStep;
+      const to = Math.max(c0, c1);
+      ctx.strokeStyle = "#94a3b8";
+      ctx.fillStyle = "#475569";
+      ctx.font = "9px ui-sans-serif, system-ui, sans-serif";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let cm = from; cm <= to + 1e-9; cm += tickStep) {
+        const p = Math.round(o0 + cm * 10 * pxPerMm) + 0.5;
+        const isLabel = Math.abs(cm / labelStep - Math.round(cm / labelStep)) < 1e-9;
+        const isMid = !isLabel && Math.abs(cm / midStep - Math.round(cm / midStep)) < 1e-9;
+        const t = isLabel ? SIZE : isMid ? SIZE * 0.45 : SIZE * 0.25;
+        if (vertical) { ctx.moveTo(SIZE - t, p); ctx.lineTo(SIZE, p); }
+        else { ctx.moveTo(p, SIZE - t); ctx.lineTo(p, SIZE); }
+        if (isLabel) {
+          const text = String(Math.round(cm));
+          if (vertical) {
+            ctx.save();
+            ctx.translate(9, p + 2);
+            ctx.rotate(-Math.PI / 2);
+            ctx.fillText(text, 0, 0);
+            ctx.restore();
+          } else {
+            ctx.fillText(text, p + 2, 9);
+          }
+        }
+      }
+      ctx.stroke();
+    };
+    top.style.display = "block";
+    left.style.display = "block";
+    draw(top, topY, tx0, tx1 - tx0, o.x, h.d, false);
+    draw(left, leftX, ly0, ly1 - ly0, o.y, v.d, true);
+    const corner = rulerCornerRef.current;
+    if (corner) {
+      corner.style.display = "block";
+      corner.style.left = `${leftX}px`;
+      corner.style.top = `${topY}px`;
+    }
+  }, []);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -305,14 +601,7 @@ export default function ModelViewer3D({
 
     scene.add(new THREE.AmbientLight(0xffffff, 1.0));
 
-    const grid = new THREE.GridHelper(800, 80, 0xcbd5e1, 0xe2e8f0);
-    grid.position.y = -60;
-    // Top view looks from below (−Y); the grid sits between camera and model,
-    // so disable depth testing and render it behind everything to avoid occlusion.
-    const gridMats = Array.isArray(grid.material) ? grid.material : [grid.material];
-    gridMats.forEach((m) => { m.depthTest = false; m.depthWrite = false; });
-    grid.renderOrder = -1;
-    scene.add(grid);
+    // Сетка есть только на рабочей плоскости (кнопки «мм»/«см»), фоновой сетки на весь экран нет.
 
     stateRef.current.renderer = renderer;
     stateRef.current.scene = scene;
@@ -385,9 +674,24 @@ export default function ModelViewer3D({
 
     const animate = () => {
       stateRef.current.raf = requestAnimationFrame(animate);
-      renderer.render(scene, camera);
-      const overlay = overlayRef.current;
       const rect = renderer.domElement.getBoundingClientRect();
+      // Сетка в мм/см: мелкие линии видны, только когда клетка на экране ≥ 4 px,
+      // каждая 10-я — когда её шаг ≥ 4 px; каждая 100-я видна всегда.
+      const ug = stateRef.current.unitGrid;
+      if (ug) {
+        ug.a.set(0, ug.y, 0).project(camera);
+        ug.b.set(ug.step, ug.y, 0).project(camera);
+        ug.c.set(0, ug.y, ug.step).project(camera);
+        const px = Math.max(
+          Math.hypot((ug.b.x - ug.a.x) * rect.width / 2, (ug.b.y - ug.a.y) * rect.height / 2),
+          Math.hypot((ug.c.x - ug.a.x) * rect.width / 2, (ug.c.y - ug.a.y) * rect.height / 2),
+        );
+        ug.minor.visible = px >= 4;
+        ug.major.visible = px * 10 >= 4;
+      }
+      renderer.render(scene, camera);
+      updateRulers(camera, rect);
+      const overlay = overlayRef.current;
       const hp = stateRef.current.handlePos;
       if (overlay && hp) {
         const v = hp.clone().project(camera);
@@ -447,6 +751,58 @@ export default function ModelViewer3D({
       return best || mm;
     };
 
+    // Умные направляющие: допуск ~7 px экрана; Ctrl временно отключает прилипание.
+    const guideTol = (e, mm) => {
+      const b = screenToMm({ clientX: e.clientX + 7, clientY: e.clientY });
+      return b && mm ? Math.hypot(b.x - mm.x, b.y - mm.y) : 2;
+    };
+    const sheetOf = () => {
+      const wp = stateRef.current.workPlane || {};
+      return { width: Number(wp.width) || 0, height: Number(wp.height) || 0 };
+    };
+    const clearGuides = () => {
+      const st = stateRef.current;
+      if (st.guideLines && st.overlayGroup) {
+        st.overlayGroup.remove(st.guideLines);
+        st.guideLines.geometry.dispose();
+        st.guideLines.material.dispose();
+      }
+      st.guideLines = null;
+    };
+    // Пунктир через весь лист по направляющей, к которой прилипли.
+    const renderGuides = (gx, gy) => {
+      const st = stateRef.current;
+      clearGuides();
+      if ((gx === null || gx === undefined) && (gy === null || gy === undefined)) return;
+      if (!st.overlayGroup || !st.mmToScene) return;
+      const sh = sheetOf();
+      const W = sh.width / 2 || 2000, H = sh.height / 2 || 2000;
+      const y = (st.topY || 0) + 1.2;
+      const v = (mx, my) => {
+        const sp = st.mmToScene(mx, my);
+        return new THREE.Vector3(sp.x, y, sp.z);
+      };
+      const pts = [];
+      if (gx !== null && gx !== undefined) pts.push(v(gx, -H), v(gx, H));
+      if (gy !== null && gy !== undefined) pts.push(v(-W, gy), v(W, gy));
+      const h = labelHeight();
+      const mat = new THREE.LineDashedMaterial({ color: 0xdb2777, dashSize: h * 0.35, gapSize: h * 0.25, depthTest: false });
+      st.guideLines = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), mat);
+      st.guideLines.computeLineDistances();
+      st.guideLines.renderOrder = 12;
+      st.overlayGroup.add(st.guideLines);
+    };
+    // Точка рисования: сначала точное попадание в вершину, иначе — по осям.
+    const snapDrawPoint = (mm, e, exclude) => {
+      const exact = snapMeasurePoint(mm);
+      if (exact !== mm || (e && e.ctrlKey)) { renderGuides(null, null); return exact; }
+      const st = stateRef.current;
+      if (!st.pointTargets) st.pointTargets = guideTargets(st.drawObjects || [], { exclude: exclude || (() => false), sheet: sheetOf() });
+      const sp = snapPoint(mm, st.pointTargets, guideTol(e, mm));
+      renderGuides(sp.gx, sp.gy);
+      return { x: sp.x, y: sp.y };
+    };
+
     // Протягивание измерения: линия до курсора и живая длина на её середине.
     const renderMeasurePreview = (mm) => {
       const st = stateRef.current;
@@ -477,6 +833,119 @@ export default function ModelViewer3D({
         st.measureLabelText = text;
       }
       st.measureLabel.position.set((a.x + b.x) / 2, topY + h * 1.1, (a.z + b.z) / 2);
+    };
+
+    // Предпросмотр фигуры при протягивании: контур и его размер у курсора.
+    const renderShapePreview = (shape, labelAt) => {
+      const st = stateRef.current;
+      if (!st.overlayGroup || !st.mmToScene || !shape) return;
+      const topY = st.topY || 0;
+      const h = labelHeight();
+      const poly = objectPolyline({ points: shape.points, closed: shape.closed, ellipse: !!shape.ellipse });
+      const pts = poly.map((p) => {
+        const sp = st.mmToScene(p.x, p.y);
+        return new THREE.Vector3(sp.x, topY + 1, sp.z);
+      });
+      if (shape.closed && pts.length) pts.push(pts[0].clone());
+      if (!st.shapePreviewLine) {
+        st.shapePreviewLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false }));
+        st.shapePreviewLine.renderOrder = 11;
+        st.overlayGroup.add(st.shapePreviewLine);
+      } else {
+        st.shapePreviewLine.geometry.dispose();
+        st.shapePreviewLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+      }
+      if (shape.label && labelAt) {
+        if (!st.shapeLabel) {
+          st.shapeLabel = makeTextSprite(shape.label, { height: h, color: "#1d4ed8", border: "#2563eb" });
+          st.shapeLabelText = shape.label;
+          st.shapeLabel.renderOrder = 12;
+          st.overlayGroup.add(st.shapeLabel);
+        } else if (shape.label !== st.shapeLabelText) {
+          drawLabel(st.shapeLabel, shape.label);
+          st.shapeLabelText = shape.label;
+        }
+        const lp = st.mmToScene(labelAt.x, labelAt.y);
+        st.shapeLabel.position.set(lp.x, topY + h * 1.2, lp.z);
+      }
+    };
+
+    // Фигура по протяжке p0 → p1. Alt меняет «от угла» / «от центра», Shift —
+    // квадрат, окружность, правильный многоугольник без растяжения.
+    const shapeFromDrag = (tool, p0, p1, e) => {
+      const opts = stateRef.current.drawShapeOptions || {};
+      const fromCenter = (opts.from === "center") !== !!(e && e.altKey);
+      const square = !!(e && e.shiftKey);
+      const f = (v) => fmtMm(v).replace(/\.0$/, "");
+      if (tool === "rect") {
+        const r = rectFromDrag(p0, p1, { fromCenter, square });
+        return { points: r.points, closed: true, label: `${f(r.width)} × ${f(r.height)}` };
+      }
+      if (tool === "circle") {
+        const c = circleFromDrag(p0, p1, { fromCenter });
+        return { points: c.points, closed: true, label: `⌀ ${f(c.r * 2)}` };
+      }
+      if (tool === "ellipse") {
+        const el = ellipseFromDrag(p0, p1, { fromCenter, square });
+        return { points: ellipseAxisPoints(el.cx, el.cy, el.rx, el.ry), closed: true, ellipse: true, label: `${f(el.rx * 2)} × ${f(el.ry * 2)}` };
+      }
+      if (tool === "polygon") {
+        const pg = polygonFromDrag(p0, p1, { fromCenter, square, sides: opts.sides || 6 });
+        const b = pointsCenter(pg.points);
+        return { points: pg.points, closed: true, label: `${pg.sides}: ${f(b.maxX - b.minX)} × ${f(b.maxY - b.minY)}` };
+      }
+      return null;
+    };
+
+    // После протяжки — поля размеров у курсора (как в Shapr 3D / Fusion):
+    // сначала одна сторона, Enter, затем другая, Enter — готово.
+    const openShapePrompt = (id, tool, p0, p1, e) => {
+      const opts = stateRef.current.drawShapeOptions || {};
+      const fromCenter = (opts.from === "center") !== !!(e && e.altKey);
+      const square = !!(e && e.shiftKey);
+      const sx = Math.sign(p1.x - p0.x) || 1, sy = Math.sign(p1.y - p0.y) || 1;
+      const meta = { tool, p0, sx, sy, fromCenter, sides: opts.sides || 6, a0: Math.atan2(p1.y - p0.y, p1.x - p0.x) };
+      const r1 = (v) => Math.round(v * 10) / 10;
+      let fields;
+      if (tool === "rect") {
+        const r = rectFromDrag(p0, p1, { fromCenter, square });
+        fields = [{ key: "w", label: tr("Ширина"), value: r1(r.width) }, { key: "h", label: tr("Высота"), value: r1(r.height) }];
+      } else if (tool === "ellipse") {
+        const el = ellipseFromDrag(p0, p1, { fromCenter, square });
+        fields = [{ key: "w", label: tr("Ширина"), value: r1(el.rx * 2) }, { key: "h", label: tr("Высота"), value: r1(el.ry * 2) }];
+      } else if (tool === "circle") {
+        fields = [{ key: "d", label: tr("Диаметр"), value: r1(circleFromDrag(p0, p1, { fromCenter }).r * 2) }];
+      } else if (tool === "polygon") {
+        const pg = polygonFromDrag(p0, p1, { fromCenter, square, sides: meta.sides });
+        if (fromCenter) {
+          fields = [{ key: "d", label: tr("Диаметр описанной окружности"), value: r1(pg.r * 2) }];
+        } else {
+          const b = pointsCenter(pg.points);
+          fields = [{ key: "w", label: tr("Ширина"), value: r1(b.maxX - b.minX) }, { key: "h", label: tr("Высота"), value: r1(b.maxY - b.minY) }];
+        }
+      } else return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      stateRef.current.setShapePrompt?.({ id, meta, fields, step: 0, x: e.clientX - rect.left, y: e.clientY - rect.top });
+    };
+
+    const openArcPrompt = (id, pts, e) => {
+      const a = pts[0], b = pts[1];
+      const chord = Math.hypot(b.x - a.x, b.y - a.y);
+      const bulge = Number(a.bulge) || 0;
+      const r1 = (v) => Math.round(v * 10) / 10;
+      const fields = [{ key: "c", label: tr("Хорда"), value: r1(chord) }];
+      if (bulge) fields.push({ key: "r", label: tr("Радиус"), value: r1(chord / (2 * Math.sin(2 * Math.atan(Math.abs(bulge))))), later: true });
+      const meta = { tool: "arc", start: { x: a.x, y: a.y }, dir: { x: (b.x - a.x) / (chord || 1), y: (b.y - a.y) / (chord || 1) }, bulge };
+      const rect = renderer.domElement.getBoundingClientRect();
+      stateRef.current.setShapePrompt?.({ id, meta, fields, step: 0, x: e.clientX - rect.left, y: e.clientY - rect.top });
+    };
+
+    const arcLabel = (pts) => {
+      const b = Number(pts[0].bulge) || 0;
+      const chord = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      if (!b) return fmtMm(chord);
+      const theta = 4 * Math.atan(Math.abs(b));
+      return `R ${fmtMm(chord / (2 * Math.sin(theta / 2)))}`;
     };
 
     const splitActive = () => {
@@ -578,6 +1047,9 @@ export default function ModelViewer3D({
         return;
       }
       if (stateRef.current.drawMode && e.button === 0) {
+        // Щелчок по холсту закрывает поля размеров (введённое уже применено).
+        stateRef.current.setShapePrompt?.(null);
+        stateRef.current.setLabelEdit?.(null);
         const mm = screenToMm(e);
         if (!mm) return;
         // Надпись значения под курсором тянется мышью — так её уводят с контура.
@@ -593,6 +1065,8 @@ export default function ModelViewer3D({
           const key = hitLabel.userData.labelKey;
           stateRef.current.draggingLabel = {
             sprite: hitLabel,
+            startClient: { x: e.clientX, y: e.clientY },
+            moved: false,
             key,
             base: hitLabel.userData.labelBase,
             startMm: mm,
@@ -601,6 +1075,55 @@ export default function ModelViewer3D({
           return;
         }
         const tool = stateRef.current.drawTool || "none";
+
+        // Фигуры рисуются протягиванием: начало — точка нажатия (с привязкой к
+        // вершинам), размер виден у курсора, фигура появляется при отпускании.
+        if (tool === "rect" || tool === "circle" || tool === "ellipse" || tool === "polygon") {
+          stateRef.current.pointTargets = null;
+          stateRef.current.shapeDraft = { tool, start: snapDrawPoint(mm, e), startClient: { x: e.clientX, y: e.clientY } };
+          return;
+        }
+
+        // Дуга по трём точкам: протянуть (или щёлкнуть) начало и конец, затем
+        // мышью задать изгиб и щёлкнуть. Esc — отмена.
+        if (tool === "arc") {
+          const st = stateRef.current;
+          if (!st.arcDraft) st.pointTargets = null;
+          const p = snapDrawPoint(mm, e);
+          const d = st.arcDraft;
+          if (d && d.phase === "bend") {
+            const pts = arcThrough(d.start, d.end, p);
+            st.arcDraft = null;
+            clearShapePreview();
+            // Иначе браузер после нажатия заберёт фокус у полей размеров.
+            e.preventDefault();
+            const id = st.onCreateObject?.(pts, false);
+            if (id) openArcPrompt(id, pts, e);
+            return;
+          }
+          if (d && d.phase === "awaitEnd") {
+            if (Math.hypot(p.x - d.start.x, p.y - d.start.y) < 0.5) return;
+            st.arcDraft = { ...d, end: p, phase: "bend", fromClick: true };
+            return;
+          }
+          st.arcDraft = { start: p, startClient: { x: e.clientX, y: e.clientY }, phase: "drag" };
+          return;
+        }
+
+        // Скругление: щелчок по углу контура скругляет его заданным радиусом.
+        if (tool === "fillet") {
+          const tol = pickTolMm(e, mm) * 1.6;
+          let best = null, bestD = tol;
+          for (const o of (stateRef.current.drawObjects || [])) {
+            if (o.hidden || o.ellipse || getFullCircle(o.points)) continue;
+            (o.points || []).forEach((p, i) => {
+              const d = Math.hypot(p.x - mm.x, p.y - mm.y);
+              if (d <= bestD) { bestD = d; best = { id: o.id, index: i }; }
+            });
+          }
+          if (best) stateRef.current.onFilletAt?.(best.id, best.index);
+          return;
+        }
 
         // Измерить расстояние: первый клик — начало, второй — конец. Снятые
         // размеры остаются на плане, пока их не снимут.
@@ -679,6 +1202,24 @@ export default function ModelViewer3D({
         // нажатие на уже выделенном объекте переносит его целиком. Узлы правятся
         // отдельным инструментом. Клик по пустому месту снимает выделение.
         if (tool === "none" || tool === "select") {
+          // Маркер поворота над выделенным объектом: тянуть по кругу (Shift — шаг 15°).
+          const rh = stateRef.current.rotateHandle;
+          if (rh && Math.hypot(mm.x - rh.x, mm.y - rh.y) <= pickTolMm(e, mm) * 1.8) {
+            const obj = (stateRef.current.drawObjects || []).find((o) => o.id === rh.id);
+            if (obj) {
+              stateRef.current.draggingObject = {
+                id: obj.id,
+                closed: obj.closed,
+                base: obj.points.map(copyContourPoint),
+                startMm: { x: mm.x, y: mm.y },
+                startClient: { x: e.clientX, y: e.clientY },
+                active: true,
+                wasSelected: true,
+                rotate: { cx: rh.cx, cy: rh.cy, a0: Math.atan2(mm.y - rh.cy, mm.x - rh.cx), handle: { x: rh.x, y: rh.y } },
+              };
+              return;
+            }
+          }
           const additive = !!(e.ctrlKey || e.metaKey);
           const hit = pickObjectAtMm(mm, pickTolMm(e, mm));
           if (!hit) {
@@ -686,6 +1227,8 @@ export default function ModelViewer3D({
               stateRef.current.onSelectObject?.(null);
               stateRef.current.onSelectVertex?.(null);
             }
+            // Протягивание с пустого места — выделение рамкой.
+            stateRef.current.boxSelect = { startClient: { x: e.clientX, y: e.clientY }, startMm: mm, additive, active: false };
             return;
           }
           // Клик выделяет объект и не меняет геометрию: перенос включается только
@@ -724,6 +1267,15 @@ export default function ModelViewer3D({
           stateRef.current.draggingVertex = hit;
           stateRef.current.onSelectVertex?.(hit);
           return;
+        }
+        // Ручка изгиба на середине ребра: дугу выгибают, прямую превращают в дугу.
+        const bh = stateRef.current.bulgeHandles || [];
+        const bulgeTol = Math.max(pickTolMm(e, mm) * 1.6, tol);
+        for (const h of bh) {
+          if (Math.hypot(mm.x - h.x, mm.y - h.y) <= bulgeTol) {
+            stateRef.current.draggingBulge = h.edge;
+            return;
+          }
         }
         // Клик по другому объекту делает его выбранным целиком.
         const other = pickObjectAtMm(mm, pickTolMm(e, mm));
@@ -838,9 +1390,35 @@ export default function ModelViewer3D({
       stateRef.current.lastY = e.clientY;
     };
     const onMove = (e) => {
+      // Рамка выделения: слева направо — сплошная (объекты целиком внутри),
+      // справа налево — пунктир (всё, что рамка задевает), как в CAD.
+      const bs = stateRef.current.boxSelect;
+      if (bs) {
+        const dx = e.clientX - bs.startClient.x, dy = e.clientY - bs.startClient.y;
+        if (!bs.active && Math.hypot(dx, dy) < 4) return;
+        bs.active = true;
+        const box = selectBoxRef.current;
+        if (box) {
+          const r = renderer.domElement.getBoundingClientRect();
+          const x0 = Math.min(e.clientX, bs.startClient.x) - r.left;
+          const y0 = Math.min(e.clientY, bs.startClient.y) - r.top;
+          const crossing = dx < 0;
+          box.style.display = "block";
+          box.style.left = `${x0}px`;
+          box.style.top = `${y0}px`;
+          box.style.width = `${Math.abs(dx)}px`;
+          box.style.height = `${Math.abs(dy)}px`;
+          box.style.borderStyle = crossing ? "dashed" : "solid";
+          box.style.borderColor = crossing ? "#16a34a" : "#2563eb";
+          box.style.background = crossing ? "rgba(22,163,74,0.08)" : "rgba(37,99,235,0.08)";
+        }
+        return;
+      }
       // Перетаскивание надписи значения: она уходит туда, куда её отвели мышью.
       if (stateRef.current.draggingLabel) {
         const d = stateRef.current.draggingLabel;
+        if (!d.moved && Math.hypot(e.clientX - d.startClient.x, e.clientY - d.startClient.y) < 4) return;
+        d.moved = true;
         const mm = screenToMm(e);
         if (mm) {
           const off = {
@@ -851,6 +1429,63 @@ export default function ModelViewer3D({
           const pos = stateRef.current.mmToScene(d.base.x + off.dx, d.base.y + off.dy);
           d.sprite.position.set(pos.x, d.sprite.position.y, pos.z);
         }
+        return;
+      }
+      // Рисуемая фигура: контур и размер у курсора.
+      if (stateRef.current.drawMode && stateRef.current.shapeDraft) {
+        const d = stateRef.current.shapeDraft;
+        const mm = screenToMm(e);
+        if (!mm) return;
+        const p1 = snapDrawPoint(mm, e);
+        renderShapePreview(shapeFromDrag(d.tool, d.start, p1, e), p1);
+        return;
+      }
+      if (stateRef.current.drawMode && stateRef.current.arcDraft) {
+        const d = stateRef.current.arcDraft;
+        const mm = screenToMm(e);
+        if (!mm) return;
+        const p = snapDrawPoint(mm, e);
+        if (d.phase === "bend") {
+          const pts = arcThrough(d.start, d.end, p);
+          renderShapePreview({ points: pts, closed: false, label: arcLabel(pts) }, p);
+        } else {
+          const pts = [d.start, p];
+          renderShapePreview({ points: pts, closed: false, label: fmtMm(Math.hypot(p.x - d.start.x, p.y - d.start.y)) }, p);
+        }
+        return;
+      }
+      // Изгиб ребра за ручку: дуга проходит через курсор.
+      if (stateRef.current.draggingBulge != null) {
+        const st = stateRef.current;
+        const mm = screenToMm(e);
+        if (!mm) return;
+        const verts = st.drawVerts || [];
+        const n = verts.length;
+        const i = st.draggingBulge;
+        if (i >= n) return;
+        const a = verts[i], b = verts[(i + 1) % n];
+        const bulge = bulgeThrough(a, b, mm);
+        const next = { ...copyContourPoint(a) };
+        if (bulge) next.bulge = bulge; else delete next.bulge;
+        verts[i] = next;
+        const topY = st.topY || 0;
+        const path = edgePathPoints(verts[i], b);
+        for (const [lines, yOff] of [[st.drawEdges, 0.4], [st.drawBodyLines, 0]]) {
+          const line = (lines || [])[i];
+          if (!line) continue;
+          line.geometry.setFromPoints(path.map((p) => {
+            const sp = st.mmToScene(p.x, p.y);
+            return new THREE.Vector3(sp.x, topY + yOff, sp.z);
+          }));
+          line.geometry.attributes.position.needsUpdate = true;
+        }
+        const h = (st.bulgeHandles || []).find((x) => x.edge === i);
+        if (h) {
+          const mid = edgeMidpoint(verts[i], b);
+          const sp = st.mmToScene(mid.x, mid.y);
+          h.mesh.position.set(sp.x, topY + 0.7, sp.z);
+        }
+        renderShapePreview({ points: [], closed: false, label: bulge ? arcLabel([verts[i], b]) : tr("прямая") }, mm);
         return;
       }
       if (stateRef.current.drawMode) {
@@ -895,7 +1530,23 @@ export default function ModelViewer3D({
         }
         const verts = stateRef.current.drawVerts || [];
         if (idx >= verts.length) return;
-        verts[idx] = { ...copyContourPoint(verts[idx]), x: Math.round(mm.x * 100) / 100, y: Math.round(mm.y * 100) / 100 };
+        // Вершина прилипает к осям других вершин, краёв и центров (Ctrl — без этого).
+        let vp = { x: mm.x, y: mm.y };
+        if (!e.ctrlKey && !stateRef.current.circleDragCenter) {
+          const st = stateRef.current;
+          if (!st.vertexTargets) {
+            st.vertexTargets = guideTargets(st.drawObjects || [], {
+              exclude: (o, i) => o.id === st.drawSelectedId && (i === -1 ? false : i === idx),
+              sheet: sheetOf(),
+            });
+          }
+          const sp = snapPoint(vp, st.vertexTargets, guideTol(e, mm));
+          vp = { x: sp.x, y: sp.y };
+          renderGuides(sp.gx, sp.gy);
+        } else {
+          clearGuides();
+        }
+        verts[idx] = { ...copyContourPoint(verts[idx]), x: Math.round(vp.x * 100) / 100, y: Math.round(vp.y * 100) / 100 };
         // У окружности противоположная точка идёт следом — контур остаётся окружностью.
         const cc = stateRef.current.circleDragCenter;
         if (cc && verts.length === 2) {
@@ -941,9 +1592,39 @@ export default function ModelViewer3D({
           if (Math.hypot(e.clientX - d.startClient.x, e.clientY - d.startClient.y) < need) return;
           d.active = true;
         }
-        const dx = mm.x - d.startMm.x;
-        const dy = mm.y - d.startMm.y;
-        const moved = d.base.map((p) => ({ ...copyContourPoint(p), x: Math.round((p.x + dx) * 100) / 100, y: Math.round((p.y + dy) * 100) / 100 }));
+        let moved;
+        if (d.rotate) {
+          // Поворот вокруг центра габарита; Shift — шаг 15°.
+          let deg = ((Math.atan2(mm.y - d.rotate.cy, mm.x - d.rotate.cx) - d.rotate.a0) * 180) / Math.PI;
+          while (deg > 180) deg -= 360;
+          while (deg <= -180) deg += 360;
+          deg = e.shiftKey ? Math.round(deg / 15) * 15 : Math.round(deg * 10) / 10;
+          moved = rotatePoints(d.base, { x: d.rotate.cx, y: d.rotate.cy }, deg);
+          d.angle = deg;
+          renderShapePreview({ points: [], closed: false, label: `${deg > 0 ? "+" : ""}${deg}°` }, mm);
+        } else {
+          let dx = mm.x - d.startMm.x;
+          let dy = mm.y - d.startMm.y;
+          // Габарит переносимого объекта прилипает к краям/центрам других и листа.
+          if (!e.ctrlKey) {
+            if (!d.snap) {
+              const st = stateRef.current;
+              const src = (st.drawObjects || []).find((o) => o.id === d.id);
+              d.snap = {
+                box: objectBox({ points: d.base, closed: d.closed, ellipse: !!src?.ellipse }),
+                targets: guideTargets(st.drawObjects || [], { exclude: (o) => o.id === d.id, sheet: sheetOf() }),
+              };
+            }
+            const b = d.snap.box;
+            const sb = snapBox({ minX: b.minX + dx, x: b.x + dx, maxX: b.maxX + dx, minY: b.minY + dy, y: b.y + dy, maxY: b.maxY + dy }, d.snap.targets, guideTol(e, mm));
+            dx += sb.dx;
+            dy += sb.dy;
+            renderGuides(sb.gx, sb.gy);
+          } else {
+            clearGuides();
+          }
+          moved = d.base.map((p) => ({ ...copyContourPoint(p), x: Math.round((p.x + dx) * 100) / 100, y: Math.round((p.y + dy) * 100) / 100 }));
+        }
         stateRef.current.drawVerts = moved;
         const topY = stateRef.current.topY || 0;
         const handles = stateRef.current.drawHandles || [];
@@ -1072,6 +1753,63 @@ export default function ModelViewer3D({
       applyCamera();
     };
     const onUp = (e) => {
+      const bs = stateRef.current.boxSelect;
+      if (bs) {
+        stateRef.current.boxSelect = null;
+        if (selectBoxRef.current) selectBoxRef.current.style.display = "none";
+        const end = bs.active ? screenToMm(e) : null;
+        if (end) {
+          const rect = {
+            x0: Math.min(bs.startMm.x, end.x), x1: Math.max(bs.startMm.x, end.x),
+            y0: Math.min(bs.startMm.y, end.y), y1: Math.max(bs.startMm.y, end.y),
+          };
+          const crossing = e.clientX < bs.startClient.x;
+          const ids = (stateRef.current.drawObjects || [])
+            .filter((o) => !o.hidden && objectInBox(objectPolyline(o), rect, crossing, !!o.closed))
+            .map((o) => o.id);
+          if (ids.length) {
+            stateRef.current.onSelectObject?.(ids, bs.additive);
+            stateRef.current.onSelectVertex?.(null);
+          }
+        }
+        return;
+      }
+      // Фигура создаётся при отпускании протяжки.
+      const sd = stateRef.current.shapeDraft;
+      if (sd) {
+        stateRef.current.shapeDraft = null;
+        clearShapePreview();
+        const mm = screenToMm(e);
+        // Простой щелчок ничего не создаёт: фигуру задают протяжкой.
+        if (Math.hypot(e.clientX - sd.startClient.x, e.clientY - sd.startClient.y) < 4 || !mm) return;
+        const end = snapDrawPoint(mm, e);
+        clearGuides();
+        const shape = shapeFromDrag(sd.tool, sd.start, end, e);
+        if (!shape) return;
+        const id = stateRef.current.onCreateObject?.(shape.points, true, shape.ellipse ? { ellipse: true } : null);
+        if (id) openShapePrompt(id, sd.tool, sd.start, end, e);
+        return;
+      }
+      const ad = stateRef.current.arcDraft;
+      if (ad && ad.phase === "drag") {
+        const mm = screenToMm(e);
+        const moved = Math.hypot(e.clientX - ad.startClient.x, e.clientY - ad.startClient.y) >= 4;
+        if (moved && mm) stateRef.current.arcDraft = { ...ad, end: snapDrawPoint(mm, e), phase: "bend" };
+        else stateRef.current.arcDraft = { ...ad, phase: "awaitEnd" };
+        clearGuides();
+        return;
+      }
+      if (stateRef.current.draggingBulge != null) {
+        stateRef.current.draggingBulge = null;
+        clearShapePreview();
+        const verts = stateRef.current.drawVerts || [];
+        const id = stateRef.current.drawSelectedId;
+        if (id) stateRef.current.onEditObject?.(id, verts.map(copyContourPoint));
+        return;
+      }
+      clearGuides();
+      stateRef.current.vertexTargets = null;
+      stateRef.current.pointTargets = null;
       const wasVertexDrag = stateRef.current.draggingVertex != null;
       const wasObjectDrag = stateRef.current.draggingObject != null;
       const wasOffsetCopy = stateRef.current.offsetDrag != null;
@@ -1090,6 +1828,20 @@ export default function ModelViewer3D({
       // мыши — только если объект действительно сдвинули.
       if (wasObjectDrag) {
         const d = stateRef.current.draggingObject;
+        if (d?.rotate) {
+          clearShapePreview();
+          // Поворот подтверждается углом: поле с текущим значением, Enter — точно.
+          if (d.angle !== undefined) {
+            const r = renderer.domElement.getBoundingClientRect();
+            stateRef.current.setShapePrompt?.({
+              id: d.id,
+              meta: { tool: "rotate", base: d.base, cx: d.rotate.cx, cy: d.rotate.cy },
+              fields: [{ key: "ang", label: tr("Угол поворота"), value: d.angle, signed: true, unit: "°" }],
+              x: e.clientX - r.left,
+              y: e.clientY - r.top,
+            });
+          }
+        }
         const verts = stateRef.current.drawVerts || [];
         if (d && d.active && d.id && verts.length) {
           stateRef.current.onEditObject?.(
@@ -1109,6 +1861,14 @@ export default function ModelViewer3D({
       stateRef.current.draggingVertex = null;
       stateRef.current.draggingObject = null;
       stateRef.current.circleDragCenter = null;
+      // Щелчок по подписи размера (без протяжки) открывает её правку.
+      const dl = stateRef.current.draggingLabel;
+      if (dl && !dl.moved && stateRef.current.onEditDimension && parseDimensionKey(dl.key)) {
+        const r = renderer.domElement.getBoundingClientRect();
+        const v = dl.sprite.position.clone().project(camera);
+        const value = (String(dl.sprite.userData.labelText || "").match(/-?\d+(?:[.,]\d+)?/) || [""])[0].replace(",", ".");
+        stateRef.current.setLabelEdit?.({ key: dl.key, value, x: (v.x * 0.5 + 0.5) * r.width, y: (-v.y * 0.5 + 0.5) * r.height, error: "" });
+      }
       stateRef.current.draggingLabel = null;
       const wasPieceDrag = stateRef.current.dragMode === "piece";
       stateRef.current.dragging = false;
@@ -1247,6 +2007,10 @@ export default function ModelViewer3D({
     stateRef.current.measurePreviewLine = null;
     stateRef.current.measureLabel = null;
     stateRef.current.measureLabelText = null;
+    stateRef.current.shapePreviewLine = null;
+    stateRef.current.guideLines = null;
+    stateRef.current.shapeLabel = null;
+    stateRef.current.shapeLabelText = null;
     // Надписи пересоздаются ниже — вместе со своими смещениями.
     stateRef.current.labelSprites = [];
 
@@ -1302,6 +2066,69 @@ export default function ModelViewer3D({
     wpGroup.renderOrder = -1;
     scene.add(wpGroup);
     stateRef.current.workPlaneGroup = wpGroup;
+
+    // Угол рабочей плоскости, который на экране левый верхний: от него идут сетка
+    // и линейки (ноль). Вид сверху не вращается, поэтому угол считается один раз.
+    {
+      const cam = stateRef.current.camera;
+      const gy0 = wpY + 0.3;
+      const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([kx, kz]) => {
+        const v = new THREE.Vector3(kx * wpW / 2, gy0, kz * wpH / 2);
+        if (cam) v.project(cam);
+        return { kx, kz, score: cam ? v.x - v.y : kx + kz };
+      });
+      const best = corners.reduce((a, b) => (b.score < a.score ? b : a));
+      stateRef.current.planeCorner = {
+        x: best.kx * wpW / 2, z: best.kz * wpH / 2, y: gy0,
+        dirX: -best.kx, dirZ: -best.kz, scale: commonScale,
+        wMm: Math.max(Number(workPlane.width) || 0, 1), hMm: Math.max(Number(workPlane.height) || 0, 1),
+      };
+    }
+
+    // Сетка в реальных единицах по рабочей плоскости: линии идут от левого верхнего
+    // угла с шагом 1 мм или 1 см, каждая 10-я и 100-я линия темнее. Самые
+    // крупные (100 клеток) видны всегда, мелкие — при достаточном увеличении.
+    if (stateRef.current.unitGrid) {
+      scene.remove(stateRef.current.unitGrid.group);
+      stateRef.current.unitGrid.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+      stateRef.current.unitGrid = null;
+    }
+    if (gridUnit === "mm" || gridUnit === "cm") {
+      const stepMm = gridUnit === "cm" ? 10 : 1;
+      const pc = stateRef.current.planeCorner;
+      const gy = pc.y;
+      const minorPos = [], majorPos = [], superPos = [];
+      const pick = (k) => (k % 100 === 0 ? superPos : k % 10 === 0 ? majorPos : minorPos);
+      for (let k = 0; k * stepMm <= pc.wMm + 1e-6; k++) {
+        const x = pc.x + pc.dirX * k * stepMm * commonScale;
+        pick(k).push(x, gy, -wpH / 2, x, gy, wpH / 2);
+      }
+      for (let k = 0; k * stepMm <= pc.hMm + 1e-6; k++) {
+        const z = pc.z + pc.dirZ * k * stepMm * commonScale;
+        pick(k).push(-wpW / 2, gy, z, wpW / 2, gy, z);
+      }
+      const makeLines = (pos, color) => {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        // Непрозрачный материал: прозрачные рисуются после всего остального и
+        // закрывали бы линии рисунка, которые совпадают с линиями сетки.
+        const mat = new THREE.LineBasicMaterial({ color, depthTest: false, depthWrite: false });
+        const lines = new THREE.LineSegments(geo, mat);
+        lines.renderOrder = -0.5;
+        return lines;
+      };
+      const group = new THREE.Group();
+      const minor = makeLines(minorPos, 0xe4e9f0);
+      const major = makeLines(majorPos, 0xc5cfdc);
+      const superLines = makeLines(superPos, 0xa3b1c4);
+      group.add(minor, major, superLines);
+      group.renderOrder = -0.5;
+      scene.add(group);
+      stateRef.current.unitGrid = {
+        group, minor, major, step: stepMm * commonScale, y: gy,
+        a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(),
+      };
+    }
 
     const overallBox = new THREE.Box3();
     overallBox.union(new THREE.Box3().setFromObject(wpGroup));
@@ -1788,10 +2615,64 @@ export default function ModelViewer3D({
       stateRef.current.drawHandles = handles;
       stateRef.current.drawEdges = edges;
 
+      // Размер экранного пикселя в мм — для маркеров постоянного размера.
+      const viewH = (stateRef.current.renderer?.domElement?.clientHeight) || 600;
+      const pxMm = ((stateRef.current.orthoHalfH || 200) * 2) / viewH / (commonScale || 1);
+      const tool = drawTool || "none";
+
+      // Ручки изгиба (инструмент «Вершины»): ромб на середине каждого ребра.
+      stateRef.current.bulgeHandles = [];
+      if (tool === "vertex" && selObj && !selObj.ellipse && !getFullCircle(selVerts)) {
+        const bulgeGeom = new THREE.BoxGeometry(4, 4, 4);
+        const bulgeMat = new THREE.MeshBasicMaterial({ color: 0x7c3aed });
+        for (let i = 0; i < edgeCount; i++) {
+          const mid = edgeMidpoint(selVerts[i], selVerts[(i + 1) % selVerts.length]);
+          const sp = mmToScene(mid.x, mid.y);
+          const m = new THREE.Mesh(bulgeGeom, bulgeMat);
+          m.rotation.y = Math.PI / 4;
+          m.position.set(sp.x, topY + 0.7, sp.z);
+          overlayGroup.add(m);
+          stateRef.current.bulgeHandles.push({ edge: i, x: mid.x, y: mid.y, mesh: m });
+        }
+      }
+
+      // Маркер поворота над единственным выделенным объектом (инструмент «Выделить»).
+      stateRef.current.rotateHandle = null;
+      if ((tool === "none" || tool === "select") && selObj && selIds.length === 1 && !selObj.hidden && !getFullCircle(selObj.points || [])) {
+        const box = pointsCenter(objectPolyline(selObj));
+        const hy = box.maxY + 26 * pxMm;
+        const top = toVec({ x: box.x, y: box.maxY }, 0.5);
+        const handlePt = toVec({ x: box.x, y: hy }, 0.5);
+        overlayGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([top, handlePt]), new THREE.LineBasicMaterial({ color: 0x16a34a })));
+        const ring = new THREE.Mesh(new THREE.SphereGeometry(3.5, 14, 14), new THREE.MeshBasicMaterial({ color: 0x16a34a }));
+        ring.position.copy(handlePt);
+        overlayGroup.add(ring);
+        stateRef.current.rotateHandle = { id: selObj.id, x: box.x, y: hy, cx: box.x, cy: box.y };
+      }
+
+      // Инструмент «Скругление»: углы, которые можно скруглить, отмечены точками.
+      if (tool === "fillet") {
+        const dotGeom = new THREE.SphereGeometry(2.2, 10, 10);
+        const dotMat = new THREE.MeshBasicMaterial({ color: 0x7c3aed });
+        for (const o of drawObjects) {
+          if (o.hidden || o.ellipse || getFullCircle(o.points)) continue;
+          const pts = o.points || [];
+          const n = pts.length;
+          pts.forEach((p, i) => {
+            if (!o.closed && (i === 0 || i === n - 1)) return;
+            const prev = pts[(i - 1 + n) % n];
+            if (Number(prev.bulge) || Number(p.bulge)) return;
+            const m = new THREE.Mesh(dotGeom, dotMat);
+            m.position.copy(toVec(p, 0.7));
+            overlayGroup.add(m);
+          });
+        }
+      }
+
       // Отрезок рисунка так же активен, как линия реза: показатели угла и длины
       // показываются рядом с его серединой.
       stateRef.current.handlePos = null;
-      if (selObj && !selObj.ellipse && !selObj.closed && (selObj.points || []).length === 2) {
+      if (selObj && !selObj.ellipse && !selObj.closed && (selObj.points || []).length === 2 && !Number(selObj.points[0].bulge)) {
         const midX = (selObj.points[0].x + selObj.points[1].x) / 2;
         const midY = (selObj.points[0].y + selObj.points[1].y) / 2;
         const pos = mmToScene(midX, midY);
@@ -1811,6 +2692,7 @@ export default function ModelViewer3D({
         const pos = mmToScene(base.x + off.dx, base.y + off.dy);
         const sprite = makeTextSprite(text, opts);
         sprite.userData.labelKey = key;
+        sprite.userData.labelText = text;
         sprite.userData.labelBase = { x: base.x, y: base.y };
         sprite.position.set(pos.x, y, pos.z);
         overlayGroup.add(sprite);
@@ -1843,7 +2725,9 @@ export default function ModelViewer3D({
       if (showDims) {
         const dimOffsetMm = Math.max((h / (commonScale || 1)) * 0.7, 2);
         for (const l of dimensionLabels(drawObjects, dimOffsetMm)) {
-          addLabel(l.key, l, l.text, { height: h * 0.85, color: "#334155", border: "#cbd5e1" }, topY + 0.8);
+          // Углы — мельче и другим цветом, чтобы отличались от длин.
+          const style = l.angle ? { height: h * 0.7, color: "#7c3aed", border: "#ddd6fe" } : { height: h * 0.85, color: "#334155", border: "#cbd5e1" };
+          addLabel(l.key, l, l.text, style, topY + 0.8);
         }
       }
       stateRef.current.labelSprites = labels;
@@ -1877,7 +2761,7 @@ export default function ModelViewer3D({
 
     if (fitCamera) fitCamera(overallBox);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
@@ -1890,7 +2774,8 @@ export default function ModelViewer3D({
   const drawSeg = (() => {
     if (!drawMode) return null;
     const o = (drawObjects || []).find((x) => x.id === drawSelectedId);
-    if (!o || o.ellipse || o.closed || (o.points || []).length !== 2) return null;
+    // Дуга правится ручкой изгиба: правка угла и длины выпрямила бы её.
+    if (!o || o.ellipse || o.closed || (o.points || []).length !== 2 || Number(o.points[0].bulge)) return null;
     const [a, b] = o.points;
     return {
       id: o.id,
@@ -1916,10 +2801,77 @@ export default function ModelViewer3D({
     <div className="relative w-full h-full overflow-hidden">
       <div ref={mountRef} className="w-full h-full overflow-hidden" />
       {orthoMode && (
-        <div className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-700 text-[11px] font-medium pointer-events-none">
+        <div className={`absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-700 text-[11px] font-medium pointer-events-none`}>
           {tr("ОРТО (F8)")}
         </div>
       )}
+      <canvas ref={topRulerRef} className="absolute top-0 left-0 z-10 pointer-events-none" style={{ display: "none" }} />
+      <canvas ref={leftRulerRef} className="absolute top-0 left-0 z-10 pointer-events-none" style={{ display: "none" }} />
+      <div ref={selectBoxRef} className="absolute z-20 border pointer-events-none" style={{ display: "none" }} />
+      {shapePrompt && (
+        <ShapeSizePrompt
+          key={`${shapePrompt.id}`}
+          prompt={shapePrompt}
+          onApply={(values) => {
+            const res = promptPoints(shapePrompt.meta, values);
+            if (!res) return tr("Этот размер нельзя изменить");
+            if (res.error) return res.error;
+            onEditObject?.(shapePrompt.id, res.points);
+            return null;
+          }}
+          onClose={() => setShapePrompt(null)}
+        />
+      )}
+      {labelEdit && (
+        <form
+          className="absolute z-30 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+          style={{ left: labelEdit.x, top: labelEdit.y }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const value = Number(String(labelEdit.value).replace(",", "."));
+            const error = onEditDimension?.(labelEdit.key, value);
+            if (error) setLabelEdit({ ...labelEdit, error });
+            else setLabelEdit(null);
+          }}
+        >
+          <input
+            autoFocus
+            onFocus={(e) => e.target.select()}
+            value={labelEdit.value}
+            onChange={(e) => setLabelEdit({ ...labelEdit, value: e.target.value, error: "" })}
+            onKeyDown={(e) => { if (e.key === "Escape") setLabelEdit(null); }}
+            onBlur={() => setLabelEdit(null)}
+            inputMode="decimal"
+            className="w-24 rounded-md border-2 border-blue-600 bg-white px-2 py-1 text-center font-mono text-sm shadow-lg focus:outline-none"
+          />
+          {labelEdit.error && <span className="mt-1 whitespace-nowrap rounded bg-red-600 px-2 py-0.5 text-[11px] text-white">{labelEdit.error}</span>}
+        </form>
+      )}
+      <div ref={rulerCornerRef} className="absolute z-10 w-5 h-5 bg-slate-100 border border-slate-300 pointer-events-none" style={{ display: "none" }} />
+      <div className={`absolute top-2 right-2 z-20 flex items-center gap-1 rounded-md border border-zinc-200 bg-white/90 px-1.5 py-1 shadow-sm text-[11px]`}>
+        <button
+          type="button"
+          onClick={() => setShowRuler(!showRuler)}
+          title={tr("Линейки сверху и слева в сантиметрах (в виде сверху)")}
+          aria-pressed={showRuler}
+          className={`rounded px-1.5 py-0.5 font-medium border ${showRuler ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-300 hover:bg-zinc-50"}`}
+        >
+          {tr("Линейка")}
+        </button>
+        <span className="px-1 text-zinc-500">{tr("Сетка")}</span>
+        {["mm", "cm"].map((u) => (
+          <button
+            key={u}
+            type="button"
+            onClick={() => setGridUnit(gridUnit === u ? null : u)}
+            title={u === "mm" ? tr("Показать сетку: клетка 1 мм, крупная — 10 мм") : tr("Показать сетку: клетка 1 см, крупная — 10 см")}
+            aria-pressed={gridUnit === u}
+            className={`min-w-[30px] rounded px-1.5 py-0.5 font-medium border ${gridUnit === u ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-300 hover:bg-zinc-50"}`}
+          >
+            {u === "mm" ? tr("мм") : tr("см")}
+          </button>
+        ))}
+      </div>
       <ViewerChips
         overlayRef={overlayRef}
         offsetOverlayRef={offsetOverlayRef}
