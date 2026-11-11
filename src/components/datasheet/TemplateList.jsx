@@ -55,7 +55,9 @@ function TemplateItem({ t, editingId, editName, setEditName, startEdit, commitEd
             <div className="text-[11px] text-muted-foreground truncate min-w-0 flex-1">
               <span className="text-zinc-700 font-medium">{t.model || t.name || "—"}</span>
               {" · "}
-              {PROFILE_SHORT[t.profile_type] || "—"} · {t.width_mm}×{t.height_mm}×{t.length_mm}
+              {t.book
+                ? tr("листов: {0}", (t.book.sheets || []).length)
+                : <>{PROFILE_SHORT[t.profile_type] || "—"} · {t.width_mm}×{t.height_mm}×{t.length_mm}</>}
             </div>
             <div className="flex gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
               {can?.rename && (

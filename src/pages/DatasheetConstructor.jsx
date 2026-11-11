@@ -44,6 +44,7 @@ import ContourDrawToolbar from '@/components/datasheet/ContourDrawToolbar';
 import MeasurePanel from '@/components/datasheet/MeasurePanel';
 import GroupHeading from "@/components/datasheet/GroupHeading";
 import AiAssistant from "@/components/datasheet/AiAssistant";
+import SheetTabs from "@/components/datasheet/SheetTabs";
 import StartShapes from "@/components/datasheet/StartShapes";
 import ToolHint from "@/components/datasheet/ToolHint";
 import BuiltinTemplateList from "@/components/datasheet/BuiltinTemplateList";
@@ -176,11 +177,62 @@ function takeLanguageCarry() {
       drawObjects: Array.isArray(carry.drawObjects) ? carry.drawObjects : [],
       drawSynced: carry.drawSynced === true,
       projectTemplateId: carry.projectTemplateId ?? null,
+      sheets: Array.isArray(carry.sheets) ? carry.sheets : null,
+      activeSheetId: carry.activeSheetId ?? null,
     };
   } catch {
     return null;
   }
 }
+
+// Вкладки: каждая — отдельный проект. Неактивная вкладка хранит снимок
+// состояния (snap); активная живёт в обычных состояниях страницы.
+const BOOK_GROUP = "Книги";
+let sheetSeq = 0;
+const makeSheetId = () => `s${Date.now().toString(36)}_${++sheetSeq}`;
+const VIEW_MODES = ["model", "all", "active", "pieces", "draw"];
+
+function restoreFigures(list = []) {
+  return list.map((f) => {
+    const fig = makeFigure(f.data);
+    fig.transform = { offsetX: 0, offsetY: 0, angle: 0, ...(f.transform || {}) };
+    fig.color = f.color ?? null;
+    fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
+    fig.isReverse = f.isReverse === true;
+    return fig;
+  });
+}
+
+const serializeFigures = (figures = []) => figures.map((f) => ({
+  data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true,
+}));
+
+const isEmptyFigures = (figures = []) => figures.every((f) => f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length);
+
+// Сохранённый проект вкладки (книга, шаблон, смена языка) → снимок вкладки.
+function snapFromProject(p, fallbackPlane) {
+  const figures = Array.isArray(p?.figures) && p.figures.length ? restoreFigures(p.figures) : [makeFigure(EMPTY_DATA)];
+  const drawObjects = Array.isArray(p?.drawObjects) ? p.drawObjects : [];
+  const viewMode = VIEW_MODES.includes(p?.viewMode) ? p.viewMode : "model";
+  return {
+    figures,
+    activeIndex: Math.min(Math.max(Number(p?.activeIndex) || 0, 0), figures.length - 1),
+    workPlane: p?.workPlane?.width > 0 && p?.workPlane?.height > 0 ? p.workPlane : fallbackPlane,
+    viewMode: viewMode === "draw" && !drawObjects.length ? "model" : viewMode,
+    drawObjects,
+    drawSource: { figures: null, objects: null },
+    projectTemplateId: p?.projectTemplateId ?? null,
+    measurements: [],
+  };
+}
+
+const projectFromSnap = (snap) => ({
+  figures: serializeFigures(snap.figures),
+  activeIndex: snap.activeIndex,
+  workPlane: snap.workPlane,
+  viewMode: snap.viewMode,
+  ...(snap.drawObjects?.length ? { drawObjects: snap.drawObjects } : {}),
+});
 
 function putLanguageCarry(project) {
   try {
@@ -264,6 +316,18 @@ export default function DatasheetConstructor() {
   const [copyDirY, setCopyDirY] = useState(null);
   const [activeTool, setActiveTool] = useState(null);
   const [drawObjects, setDrawObjects] = useState(() => carry?.drawObjects || []);
+  // Вкладки внизу экрана («Новый» открывает новую вкладку, старая остаётся).
+  const [sheets, setSheets] = useState(() => {
+    const list = (carry?.sheets || []).filter((x) => x && x.id).map((x) => ({
+      id: x.id, name: x.name || tr("Лист {0}", 1), auto: x.auto === true, book: x.book || null,
+      snap: x.project ? snapFromProject(x.project, { width: 1222, height: 2444 }) : null,
+    }));
+    return list.length ? list : [{ id: makeSheetId(), name: tr("Лист {0}", 1), auto: true, book: null, snap: null }];
+  });
+  const [activeSheetId, setActiveSheetId] = useState(() => carry?.activeSheetId ?? null);
+  const currentSheetId = sheets.some((x) => x.id === activeSheetId) ? activeSheetId : sheets[0].id;
+  const [selectedSheetIds, setSelectedSheetIds] = useState([]);
+  const sheetNumberRef = useRef(sheets.length);
   // Rəsm hansı macetlərdən qurulub: macetlər dəyişməyibsə rəsm yenidən qurulmur.
   const drawSourceRef = useRef(carry?.drawSynced ? { figures, objects: drawObjects } : { figures: null, objects: null });
   const [drawSelectedIds, setDrawSelectedIds] = useState([]);
@@ -626,7 +690,12 @@ export default function DatasheetConstructor() {
       setActiveIndex(Math.min(Number(t.project.activeIndex) || 0, restored.length - 1));
       if (t.project.workPlane) setWorkPlane(t.project.workPlane);
       setProjectTemplateId(t.id);
-      if (drawMode) setDrawObjects(figuresToObjects(restored));
+      // Вкладка, сохранённая в рисовании, открывается своим рисунком.
+      if (t.project.viewMode === "draw" && t.project.drawObjects?.length) {
+        drawSourceRef.current = { figures: null, objects: null };
+        setDrawObjects(t.project.drawObjects);
+        setViewMode("draw");
+      } else if (drawMode) setDrawObjects(figuresToObjects(restored));
       setViewResetVersion((v) => v + 1);
       setCustomView(false);
       notify(tr("Проект «{0}» загружен", t.model || t.name), "success");
@@ -668,7 +737,12 @@ export default function DatasheetConstructor() {
     setReverseError('');
   };
 
+  // «Новый» открывает новую вкладку; старая остаётся внизу. На телефоне вкладок нет.
   const handleNew = () => {
+    if (!isMobile) {
+      addSheet();
+      return;
+    }
     setFigures([makeFigure(EMPTY_DATA)]);
     setActiveIndex(0);
     setProjectTemplateId(null);
@@ -676,6 +750,7 @@ export default function DatasheetConstructor() {
 
   const handleLoadBuiltin = (template) => {
     const name = tr(template.label);
+    nameCurrentSheet(name);
     handleLoadTemplate({ ...DEFAULT_DATA, ...template.data, name, model: name });
   };
 
@@ -687,6 +762,11 @@ export default function DatasheetConstructor() {
       figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse })),
       activeIndex, workPlane, viewMode, drawObjects, projectTemplateId,
       drawSynced: drawObjects.length > 0 && drawObjects === drawSourceRef.current.objects,
+      sheets: sheets.map((x) => ({
+        id: x.id, name: x.name, auto: x.auto, book: x.book,
+        project: x.id === currentSheetId ? null : projectFromSnap(x.snap || emptySnap()),
+      })),
+      activeSheetId: currentSheetId,
     });
     if (saved) {
       setLanguage(value);
@@ -1241,6 +1321,199 @@ export default function DatasheetConstructor() {
   const redoAny = drawMode ? redoDraw : () => { if (!(dxfMode && interactionRef.current.redo?.())) redoModel(); };
   const canUndoAny = drawMode ? canUndoDraw : canUndoModel || (dxfMode && dxfHistory.canUndo);
   const canRedoAny = drawMode ? canRedoDraw : canRedoModel || (dxfMode && dxfHistory.canRedo);
+
+  // ---- Вкладки ----
+  const captureSheet = () => ({
+    figures, activeIndex, workPlane, viewMode, drawObjects,
+    drawSource: drawSourceRef.current, projectTemplateId, measurements,
+    modelHistory: modelHistoryRef.current, drawHistory: drawHistoryRef.current,
+  });
+  const emptySnap = () => ({
+    figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane, viewMode: "model", drawObjects: [],
+    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [],
+  });
+  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length);
+  const applySheetSnap = (snap) => {
+    const x = snap || emptySnap();
+    // У каждой вкладки своя история отмены.
+    modelHistoryRef.current = x.modelHistory || { past: [], future: [], last: null, skip: false, at: 0 };
+    drawHistoryRef.current = x.drawHistory || { past: [], future: [], last: null, skip: false };
+    drawSourceRef.current = x.drawSource || { figures: null, objects: null };
+    setFigures(x.figures);
+    setActiveIndex(x.activeIndex);
+    setWorkPlane(x.workPlane);
+    setViewMode(x.viewMode);
+    setDrawObjects(x.drawObjects);
+    setProjectTemplateId(x.projectTemplateId ?? null);
+    setMeasurements(x.measurements || []);
+    setDrawSelectedIds([]);
+    setDrawSelectedVertex(null);
+    setDrawTool(null);
+    setInteractionMode("select");
+    setReverseError("");
+    setCustomView(false);
+    setViewResetVersion((v) => v + 1);
+    setModelHistoryVersion((v) => v + 1);
+    setDrawHistoryVersion((v) => v + 1);
+  };
+  const nextSheetName = () => tr("Лист {0}", ++sheetNumberRef.current);
+  const activateSheet = (id) => {
+    if (id === currentSheetId) return;
+    const target = sheets.find((x) => x.id === id);
+    if (!target) return;
+    const snap = captureSheet();
+    setSheets((prev) => prev.map((x) => (x.id === currentSheetId ? { ...x, snap } : x)));
+    applySheetSnap(target.snap);
+    setActiveSheetId(id);
+  };
+  // Новые вкладки (пустая или из книги) добавляются в конец и открывается первая.
+  // replaceEmpty — пустая текущая вкладка заменяется (не плодим пустые листы).
+  const addSheets = (items, { replaceEmpty = false } = {}) => {
+    const snap = captureSheet();
+    const dropCurrent = replaceEmpty && snapIsEmpty(snap);
+    const added = items.map((it) => ({ id: makeSheetId(), name: it.name || nextSheetName(), auto: it.auto === true, book: it.book || null, snap: it.snap || null }));
+    setSheets((prev) => [
+      ...prev.filter((x) => !(dropCurrent && x.id === currentSheetId)).map((x) => (x.id === currentSheetId ? { ...x, snap } : x)),
+      ...added,
+    ]);
+    setSelectedSheetIds([]);
+    applySheetSnap(added[0].snap);
+    setActiveSheetId(added[0].id);
+  };
+  const addSheet = () => addSheets([{ auto: true }]);
+  const renameSheet = (id, name) => setSheets((prev) => prev.map((x) => (x.id === id ? { ...x, name, auto: false } : x)));
+  // Шаблон, открытый в вкладке с именем по умолчанию, даёт ей своё имя.
+  const nameCurrentSheet = (name) => {
+    if (!name) return;
+    setSheets((prev) => prev.map((x) => (x.id === currentSheetId && x.auto ? { ...x, name } : x)));
+  };
+  const closeSheet = async (id) => {
+    const sheet = sheets.find((x) => x.id === id);
+    if (!sheet) return;
+    const snap = id === currentSheetId ? captureSheet() : sheet.snap;
+    if (!snapIsEmpty(snap)) {
+      const ok = await confirmDialog({
+        title: tr("Закрыть вкладку?"),
+        description: tr("Несохранённые изменения вкладки «{0}» пропадут.", sheet.name),
+        confirmText: tr("Закрыть"),
+      });
+      if (!ok) return;
+    }
+    setSelectedSheetIds((prev) => prev.filter((x) => x !== id));
+    if (id !== currentSheetId) {
+      setSheets((prev) => prev.filter((x) => x.id !== id));
+      return;
+    }
+    const i = sheets.findIndex((x) => x.id === id);
+    const neighbor = sheets[i + 1] || sheets[i - 1];
+    if (neighbor) {
+      setSheets((prev) => prev.filter((x) => x.id !== id));
+      applySheetSnap(neighbor.snap);
+      setActiveSheetId(neighbor.id);
+    } else {
+      const fresh = { id: makeSheetId(), name: nextSheetName(), auto: true, book: null, snap: null };
+      setSheets([fresh]);
+      applySheetSnap(null);
+      setActiveSheetId(fresh.id);
+    }
+  };
+  const sheetSnap = (sheet) => (sheet.id === currentSheetId ? captureSheet() : sheet.snap || emptySnap());
+
+  // Выбранные вкладки → книга: одна запись в шаблонах (группа «Книги»).
+  // Книга с тем же именем дополняется: листы с тем же именем заменяются.
+  const saveSheetsToBook = async (ids) => {
+    const chosen = sheets.filter((x) => ids.includes(x.id) && !snapIsEmpty(sheetSnap(x)));
+    if (!chosen.length) {
+      notify(tr("Во вкладках нечего сохранять."), "info");
+      return;
+    }
+    const books = templates.filter((t) => t.book);
+    const current = sheets.find((x) => x.id === currentSheetId);
+    const name = (await promptDialog({
+      title: tr("Сохранить в книгу"),
+      description: tr("Вкладок: {0}. Книга с таким же именем дополнится, листы с теми же названиями заменятся.", chosen.length),
+      defaultValue: current?.book || tr("Книга {0}", books.length + 1),
+      confirmText: tr("Сохранить"),
+    }))?.trim();
+    if (!name) return;
+    setSaving(true);
+    try {
+      const pages = chosen.map((x) => ({ name: x.name, project: projectFromSnap(sheetSnap(x)) }));
+      const existing = books.find((t) => (t.model || "").trim() === name);
+      if (existing) {
+        const names = new Set(pages.map((pg) => pg.name));
+        const merged = [...(existing.book.sheets || []).filter((pg) => !names.has(pg.name)), ...pages];
+        await base44.entities.Datasheet.update(existing.id, { book: { sheets: merged } });
+      } else {
+        await base44.entities.Datasheet.create({
+          ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [] }, side_lengths: [], angles: [],
+          name: BOOK_GROUP, model: name, is_template: true, book: { sheets: pages },
+        });
+      }
+      setSheets((prev) => prev.map((x) => (chosen.some((c) => c.id === x.id) ? { ...x, book: name } : x)));
+      await loadTemplates();
+      notify(tr("Книга «{0}»: сохранено вкладок — {1}", name, chosen.length), "success");
+    } catch (e) {
+      notify(tr("Не удалось сохранить: ") + (String(e.message || e).includes("413") || String(e.message || e).includes("too_large") ? tr("книга слишком большая, сохраните меньше вкладок") : (e.message || e)), "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Выбранные вкладки → шаблоны: каждая вкладка — отдельный шаблон-проект.
+  const saveSheetsToTemplates = async (ids) => {
+    const chosen = sheets.filter((x) => ids.includes(x.id) && !snapIsEmpty(sheetSnap(x)));
+    if (!chosen.length) {
+      notify(tr("Во вкладках нечего сохранять."), "info");
+      return;
+    }
+    let names = chosen.map((x) => x.name);
+    if (chosen.length === 1) {
+      const name = (await promptDialog({ title: tr("Сохранить в шаблон"), defaultValue: chosen[0].name, confirmText: tr("Сохранить") }))?.trim();
+      if (!name) return;
+      names = [name];
+    } else {
+      const ok = await confirmDialog({
+        title: tr("Сохранить в шаблон"),
+        description: tr("Каждая из {0} вкладок станет отдельным шаблоном с именем вкладки.", chosen.length),
+        confirmText: tr("Сохранить"),
+      });
+      if (!ok) return;
+    }
+    setSaving(true);
+    try {
+      for (const [i, x] of chosen.entries()) {
+        const snap = sheetSnap(x);
+        const { id: _id, created_date: _c, updated_date: _u, created_by_id: _b, ...first } = snap.figures[snap.activeIndex]?.data || DEFAULT_DATA;
+        await base44.entities.Datasheet.create({ ...first, name: PROJECT_GROUP, model: names[i], is_template: true, project: projectFromSnap(snap) });
+      }
+      await loadTemplates();
+      notify(chosen.length === 1 ? tr("Шаблон «{0}» сохранён", names[0]) : tr("Сохранено шаблонов: {0}", chosen.length), "success");
+    } catch (e) {
+      notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Книга из шаблонов открывается вкладками (пустая текущая вкладка заменяется).
+  const openBook = (t) => {
+    const pages = t.book?.sheets || [];
+    if (!pages.length) {
+      notify(tr("Книга пуста."), "info");
+      return;
+    }
+    addSheets(pages.map((pg) => ({ name: pg.name, book: t.model, snap: snapFromProject(pg.project, workPlane) })), { replaceEmpty: true });
+    notify(tr("Книга «{0}» открыта: вкладок — {1}", t.model, pages.length), "success");
+  };
+  const handleLoadAnyTemplate = (t) => {
+    if (t?.book) {
+      openBook(t);
+      return;
+    }
+    nameCurrentSheet(t?.model || t?.name);
+    handleLoadTemplate(t);
+  };
   useEffect(() => {
     const handler = (e) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -1674,7 +1947,7 @@ export default function DatasheetConstructor() {
             loading={loading}
             isAdmin={true}
             can={can}
-            onLoad={handleLoadTemplate}
+            onLoad={handleLoadAnyTemplate}
             onDelete={handleDelete}
             onDuplicate={handleDuplicate}
             onRename={handleRename}
@@ -1741,7 +2014,7 @@ export default function DatasheetConstructor() {
           </DropdownMenu>
           <AutoNestDialog figures={figures} activeIndex={activeIndex} onApply={handleAutoNest} />
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} />
-          <Button onClick={handleNew} variant="outline" className="gap-1.5">
+          <Button onClick={handleNew} variant="outline" className="gap-1.5" title={tr("Новая вкладка — текущая остаётся внизу")}>
             <Plus className="w-4 h-4" />
             {tr("Новый")}
           </Button>
@@ -1970,7 +2243,7 @@ export default function DatasheetConstructor() {
                 <p className="mt-1 text-xs leading-relaxed text-zinc-500">
                   {tr("Выберите фигуру и задайте её размеры, нарисуйте контур или попросите AI-помощника слева. Импорт DXF/PLT — кнопка вверху.")}
                 </p>
-                <StartShapes onCreate={(data, name) => handleLoadTemplate({ ...DEFAULT_DATA, ...data, name, model: name })} />
+                <StartShapes onCreate={(data, name) => { nameCurrentSheet(name); handleLoadTemplate({ ...DEFAULT_DATA, ...data, name, model: name }); }} />
                 <Button className="mt-2 w-full gap-1.5" size="sm" onClick={() => handleViewMode("draw")}>
                   <Pencil className="h-3.5 w-3.5" /> {tr("Нарисовать контур")}
                 </Button>
@@ -2117,7 +2390,7 @@ export default function DatasheetConstructor() {
               loading={loading}
               isAdmin={true}
               can={can}
-              onLoad={handleLoadTemplate}
+              onLoad={handleLoadAnyTemplate}
               onDelete={handleDelete}
               onDuplicate={handleDuplicate}
               onRename={handleRename}
@@ -2125,6 +2398,19 @@ export default function DatasheetConstructor() {
           </div>
         </aside>
       </div>
+      <SheetTabs
+        sheets={sheets}
+        activeId={currentSheetId}
+        selectedIds={selectedSheetIds}
+        onActivate={activateSheet}
+        onSelect={setSelectedSheetIds}
+        onAdd={addSheet}
+        onClose={closeSheet}
+        onRename={renameSheet}
+        onSaveBook={saveSheetsToBook}
+        onSaveTemplate={saveSheetsToTemplates}
+        saving={saving}
+      />
     </div>
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} />
     {isMobile && <AiAssistant getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
