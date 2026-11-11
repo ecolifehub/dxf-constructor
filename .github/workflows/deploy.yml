@@ -38,6 +38,11 @@ jobs:
   deploy:
     needs: test
     runs-on: ubuntu-latest
+    # İki nəfərin PR-ları eyni sınaq Worker-inə deploy edir: deploy-lar növbə ilə gedir,
+    # eyni anda yox (canlı sayt ayrıca növbədədir).
+    concurrency:
+      group: cloudflare-${{ github.event_name == 'pull_request' && 'test' || (github.event_name == 'workflow_dispatch' && inputs.target) || 'production' }}
+      cancel-in-progress: false
     # Fork-dan gələn PR-larda secret yoxdur, deploy edilmir.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:

@@ -1,8 +1,20 @@
 # DXF Konstruktor — iş qaydaları
 
 ## Ünsiyyət
-- İstifadəçi ilə həmişə **rus dilində** danış və rus dilində düşün (istifadəçinin istəyi, 2026-11-10). / Общайся с пользователем и рассуждай **на русском языке**.
-- Commit mətnləri və PR təsvirləri Azərbaycan dilində qalır.
+- Repo ilə **iki nəfər** işləyir. Hər biri öz dilində yazır: kim azərbaycanca yazırsa, ona azərbaycanca, kim rusca yazırsa, ona rusca cavab ver. / Отвечай на том языке, на котором пишет пользователь (азербайджанский или русский).
+- Commit mətnləri və PR təsvirləri Azərbaycan dilindədir.
+
+## Birgə iş: konfliktsiz qaydalar (məcburi)
+İki nəfər paralel olaraq öz Claude sessiyalarında dəyişiklik edib GitHub-a göndərir. Konflikt yaranmasın deyə:
+1. **Həmişə təzə `main`-dən başla:** işə başlamazdan əvvəl `git fetch origin main`. Sessiyanın branch-ı köhnədirsə və ya artıq merge olunubsa, onu `origin/main`-dən yenidən başlat.
+2. **Hər push-dan əvvəl `main`-i birləşdir:** `git fetch origin main && git merge origin/main`. Sonra `npm ci` (paketlər dəyişə bilər), `npm test`, `npm run lint`, `npm run build`. Rebase və force-push etmə.
+3. **Konflikt olarsa, hər iki tərəfi saxla.** Digər insanın işini silmə və ya geri qaytarma. Mənasını anlamırsansa, istifadəçidən soruş. `package-lock.json`-da konflikt olarsa, `main`-in versiyasını götür və `npm install` işlət.
+4. **PR-ları kiçik və qısaömürlü saxla:** bir PR — bir mövzu. Hazır olanda istifadəçiyə «deploy et» deməyi təklif et. Uzun yaşayan PR konflikt yığır.
+5. **Başqasının branch-ına və PR-ına toxunma** (push, merge, bağlama). Onları yalnız oxumaq olar.
+6. **Bu faylda vəziyyət və tarixçə yazma** (tarix, PR siyahısı, test sayı, «görülmüş işlər»). Hamı eyni sətirləri dəyişəndə konflikt yaranır. Vəziyyət GitHub-dadır: açıq PR-lar, Actions və `git log origin/main`. Görülən işlər PR təsvirinə yazılır. Bura yalnız qaydalar və modul xəritəsi yazılır: yeni modul üçün uyğun bölməyə bir sətir əlavə et.
+7. **Tərcümələr** (`src/lib/i18nAz.js`) git-də `merge=union` ilə birləşir (`.gitattributes`): iki tərəfin əlavə etdiyi sətirlər avtomatik qalır. Təkrarlanan açarları `tests/i18n.test.mjs` tutur.
+8. **Testlər** `tests/*.test.mjs` maskası ilə avtomatik tapılır. Yeni test faylı üçün `package.json`-u dəyişmək lazım deyil.
+9. **Sınaq saytı ortaqdır:** hər PR-ın push-u onu öz versiyası ilə əvəz edir. Playwright yoxlamasından əvvəl əmin ol ki, son uğurlu deploy sənin PR-ının son commit-inə aiddir (GitHub Actions → `deploy` job, `head_sha`). Əks halda yoxlama başqasının kodunu göstərir. Deploy-lar növbə ilə gedir, eyni anda işləmir.
 
 ## Dəyişiklik və deploy qaydası (məcburi)
 1. Hər dəyişiklik ayrıca branch-da edilir və PR açılır. `main`-ə birbaşa push edilmir.
@@ -14,8 +26,8 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-11):** `main` canlıdadır (PR #3, #4, #5, #7). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
-- **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
+- **Vəziyyət:** `main` canlıdadır. Açıq işlər — GitHub-dakı açıq PR-lar (kimin olduğuna bax, yuxarıdakı 5-ci qayda). Kod, testlər, skriptlər və sənədlər hamısı repodadır.
+- **İş axını:** təzə `main`-dən branch aç, dəyişiklik et, `main`-i birləşdir, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
   - GitHub: `ecolifehub/dxf-constructor` reposuna giriş (PR, Actions logları, merge).
@@ -32,7 +44,7 @@
 - Secret-lər: `DXF_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
 - GitHub repo secret-i: `CLOUDFLARE_API_TOKEN` (workflow deploy üçün).
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
-- Testlər `tests/` qovluğundadır: `npm test` (92 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
+- Testlər `tests/` qovluğundadır: `npm test` (`tests/*.test.mjs`). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
 - Lokal işə salma: `npm run dev` → `http://localhost:5173/dxf/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
 - Ofis Windows serveri (`deploy/windows`) silinib, sayt yalnız Cloudflare-dədir.
 - Ortaq saxlama: `server/storage.mjs` (D1, binding `DB`: canlı `ecolife-dxf`, sınaq `ecolife-dxf-test`, `wrangler.jsonc`-da). Binding yoxdursa brauzer `localStorage`-dan istifadə edir (`src/api/localClient.js`). E-poçt: `server/email.mjs` (Resend).
@@ -43,26 +55,15 @@
 ## AI köməkçi
 - Prompt: `server/aiPrompt.mjs`. Action-ların yoxlanması və icrası: `src/lib/aiActions.js`. Server: `server/ai.mjs` (OpenAI-uyğun endpoint).
 - Yeni action əlavə edəndə dördünü birlikdə dəyiş: `cleanAction`, `describeAction`, `applyOne`, prompt. Test də yaz (`tests/ai.test.mjs`).
-- Model: canlı və sınaq Worker-lərində Amazon Bedrock **Kimi K3.1** (`AI_MODEL=us.moonshotai.kimi-k3.1`, `AI_BASE_URL` — `bedrock-runtime.us-east-1.amazonaws.com`, Bedrock API açarı). 12 tapşırıqlıq testdə 12/12 düzgün, cavab 3–6 s. Canlıya 2026-11-09-da keçirilib.
+- Model: canlı və sınaq Worker-lərində Amazon Bedrock **Kimi K3.1** (`AI_MODEL=us.moonshotai.kimi-k3.1`, `AI_BASE_URL` — `bedrock-runtime.us-east-1.amazonaws.com`, Bedrock API açarı). Şəkilləri qəbul edir.
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
-## Görülmüş işlər (son)
-- **PR #7** (2026-11-11, canlıdadır): rəsm rejimi CAD səviyyəsinə yaxınlaşdırıldı.
-  - Alətlər dartmaqla: düzbucaqlı, dairə, ellips, çoxbucaqlı, 3 nöqtəli qövs (`src/lib/drawShapes.js`); dartdıqdan sonra ölçü sahələri (Enter — növbəti). Sadə klik heç nə yaratmır.
-  - Ölçü redaktəsi istənilən rəsmdə: «Ölçüləri göstər» yazısına və ya sol paneldə dəyərə klik (tərəf, bucaq, radius, diametr). Bucaqlar/radiuslar yazılarda.
-  - Fırlatma markeri + bucaq sahəsi, əyilmə tutacaqları, künclərin yumrulanması, Delete ilə silmə, çərçivə ilə seçim.
-  - Ağıllı bələdçilər (Ctrl — söndür), «Düzləndirmə» paneli (düzləndir, payla, düzəlt) — `src/lib/drawAlign.js`.
-  - Trim kəsişmələrdə, «Modelə tətbiq et» (`src/lib/drawToModel.js`), tor sm/mm və xətkeş iş müstəvisində.
-  - AI: rəsmdə `draw_*` əməliyyatları (`src/lib/aiDraw.js`), «+» ilə şəkil/PDF/CAD əlavələri və Ctrl+V (`src/lib/aiAttachments.js`, `pdfjs-dist`), qaralamanın davamı ilə düzəliş, ölçülərin mənasını soruşmaq. Kimi K3.1 şəkilləri qəbul edir (istifadəçi yoxlayıb).
-  - Dil seçimi AZ/RU başlıqda və giriş səhifəsində (`dxf_lang` cookie).
-  - `fitArcs`: düz tərəflər qövsə qarışmır (skruglənmiş düzbucaqlı DXF-dən dəqiq).
-- **PR #4** (2026-11-09, canlıdadır): rəsm qorunur və geri al (Ctrl+Z); tətbiq dialoqları; layihənin bütöv saxlanması; yeni fiqur boş yerə düşür; ortaq şablonlar (D1); real e-poçt (Resend, hələ qurulmayıb); AI: 429 idarəsi, `cut_hole`, `split_figure parts`, Bedrock dəstəyi, `/api/ai/models`; ~6500 sətir istifadəsiz kod silindi, JS paketi −27%.
-- **PR #3** (2026-11-09, canlıdadır):
-  - Rəsm toolbar-ı: tək alət seçimi, sürüşdürülə bilən panel (mövqe yadda qalır), "Объединить" düyməsi.
-  - Sol panelin eni dəyişdirilir. AI çatı panelin içində qalır.
-  - "Обрезать" kliklə CAD Trim edir (`src/lib/drawTrim.js`), qövslər qövs qalır.
-  - Boolean Union: `src/lib/shapeUnion.js`, ümumi nüvə `src/lib/polygonDifference.js`.
-  - "Hissələrə böl": simmetrik bölmənin mərkəzi düzəldi. Seçim yoxdursa bir ümumi xətt çəkilir.
-  - AI: `union_figures` action-u, kontekstdə fiqurların `bounds`-u, yerləşdirmə və kəsişmə qaydaları, nümunə. Rəsm rejimində AI nəticəsi dərhal görünür.
-  - GitHub Actions ilə avtomatik test və deploy.
-  - Ofis serveri silindi.
+## Modul xəritəsi (rəsm rejimi və digərləri)
+- Rəsm alətləri dartmaqla (düzbucaqlı, dairə, ellips, çoxbucaqlı, 3 nöqtəli qövs): `src/lib/drawShapes.js`. Toolbar: `src/components/datasheet/ContourDrawToolbar.jsx`.
+- Trim: `src/lib/drawTrim.js`. Boolean Union: `src/lib/shapeUnion.js` (ümumi nüvə `src/lib/polygonDifference.js`). Hissələrə bölmə: `src/lib/drawDividers.js`.
+- Ağıllı bələdçilər və «Düzləndirmə» paneli: `src/lib/drawAlign.js`. «Modelə tətbiq et»: `src/lib/drawToModel.js`.
+- Rəsm obyektləri və seqmentlər: `src/lib/drawObjects.js`, `src/lib/drawSegments.js`. Rəsmdə geri al (Ctrl+Z): `drawHistoryRef` (`DatasheetConstructor.jsx`).
+- AI rəsmdə (`draw_*`): `src/lib/aiDraw.js`. AI-yə şəkil/PDF/CAD əlavələri: `src/lib/aiAttachments.js` (`pdfjs-dist`).
+- Dil seçimi AZ/RU: `src/lib/i18n.js` (`dxf_lang` cookie). Dil dəyişəndə aktiv sənəd `sessionStorage` vasitəsilə saxlanılır.
+- DXF qövslərinin bərpası: `src/lib/fitArcs.js`. Yerləşdirmə (yeni fiqur boş yerə): `src/lib/placement.js`.
+- E-poçt: Resend qurulmayıb (bax «Açıq qalan işlər»).

@@ -1,0 +1,3 @@
+# İki nəfər paralel işləyir: tərcümə lüğətinə hər iki tərəfin əlavə etdiyi sətirlər
+# avtomatik birləşir (konflikt yaranmır). Təkrarlanan açarları tests/i18n.test.mjs tutur.
+src/lib/i18nAz.js merge=union
