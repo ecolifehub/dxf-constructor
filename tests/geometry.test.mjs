@@ -18,6 +18,7 @@ await build({
       export { symmetricCuts, splitObjectsWithLines } from '@/lib/drawDividers';
       export { objectPolyline, figuresToObjects } from '@/lib/drawObjects';
       export { drawingToFigures, drawRegions } from '@/lib/drawToModel';
+      export { dimensionLabels, vertexAngles } from '@/lib/measureLabels';
     `,
     resolveDir: root,
   },
@@ -190,4 +191,39 @@ test('modelə tətbiq: bir dairənin daxili qövsü kəsiləndə iki sahə qalı
 test('modelə tətbiq: dairəni kəsən xətt iki yarımdairə verir, kəsişməyən xətt nəzərə alınmır', () => {
   const regions = g.drawRegions([circle(0, 0, 100), line(-200, 0, 200, 0), line(500, 500, 600, 500)]);
   assert.equal(regions.length, 2);
+});
+
+test('ölçülər: təpələrdə bucaqlar və qövslərdə radius göstərilir', () => {
+  const texts = (obj) => g.dimensionLabels([obj]).map((l) => l.text);
+  const rect = { id: 'r', closed: true, points: [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 200 }, { x: 0, y: 200 }] };
+  assert.deepEqual(texts(rect).filter((t) => t.endsWith('°')), ['90°', '90°', '90°', '90°']);
+  // Saat əqrəbi istiqamətində çəkilmiş L: daxili bucaqlardan biri 270°.
+  const L = { id: 'l', closed: true, points: [{ x: 0, y: 0 }, { x: 0, y: 200 }, { x: 100, y: 200 }, { x: 100, y: 100 }, { x: 200, y: 100 }, { x: 200, y: 0 }] };
+  assert.deepEqual(g.vertexAngles(L).map((a) => Math.round(a.deg)).sort((a, b) => a - b), [90, 90, 90, 90, 90, 270]);
+  const tri = { id: 't', closed: true, points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 50, y: 86.6025 }] };
+  assert.deepEqual(texts(tri).filter((t) => t.endsWith('°')), ['60°', '60°', '60°']);
+  // Yarıq: qövslər düz xətlərə toxunur — bucaq yoxdur, iki radius var.
+  const slot = { id: 's', closed: true, points: [{ x: -300, y: -100 }, { x: 300, y: -100, bulge: 1 }, { x: 300, y: 100 }, { x: -300, y: 100, bulge: 1 }] };
+  const st = texts(slot);
+  assert.equal(st.filter((t) => t.endsWith('°')).length, 0);
+  assert.deepEqual(st.filter((t) => t.startsWith('R')), ['R 100.0', 'R 100.0']);
+  // Açıq xətt: yalnız daxili təpədə bucaq.
+  const open = { id: 'o', closed: false, points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }] };
+  assert.deepEqual(texts(open).filter((t) => t.endsWith('°')), ['90°']);
+  // Dairədə bucaq və R yoxdur, yalnız diametr.
+  assert.deepEqual(texts({ id: 'c', closed: true, points: g.circleContour(0, 0, 50) }), ['⌀ 100.0']);
+});
+
+test('fitArcs: skruglənmiş düzbucaqlının ləngərli xətləri düz qalır, künclər R100 qövs olur', () => {
+  // Kontur dəqiq xətlərlə və 5° addımla bölünmüş qövslərlə; tikiş qövsün ortasında.
+  const pts = [];
+  const corner = (cx, cy, from) => { for (let k = 0; k <= 18; k++) { const a = ((from + k * 5) * Math.PI) / 180; pts.push({ x: cx + 100 * Math.cos(a), y: cy + 100 * Math.sin(a) }); } };
+  corner(300, -100, -90); corner(300, 100, 0); corner(-300, 100, 90); corner(-300, -100, 180);
+  const rotated = [...pts.slice(40), ...pts.slice(0, 40)];
+  const obj = g.makeDrawObject(rotated, { closed: true });
+  assert.equal(obj.points.length, 8);
+  const bulges = obj.points.map((p) => Math.round((p.bulge || 0) * 1000) / 1000).sort();
+  assert.deepEqual(bulges, [0, 0, 0, 0, 0.414, 0.414, 0.414, 0.414]);
+  const r = g.dimensionLabels([obj]).map((l) => l.text).filter((t) => t.startsWith('R'));
+  assert.deepEqual(r, ['R 100.0', 'R 100.0', 'R 100.0', 'R 100.0']);
 });

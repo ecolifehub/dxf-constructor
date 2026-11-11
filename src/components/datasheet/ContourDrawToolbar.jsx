@@ -161,7 +161,7 @@ export default function ContourDrawToolbar({
       />
       <ToolButton
         icon={Ruler}
-        label={tr("Показать размеры: длины рёбер, полуоси, диаметр")}
+        label={tr("Показать размеры: длины рёбер, углы, радиусы дуг, полуоси, диаметр")}
         active={showDims}
         onClick={onToggleDims}
       />

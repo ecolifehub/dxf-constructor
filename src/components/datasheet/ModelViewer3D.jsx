@@ -2105,7 +2105,9 @@ export default function ModelViewer3D({
       if (showDims) {
         const dimOffsetMm = Math.max((h / (commonScale || 1)) * 0.7, 2);
         for (const l of dimensionLabels(drawObjects, dimOffsetMm)) {
-          addLabel(l.key, l, l.text, { height: h * 0.85, color: "#334155", border: "#cbd5e1" }, topY + 0.8);
+          // Углы — мельче и другим цветом, чтобы отличались от длин.
+          const style = l.angle ? { height: h * 0.7, color: "#7c3aed", border: "#ddd6fe" } : { height: h * 0.85, color: "#334155", border: "#cbd5e1" };
+          addLabel(l.key, l, l.text, style, topY + 0.8);
         }
       }
       stateRef.current.labelSprites = labels;

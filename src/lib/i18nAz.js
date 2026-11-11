@@ -666,4 +666,5 @@ export const AZ = {
   "Длина паза должна быть больше его диаметра": "Yarığın uzunluğu diametrindən böyük olmalıdır",
   "Уточнено ниже: применяйте последний ответ.": "Aşağıda dəqiqləşdirilib: son cavabı tətbiq edin.",
   "прямая часть": "düz hissə",
+  "Показать размеры: длины рёбер, углы, радиусы дуг, полуоси, диаметр": "Ölçüləri göstər: til uzunluqları, bucaqlar, qövs radiusları, yarımoxlar, diametr",
 };
