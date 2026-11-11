@@ -363,3 +363,17 @@ test('düzəlt: əyilmiş ellips oxları üzrə düzəlir', () => {
   const p = res.objects[0].points;
   assert.ok(Math.abs(p[0].x - 300) < 0.02 && Math.abs(p[0].y) < 0.02 && Math.abs(p[1].y - 100) < 0.02);
 });
+
+test('figuresToObjects: скруглённые углы макета переходят в рисование дугами', () => {
+  const data = { construction_type: 'polygon', faces: 4, side_lengths: [800, 400, 800, 400], angles: [90, 90, 90, 90], rounded_corners: true, corner_radius_mm: 50, filled: false, width_mm: 50 };
+  const [outer, inner] = g.figuresToObjects([{ data }]);
+  assert.equal(outer.points.length, 8);
+  assert.equal(outer.points.filter((p) => Number(p.bulge)).length, 4);
+  const xs = outer.points.map((p) => p.x);
+  assert.ok(Math.abs(Math.max(...xs) - 400) < 0.01);
+  // Внутренний контур: R − W = 0 — острые углы.
+  assert.equal(inner.points.length, 4);
+  const filled = g.figuresToObjects([{ data: { ...data, filled: true } }]);
+  assert.equal(filled.length, 1);
+  assert.equal(filled[0].points.filter((p) => Number(p.bulge)).length, 4);
+});

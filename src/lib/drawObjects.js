@@ -6,6 +6,7 @@ import { circleContour, copyContourPoint, detectCircle, edgePathPoints, getFullC
 import { fitArcsInPolyline } from "./fitArcs";
 import { ellipseAxes, ellipseAxisPoints, ellipsePolyline } from "./drawEllipse";
 import { offsetPolygon } from "./contourOffset";
+import { filletAll } from "./drawShapes";
 import { tr } from "@/lib/i18n";
 
 let seq = 0;
@@ -74,7 +75,12 @@ export function figuresToObjects(figures = []) {
       if (c.kind === "circle") pts = circleContour(c.cx, c.cy, c.r);
       // Эллипс переносится одной кривой: узлов и отрезков у него нет.
       else if (c.ellipse) { pts = ellipseAxisPoints(0, 0, c.ellipse.rx, c.ellipse.ry); isEllipse = true; }
-      else if (c.points && c.points.length >= 2) { pts = c.points; closed = c.closed !== false; }
+      else if (c.points && c.points.length >= 2) {
+        pts = c.points;
+        closed = c.closed !== false;
+        // Скруглённые углы макета («Скругление углов», R) переносятся дугами.
+        if (c.rounded && c.radius > 0 && closed) pts = filletAll(pts, true, c.radius);
+      }
       else continue;
       out.push(makeDrawObject(pts.map((p) => transformPoint(p, fig.transform || {})), { closed, color: fig.color || null, ellipse: isEllipse }));
     }
