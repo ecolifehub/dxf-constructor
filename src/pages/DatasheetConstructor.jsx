@@ -28,7 +28,7 @@ import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileTo
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle } from '@/lib/contourArcs';
 import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
-import { filletAll, filletVertex, pointsCenter, rotatePoints } from '@/lib/drawShapes';
+import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
 import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { trimAt } from '@/lib/drawTrim';
@@ -907,6 +907,7 @@ export default function DatasheetConstructor() {
     setDrawObjects((prev) => [...prev, obj]);
     setDrawSelectedId(obj.id);
     setDrawSelectedVertex(null);
+    return obj.id;
   }, []);
 
   const deleteDrawObject = useCallback((id) => {
@@ -1272,6 +1273,28 @@ export default function DatasheetConstructor() {
     setDrawSelectedVertex(null);
   }, [drawSelectedIds, filletRadius]);
 
+  // Правка размера (сторона, угол, радиус, диаметр, полуось) любого объекта:
+  // со щелчка по подписи на холсте или по значению в левой панели.
+  const editObjectDimension = useCallback((id, kind, index, value) => {
+    const obj = drawObjects.find((o) => o.id === id);
+    if (!obj) return tr("Объект не найден");
+    if (!(value > 0)) return tr("Введите положительное число");
+    const pts = editDimension(obj, kind, index, value);
+    if (!pts) {
+      if (kind === "r") return tr("Радиус меньше половины хорды дуги");
+      if (kind === "a") return tr("Угол меняется только между прямыми рёбрами");
+      if (kind === "s") return tr("Длину дуги задайте её радиусом");
+      return tr("Этот размер нельзя изменить");
+    }
+    updateDrawObject(id, pts);
+    return null;
+  }, [drawObjects, updateDrawObject]);
+
+  const handleEditDimensionLabel = useCallback((key, value) => {
+    const k = parseDimensionKey(key);
+    return k ? editObjectDimension(k.id, k.kind, k.index, value) : tr("Этот размер нельзя изменить");
+  }, [editObjectDimension]);
+
   // Поворот выделенных объектов на угол (против часовой) вокруг общего центра.
   const rotateSelectedObjects = useCallback((deg) => {
     if (!deg || !drawSelectedIds.length) return;
@@ -1357,6 +1380,7 @@ export default function DatasheetConstructor() {
               onAddMeasurement={addMeasurement}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
+              onEditDimension={handleEditDimensionLabel}
             />
           )}
           {!activeTab && (
@@ -1423,6 +1447,7 @@ export default function DatasheetConstructor() {
                     selectedVertex={drawSelectedVertex}
                     onSplit={handleSplitDrawObject}
                     onRotate={rotateSelectedObjects}
+                    onEditDimension={(kind, index, value) => editObjectDimension(selectedDrawObject?.id, kind, index, value)}
                   />
                 </div>
                 <div className="space-y-2 border-t border-zinc-200 pt-3">
@@ -1702,6 +1727,7 @@ export default function DatasheetConstructor() {
                   selectedVertex={drawSelectedVertex}
                   onSplit={handleSplitDrawObject}
                   onRotate={rotateSelectedObjects}
+                  onEditDimension={(kind, index, value) => editObjectDimension(selectedDrawObject?.id, kind, index, value)}
                 />
               </div>
             </>
@@ -1822,6 +1848,7 @@ export default function DatasheetConstructor() {
               onAddMeasurement={addMeasurement}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
+              onEditDimension={handleEditDimensionLabel}
             />
           )}
           {!drawMode && isEmptyProject && (

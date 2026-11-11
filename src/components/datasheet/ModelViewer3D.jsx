@@ -8,7 +8,7 @@ import { pointInPolygon } from "@/lib/dxfSplit";
 import { copyContourPoint, edgePathPoints, getFullCircle } from "@/lib/contourArcs";
 import { objectPolyline, objectBounds, offsetObjectPoints } from "@/lib/drawObjects";
 import { ellipseAxisPoints, ellipsePolyline, resizeEllipseHandle } from "@/lib/drawEllipse";
-import { arcThrough, bulgeThrough, circleFromDrag, edgeMidpoint, ellipseFromDrag, pointsCenter, polygonFromDrag, rectFromDrag, rotatePoints } from "@/lib/drawShapes";
+import { arcThrough, bulgeThrough, circleFromDrag, edgeMidpoint, ellipseFromDrag, parseDimensionKey, pointsCenter, polygonFromDrag, rectFromDrag, rotatePoints, setArcRadius } from "@/lib/drawShapes";
 import {
   createOffsetPreview,
   updateOffsetPreview,
@@ -136,6 +136,105 @@ function objectInBox(pts, r, crossing, closed) {
   return false;
 }
 
+// Точки нарисованной фигуры по введённым размерам: начальная точка протяжки
+// (угол или центр) остаётся на месте, направление протяжки сохраняется.
+function promptPoints(meta, v) {
+  const { tool, p0, sx, sy, fromCenter } = meta;
+  if (tool === "rect" || tool === "ellipse" || (tool === "polygon" && !fromCenter)) {
+    const w = v.w, h = v.h;
+    const p1 = fromCenter ? { x: p0.x + w / 2, y: p0.y + h / 2 } : { x: p0.x + sx * w, y: p0.y + sy * h };
+    if (tool === "rect") return { points: rectFromDrag(p0, p1, { fromCenter }).points };
+    if (tool === "ellipse") {
+      const el = ellipseFromDrag(p0, p1, { fromCenter });
+      return { points: ellipseAxisPoints(el.cx, el.cy, el.rx, el.ry) };
+    }
+    return { points: polygonFromDrag(p0, p1, { fromCenter: false, sides: meta.sides }).points };
+  }
+  if (tool === "circle") {
+    const d = v.d;
+    const p1 = fromCenter ? { x: p0.x + d / 2, y: p0.y } : { x: p0.x + sx * d, y: p0.y + sy * d };
+    return { points: circleFromDrag(p0, p1, { fromCenter }).points };
+  }
+  if (tool === "polygon") {
+    const r = v.d / 2;
+    return { points: polygonFromDrag(p0, { x: p0.x + Math.cos(meta.a0) * r, y: p0.y + Math.sin(meta.a0) * r }, { fromCenter: true, sides: meta.sides }).points };
+  }
+  if (tool === "arc") {
+    const a = { x: meta.start.x, y: meta.start.y };
+    const b = { x: Math.round((a.x + meta.dir.x * v.c) * 100) / 100, y: Math.round((a.y + meta.dir.y * v.c) * 100) / 100 };
+    if (!meta.bulge) return { points: [a, b] };
+    const pts = [{ ...a, bulge: meta.bulge }, b];
+    if (v.r === undefined) return { points: pts };
+    const out = setArcRadius(pts, false, 0, v.r);
+    return out ? { points: out } : { error: tr("Радиус меньше половины хорды") };
+  }
+  return null;
+}
+
+// Поля размеров после протяжки: Enter — следующее поле, на последнем — готово;
+// Tab — между полями; Esc — оставить как нарисовано.
+function ShapeSizePrompt({ prompt, onApply, onClose }) {
+  const [values, setValues] = useState(() => Object.fromEntries(prompt.fields.map((f) => [f.key, String(f.value)])));
+  const [step, setStep] = useState(0);
+  const [error, setError] = useState("");
+  const refs = useRef([]);
+  useEffect(() => {
+    const el = refs.current[step];
+    if (el) { el.focus(); el.select(); }
+  }, [step]);
+  // Поля после текущего, помеченные later (радиус дуги), ещё не применяются:
+  // новая хорда сначала сохраняет изгиб, радиус задают следующим шагом.
+  const numbers = (upTo) => Object.fromEntries(prompt.fields
+    .filter((f, i) => !(f.later && i > upTo))
+    .map((f) => [f.key, Number(String(values[f.key]).replace(",", "."))]));
+  const apply = (upTo = prompt.fields.length - 1) => {
+    const nums = numbers(upTo);
+    if (Object.values(nums).some((x) => !(x > 0))) { setError(tr("Введите положительное число")); return false; }
+    const err = onApply(nums);
+    if (err) { setError(err); return false; }
+    return true;
+  };
+  return (
+    <div
+      className="absolute z-30 flex items-center gap-1.5 rounded-lg border border-blue-300 bg-white px-2 py-1.5 shadow-lg"
+      style={{ left: prompt.x + 14, top: prompt.y + 14 }}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      {prompt.fields.map((f, i) => (
+        <label key={f.key} className={`flex items-center gap-1 text-[11px] ${i === step ? "text-blue-700" : "text-zinc-500"}`}>
+          {f.label}
+          <input
+            ref={(el) => { refs.current[i] = el; }}
+            value={values[f.key]}
+            inputMode="decimal"
+            onFocus={() => setStep(i)}
+            onChange={(e) => { setValues({ ...values, [f.key]: e.target.value }); setError(""); }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
+              if (e.key !== "Enter") return;
+              e.preventDefault();
+              if (!apply(i)) return;
+              // У дуги новая хорда при том же изгибе меняет и радиус — показываем его.
+              if (prompt.meta?.tool === "arc" && f.key === "c" && prompt.meta.bulge && values.r !== undefined) {
+                const c = Number(String(values.c).replace(",", "."));
+                const r = c / (2 * Math.sin(2 * Math.atan(Math.abs(prompt.meta.bulge))));
+                setValues((v) => ({ ...v, r: String(Math.round(r * 10) / 10) }));
+              }
+              if (i < prompt.fields.length - 1) setStep(i + 1);
+              else onClose();
+            }}
+            className={`w-20 rounded border px-1.5 py-0.5 text-right font-mono text-xs focus:outline-none ${i === step ? "border-blue-600 ring-1 ring-blue-600" : "border-zinc-300"}`}
+          />
+          <span className="text-zinc-400">{tr("мм")}</span>
+        </label>
+      ))}
+      <button type="button" title={tr("Готово")} onClick={() => { if (apply()) onClose(); }} className="rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-blue-700">↵</button>
+      <button type="button" title={tr("Оставить как нарисовано (Esc)")} onClick={onClose} className="rounded px-1 text-zinc-400 hover:text-zinc-700">✕</button>
+      {error && <span className="absolute left-0 top-full mt-1 whitespace-nowrap rounded bg-red-600 px-2 py-0.5 text-[11px] text-white">{error}</span>}
+    </div>
+  );
+}
+
 export default function ModelViewer3D({
   figures = [],
   activeIndex = 0,
@@ -177,6 +276,8 @@ export default function ModelViewer3D({
   onAddMeasurement = () => {},
   drawShapeOptions = { from: "corner", sides: 6 },
   onFilletAt = () => {},
+  onEditDimension = null,
+  onShapeDrawn = null,
 }) {
   const mountRef = useRef(null);
   const overlayRef = useRef(null);
@@ -186,6 +287,10 @@ export default function ModelViewer3D({
   const selectBoxRef = useRef(null);
   const offsetOverlayRef = useRef(null);
   const [offsetChip, setOffsetChip] = useState(null);
+  // Правка размера щелчком по его подписи: поле ввода на месте подписи.
+  const [labelEdit, setLabelEdit] = useState(null);
+  // Размеры только что нарисованной фигуры: поля по очереди, Enter — дальше.
+  const [shapePrompt, setShapePrompt] = useState(null);
   // Сетка рабочей плоскости в реальных единицах: "mm" (клетка 1 мм), "cm" (1 см) или выключена.
   const [gridUnit, setGridUnit] = useStoredState("dxf.gridUnit.v2", "cm", (v) => v === null || v === "mm" || v === "cm");
   // Линейки вдоль верхнего и левого края рабочей плоскости (в см) — только в виде сверху.
@@ -212,6 +317,10 @@ export default function ModelViewer3D({
   stateRef.current.onAddMeasurement = onAddMeasurement;
   stateRef.current.drawShapeOptions = drawShapeOptions;
   stateRef.current.onFilletAt = onFilletAt;
+  stateRef.current.onEditDimension = onEditDimension;
+  stateRef.current.onShapeDrawn = onShapeDrawn;
+  stateRef.current.setLabelEdit = setLabelEdit;
+  stateRef.current.setShapePrompt = setShapePrompt;
   // Смещения надписей и сами надписи: смещения живут до конца сеанса рисования.
   if (!stateRef.current.labelOffsets) stateRef.current.labelOffsets = {};
   if (!stateRef.current.labelSprites) stateRef.current.labelSprites = [];
@@ -733,12 +842,47 @@ export default function ModelViewer3D({
       return null;
     };
 
-    // Щелчок без протяжки: фигура стандартного размера с центром в точке щелчка.
-    const defaultShapeEnd = (tool, p0) => {
+    // После протяжки — поля размеров у курсора (как в Shapr 3D / Fusion):
+    // сначала одна сторона, Enter, затем другая, Enter — готово.
+    const openShapePrompt = (id, tool, p0, p1, e) => {
       const opts = stateRef.current.drawShapeOptions || {};
-      const center = opts.from === "center";
-      if (tool === "circle" || tool === "polygon") return center ? { x: p0.x + 100, y: p0.y } : { x: p0.x + 200, y: p0.y + 200 };
-      return center ? { x: p0.x + 100, y: p0.y + 100 } : { x: p0.x + 200, y: p0.y + 200 };
+      const fromCenter = (opts.from === "center") !== !!(e && e.altKey);
+      const square = !!(e && e.shiftKey);
+      const sx = Math.sign(p1.x - p0.x) || 1, sy = Math.sign(p1.y - p0.y) || 1;
+      const meta = { tool, p0, sx, sy, fromCenter, sides: opts.sides || 6, a0: Math.atan2(p1.y - p0.y, p1.x - p0.x) };
+      const r1 = (v) => Math.round(v * 10) / 10;
+      let fields;
+      if (tool === "rect") {
+        const r = rectFromDrag(p0, p1, { fromCenter, square });
+        fields = [{ key: "w", label: tr("Ширина"), value: r1(r.width) }, { key: "h", label: tr("Высота"), value: r1(r.height) }];
+      } else if (tool === "ellipse") {
+        const el = ellipseFromDrag(p0, p1, { fromCenter, square });
+        fields = [{ key: "w", label: tr("Ширина"), value: r1(el.rx * 2) }, { key: "h", label: tr("Высота"), value: r1(el.ry * 2) }];
+      } else if (tool === "circle") {
+        fields = [{ key: "d", label: tr("Диаметр"), value: r1(circleFromDrag(p0, p1, { fromCenter }).r * 2) }];
+      } else if (tool === "polygon") {
+        const pg = polygonFromDrag(p0, p1, { fromCenter, square, sides: meta.sides });
+        if (fromCenter) {
+          fields = [{ key: "d", label: tr("Диаметр описанной окружности"), value: r1(pg.r * 2) }];
+        } else {
+          const b = pointsCenter(pg.points);
+          fields = [{ key: "w", label: tr("Ширина"), value: r1(b.maxX - b.minX) }, { key: "h", label: tr("Высота"), value: r1(b.maxY - b.minY) }];
+        }
+      } else return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      stateRef.current.setShapePrompt?.({ id, meta, fields, step: 0, x: e.clientX - rect.left, y: e.clientY - rect.top });
+    };
+
+    const openArcPrompt = (id, pts, e) => {
+      const a = pts[0], b = pts[1];
+      const chord = Math.hypot(b.x - a.x, b.y - a.y);
+      const bulge = Number(a.bulge) || 0;
+      const r1 = (v) => Math.round(v * 10) / 10;
+      const fields = [{ key: "c", label: tr("Хорда"), value: r1(chord) }];
+      if (bulge) fields.push({ key: "r", label: tr("Радиус"), value: r1(chord / (2 * Math.sin(2 * Math.atan(Math.abs(bulge))))), later: true });
+      const meta = { tool: "arc", start: { x: a.x, y: a.y }, dir: { x: (b.x - a.x) / (chord || 1), y: (b.y - a.y) / (chord || 1) }, bulge };
+      const rect = renderer.domElement.getBoundingClientRect();
+      stateRef.current.setShapePrompt?.({ id, meta, fields, step: 0, x: e.clientX - rect.left, y: e.clientY - rect.top });
     };
 
     const arcLabel = (pts) => {
@@ -848,6 +992,9 @@ export default function ModelViewer3D({
         return;
       }
       if (stateRef.current.drawMode && e.button === 0) {
+        // Щелчок по холсту закрывает поля размеров (введённое уже применено).
+        stateRef.current.setShapePrompt?.(null);
+        stateRef.current.setLabelEdit?.(null);
         const mm = screenToMm(e);
         if (!mm) return;
         // Надпись значения под курсором тянется мышью — так её уводят с контура.
@@ -863,6 +1010,8 @@ export default function ModelViewer3D({
           const key = hitLabel.userData.labelKey;
           stateRef.current.draggingLabel = {
             sprite: hitLabel,
+            startClient: { x: e.clientX, y: e.clientY },
+            moved: false,
             key,
             base: hitLabel.userData.labelBase,
             startMm: mm,
@@ -889,7 +1038,10 @@ export default function ModelViewer3D({
             const pts = arcThrough(d.start, d.end, p);
             st.arcDraft = null;
             clearShapePreview();
-            st.onCreateObject?.(pts, false);
+            // Иначе браузер после нажатия заберёт фокус у полей размеров.
+            e.preventDefault();
+            const id = st.onCreateObject?.(pts, false);
+            if (id) openArcPrompt(id, pts, e);
             return;
           }
           if (d && d.phase === "awaitEnd") {
@@ -1208,6 +1360,8 @@ export default function ModelViewer3D({
       // Перетаскивание надписи значения: она уходит туда, куда её отвели мышью.
       if (stateRef.current.draggingLabel) {
         const d = stateRef.current.draggingLabel;
+        if (!d.moved && Math.hypot(e.clientX - d.startClient.x, e.clientY - d.startClient.y) < 4) return;
+        d.moved = true;
         const mm = screenToMm(e);
         if (mm) {
           const off = {
@@ -1534,10 +1688,13 @@ export default function ModelViewer3D({
         stateRef.current.shapeDraft = null;
         clearShapePreview();
         const mm = screenToMm(e);
-        const tiny = Math.hypot(e.clientX - sd.startClient.x, e.clientY - sd.startClient.y) < 4;
-        const end = tiny || !mm ? defaultShapeEnd(sd.tool, sd.start) : snapMeasurePoint(mm);
-        const shape = shapeFromDrag(sd.tool, sd.start, end, tiny ? null : e);
-        if (shape) stateRef.current.onCreateObject?.(shape.points, true, shape.ellipse ? { ellipse: true } : null);
+        // Простой щелчок ничего не создаёт: фигуру задают протяжкой.
+        if (Math.hypot(e.clientX - sd.startClient.x, e.clientY - sd.startClient.y) < 4 || !mm) return;
+        const end = snapMeasurePoint(mm);
+        const shape = shapeFromDrag(sd.tool, sd.start, end, e);
+        if (!shape) return;
+        const id = stateRef.current.onCreateObject?.(shape.points, true, shape.ellipse ? { ellipse: true } : null);
+        if (id) openShapePrompt(id, sd.tool, sd.start, end, e);
         return;
       }
       const ad = stateRef.current.arcDraft;
@@ -1594,6 +1751,14 @@ export default function ModelViewer3D({
       stateRef.current.draggingVertex = null;
       stateRef.current.draggingObject = null;
       stateRef.current.circleDragCenter = null;
+      // Щелчок по подписи размера (без протяжки) открывает её правку.
+      const dl = stateRef.current.draggingLabel;
+      if (dl && !dl.moved && stateRef.current.onEditDimension && parseDimensionKey(dl.key)) {
+        const r = renderer.domElement.getBoundingClientRect();
+        const v = dl.sprite.position.clone().project(camera);
+        const value = (String(dl.sprite.userData.labelText || "").match(/-?\d+(?:[.,]\d+)?/) || [""])[0].replace(",", ".");
+        stateRef.current.setLabelEdit?.({ key: dl.key, value, x: (v.x * 0.5 + 0.5) * r.width, y: (-v.y * 0.5 + 0.5) * r.height, error: "" });
+      }
       stateRef.current.draggingLabel = null;
       const wasPieceDrag = stateRef.current.dragMode === "piece";
       stateRef.current.dragging = false;
@@ -2416,6 +2581,7 @@ export default function ModelViewer3D({
         const pos = mmToScene(base.x + off.dx, base.y + off.dy);
         const sprite = makeTextSprite(text, opts);
         sprite.userData.labelKey = key;
+        sprite.userData.labelText = text;
         sprite.userData.labelBase = { x: base.x, y: base.y };
         sprite.position.set(pos.x, y, pos.z);
         overlayGroup.add(sprite);
@@ -2531,6 +2697,45 @@ export default function ModelViewer3D({
       <canvas ref={topRulerRef} className="absolute top-0 left-0 z-10 pointer-events-none" style={{ display: "none" }} />
       <canvas ref={leftRulerRef} className="absolute top-0 left-0 z-10 pointer-events-none" style={{ display: "none" }} />
       <div ref={selectBoxRef} className="absolute z-20 border pointer-events-none" style={{ display: "none" }} />
+      {shapePrompt && (
+        <ShapeSizePrompt
+          key={`${shapePrompt.id}`}
+          prompt={shapePrompt}
+          onApply={(values) => {
+            const res = promptPoints(shapePrompt.meta, values);
+            if (!res) return tr("Этот размер нельзя изменить");
+            if (res.error) return res.error;
+            onEditObject?.(shapePrompt.id, res.points);
+            return null;
+          }}
+          onClose={() => setShapePrompt(null)}
+        />
+      )}
+      {labelEdit && (
+        <form
+          className="absolute z-30 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+          style={{ left: labelEdit.x, top: labelEdit.y }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const value = Number(String(labelEdit.value).replace(",", "."));
+            const error = onEditDimension?.(labelEdit.key, value);
+            if (error) setLabelEdit({ ...labelEdit, error });
+            else setLabelEdit(null);
+          }}
+        >
+          <input
+            autoFocus
+            onFocus={(e) => e.target.select()}
+            value={labelEdit.value}
+            onChange={(e) => setLabelEdit({ ...labelEdit, value: e.target.value, error: "" })}
+            onKeyDown={(e) => { if (e.key === "Escape") setLabelEdit(null); }}
+            onBlur={() => setLabelEdit(null)}
+            inputMode="decimal"
+            className="w-24 rounded-md border-2 border-blue-600 bg-white px-2 py-1 text-center font-mono text-sm shadow-lg focus:outline-none"
+          />
+          {labelEdit.error && <span className="mt-1 whitespace-nowrap rounded bg-red-600 px-2 py-0.5 text-[11px] text-white">{labelEdit.error}</span>}
+        </form>
+      )}
       <div ref={rulerCornerRef} className="absolute z-10 w-5 h-5 bg-slate-100 border border-slate-300 pointer-events-none" style={{ display: "none" }} />
       <div className={`absolute top-2 right-2 z-20 flex items-center gap-1 rounded-md border border-zinc-200 bg-white/90 px-1.5 py-1 shadow-sm text-[11px]`}>
         <button

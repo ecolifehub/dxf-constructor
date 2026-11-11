@@ -189,3 +189,165 @@ export function filletAll(points, closed, r) {
   }
   return pts;
 }
+
+// ---- Правка размеров любого объекта (как в CAD: сторона, угол, радиус) ----
+
+const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
+const len = (v) => Math.hypot(v.x, v.y);
+
+// Длина ребра i → L. Ломаная: конец ребра и всё после него сдвигаются вдоль
+// ребра. Замкнутый контур растягивается: вершины по ту сторону середины ребра
+// (по его направлению) сдвигаются вместе — углы сохраняются, у прямоугольника
+// противоположная сторона идёт следом. Дуги сохраняют изгиб.
+export function setEdgeLength(points, closed, i, L) {
+  const pts = (points || []).map(copyContourPoint);
+  const n = pts.length;
+  if (!(L > 0) || n < 2 || i < 0 || i >= (closed ? n : n - 1)) return null;
+  const a = pts[i], b = pts[(i + 1) % n];
+  if (Number(a.bulge)) {
+    // Длина дуги: радиус меняется, хорда остаётся, — проще задать радиус.
+    return null;
+  }
+  const cur = len(sub(b, a));
+  if (cur < 1e-9) return null;
+  const u = { x: (b.x - a.x) / cur, y: (b.y - a.y) / cur };
+  const d = L - cur;
+  const shift = (p) => ({ ...p, x: round(p.x + u.x * d), y: round(p.y + u.y * d) });
+  if (!closed) return pts.map((p, k) => (k > i ? shift(p) : p));
+  // У замкнутого контура растягивание идёт вправо или вверх (левый нижний край
+  // на месте), какую бы из параллельных сторон ни правили.
+  const flip = Math.abs(u.x) >= Math.abs(u.y) ? u.x < 0 : u.y < 0;
+  const w = flip ? { x: -u.x, y: -u.y } : u;
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const moving = flip ? i : (i + 1) % n;
+  const ahead = (p) => (p.x - mid.x) * w.x + (p.y - mid.y) * w.y > 1e-6;
+  const move = (p) => ({ ...p, x: round(p.x + w.x * d), y: round(p.y + w.y * d) });
+  return pts.map((p, k) => (k === moving || (k !== (flip ? (i + 1) % n : i) && ahead(p)) ? move(p) : p));
+}
+
+// Внутренний угол в вершине (как в подписях): 0..360 у замкнутого, 0..180 у ломаной.
+function angleAt(pts, closed, i) {
+  const n = pts.length;
+  const prev = pts[(i - 1 + n) % n], cur = pts[i], next = pts[(i + 1) % n];
+  const tin = sub(cur, prev), tout = sub(next, cur);
+  const turn = (Math.atan2(tin.x * tout.y - tin.y * tout.x, tin.x * tout.x + tin.y * tout.y) * 180) / Math.PI;
+  if (!closed) return 180 - Math.abs(turn);
+  let area = 0;
+  for (let k = 0; k < n; k++) {
+    const p = pts[k], q = pts[(k + 1) % n];
+    area += p.x * q.y - q.x * p.y;
+  }
+  return 180 - (area < 0 ? -1 : 1) * turn;
+}
+
+// Угол в вершине i → deg. Поворачивается следующее ребро вокруг вершины:
+// у ломаной — вместе со всем продолжением, у контура — только его конец.
+export function setVertexAngle(points, closed, i, deg) {
+  const pts = (points || []).map(copyContourPoint);
+  const n = pts.length;
+  if (!(deg > 0 && deg < 360) || n < 3 || (!closed && (i <= 0 || i >= n - 1))) return null;
+  const prev = pts[(i - 1 + n) % n];
+  if (Number(prev.bulge) || Number(pts[i].bulge)) return null;
+  const cur = angleAt(pts, closed, i);
+  const delta = deg - cur;
+  if (Math.abs(delta) < 1e-6) return pts;
+  const c = pts[i];
+  const moved = (sign) => {
+    const idx = closed ? [(i + 1) % n] : [...Array(n - i - 1).keys()].map((k) => i + 1 + k);
+    const rot = rotatePoints(idx.map((k) => pts[k]), c, sign * delta);
+    const out = pts.slice();
+    idx.forEach((k, j) => { out[k] = rot[j]; });
+    return out;
+  };
+  // Направление поворота подбирается по результату.
+  const a = moved(1), b = moved(-1);
+  return Math.abs(angleAt(a, closed, i) - deg) <= Math.abs(angleAt(b, closed, i) - deg) ? a : b;
+}
+
+const tangentAt = (a, b, at) => {
+  const ch = sub(b, a), l = len(ch);
+  const theta = 4 * Math.atan(Number(a.bulge) || 0);
+  const r = at === 0 ? -theta / 2 : theta / 2;
+  return { x: (ch.x * Math.cos(r) - ch.y * Math.sin(r)) / l, y: (ch.x * Math.sin(r) + ch.y * Math.cos(r)) / l };
+};
+
+// Радиус дуги ребра i → R. Скругление (дуга касается соседних прямых) остаётся
+// касательным: угол восстанавливается и скругляется заново. Иначе концы дуги
+// остаются на месте, меняется изгиб.
+export function setArcRadius(points, closed, i, R) {
+  const pts = (points || []).map(copyContourPoint);
+  const n = pts.length;
+  if (!(R > 0) || i < 0 || i >= (closed ? n : n - 1)) return null;
+  const a = pts[i], b = pts[(i + 1) % n];
+  const bulge = Number(a.bulge) || 0;
+  if (!bulge) return null;
+  const hasPrev = closed || i > 0, hasNext = closed || i + 2 < n;
+  if (hasPrev && hasNext && n >= 4) {
+    const p = pts[(i - 1 + n) % n], q = pts[(i + 2) % n];
+    const straight = !Number(p.bulge) && !Number(b.bulge);
+    if (straight) {
+      const d1 = sub(a, p), d2 = sub(q, b);
+      const t1 = tangentAt(a, b, 0), t2 = tangentAt(a, b, 1);
+      const tangent = Math.abs(d1.x * t1.y - d1.y * t1.x) / len(d1) < 0.02 && Math.abs(d2.x * t2.y - d2.y * t2.x) / len(d2) < 0.02;
+      if (tangent) {
+        // Пересечение прямых p→a и b→q — исходный угол до скругления.
+        const den = d1.x * d2.y - d1.y * d2.x;
+        if (Math.abs(den) > 1e-9) {
+          const t = ((b.x - p.x) * d2.y - (b.y - p.y) * d2.x) / den;
+          const corner = { x: p.x + d1.x * t, y: p.y + d1.y * t };
+          const base = pts.slice();
+          base.splice(i, 2, corner);
+          const ci = i >= base.length ? 0 : i;
+          if (!closed || i + 1 < n) return filletVertex(base, closed, ci, R);
+          // Дуга через шов контура (последняя точка → первая).
+          const wrapped = pts.slice(1, n - 1);
+          wrapped.push(corner);
+          return filletVertex(wrapped, closed, wrapped.length - 1, R);
+        }
+      }
+    }
+  }
+  const chord = len(sub(b, a));
+  if (R < chord / 2 - 1e-9) return null;
+  let theta = 2 * Math.asin(Math.min(1, chord / (2 * R)));
+  if (Math.abs(bulge) > 1) theta = 2 * Math.PI - theta;
+  pts[i] = { ...a, bulge: Math.round(Math.sign(bulge) * Math.tan(theta / 4) * 1e6) / 1e6 };
+  return pts;
+}
+
+// Ключ подписи размера (как в dimensionLabels): "id:s3" сторона, "id:a2" угол,
+// "id:r1" радиус дуги, "id:dia" диаметр, "id:rx" / "id:ry" полуоси эллипса.
+export function parseDimensionKey(key) {
+  const at = String(key || "").lastIndexOf(":");
+  if (at < 0) return null;
+  const id = key.slice(0, at), part = key.slice(at + 1);
+  const m = /^(s|a|r)(\d+)$/.exec(part);
+  if (m) return { id, kind: m[1], index: Number(m[2]) };
+  if (part === "dia" || part === "rx" || part === "ry") return { id, kind: part, index: 0 };
+  return null;
+}
+
+// Новое значение размера → новые точки объекта (или null, если так нельзя).
+export function editDimension(obj, kind, index, value) {
+  if (!obj || !(value > 0)) return null;
+  const pts = obj.points || [];
+  if (kind === "s") return setEdgeLength(pts, obj.closed, index, value);
+  if (kind === "a") return setVertexAngle(pts, obj.closed, index, value);
+  if (kind === "r") return setArcRadius(pts, obj.closed, index, value);
+  if (kind === "dia") {
+    if (pts.length !== 2) return null;
+    const cx = (pts[0].x + pts[1].x) / 2, cy = (pts[0].y + pts[1].y) / 2;
+    return circleContour(round(cx), round(cy), round(value / 2));
+  }
+  if ((kind === "rx" || kind === "ry") && obj.ellipse && pts.length === 4) {
+    const cx = pts.reduce((s, p) => s + p.x, 0) / 4, cy = pts.reduce((s, p) => s + p.y, 0) / 4;
+    const [i, j] = kind === "rx" ? [0, 2] : [1, 3];
+    const out = pts.map(copyContourPoint);
+    for (const k of [i, j]) {
+      const d = len(sub(pts[k], { x: cx, y: cy })) || 1;
+      out[k] = { x: round(cx + ((pts[k].x - cx) / d) * value), y: round(cy + ((pts[k].y - cy) / d) * value) };
+    }
+    return out;
+  }
+  return null;
+}

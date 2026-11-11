@@ -2,10 +2,64 @@ import React, { useState } from "react";
 import { RotateCcw, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { objectMetrics } from "@/lib/drawObjects";
+import { arcFromBulge } from "@/lib/contourArcs";
 import { vertexAngles } from "@/lib/measureLabels";
 import { tr } from "@/lib/i18n";
 
 const n1 = (v) => (Math.round((Number(v) || 0) * 10) / 10).toFixed(1);
+
+// Значение размера: щелчок открывает поле, Enter применяет (как в CAD).
+function EditableChip({ label, value, suffix = "", onCommit, title }) {
+  const [edit, setEdit] = useState(null);
+  const [error, setError] = useState("");
+  const base = "rounded border px-1.5 py-0.5 font-mono text-[10px]";
+  if (!onCommit) {
+    return (
+      <span className={`${base} border-zinc-200 bg-zinc-50 text-zinc-700`}>
+        <span className="text-zinc-400">{label}</span> {n1(value)}{suffix}
+      </span>
+    );
+  }
+  if (edit !== null) {
+    return (
+      <form
+        className="relative inline-flex"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const err = onCommit(Number(String(edit).replace(",", ".")));
+          if (err) setError(err);
+          else { setEdit(null); setError(""); }
+        }}
+      >
+        <span className={`${base} border-blue-600 bg-white text-zinc-700 flex items-center gap-0.5`}>
+          <span className="text-zinc-400">{label}</span>
+          <input
+            autoFocus
+            onFocus={(e) => e.target.select()}
+            value={edit}
+            onChange={(e) => { setEdit(e.target.value); setError(""); }}
+            onKeyDown={(e) => { if (e.key === "Escape") { setEdit(null); setError(""); } }}
+            onBlur={() => { setEdit(null); setError(""); }}
+            inputMode="decimal"
+            className="w-14 bg-transparent text-right focus:outline-none"
+          />
+          {suffix}
+        </span>
+        {error && <span className="absolute left-0 top-full z-10 mt-0.5 whitespace-nowrap rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">{error}</span>}
+      </form>
+    );
+  }
+  return (
+    <button
+      type="button"
+      title={title || tr("Щёлкните, чтобы изменить")}
+      onClick={() => setEdit(n1(value))}
+      className={`${base} border-zinc-200 bg-zinc-50 text-zinc-700 hover:border-blue-400 hover:bg-blue-50`}
+    >
+      <span className="text-zinc-400">{label}</span> {n1(value)}{suffix}
+    </button>
+  );
+}
 
 // Поворот выделенного: угол в градусах (+ — против часовой стрелки) и ±90°.
 function RotateRow({ onRotate }) {
@@ -36,7 +90,7 @@ function RotateRow({ onRotate }) {
   );
 }
 
-export default function ObjectDimensions({ object, index = 0, selectedVertex = null, onSplit, onRotate }) {
+export default function ObjectDimensions({ object, index = 0, selectedVertex = null, onSplit, onRotate, onEditDimension }) {
   if (!object) {
     return (
       <div className="text-[11px] leading-relaxed text-zinc-400">
@@ -48,6 +102,13 @@ export default function ObjectDimensions({ object, index = 0, selectedVertex = n
   const m = objectMetrics(object);
   // Настоящие углы в вершинах (по касательным; плавные стыки с дугами не считаются).
   const angles = (object.ellipse || m.circle) ? [] : vertexAngles(object);
+  // Радиусы дуг по рёбрам (у прямого ребра — null).
+  const pts = object.points || [];
+  const arcs = pts.map((p, i) => {
+    const arc = Number(p.bulge) && pts.length > 1 ? arcFromBulge(p, pts[(i + 1) % pts.length], p.bulge) : null;
+    return arc ? arc.r : null;
+  });
+  const edit = onEditDimension || null;
   const canSplit = !object.closed
     && selectedVertex != null
     && selectedVertex > 0
@@ -65,32 +126,22 @@ export default function ObjectDimensions({ object, index = 0, selectedVertex = n
       <div className="flex flex-wrap gap-1">
         {object.ellipse && (
           <>
-            <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-700">
-              <span className="text-zinc-400">Rx:</span> {n1(m.rx)}
-            </span>
-            <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-700">
-              <span className="text-zinc-400">Ry:</span> {n1(m.ry)}
-            </span>
+            <EditableChip label="Rx:" value={m.rx} onCommit={edit ? (v) => edit("rx", 0, v) : null} />
+            <EditableChip label="Ry:" value={m.ry} onCommit={edit ? (v) => edit("ry", 0, v) : null} />
           </>
         )}
-        {m.circle && (
-          <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-700">
-            <span className="text-zinc-400">Ø:</span> {n1(m.d)}
-          </span>
-        )}
+        {m.circle && <EditableChip label="Ø:" value={m.d} onCommit={edit ? (v) => edit("dia", 0, v) : null} />}
         {!object.ellipse && !m.circle && m.segLengths.map((len, i) => (
-          <span key={i} className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-700">
-            <span className="text-zinc-400">{i + 1}:</span> {n1(len)}
-          </span>
+          arcs[i]
+            ? <EditableChip key={i} label={`${i + 1}: R`} value={arcs[i]} onCommit={edit ? (v) => edit("r", i, v) : null} title={tr("Радиус дуги: щёлкните, чтобы изменить")} />
+            : <EditableChip key={i} label={`${i + 1}:`} value={len} onCommit={edit ? (v) => edit("s", i, v) : null} />
         ))}
       </div>
 
       {angles.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {angles.map((a) => (
-            <span key={a.index} className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-zinc-600">
-              <span className="text-zinc-400">∠{a.index + 1}:</span> {n1(a.deg)}°
-            </span>
+            <EditableChip key={a.index} label={`∠${a.index + 1}:`} value={a.deg} suffix="°" onCommit={edit ? (v) => edit("a", a.index, v) : null} />
           ))}
         </div>
       )}

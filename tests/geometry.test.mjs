@@ -287,3 +287,36 @@ test('skruglənmə: düzbucaqlının küncü R20 qövs olur, bütün künclər b
   assert.equal(S.filletVertex(sq, true, 1, 500)[2].y, 99.9);
   assert.equal(S.filletVertex(one, true, 2, 20), null);
 });
+
+test('ölçü redaktəsi: tərəf uzunluğu, bucaq, radius (CAD kimi)', () => {
+  const S = g.shapes;
+  const rect = [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 100 }, { x: 0, y: 100 }];
+  // Alt tərəf 300: sağ tərəf birlikdə gedir, düzbucaqlı qalır.
+  assert.deepEqual(S.setEdgeLength(rect, true, 0, 300), [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 100 }, { x: 0, y: 100 }]);
+  // Sol tərəf (3→0, aşağı) 150: kontur yuxarı uzanır (sol alt künc yerində).
+  assert.deepEqual(S.setEdgeLength(rect, true, 3, 150), [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 150 }, { x: 0, y: 150 }]);
+  // Üst tərəf (2→3, sola) 300: kontur sağa uzanır, sola yox.
+  assert.deepEqual(S.setEdgeLength(rect, true, 2, 300), [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 100 }, { x: 0, y: 100 }]);
+  // Açıq xətt: uc və sonrakılar sürüşür.
+  assert.deepEqual(S.setEdgeLength([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }], false, 0, 150), [{ x: 0, y: 0 }, { x: 150, y: 0 }, { x: 150, y: 50 }]);
+  // Bucaq: açıq xəttdə 90° → 120°.
+  const bent = S.setVertexAngle([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], false, 1, 120);
+  assert.equal(Math.round(g.vertexAngles({ id: 'x', closed: false, points: bent })[0].deg), 120);
+  // Üçbucaqda bucaq 60° → 45°.
+  const tri = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 50, y: 86.6 }];
+  const t2 = S.setVertexAngle(tri, true, 0, 45);
+  assert.equal(Math.round(g.vertexAngles({ id: 't', closed: true, points: t2 }).find((a) => a.index === 0).deg), 45);
+  // Skruglənmə R20 → R40: toxunma saxlanılır.
+  const rounded = S.filletAll(rect, true, 20);
+  const arcIdx = rounded.findIndex((p) => p.bulge);
+  const r40 = S.setArcRadius(rounded, true, arcIdx, 40);
+  const obj = g.makeDrawObject(r40, { closed: true });
+  const rs = g.dimensionLabels([obj]).map((l) => l.text).filter((t) => t.startsWith('R')).sort();
+  assert.deepEqual(rs, ['R 20.0', 'R 20.0', 'R 20.0', 'R 40.0']);
+  assert.equal(g.vertexAngles(obj).length, 0, 'iti künc yaranmır');
+  // Sərbəst qövs: uclar yerində, radius dəyişir.
+  const arc = [{ x: 0, y: 0, bulge: 1 }, { x: 200, y: 0 }];
+  const a2 = S.setArcRadius(arc, false, 0, 200);
+  assert.ok(Math.abs(g.arcFromBulge(a2[0], a2[1], a2[0].bulge).r - 200) < 1e-3);
+  assert.equal(S.setArcRadius(arc, false, 0, 50), null, 'radius hörüyün yarısından kiçik ola bilməz');
+});
