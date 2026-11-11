@@ -6,6 +6,7 @@
 import { objectPolyline } from "./drawObjects";
 import { copyContourPoint } from "./contourArcs";
 import { pointsCenter, rotatePoints } from "./drawShapes";
+import { ellipseAxes } from "./drawEllipse";
 
 const round = (v) => Math.round(v * 100) / 100;
 
@@ -119,6 +120,15 @@ export function distributeObjects(objects, ids, axis = "x", gap = null) {
 // Перекос объекта: угол его самого длинного прямого ребра к ближайшей оси.
 export function skewAngle(obj) {
   const pts = obj.points || [];
+  // Эллипс: перекос его оси (точки осей задают поворот).
+  if (obj.ellipse) {
+    const a = ellipseAxes(pts);
+    if (!a) return 0;
+    let dev = ((Math.atan2(a.U.y, a.U.x) * 180) / Math.PI) % 90;
+    if (dev > 45) dev -= 90;
+    if (dev < -45) dev += 90;
+    return dev;
+  }
   const n = pts.length;
   const count = obj.closed ? n : n - 1;
   let best = null;
@@ -140,11 +150,13 @@ export function skewAngle(obj) {
 export function straightenObjects(objects, ids, maxDeg = 3) {
   let count = 0;
   const out = objects.map((o) => {
-    if (!ids.includes(o.id) || o.ellipse) return o;
+    if (!ids.includes(o.id)) return o;
     const dev = skewAngle(o);
     if (Math.abs(dev) < 1e-3 || Math.abs(dev) > maxDeg) return o;
     count++;
-    const c = objectBox(o);
+    // Эллипс поворачивается вокруг своего центра, остальные — вокруг центра габарита.
+    const ax = o.ellipse ? ellipseAxes(o.points) : null;
+    const c = ax ? { x: ax.cx, y: ax.cy } : objectBox(o);
     return { ...o, points: rotatePoints(o.points, c, -dev) };
   });
   return { objects: out, count };

@@ -352,3 +352,14 @@ test('düzləndirmə: ağıllı xətlər, düzləndirmə, paylama, əyriliyin d�
   assert.ok(Math.abs(A.skewAngle(res.objects[0])) < 0.01);
   assert.ok(Math.abs(A.skewAngle(res.objects[1]) - 10) < 0.01);
 });
+
+test('düzəlt: əyilmiş ellips oxları üzrə düzəlir', () => {
+  const A = g.align;
+  const axisPts = [{ x: 300, y: 0 }, { x: 0, y: 100 }, { x: -300, y: 0 }, { x: 0, y: -100 }];
+  const tilted = { id: 'e', closed: true, ellipse: true, points: g.shapes.rotatePoints(axisPts, { x: 0, y: 0 }, 17) };
+  assert.ok(Math.abs(A.skewAngle(tilted) - 17) < 0.01);
+  const res = A.straightenObjects([tilted], ['e'], 45);
+  assert.equal(res.count, 1);
+  const p = res.objects[0].points;
+  assert.ok(Math.abs(p[0].x - 300) < 0.02 && Math.abs(p[0].y) < 0.02 && Math.abs(p[1].y - 100) < 0.02);
+});
