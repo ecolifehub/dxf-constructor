@@ -6,7 +6,7 @@ import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings } from "lucide-react";
+import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2 } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -1178,19 +1178,75 @@ export default function DatasheetConstructor() {
   }, [drawObjects]);
   const canUndoDraw = drawHistoryVersion >= 0 && drawHistoryRef.current.past.length > 0;
   const canRedoDraw = drawHistoryVersion >= 0 && drawHistoryRef.current.future.length > 0;
+  // Modeldə geri al / irəli al: макеты, активный макет и рабочая плоскость.
+  // Быстрые подряд изменения (ввод числа, перетаскивание) — один шаг.
+  const modelHistoryRef = useRef({ past: [], future: [], last: null, skip: false, at: 0 });
+  const [modelHistoryVersion, setModelHistoryVersion] = useState(0);
   useEffect(() => {
-    if (!drawMode) return;
+    const h = modelHistoryRef.current;
+    const now = Date.now();
+    // exportState (настройки экспорта, обновляются сами) — не шаг истории.
+    const sameFigures = (a, b) => a === b || (a.length === b.length && a.every((f, i) => {
+      const g = b[i];
+      return f === g || (f.data === g.data && f.transform === g.transform && f.color === g.color && f.isReverse === g.isReverse && f.id === g.id);
+    }));
+    const changed = h.last && (!sameFigures(h.last.figures, figures) || h.last.workPlane !== workPlane);
+    if (h.skip) {
+      h.skip = false;
+    } else if (changed) {
+      if (now - h.at > 700) {
+        h.past.push(h.last);
+        if (h.past.length > 100) h.past.shift();
+      }
+      h.future = [];
+      h.at = now;
+    }
+    h.last = { figures, activeIndex, workPlane };
+    if (changed) setModelHistoryVersion((v) => v + 1);
+  }, [figures, activeIndex, workPlane]);
+  const restoreModel = useCallback((snap) => {
+    const h = modelHistoryRef.current;
+    h.skip = snap.figures !== figures || snap.workPlane !== workPlane;
+    h.at = 0;
+    setFigures(snap.figures);
+    setActiveIndex(Math.min(snap.activeIndex, Math.max(snap.figures.length - 1, 0)));
+    setWorkPlane(snap.workPlane);
+    setModelHistoryVersion((v) => v + 1);
+  }, [figures, workPlane]);
+  const undoModel = useCallback(() => {
+    const h = modelHistoryRef.current;
+    if (!h.past.length) return;
+    h.future.push({ figures, activeIndex, workPlane });
+    restoreModel(h.past.pop());
+  }, [figures, activeIndex, workPlane, restoreModel]);
+  const redoModel = useCallback(() => {
+    const h = modelHistoryRef.current;
+    if (!h.future.length) return;
+    h.past.push({ figures, activeIndex, workPlane });
+    restoreModel(h.future.pop());
+  }, [figures, activeIndex, workPlane, restoreModel]);
+  const canUndoModel = modelHistoryVersion >= 0 && modelHistoryRef.current.past.length > 0;
+  const canRedoModel = modelHistoryVersion >= 0 && modelHistoryRef.current.future.length > 0;
+
+  const undoAny = drawMode ? undoDraw : undoModel;
+  const redoAny = drawMode ? redoDraw : redoModel;
+  useEffect(() => {
     const handler = (e) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      // В полях ввода Ctrl+Z отменяет набранный текст (как обычно в браузере).
       const tag = (e.target?.tagName || "").toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+      if (document.querySelector('[role="dialog"]')) return;
       const key = e.key.toLowerCase();
-      if (key === "z" && !e.shiftKey) { e.preventDefault(); undoDraw(); }
-      else if ((key === "z" && e.shiftKey) || key === "y") { e.preventDefault(); redoDraw(); }
+      const code = e.code;
+      const isZ = key === "z" || key === "я" || code === "KeyZ";
+      const isY = key === "y" || key === "н" || code === "KeyY";
+      if (isZ && !e.shiftKey) { e.preventDefault(); undoAny(); }
+      else if ((isZ && e.shiftKey) || isY) { e.preventDefault(); redoAny(); }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [drawMode, undoDraw, redoDraw]);
+  }, [undoAny, redoAny]);
 
   // Повторное нажатие на ту же пиктограмму выключает инструмент.
   // Активен всегда один инструмент: выбор нового выключает предыдущий
@@ -1633,6 +1689,14 @@ export default function DatasheetConstructor() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <div className="flex items-center">
+            <Button variant="ghost" size="icon" className="h-9 w-9" onClick={undoAny} disabled={drawMode ? !canUndoDraw : !canUndoModel} title={tr("Отменить (Ctrl+Z)")} aria-label={tr("Отменить (Ctrl+Z)")}>
+              <Undo2 className="w-4 h-4" />
+            </Button>
+            <Button variant="ghost" size="icon" className="h-9 w-9" onClick={redoAny} disabled={drawMode ? !canRedoDraw : !canRedoModel} title={tr("Вернуть (Ctrl+Shift+Z)")} aria-label={tr("Вернуть (Ctrl+Shift+Z)")}>
+              <Redo2 className="w-4 h-4" />
+            </Button>
+          </div>
           <DropdownMenu open={viewMenuOpen} onOpenChange={setViewMenuOpen}>
             <DropdownMenuTrigger asChild>
               <Button
