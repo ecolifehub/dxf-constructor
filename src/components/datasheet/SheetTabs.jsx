@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
-import { BookPlus, FilePlus2, Plus, X } from "lucide-react";
+import { BookOpen, BookPlus, FilePlus2, Plus, X } from "lucide-react";
 import { tr } from "@/lib/i18n";
 
-// Вкладки внизу экрана: каждая — отдельный проект (макеты, рисунок, плоскость).
+// Вкладки внизу экрана в два уровня: сверху книги, под ними — вкладки выбранной
+// книги (каждая — отдельный проект: макеты, рисунок, плоскость).
 // Щелчок — открыть; Ctrl — добавить к выбору; Shift — выбрать подряд.
-// Выбранные вкладки сохраняются в книгу или в шаблоны.
-function SheetTab({ sheet, active, selected, onClick, onClose, onRename }) {
+// Книга сохраняется целиком или выбранными вкладками; вкладки — и в шаблоны.
+function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = false, count = 0, title }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(sheet.name);
   const inputRef = useRef(null);
@@ -26,16 +27,21 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename }) {
       aria-selected={active}
       onClick={(e) => { if (!editing) onClick(e); }}
       onDoubleClick={() => { setValue(sheet.name); setEditing(true); }}
-      title={sheet.book ? tr("Книга «{0}» · двойной щелчок — переименовать", sheet.book) : tr("Двойной щелчок — переименовать")}
-      className={`group relative flex h-8 max-w-[220px] shrink-0 cursor-pointer select-none items-center gap-1 rounded-b-md border border-t-0 pl-3 pr-1 text-xs transition-colors ${
-        active
-          ? "z-10 -mt-px border-zinc-300 bg-white font-medium text-zinc-900 shadow-sm"
-          : selected
-            ? "border-blue-200 bg-blue-50 text-blue-800"
-            : "border-transparent text-zinc-600 hover:bg-zinc-200/60"
-      }`}
+      title={title || tr("Двойной щелчок — переименовать")}
+      className={book
+        ? `group relative flex h-7 max-w-[240px] shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-t-md border border-b-0 pl-2.5 pr-1 text-xs transition-colors ${
+          active ? "border-zinc-300 bg-zinc-100 font-semibold text-zinc-900" : "border-transparent text-zinc-300 hover:bg-zinc-700 hover:text-white"
+        }`
+        : `group relative flex h-8 max-w-[220px] shrink-0 cursor-pointer select-none items-center gap-1 rounded-b-md border border-t-0 pl-3 pr-1 text-xs transition-colors ${
+          active
+            ? "z-10 -mt-px border-zinc-300 bg-white font-medium text-zinc-900 shadow-sm"
+            : selected
+              ? "border-blue-200 bg-blue-50 text-blue-800"
+              : "border-transparent text-zinc-600 hover:bg-zinc-200/60"
+        }`}
     >
-      {active && <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-b bg-blue-600" />}
+      {book && <BookOpen className={`h-3.5 w-3.5 shrink-0 ${active ? "text-blue-600" : ""}`} />}
+      {active && !book && <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-b bg-blue-600" />}
       {selected && !active && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" />}
       {editing ? (
         <input
@@ -53,12 +59,13 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename }) {
       ) : (
         <span className="truncate">{sheet.name}</span>
       )}
+      {book && <span className={`text-[10px] font-normal ${active ? "text-zinc-500" : "text-zinc-400"}`}>{count}</span>}
       <button
         type="button"
         onClick={(e) => { e.stopPropagation(); onClose(); }}
-        title={tr("Закрыть вкладку")}
-        aria-label={tr("Закрыть вкладку")}
-        className={`rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 ${active ? "" : "opacity-0 group-hover:opacity-100"}`}
+        title={book ? tr("Закрыть книгу") : tr("Закрыть вкладку")}
+        aria-label={book ? tr("Закрыть книгу") : tr("Закрыть вкладку")}
+        className={`rounded p-0.5 text-zinc-400 ${book && !active ? "hover:bg-zinc-600 hover:text-white" : "hover:bg-zinc-200 hover:text-zinc-700"} ${active ? "" : "opacity-0 group-hover:opacity-100"}`}
       >
         <X className="h-3 w-3" />
       </button>
@@ -66,8 +73,15 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename }) {
   );
 }
 
-export default function SheetTabs({ sheets, activeId, selectedIds, onActivate, onSelect, onAdd, onClose, onRename, onSaveBook, onSaveTemplate, saving }) {
-  const chosen = selectedIds.length ? selectedIds : [activeId];
+export default function SheetTabs({
+  books, sheets, activeBookId, activeId, selectedIds,
+  onActivate, onActivateBook, onSelect, onAdd, onAddBook, onClose, onCloseBook, onRename, onRenameBook,
+  onSaveBook, onSaveTemplate, saving,
+}) {
+  // Видны только вкладки выбранной книги.
+  const own = sheets.filter((s) => s.bookId === activeBookId);
+  const book = books.find((b) => b.id === activeBookId);
+  const chosen = selectedIds.length ? selectedIds.filter((id) => own.some((s) => s.id === id)) : [activeId];
   const click = (sheet, e) => {
     if (e.ctrlKey || e.metaKey) {
       // Ctrl: добавить к выбору или убрать из него, вкладка не открывается.
@@ -76,7 +90,7 @@ export default function SheetTabs({ sheets, activeId, selectedIds, onActivate, o
       return;
     }
     if (e.shiftKey) {
-      const ids = sheets.map((s) => s.id);
+      const ids = own.map((s) => s.id);
       const a = ids.indexOf(activeId), b = ids.indexOf(sheet.id);
       onSelect(ids.slice(Math.min(a, b), Math.max(a, b) + 1));
       return;
@@ -84,50 +98,79 @@ export default function SheetTabs({ sheets, activeId, selectedIds, onActivate, o
     onSelect([]);
     onActivate(sheet.id);
   };
+  // Без выбора книга сохраняется целиком, с выбором — выбранные вкладки.
+  const bookIds = chosen.length > 1 ? chosen : own.map((s) => s.id);
   return (
-    <div className="flex h-10 shrink-0 items-start gap-2 border-t border-zinc-300 bg-zinc-100 pl-2 pr-3">
-      <div role="tablist" className="flex min-w-0 flex-1 items-start gap-0.5 overflow-x-auto">
-        {sheets.map((s) => (
+    <div className="shrink-0 border-t border-zinc-300">
+      <div role="tablist" aria-label={tr("Книги")} className="flex h-8 items-end gap-0.5 overflow-x-auto bg-zinc-800 px-2">
+        {books.map((b) => (
           <SheetTab
-            key={s.id}
-            sheet={s}
-            active={s.id === activeId}
-            selected={chosen.length > 1 && chosen.includes(s.id)}
-            onClick={(e) => click(s, e)}
-            onClose={() => onClose(s.id)}
-            onRename={(name) => onRename(s.id, name)}
+            key={b.id}
+            book
+            sheet={b}
+            count={sheets.filter((s) => s.bookId === b.id).length}
+            active={b.id === activeBookId}
+            title={b.templateId ? tr("Книга сохранена в шаблонах · двойной щелчок — переименовать") : tr("Книга не сохранена · двойной щелчок — переименовать")}
+            onClick={() => onActivateBook(b.id)}
+            onClose={() => onCloseBook(b.id)}
+            onRename={(name) => onRenameBook(b.id, name)}
           />
         ))}
         <button
           type="button"
-          onClick={onAdd}
-          title={tr("Новая вкладка")}
-          aria-label={tr("Новая вкладка")}
-          className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-200 hover:text-zinc-800"
+          onClick={onAddBook}
+          title={tr("Новая книга")}
+          aria-label={tr("Новая книга")}
+          className="mb-1 flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-zinc-400 hover:bg-zinc-700 hover:text-white"
         >
-          <Plus className="h-4 w-4" />
+          <Plus className="h-3.5 w-3.5" /> {tr("Книга")}
         </button>
       </div>
-      <div className="flex shrink-0 items-center gap-2 pt-1.5 text-[11px] text-zinc-500">
-        <span className="hidden xl:inline">
-          {chosen.length > 1 ? tr("Выбрано вкладок: {0}", chosen.length) : tr("Ctrl / Shift — выбрать несколько")}
-        </span>
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() => onSaveBook(chosen)}
-          className="flex h-7 items-center gap-1 rounded-md border border-zinc-300 bg-white px-2 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-        >
-          <BookPlus className="h-3.5 w-3.5" /> {tr("Сохранить в книгу")}
-        </button>
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() => onSaveTemplate(chosen)}
-          className="flex h-7 items-center gap-1 rounded-md border border-zinc-300 bg-white px-2 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-        >
-          <FilePlus2 className="h-3.5 w-3.5" /> {tr("Сохранить в шаблон")}
-        </button>
+      <div className="flex h-10 items-start gap-2 bg-zinc-100 pl-2 pr-3">
+        <div role="tablist" aria-label={tr("Вкладки")} className="flex min-w-0 flex-1 items-start gap-0.5 overflow-x-auto">
+          {own.map((s) => (
+            <SheetTab
+              key={s.id}
+              sheet={s}
+              active={s.id === activeId}
+              selected={chosen.length > 1 && chosen.includes(s.id)}
+              onClick={(e) => click(s, e)}
+              onClose={() => onClose(s.id)}
+              onRename={(name) => onRename(s.id, name)}
+            />
+          ))}
+          <button
+            type="button"
+            onClick={onAdd}
+            title={tr("Новая вкладка")}
+            aria-label={tr("Новая вкладка")}
+            className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-200 hover:text-zinc-800"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex shrink-0 items-center gap-2 pt-1.5 text-[11px] text-zinc-500">
+          <span className="hidden xl:inline">
+            {chosen.length > 1 ? tr("Выбрано вкладок: {0}", chosen.length) : tr("Ctrl / Shift — выбрать несколько")}
+          </span>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => onSaveBook(bookIds)}
+            title={chosen.length > 1 ? tr("Сохранить выбранные вкладки в книгу «{0}»", book?.name || "") : tr("Сохранить все вкладки книги «{0}»", book?.name || "")}
+            className="flex h-7 items-center gap-1 rounded-md border border-zinc-300 bg-white px-2 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+          >
+            <BookPlus className="h-3.5 w-3.5" /> {tr("Сохранить книгу")}
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => onSaveTemplate(chosen)}
+            className="flex h-7 items-center gap-1 rounded-md border border-zinc-300 bg-white px-2 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+          >
+            <FilePlus2 className="h-3.5 w-3.5" /> {tr("Сохранить в шаблон")}
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -52,7 +52,7 @@ import { applyActions, buildAiContext } from "@/lib/aiActions";
 import SettingsDialog from "@/components/datasheet/SettingsDialog";
 import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
-import { confirmDialog, notify, promptDialog } from "@/lib/dialogs";
+import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside } from "@/lib/placement";
 import { Pencil, Square as SquareIcon, Box } from 'lucide-react';
 
@@ -178,6 +178,7 @@ function takeLanguageCarry() {
       drawSynced: carry.drawSynced === true,
       projectTemplateId: carry.projectTemplateId ?? null,
       sheets: Array.isArray(carry.sheets) ? carry.sheets : null,
+      books: Array.isArray(carry.books) ? carry.books : null,
       activeSheetId: carry.activeSheetId ?? null,
     };
   } catch {
@@ -316,18 +317,29 @@ export default function DatasheetConstructor() {
   const [copyDirY, setCopyDirY] = useState(null);
   const [activeTool, setActiveTool] = useState(null);
   const [drawObjects, setDrawObjects] = useState(() => carry?.drawObjects || []);
-  // Вкладки внизу экрана («Новый» открывает новую вкладку, старая остаётся).
+  // Вкладки внизу экрана в два уровня: книги, под ними — вкладки выбранной книги.
+  // «Новый» открывает новую вкладку в текущей книге, старая остаётся.
+  const [books, setBooks] = useState(() => {
+    const list = (carry?.books || []).filter((x) => x && x.id).map((x) => ({ id: x.id, name: x.name || tr("Книга {0}", 1), auto: x.auto === true, templateId: x.templateId ?? null }));
+    return list.length ? list : [{ id: makeSheetId(), name: tr("Книга {0}", 1), auto: true, templateId: null }];
+  });
   const [sheets, setSheets] = useState(() => {
-    const list = (carry?.sheets || []).filter((x) => x && x.id).map((x) => ({
-      id: x.id, name: x.name || tr("Лист {0}", 1), auto: x.auto === true, book: x.book || null,
+    const bookIds = new Set(books.map((x) => x.id));
+    const list = (carry?.sheets || []).filter((x) => x && x.id && bookIds.has(x.bookId)).map((x) => ({
+      id: x.id, bookId: x.bookId, name: x.name || tr("Лист {0}", 1), auto: x.auto === true,
       snap: x.project ? snapFromProject(x.project, { width: 1222, height: 2444 }) : null,
     }));
-    return list.length ? list : [{ id: makeSheetId(), name: tr("Лист {0}", 1), auto: true, book: null, snap: null }];
+    return list.length ? list : [{ id: makeSheetId(), bookId: books[0].id, name: tr("Лист {0}", 1), auto: true, snap: null }];
   });
   const [activeSheetId, setActiveSheetId] = useState(() => carry?.activeSheetId ?? null);
   const currentSheetId = sheets.some((x) => x.id === activeSheetId) ? activeSheetId : sheets[0].id;
+  const currentBookId = sheets.find((x) => x.id === currentSheetId)?.bookId || books[0].id;
   const [selectedSheetIds, setSelectedSheetIds] = useState([]);
   const sheetNumberRef = useRef(sheets.length);
+  const bookNumberRef = useRef(books.length);
+  // Последняя открытая вкладка каждой книги: к ней возвращает щелчок по книге.
+  const bookLastSheetRef = useRef({});
+  bookLastSheetRef.current[currentBookId] = currentSheetId;
   // Rəsm hansı macetlərdən qurulub: macetlər dəyişməyibsə rəsm yenidən qurulmur.
   const drawSourceRef = useRef(carry?.drawSynced ? { figures, objects: drawObjects } : { figures: null, objects: null });
   const [drawSelectedIds, setDrawSelectedIds] = useState([]);
@@ -762,8 +774,9 @@ export default function DatasheetConstructor() {
       figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse })),
       activeIndex, workPlane, viewMode, drawObjects, projectTemplateId,
       drawSynced: drawObjects.length > 0 && drawObjects === drawSourceRef.current.objects,
+      books,
       sheets: sheets.map((x) => ({
-        id: x.id, name: x.name, auto: x.auto, book: x.book,
+        id: x.id, bookId: x.bookId, name: x.name, auto: x.auto,
         project: x.id === currentSheetId ? null : projectFromSnap(x.snap || emptySnap()),
       })),
       activeSheetId: currentSheetId,
@@ -1322,7 +1335,7 @@ export default function DatasheetConstructor() {
   const canUndoAny = drawMode ? canUndoDraw : canUndoModel || (dxfMode && dxfHistory.canUndo);
   const canRedoAny = drawMode ? canRedoDraw : canRedoModel || (dxfMode && dxfHistory.canRedo);
 
-  // ---- Вкладки ----
+  // ---- Вкладки и книги ----
   const captureSheet = () => ({
     figures, activeIndex, workPlane, viewMode, drawObjects,
     drawSource: drawSourceRef.current, projectTemplateId, measurements,
@@ -1333,6 +1346,7 @@ export default function DatasheetConstructor() {
     drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [],
   });
   const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length);
+  const sheetSnap = (sheet) => (sheet.id === currentSheetId ? captureSheet() : sheet.snap || emptySnap());
   const applySheetSnap = (snap) => {
     const x = snap || emptySnap();
     // У каждой вкладки своя история отмены.
@@ -1357,120 +1371,109 @@ export default function DatasheetConstructor() {
     setDrawHistoryVersion((v) => v + 1);
   };
   const nextSheetName = () => tr("Лист {0}", ++sheetNumberRef.current);
-  const activateSheet = (id) => {
-    if (id === currentSheetId) return;
-    const target = sheets.find((x) => x.id === id);
+  const nextBookName = () => tr("Книга {0}", ++bookNumberRef.current);
+  const newSheet = (bookId, extra = {}) => ({ id: makeSheetId(), bookId, name: nextSheetName(), auto: true, snap: null, ...extra });
+
+  // Переход на другую вкладку: текущая запоминает своё состояние (snap).
+  // nextSheets — уже изменённый список вкладок (закрытие, добавление).
+  const goToSheet = (id, nextSheets = sheets, keepCurrent = true) => {
+    const target = nextSheets.find((x) => x.id === id);
     if (!target) return;
-    const snap = captureSheet();
-    setSheets((prev) => prev.map((x) => (x.id === currentSheetId ? { ...x, snap } : x)));
-    applySheetSnap(target.snap);
+    const snap = keepCurrent ? captureSheet() : null;
+    setSheets(nextSheets.map((x) => (keepCurrent && x.id === currentSheetId ? { ...x, snap } : x)));
+    setSelectedSheetIds([]);
+    if (id !== currentSheetId) applySheetSnap(target.snap);
     setActiveSheetId(id);
   };
-  // Новые вкладки (пустая или из книги) добавляются в конец и открывается первая.
-  // replaceEmpty — пустая текущая вкладка заменяется (не плодим пустые листы).
-  const addSheets = (items, { replaceEmpty = false } = {}) => {
-    const snap = captureSheet();
-    const dropCurrent = replaceEmpty && snapIsEmpty(snap);
-    const added = items.map((it) => ({ id: makeSheetId(), name: it.name || nextSheetName(), auto: it.auto === true, book: it.book || null, snap: it.snap || null }));
-    setSheets((prev) => [
-      ...prev.filter((x) => !(dropCurrent && x.id === currentSheetId)).map((x) => (x.id === currentSheetId ? { ...x, snap } : x)),
-      ...added,
-    ]);
-    setSelectedSheetIds([]);
-    applySheetSnap(added[0].snap);
-    setActiveSheetId(added[0].id);
+  const activateSheet = (id) => { if (id !== currentSheetId) goToSheet(id); };
+  const activateBook = (bookId) => {
+    if (bookId === currentBookId) return;
+    const own = sheets.filter((x) => x.bookId === bookId);
+    const last = own.find((x) => x.id === bookLastSheetRef.current[bookId]) || own[0];
+    if (last) goToSheet(last.id);
   };
-  const addSheet = () => addSheets([{ auto: true }]);
+  const addSheet = () => {
+    const sheet = newSheet(currentBookId);
+    goToSheet(sheet.id, [...sheets, sheet]);
+  };
+  const addBook = () => {
+    const book = { id: makeSheetId(), name: nextBookName(), auto: true, templateId: null };
+    const sheet = newSheet(book.id);
+    setBooks((prev) => [...prev, book]);
+    goToSheet(sheet.id, [...sheets, sheet]);
+  };
   const renameSheet = (id, name) => setSheets((prev) => prev.map((x) => (x.id === id ? { ...x, name, auto: false } : x)));
-  // Шаблон, открытый в вкладке с именем по умолчанию, даёт ей своё имя.
+  const renameBook = (id, name) => setBooks((prev) => prev.map((x) => (x.id === id ? { ...x, name, auto: false } : x)));
+  // Шаблон, открытый во вкладке с именем по умолчанию, даёт ей своё имя.
   const nameCurrentSheet = (name) => {
     if (!name) return;
     setSheets((prev) => prev.map((x) => (x.id === currentSheetId && x.auto ? { ...x, name } : x)));
   };
-  const closeSheet = async (id) => {
-    const sheet = sheets.find((x) => x.id === id);
-    if (!sheet) return;
-    const snap = id === currentSheetId ? captureSheet() : sheet.snap;
-    if (!snapIsEmpty(snap)) {
-      const ok = await confirmDialog({
-        title: tr("Закрыть вкладку?"),
-        description: tr("Несохранённые изменения вкладки «{0}» пропадут.", sheet.name),
-        confirmText: tr("Закрыть"),
-      });
-      if (!ok) return;
-    }
-    setSelectedSheetIds((prev) => prev.filter((x) => x !== id));
-    if (id !== currentSheetId) {
-      setSheets((prev) => prev.filter((x) => x.id !== id));
-      return;
-    }
-    const i = sheets.findIndex((x) => x.id === id);
-    const neighbor = sheets[i + 1] || sheets[i - 1];
-    if (neighbor) {
-      setSheets((prev) => prev.filter((x) => x.id !== id));
-      applySheetSnap(neighbor.snap);
-      setActiveSheetId(neighbor.id);
-    } else {
-      const fresh = { id: makeSheetId(), name: nextSheetName(), auto: true, book: null, snap: null };
-      setSheets([fresh]);
-      applySheetSnap(null);
-      setActiveSheetId(fresh.id);
-    }
-  };
-  const sheetSnap = (sheet) => (sheet.id === currentSheetId ? captureSheet() : sheet.snap || emptySnap());
 
-  // Выбранные вкладки → книга: одна запись в шаблонах (группа «Книги»).
-  // Книга с тем же именем дополняется: листы с тем же именем заменяются.
-  const saveSheetsToBook = async (ids) => {
-    const chosen = sheets.filter((x) => ids.includes(x.id) && !snapIsEmpty(sheetSnap(x)));
-    if (!chosen.length) {
+  // Вкладки книги → одна запись в шаблонах (группа «Книги»). Сохранённая книга
+  // обновляется; если сохраняются все её вкладки — состав книги заменяется,
+  // иначе листы с теми же названиями заменяются, остальные добавляются.
+  const saveSheetsToBook = async (bookId, ids, { ask = true } = {}) => {
+    const book = books.find((x) => x.id === bookId);
+    const own = sheets.filter((x) => x.bookId === bookId);
+    const chosen = own.filter((x) => ids.includes(x.id) && !snapIsEmpty(sheetSnap(x)));
+    if (!book || !chosen.length) {
       notify(tr("Во вкладках нечего сохранять."), "info");
-      return;
+      return false;
     }
-    const books = templates.filter((t) => t.book);
-    const current = sheets.find((x) => x.id === currentSheetId);
-    const name = (await promptDialog({
-      title: tr("Сохранить в книгу"),
-      description: tr("Вкладок: {0}. Книга с таким же именем дополнится, листы с теми же названиями заменятся.", chosen.length),
-      defaultValue: current?.book || tr("Книга {0}", books.length + 1),
-      confirmText: tr("Сохранить"),
-    }))?.trim();
-    if (!name) return;
+    const linked = book.templateId ? templates.find((t) => t.id === book.templateId && t.book) : null;
+    let name = book.name;
+    if (ask || !linked) {
+      name = (await promptDialog({
+        title: tr("Сохранить книгу"),
+        description: chosen.length === own.length
+          ? tr("Все вкладки книги ({0}) сохранятся одной книгой в шаблонах.", chosen.length)
+          : tr("Вкладок: {0}. Листы с теми же названиями в книге заменятся, остальные добавятся.", chosen.length),
+        defaultValue: book.name,
+        confirmText: tr("Сохранить"),
+      }))?.trim();
+      if (!name) return false;
+    }
     setSaving(true);
     try {
       const pages = chosen.map((x) => ({ name: x.name, project: projectFromSnap(sheetSnap(x)) }));
-      const existing = books.find((t) => (t.model || "").trim() === name);
+      const existing = linked || templates.find((t) => t.book && (t.model || "").trim() === name);
+      let saved;
       if (existing) {
         const names = new Set(pages.map((pg) => pg.name));
-        const merged = [...(existing.book.sheets || []).filter((pg) => !names.has(pg.name)), ...pages];
-        await base44.entities.Datasheet.update(existing.id, { book: { sheets: merged } });
+        const whole = existing === linked && chosen.length === own.length;
+        const merged = whole ? pages : [...(existing.book.sheets || []).filter((pg) => !names.has(pg.name)), ...pages];
+        saved = await base44.entities.Datasheet.update(existing.id, { model: name, book: { sheets: merged } });
       } else {
-        await base44.entities.Datasheet.create({
+        saved = await base44.entities.Datasheet.create({
           ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [] }, side_lengths: [], angles: [],
           name: BOOK_GROUP, model: name, is_template: true, book: { sheets: pages },
         });
       }
-      setSheets((prev) => prev.map((x) => (chosen.some((c) => c.id === x.id) ? { ...x, book: name } : x)));
+      setBooks((prev) => prev.map((x) => (x.id === bookId ? { ...x, name, auto: false, templateId: saved?.id ?? existing?.id ?? null } : x)));
       await loadTemplates();
       notify(tr("Книга «{0}»: сохранено вкладок — {1}", name, chosen.length), "success");
+      return true;
     } catch (e) {
-      notify(tr("Не удалось сохранить: ") + (String(e.message || e).includes("413") || String(e.message || e).includes("too_large") ? tr("книга слишком большая, сохраните меньше вкладок") : (e.message || e)), "error");
+      const msg = String(e?.message || e);
+      notify(tr("Не удалось сохранить: ") + (msg.includes("413") || msg.includes("too_large") ? tr("книга слишком большая, сохраните меньше вкладок") : msg), "error");
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
-  // Выбранные вкладки → шаблоны: каждая вкладка — отдельный шаблон-проект.
+  // Вкладки → шаблоны: каждая вкладка — отдельный шаблон-проект.
   const saveSheetsToTemplates = async (ids) => {
     const chosen = sheets.filter((x) => ids.includes(x.id) && !snapIsEmpty(sheetSnap(x)));
     if (!chosen.length) {
       notify(tr("Во вкладках нечего сохранять."), "info");
-      return;
+      return false;
     }
     let names = chosen.map((x) => x.name);
     if (chosen.length === 1) {
       const name = (await promptDialog({ title: tr("Сохранить в шаблон"), defaultValue: chosen[0].name, confirmText: tr("Сохранить") }))?.trim();
-      if (!name) return;
+      if (!name) return false;
       names = [name];
     } else {
       const ok = await confirmDialog({
@@ -1478,7 +1481,7 @@ export default function DatasheetConstructor() {
         description: tr("Каждая из {0} вкладок станет отдельным шаблоном с именем вкладки.", chosen.length),
         confirmText: tr("Сохранить"),
       });
-      if (!ok) return;
+      if (!ok) return false;
     }
     setSaving(true);
     try {
@@ -1489,22 +1492,107 @@ export default function DatasheetConstructor() {
       }
       await loadTemplates();
       notify(chosen.length === 1 ? tr("Шаблон «{0}» сохранён", names[0]) : tr("Сохранено шаблонов: {0}", chosen.length), "success");
+      return true;
     } catch (e) {
       notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
-  // Книга из шаблонов открывается вкладками (пустая текущая вкладка заменяется).
+  // Убрать вкладки из списка. Если среди них текущая — открыть соседнюю в той же
+  // книге, иначе соседнюю книгу; если ничего не осталось — пустую книгу.
+  const removeSheets = (ids, { dropBook = null } = {}) => {
+    let rest = sheets.filter((x) => !ids.includes(x.id));
+    let restBooks = dropBook ? books.filter((x) => x.id !== dropBook) : books;
+    if (!rest.some((x) => x.bookId === currentBookId) && currentBookId !== dropBook && ids.includes(currentSheetId)) {
+      // Закрыта последняя вкладка книги: книга остаётся с новой пустой вкладкой.
+      rest = [...rest, newSheet(currentBookId)];
+    }
+    if (!restBooks.length || !rest.length) {
+      const book = { id: makeSheetId(), name: nextBookName(), auto: true, templateId: null };
+      restBooks = [book];
+      rest = [newSheet(book.id)];
+    }
+    setBooks(restBooks);
+    setSelectedSheetIds((prev) => prev.filter((x) => !ids.includes(x)));
+    if (!ids.includes(currentSheetId)) {
+      setSheets(rest);
+      return;
+    }
+    const order = sheets.map((x) => x.id);
+    const i = order.indexOf(currentSheetId);
+    const sameBook = rest.filter((x) => x.bookId === currentBookId);
+    const pick = sameBook.find((x) => order.indexOf(x.id) > i) || [...sameBook].reverse().find((x) => order.indexOf(x.id) < i) || sameBook[0]
+      || rest.find((x) => x.id === bookLastSheetRef.current[restBooks[0].id]) || rest.find((x) => x.bookId === restBooks[0].id) || rest[0];
+    goToSheet(pick.id, rest, false);
+  };
+
+  // Закрытие вкладки: пустая закрывается сразу, иначе — что с ней сделать.
+  const closeSheet = async (id) => {
+    const sheet = sheets.find((x) => x.id === id);
+    if (!sheet) return;
+    if (!snapIsEmpty(sheetSnap(sheet))) {
+      const book = books.find((x) => x.id === sheet.bookId);
+      const choice = await choiceDialog({
+        title: tr("Закрыть вкладку «{0}»?", sheet.name),
+        description: tr("Что сделать с вкладкой перед закрытием?"),
+        choices: [
+          { value: "book", label: tr("Сохранить в книгу «{0}» и закрыть", book?.name || ""), primary: true },
+          { value: "template", label: tr("Сохранить как шаблон и закрыть") },
+          { value: "drop", label: tr("Закрыть без сохранения"), destructive: true },
+        ],
+      });
+      if (!choice) return;
+      if (choice === "book" && !(await saveSheetsToBook(sheet.bookId, [id], { ask: false }))) return;
+      if (choice === "template" && !(await saveSheetsToTemplates([id]))) return;
+    }
+    removeSheets([id]);
+  };
+
+  // Закрытие книги вместе со всеми её вкладками.
+  const closeBook = async (bookId) => {
+    const book = books.find((x) => x.id === bookId);
+    const own = sheets.filter((x) => x.bookId === bookId);
+    if (!book) return;
+    if (own.some((x) => !snapIsEmpty(sheetSnap(x)))) {
+      const choice = await choiceDialog({
+        title: tr("Закрыть книгу «{0}»?", book.name),
+        description: tr("Вкладок в книге: {0}. Что сделать перед закрытием?", own.length),
+        choices: [
+          { value: "save", label: tr("Сохранить книгу и закрыть"), primary: true },
+          { value: "drop", label: tr("Закрыть без сохранения"), destructive: true },
+        ],
+      });
+      if (!choice) return;
+      if (choice === "save" && !(await saveSheetsToBook(bookId, own.map((x) => x.id), { ask: !book.templateId }))) return;
+    }
+    removeSheets(own.map((x) => x.id), { dropBook: bookId });
+  };
+
+  // Книга из шаблонов открывается отдельной книгой со своими вкладками.
+  // Уже открытая — просто становится текущей; пустая текущая книга заменяется.
   const openBook = (t) => {
     const pages = t.book?.sheets || [];
     if (!pages.length) {
       notify(tr("Книга пуста."), "info");
       return;
     }
-    addSheets(pages.map((pg) => ({ name: pg.name, book: t.model, snap: snapFromProject(pg.project, workPlane) })), { replaceEmpty: true });
-    notify(tr("Книга «{0}» открыта: вкладок — {1}", t.model, pages.length), "success");
+    const open = books.find((x) => x.templateId === t.id);
+    if (open) {
+      activateBook(open.id);
+      return;
+    }
+    const book = { id: makeSheetId(), name: t.model || tr("Книга"), auto: false, templateId: t.id };
+    const added = pages.map((pg) => ({ id: makeSheetId(), bookId: book.id, name: pg.name || nextSheetName(), auto: false, snap: snapFromProject(pg.project, workPlane) }));
+    const own = sheets.filter((x) => x.bookId === currentBookId);
+    const curBook = books.find((x) => x.id === currentBookId);
+    const replace = curBook?.auto && !curBook.templateId && own.every((x) => snapIsEmpty(sheetSnap(x)));
+    const rest = replace ? sheets.filter((x) => x.bookId !== currentBookId) : sheets;
+    setBooks((prev) => [...(replace ? prev.filter((x) => x.id !== currentBookId) : prev), book]);
+    goToSheet(added[0].id, [...rest, ...added], !replace);
+    notify(tr("Книга «{0}» открыта: вкладок — {1}", book.name, pages.length), "success");
   };
   const handleLoadAnyTemplate = (t) => {
     if (t?.book) {
@@ -2399,15 +2487,21 @@ export default function DatasheetConstructor() {
         </aside>
       </div>
       <SheetTabs
+        books={books}
         sheets={sheets}
+        activeBookId={currentBookId}
         activeId={currentSheetId}
         selectedIds={selectedSheetIds}
         onActivate={activateSheet}
+        onActivateBook={activateBook}
         onSelect={setSelectedSheetIds}
         onAdd={addSheet}
+        onAddBook={addBook}
         onClose={closeSheet}
+        onCloseBook={closeBook}
         onRename={renameSheet}
-        onSaveBook={saveSheetsToBook}
+        onRenameBook={renameBook}
+        onSaveBook={(ids) => saveSheetsToBook(currentBookId, ids)}
         onSaveTemplate={saveSheetsToTemplates}
         saving={saving}
       />
