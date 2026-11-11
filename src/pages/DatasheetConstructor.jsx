@@ -1208,7 +1208,12 @@ export default function DatasheetConstructor() {
     const h = modelHistoryRef.current;
     h.skip = snap.figures !== figures || snap.workPlane !== workPlane;
     h.at = 0;
-    setFigures(snap.figures);
+    // Детали и линии деления (exportState) у них своя история — остаются текущими.
+    const current = new Map(figures.map((f) => [f.id, f]));
+    setFigures(snap.figures.map((f) => {
+      const cur = current.get(f.id);
+      return cur && cur.exportState !== f.exportState ? { ...f, exportState: cur.exportState } : f;
+    }));
     setActiveIndex(Math.min(snap.activeIndex, Math.max(snap.figures.length - 1, 0)));
     setWorkPlane(snap.workPlane);
     setModelHistoryVersion((v) => v + 1);
@@ -1228,8 +1233,14 @@ export default function DatasheetConstructor() {
   const canUndoModel = modelHistoryVersion >= 0 && modelHistoryRef.current.past.length > 0;
   const canRedoModel = modelHistoryVersion >= 0 && modelHistoryRef.current.future.length > 0;
 
-  const undoAny = drawMode ? undoDraw : undoModel;
-  const redoAny = drawMode ? redoDraw : redoModel;
+  // Режимы DXF: сначала отменяются правки деталей и линий деления (панель справа),
+  // затем — изменения макетов.
+  const [dxfHistory, setDxfHistory] = useState({ canUndo: false, canRedo: false });
+  const dxfMode = !drawMode && viewMode !== "model";
+  const undoAny = drawMode ? undoDraw : () => { if (!(dxfMode && interactionRef.current.undo?.())) undoModel(); };
+  const redoAny = drawMode ? redoDraw : () => { if (!(dxfMode && interactionRef.current.redo?.())) redoModel(); };
+  const canUndoAny = drawMode ? canUndoDraw : canUndoModel || (dxfMode && dxfHistory.canUndo);
+  const canRedoAny = drawMode ? canRedoDraw : canRedoModel || (dxfMode && dxfHistory.canRedo);
   useEffect(() => {
     const handler = (e) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -1639,6 +1650,7 @@ export default function DatasheetConstructor() {
                 figureId={activeFigure?.id}
                 workPlane={workPlane}
                 figureTransform={activeFigure?.transform}
+                onHistoryState={setDxfHistory}
               />
             </div>
               </>
@@ -1690,10 +1702,10 @@ export default function DatasheetConstructor() {
         </div>
         <div className="flex items-center gap-2">
           <div className="flex items-center">
-            <Button variant="ghost" size="icon" className="h-9 w-9" onClick={undoAny} disabled={drawMode ? !canUndoDraw : !canUndoModel} title={tr("Отменить (Ctrl+Z)")} aria-label={tr("Отменить (Ctrl+Z)")}>
+            <Button variant="ghost" size="icon" className="h-9 w-9" onClick={undoAny} disabled={!canUndoAny} title={tr("Отменить (Ctrl+Z)")} aria-label={tr("Отменить (Ctrl+Z)")}>
               <Undo2 className="w-4 h-4" />
             </Button>
-            <Button variant="ghost" size="icon" className="h-9 w-9" onClick={redoAny} disabled={drawMode ? !canRedoDraw : !canRedoModel} title={tr("Вернуть (Ctrl+Shift+Z)")} aria-label={tr("Вернуть (Ctrl+Shift+Z)")}>
+            <Button variant="ghost" size="icon" className="h-9 w-9" onClick={redoAny} disabled={!canRedoAny} title={tr("Вернуть (Ctrl+Shift+Z)")} aria-label={tr("Вернуть (Ctrl+Shift+Z)")}>
               <Redo2 className="w-4 h-4" />
             </Button>
           </div>
@@ -2081,6 +2093,7 @@ export default function DatasheetConstructor() {
               figureId={activeFigure?.id}
               workPlane={workPlane}
               figureTransform={activeFigure?.transform}
+              onHistoryState={setDxfHistory}
             />
             )}
           </div>
