@@ -53,6 +53,8 @@ import { confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside } from "@/lib/placement";
 import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
 import { Pencil, Square as SquareIcon, Box } from 'lucide-react';
+import DocumentTabs from "@/components/datasheet/DocumentTabs";
+import { DEFAULT_WORK_PLANE, emptyDrawHistory, isDocumentEmpty, documentTitle, neighbourAfterClose, nextDocumentNumber } from "@/lib/documents";
 
 const DEFAULT_DATA = {
   luminaire_type: "linear",
@@ -249,7 +251,11 @@ export default function DatasheetConstructor() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [vizData, setVizData] = useState({ holes: [], cutLines: [] });
-  const [workPlane, setWorkPlane] = useState(() => carry?.workPlane || { width: 1222, height: 2444 });
+  const [workPlane, setWorkPlane] = useState(() => carry?.workPlane || DEFAULT_WORK_PLANE);
+  // Açıq sənədlər (vərəqlər). Aktiv sənədin vəziyyəti aşağıdakı state-lərdədir,
+  // qalanlarının vəziyyəti isə öz "snapshot"-ındadır.
+  const [docs, setDocs] = useState(() => [{ id: 1, number: 1, name: "", snapshot: null }]);
+  const [activeDocId, setActiveDocId] = useState(1);
   const [viewMode, setViewMode] = useState(() => carry?.viewMode || "model"); // "model" | "all" | "active"
   const [customView, setCustomView] = useState(false);
   const [viewResetVersion, setViewResetVersion] = useState(0);
@@ -611,6 +617,12 @@ export default function DatasheetConstructor() {
   }, []);
 
   const handleLoadTemplate = useCallback((t) => {
+    // Layihə və rəsm şablonları ayrıca sənəddir: indiki sənəddə iş varsa,
+    // yeni vərəqdə açılır, indiki sənəd toxunulmaz qalır.
+    if ((t?.project?.figures?.length || t?.name === DRAW_GROUP) && !isDocumentEmpty({ figures, drawObjects })) {
+      docApiRef.current.openTemplateInNewDocument(t);
+      return;
+    }
     // Layihə şablonu: bütün fiqurlar öz yerləri ilə bərpa olunur.
     if (t?.project?.figures?.length) {
       const restored = t.project.figures.map((f) => {
@@ -651,7 +663,7 @@ export default function DatasheetConstructor() {
     setViewMode("model");
     setViewResetVersion((v) => v + 1);
     setCustomView(false);
-  }, [updateActiveData, drawMode, openAsDrawing, figures, activeIndex, workPlane, updateTransform]);
+  }, [updateActiveData, drawMode, openAsDrawing, figures, drawObjects, activeIndex, workPlane, updateTransform]);
 
   const handleDxfImport = (result, name, expandPlane) => {
     const figure = makeFigure({ ...DEFAULT_DATA, construction_type: 'custom', custom_contour: result.custom_contour, model: name, name, side_lengths: [], angles: [], filled: true });
@@ -667,11 +679,14 @@ export default function DatasheetConstructor() {
     setReverseError('');
   };
 
-  const handleNew = () => {
+  // Aktiv sənədi təmizləyir (məs. yüklənmiş şablon silinəndə).
+  const resetDocument = () => {
     setFigures([makeFigure(EMPTY_DATA)]);
     setActiveIndex(0);
     setProjectTemplateId(null);
   };
+  // "Yeni" — ayrıca vərəqdə yeni boş sənəd.
+  const handleNew = () => docApiRef.current.newDocument();
 
   const handleLoadBuiltin = (template) => {
     const name = tr(template.label);
@@ -687,13 +702,17 @@ export default function DatasheetConstructor() {
       activeIndex, workPlane, viewMode, drawObjects, projectTemplateId,
       drawSynced: drawObjects.length > 0 && drawObjects === drawSourceRef.current.objects,
     });
-    if (saved) {
+    // Yenilənmədən yalnız aktiv sənəd keçir; başqa açıq sənədlər bağlanır.
+    const othersOpen = docs.some((d) => d.id !== activeDocId && d.snapshot && !isDocumentEmpty(d.snapshot));
+    if (saved && !othersOpen) {
       setLanguage(value);
       return;
     }
     confirmDialog({
       title: tr("Сменить язык?"),
-      description: tr("Страница перезагрузится, несохранённые фигуры будут потеряны. Продолжить?"),
+      description: saved
+        ? tr("Страница перезагрузится: останется только текущий документ, остальные открытые документы закроются без сохранения. Продолжить?")
+        : tr("Страница перезагрузится, несохранённые фигуры будут потеряны. Продолжить?"),
       confirmText: tr("Продолжить"),
     }).then((ok) => { if (ok) setLanguage(value); });
   };
@@ -751,7 +770,7 @@ export default function DatasheetConstructor() {
 
   // «Применить» в AI-помощнике: проект меняется целиком, поэтому отмена — один снимок.
   const applyAiActions = (actions) => {
-    const snapshot = { figures, activeIndex, workPlane, viewMode, drawObjects };
+    const snapshot = { docId: activeDocId, figures, activeIndex, workPlane, viewMode, drawObjects };
     const touchesDrawing = actions.some((a) => a.type.startsWith("draw_"));
     const base = touchesDrawing ? aiDrawBase() : drawObjects;
     const next = applyActions({ ...snapshot, drawObjects: base }, actions, {
@@ -789,6 +808,10 @@ export default function DatasheetConstructor() {
   };
 
   const undoAiActions = (snapshot) => {
+    // AI dəyişikliyi başqa sənədə tətbiq olunubsa, onu bu sənədin üstünə qaytarmırıq.
+    if (snapshot.docId != null && snapshot.docId !== activeDocId) {
+      throw new Error(tr("Откат возможен только в документе, где применён ответ AI."));
+    }
     setFigures(snapshot.figures);
     setActiveIndex(snapshot.activeIndex);
     setWorkPlane(snapshot.workPlane);
@@ -814,7 +837,7 @@ export default function DatasheetConstructor() {
     if (!await confirmDialog({ title: tr("Удалить шаблон «{0}»?", t.model || t.name), confirmText: tr("Удалить"), destructive: true })) return;
     try {
       await base44.entities.Datasheet.delete(t.id);
-      if (data.id === t.id) handleNew();
+      if (data.id === t.id) resetDocument();
       await loadTemplates();
     } catch (e) {
       notify(tr("Не удалось удалить: ") + (e.message || e), "error");
@@ -1191,6 +1214,172 @@ export default function DatasheetConstructor() {
     return () => window.removeEventListener("keydown", handler);
   }, [drawMode, undoDraw, redoDraw]);
 
+  // ── Sənədlər ───────────────────────────────────────────────────────────────
+  // Aktiv sənədin bütün vəziyyəti bir obyektdə: vərəqdən çıxanda saxlanılır.
+  const captureDocument = () => ({
+    figures, activeIndex, workPlane, viewMode, drawObjects, measurements, showDims,
+    projectTemplateId, customView,
+    drawHistory: drawHistoryRef.current,
+    drawSource: drawSourceRef.current,
+  });
+
+  const blankDocument = (mode = viewMode) => ({
+    figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane: { ...DEFAULT_WORK_PLANE },
+    viewMode: mode, drawObjects: [], measurements: [], showDims: false,
+    projectTemplateId: null, customView: false,
+    drawHistory: emptyDrawHistory(), drawSource: { figures: null, objects: null },
+  });
+
+  const restoreDocument = (snap) => {
+    const history = snap.drawHistory || emptyDrawHistory();
+    // Bərpa olunan rəsm geri al tarixçəsinə yeni addım kimi yazılmasın.
+    history.skip = snap.drawObjects !== drawObjects;
+    drawHistoryRef.current = history;
+    drawSourceRef.current = snap.drawSource || { figures: null, objects: null };
+    setFigures(snap.figures);
+    setActiveIndex(snap.activeIndex || 0);
+    setWorkPlane(snap.workPlane || { ...DEFAULT_WORK_PLANE });
+    setViewMode(snap.viewMode || "model");
+    setDrawObjects(snap.drawObjects || []);
+    setMeasurements(snap.measurements || []);
+    setShowDims(!!snap.showDims);
+    setProjectTemplateId(snap.projectTemplateId ?? null);
+    setCustomView(!!snap.customView);
+    setDrawSelectedIds([]);
+    setDrawSelectedVertex(null);
+    setDrawTool(null);
+    setReverseError("");
+    setViewResetVersion((v) => v + 1);
+  };
+
+  // Aktiv sənəd saxlanılır, verilən sənəd açılır. `extra` — yeni yaranan sənəd.
+  const activateDocument = (targetId, extra = null) => {
+    const snap = extra?.id === targetId ? extra.snapshot : docs.find((d) => d.id === targetId)?.snapshot;
+    if (!snap) return;
+    const current = captureDocument();
+    setDocs((prev) => (extra ? [...prev, extra] : prev).map((d) => {
+      if (d.id === activeDocId) return { ...d, snapshot: current };
+      if (d.id === targetId) return { ...d, snapshot: null };
+      return d;
+    }));
+    restoreDocument(snap);
+    setActiveDocId(targetId);
+  };
+
+  const newDocument = (snapshot = null, name = "") => {
+    const id = Math.max(0, ...docs.map((d) => d.id)) + 1;
+    const doc = { id, number: nextDocumentNumber(docs), name, snapshot: snapshot || blankDocument() };
+    activateDocument(id, doc);
+  };
+
+  const selectDocument = (id) => {
+    if (id === activeDocId) return;
+    activateDocument(id);
+  };
+
+  const closeDocument = async (id) => {
+    const doc = docs.find((d) => d.id === id);
+    if (!doc) return;
+    const state = id === activeDocId ? { figures, drawObjects } : doc.snapshot;
+    if (!isDocumentEmpty(state)) {
+      const ok = await confirmDialog({
+        title: tr("Закрыть документ «{0}»?", docTitleOf(doc)),
+        description: tr("Несохранённые изменения этого документа будут потеряны."),
+        confirmText: tr("Закрыть"),
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    // Son sənəd bağlananda yerinə boş sənəd açılır.
+    if (docs.length === 1) {
+      const fresh = { id: id + 1, number: 1, name: "", snapshot: null };
+      restoreDocument(blankDocument());
+      setDocs([fresh]);
+      setActiveDocId(fresh.id);
+      return;
+    }
+    if (id !== activeDocId) {
+      setDocs((prev) => prev.filter((d) => d.id !== id));
+      return;
+    }
+    const nextId = neighbourAfterClose(docs, id);
+    const next = docs.find((d) => d.id === nextId);
+    setDocs((prev) => prev.filter((d) => d.id !== id).map((d) => (d.id === nextId ? { ...d, snapshot: null } : d)));
+    if (next?.snapshot) restoreDocument(next.snapshot);
+    setActiveDocId(nextId);
+  };
+
+  const renameDocument = async (id) => {
+    const doc = docs.find((d) => d.id === id);
+    if (!doc) return;
+    const name = await promptDialog({
+      title: tr("Название документа"),
+      defaultValue: docTitleOf(doc),
+      confirmText: tr("Сохранить"),
+    });
+    if (name == null) return;
+    setDocs((prev) => prev.map((d) => (d.id === id ? { ...d, name: name.trim() } : d)));
+  };
+
+  // Layihə və ya rəsm şablonu yeni sənəddə: vəziyyət birbaşa şablondan qurulur.
+  const openTemplateInNewDocument = (t) => {
+    const name = t.model || t.name || "";
+    if (t?.project?.figures?.length) {
+      const restored = t.project.figures.map((f) => {
+        const fig = makeFigure(f.data);
+        fig.transform = { offsetX: 0, offsetY: 0, angle: 0, ...(f.transform || {}) };
+        fig.color = f.color ?? null;
+        fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
+        fig.isReverse = f.isReverse === true;
+        return fig;
+      });
+      const snap = blankDocument();
+      snap.figures = restored;
+      snap.activeIndex = Math.min(Number(t.project.activeIndex) || 0, restored.length - 1);
+      if (t.project.workPlane) snap.workPlane = t.project.workPlane;
+      snap.projectTemplateId = t.id;
+      if (drawMode) {
+        snap.drawObjects = figuresToObjects(restored);
+        snap.drawSource = { figures: restored, objects: snap.drawObjects };
+      }
+      newDocument(snap);
+      notify(tr("Проект «{0}» открыт в новом документе", name), "success");
+      return;
+    }
+    // Rəsm şablonu: həmişə rəsm rejimində açılır.
+    const figure = makeFigure({ ...EMPTY_DATA, ...t });
+    const snap = blankDocument("draw");
+    snap.figures = [figure];
+    snap.drawObjects = [
+      ...figuresToObjects([{ data: t }]),
+      ...segmentsToObjects(t?.draw_segments),
+    ];
+    newDocument(snap);
+  };
+
+  const docApiRef = useRef({});
+  docApiRef.current = { newDocument: () => newDocument(), openTemplateInNewDocument };
+
+  const docTitleOf = (doc) => {
+    const state = doc.id === activeDocId ? { figures, activeIndex, projectTemplateId, drawObjects } : doc.snapshot;
+    return documentTitle(doc, state, templates) || tr("Документ {0}", doc.number);
+  };
+  const docTabs = docs.map((doc) => ({
+    id: doc.id,
+    title: docTitleOf(doc),
+  }));
+  const documentTabs = (compact) => (
+    <DocumentTabs
+      compact={compact}
+      docs={docTabs}
+      activeId={activeDocId}
+      onSelect={selectDocument}
+      onClose={closeDocument}
+      onNew={() => newDocument()}
+      onRename={renameDocument}
+    />
+  );
+
   // Повторное нажатие на ту же пиктограмму выключает инструмент.
   // Активен всегда один инструмент: выбор нового выключает предыдущий
   // (панель «Разделить на части» — тоже инструмент).
@@ -1364,6 +1553,7 @@ export default function DatasheetConstructor() {
   return (
     <>
       <div className={isMobile ? "h-screen w-screen flex flex-col bg-zinc-100 overflow-hidden" : "hidden"}>
+        {documentTabs(true)}
         <main className="flex-1 min-h-0 relative overflow-hidden bg-zinc-100">
           {reverseError && <div role="alert" className="absolute top-3 left-3 right-3 z-20 rounded-md border border-destructive bg-background p-3 text-xs text-destructive">{reverseError}</div>}
           {isMobile && activeTab ? (
@@ -1718,6 +1908,7 @@ export default function DatasheetConstructor() {
           </DropdownMenu>
         </div>
       </header>
+      {documentTabs(false)}
 
       <div className="flex-1 flex min-h-0">
         <aside

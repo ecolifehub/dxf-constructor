@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 
 const URL = process.env.DXF_URL || 'https://ecolife-dxf-test.ecolife-lighting.workers.dev';
-const USER = process.env.DXF_USER || 'sinaq';
+const USER = process.env.DXF_USER || 'ehtibar';
 const PASS = process.env.DXF_PASS;
 if (!PASS) {
   console.error('DXF_PASS verilməyib: sınaq hesabının parolunu istifadəçidən soruşun (repoda saxlanmır).');
