@@ -23,9 +23,12 @@ const Icon = ({ children }) => (
   </svg>
 );
 
-// «Ширина контура» W — кант профиля внутрь от контура (как «Ширина (W)» в
-// габаритах фигуры). Вид фигуры не меняется: она остаётся сплошной.
-const W = ["w", "Ширина контура (W)", 50];
+// «Ширина контура» W — кант внутрь от контура (как «Ширина (W)» в габаритах):
+// фигура строится контуром с этим кантом. W = 0 — сплошная пластина.
+const W = ["w", "Ширина контура (W)", 50, { min: 0 }];
+const kant = (data, w, maxW) => (w > 0
+  ? { ...data, filled: false, width_mm: Math.max(0.5, Math.min(w, maxW)) }
+  : { ...data, filled: true });
 
 export const START_SHAPES = [
   {
@@ -33,14 +36,11 @@ export const START_SHAPES = [
     label: "Треугольник",
     icon: <Icon><path d="M12 4 21 20H3Z" /></Icon>,
     fields: [["base", "Основание", 600], ["height", "Высота", 520], W],
-    build: ({ base, height, w }) => ({
-      construction_type: "custom",
-      custom_contour: { polygons: [{ outer: [{ x: r2(-base / 2), y: r2(-height / 2) }, { x: r2(base / 2), y: r2(-height / 2) }, { x: 0, y: r2(height / 2) }], holes: [] }] },
-      side_lengths: [],
-      angles: [],
-      filled: true,
-      width_mm: w,
-    }),
+    build: ({ base, height, w }) => {
+      const leg = Math.hypot(base / 2, height);
+      const a = (Math.atan2(height, base / 2) * 180) / Math.PI;
+      return kant({ construction_type: "polygon", faces: 3, equilateral: false, side_lengths: [base, r2(leg), r2(leg)], angles: [r2(a), r2(180 - 2 * a), r2(a)] }, w, Math.min(base, height) / 3);
+    },
     name: (v) => `${tr("Треугольник")} ${v.base}×${v.height}`,
   },
   {
@@ -48,7 +48,7 @@ export const START_SHAPES = [
     label: "Квадрат",
     icon: <Icon><rect x="4" y="4" width="16" height="16" /></Icon>,
     fields: [["side", "Сторона", 500], W],
-    build: ({ side, w }) => ({ ...rect(side, side), filled: true, width_mm: w }),
+    build: ({ side, w }) => kant(rect(side, side), w, side / 2 - 1),
     name: (v) => `${tr("Квадрат")} ${v.side}×${v.side}`,
   },
   {
@@ -56,7 +56,7 @@ export const START_SHAPES = [
     label: "Прямоугольник",
     icon: <Icon><rect x="2.5" y="7" width="19" height="10" /></Icon>,
     fields: [["length", "Длина", 1000], ["height", "Высота", 400], W],
-    build: ({ length, height, w }) => ({ ...rect(length, height), filled: true, width_mm: w }),
+    build: ({ length, height, w }) => kant(rect(length, height), w, Math.min(length, height) / 2 - 1),
     name: (v) => `${tr("Прямоугольник")} ${v.length}×${v.height}`,
   },
   {
@@ -64,15 +64,16 @@ export const START_SHAPES = [
     label: "Скруглённый прямоугольник",
     icon: <Icon><rect x="2.5" y="7" width="19" height="10" rx="3.5" /></Icon>,
     fields: [["length", "Длина", 800], ["height", "Высота", 400], ["radius", "Радиус углов", 50], W],
-    build: ({ length, height, radius, w }) => ({ ...rect(length, height), filled: true, width_mm: w, rounded_corners: true, corner_radius_mm: Math.min(radius, Math.min(length, height) / 2) }),
+    build: ({ length, height, radius, w }) => kant({ ...rect(length, height), rounded_corners: true, corner_radius_mm: Math.min(radius, Math.min(length, height) / 2) }, w, Math.min(length, height) / 2 - 1),
     name: (v) => `${tr("Скруглённый прямоугольник")} ${v.length}×${v.height} R${v.radius}`,
   },
   {
     id: "circle",
     label: "Круг",
     icon: <Icon><circle cx="12" cy="12" r="8.5" /></Icon>,
-    fields: [["d", "Диаметр", 600]],
-    build: ({ d }) => ({ construction_type: "circle", ring_radius_mm: d / 2, width_mm: 0, side_lengths: [], angles: [] }),
+    fields: [["d", "Диаметр", 600], W],
+    // У круга кант — ширина кольца; W = 0 — сплошной диск.
+    build: ({ d, w }) => ({ construction_type: "circle", ring_radius_mm: d / 2, width_mm: Math.min(w, d / 2 - 1), side_lengths: [], angles: [] }),
     name: (v) => `${tr("Круг")} Ø${v.d}`,
   },
   {
@@ -88,7 +89,7 @@ export const START_SHAPES = [
     label: "Эллипс",
     icon: <Icon><ellipse cx="12" cy="12" rx="9.5" ry="6" /></Icon>,
     fields: [["length", "Длина", 1000], ["height", "Высота", 600], W],
-    build: ({ length, height, w }) => ({ construction_type: "ellipse", ellipse_rx_mm: length / 2, ellipse_ry_mm: height / 2, filled: true, width_mm: w, side_lengths: [], angles: [] }),
+    build: ({ length, height, w }) => kant({ construction_type: "ellipse", ellipse_rx_mm: length / 2, ellipse_ry_mm: height / 2, side_lengths: [], angles: [] }, w, Math.min(length, height) / 2 - 1),
     name: (v) => `${tr("Эллипс")} ${v.length}×${v.height}`,
   },
   {
@@ -96,15 +97,13 @@ export const START_SHAPES = [
     label: "Многоугольник",
     icon: <Icon><path d="M12 3 20 8.5V15.5L12 21 4 15.5V8.5Z" /></Icon>,
     fields: [["n", "Число сторон", 6, { min: 3, max: 64, integer: true }], ["side", "Сторона", 400], W],
-    build: ({ n, side, w }) => ({
+    build: ({ n, side, w }) => kant({
       construction_type: "polygon",
       faces: n,
       equilateral: true,
       side_lengths: Array(n).fill(side),
       angles: Array(n).fill(((n - 2) * 180) / n),
-      filled: true,
-      width_mm: w,
-    }),
+    }, w, side / 2),
     name: (v) => `${tr("Многоугольник")} ${v.n}×${v.side}`,
   },
   {
@@ -172,6 +171,9 @@ function SizeForm({ shape, onCreate, onBack }) {
           </span>
         </label>
       ))}
+      {shape.fields.some(([k]) => k === "w") && (
+        <p className="text-[11px] text-zinc-400">{tr("W — кант внутрь от контура; 0 — сплошная фигура без канта.")}</p>
+      )}
       {error && <p className="text-xs text-destructive">{error}</p>}
       <div className="flex gap-2 pt-1">
         <Button type="button" variant="outline" size="sm" className="gap-1" onClick={onBack}>

@@ -764,4 +764,5 @@ export const AZ = {
   "Протяните от начала к концу (или щёлкните две точки), затем ведите мышь — изгиб — и щёлкните. Введите хорду, Enter, радиус, Enter. Esc — отмена.": "Başlanğıcdan sona dartın (və ya iki nöqtəyə klikləyin), sonra siçanı aparın — əyilmə — və klikləyin. Vətəri yazın, Enter, radiusu, Enter. Esc — ləğv.",
   "Радиус R — справа от кнопки. Щёлкните по углу (фиолетовая точка) — он скруглится. «Скруглить все» — все углы выделенных объектов.": "R radiusu — düymənin sağında. Küncə (bənövşəyi nöqtə) klikləyin — yumrulanacaq. «Hamısını yumrula» — seçilmiş obyektlərin bütün küncləri.",
   "Ширина контура (W)": "Konturun eni (W)",
+  "W — кант внутрь от контура; 0 — сплошная фигура без канта.": "W — konturdan içəriyə kant; 0 — kantsız dolu fiqur.",
 };
