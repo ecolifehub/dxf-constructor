@@ -133,7 +133,9 @@ function SizeForm({ shape, onCreate, onBack }) {
     onCreate(shape.build(nums), shape.name(nums));
   };
   return (
-    <form className="mt-3 space-y-2" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+    // Не <form>: браузер не отправит её сам по Enter. Enter — следующее поле,
+    // на последнем — создать; щелчок мышью просто ставит курсор в поле.
+    <div className="mt-3 space-y-2">
       <div className="flex items-center gap-2 text-sm font-medium text-zinc-800">
         <span className="text-zinc-500">{shape.icon}</span>
         {tr(shape.label)}
@@ -146,13 +148,16 @@ function SizeForm({ shape, onCreate, onBack }) {
               ref={(el) => { refs.current[i] = el; }}
               value={values[k]}
               inputMode="decimal"
-              onFocus={(e) => e.target.select()}
               onChange={(e) => { setValues({ ...values, [k]: e.target.value }); setError(""); }}
               onKeyDown={(e) => {
                 if (e.key === "Escape") { e.preventDefault(); onBack(); }
-                if (e.key === "Enter" && i < shape.fields.length - 1) {
-                  e.preventDefault();
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                if (i < shape.fields.length - 1) {
                   refs.current[i + 1]?.focus();
+                  refs.current[i + 1]?.select();
+                } else {
+                  submit();
                 }
               }}
               className="w-24 rounded-md border border-zinc-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
@@ -166,11 +171,11 @@ function SizeForm({ shape, onCreate, onBack }) {
         <Button type="button" variant="outline" size="sm" className="gap-1" onClick={onBack}>
           <ArrowLeft className="h-3.5 w-3.5" /> {tr("Назад")}
         </Button>
-        <Button type="submit" size="sm" className="flex-1 gap-1">
+        <Button type="button" size="sm" className="flex-1 gap-1" onClick={submit}>
           <Check className="h-3.5 w-3.5" /> {tr("Создать")}
         </Button>
       </div>
-    </form>
+    </div>
   );
 }
 
