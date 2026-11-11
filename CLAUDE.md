@@ -14,7 +14,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-11):** `main` canlıdadır (PR #3, #4, #5, #7). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-11-11):** `main` canlıdadır (PR #3, #4, #5, #7, #8). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -46,6 +46,9 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #8** (2026-11-11, canlıdadır):
+  - «Haradan başlamaq» bloku: köhnə şablonlar əvəzinə 9 fiqur (`src/components/datasheet/StartShapes.jsx`) — üçbucaq, kvadrat, düzbucaqlı, yumru künclü, dairə, halqa, ellips, çoxbucaqlı, çərçivə. Seçəndə ölçülər soruşulur (Enter — növbəti sahə). «Konturun eni (W)» > 0 — içəriyə kant (`filled:false, width_mm`), W = 0 — bütöv fiqur.
+  - Rəsm alətləri seçiləndə yuxarıda ipucu və qısa video (`src/components/datasheet/ToolHint.jsx`, `public/hints/*.webm`). Videolar `scripts/hint-videos.cjs` ilə yazılır (lokal sayt + ffmpeg).
 - **PR #7** (2026-11-11, canlıdadır): rəsm rejimi CAD səviyyəsinə yaxınlaşdırıldı.
   - Alətlər dartmaqla: düzbucaqlı, dairə, ellips, çoxbucaqlı, 3 nöqtəli qövs (`src/lib/drawShapes.js`); dartdıqdan sonra ölçü sahələri (Enter — növbəti). Sadə klik heç nə yaratmır.
   - Ölçü redaktəsi istənilən rəsmdə: «Ölçüləri göstər» yazısına və ya sol paneldə dəyərə klik (tərəf, bucaq, radius, diametr). Bucaqlar/radiuslar yazılarda.

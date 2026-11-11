@@ -44,6 +44,8 @@ import ContourDrawToolbar from '@/components/datasheet/ContourDrawToolbar';
 import MeasurePanel from '@/components/datasheet/MeasurePanel';
 import GroupHeading from "@/components/datasheet/GroupHeading";
 import AiAssistant from "@/components/datasheet/AiAssistant";
+import StartShapes from "@/components/datasheet/StartShapes";
+import ToolHint from "@/components/datasheet/ToolHint";
 import BuiltinTemplateList from "@/components/datasheet/BuiltinTemplateList";
 import { applyActions, buildAiContext } from "@/lib/aiActions";
 import SettingsDialog from "@/components/datasheet/SettingsDialog";
@@ -51,7 +53,6 @@ import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside } from "@/lib/placement";
-import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
 import { Pencil, Square as SquareIcon, Box } from 'lucide-react';
 
 const DEFAULT_DATA = {
@@ -1891,15 +1892,9 @@ export default function DatasheetConstructor() {
               <div className="pointer-events-auto w-[380px] max-w-[calc(100%-32px)] rounded-xl border border-zinc-200 bg-white/95 p-5 shadow-lg backdrop-blur">
                 <h2 className="text-base font-semibold text-zinc-900">{tr("С чего начать")}</h2>
                 <p className="mt-1 text-xs leading-relaxed text-zinc-500">
-                  {tr("Выберите готовую форму, нарисуйте контур или попросите AI-помощника слева. Импорт DXF/PLT — кнопка вверху.")}
+                  {tr("Выберите фигуру и задайте её размеры, нарисуйте контур или попросите AI-помощника слева. Импорт DXF/PLT — кнопка вверху.")}
                 </p>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  {BUILTIN_TEMPLATES.filter((t) => ["rect", "square", "disc", "frame"].includes(t.id)).map((t) => (
-                    <Button key={t.id} variant="outline" size="sm" className="h-auto whitespace-normal py-2 text-xs" onClick={() => handleLoadBuiltin(t)}>
-                      {tr(t.label)}
-                    </Button>
-                  ))}
-                </div>
+                <StartShapes onCreate={(data, name) => handleLoadTemplate({ ...DEFAULT_DATA, ...data, name, model: name })} />
                 <Button className="mt-2 w-full gap-1.5" size="sm" onClick={() => handleViewMode("draw")}>
                   <Pencil className="h-3.5 w-3.5" /> {tr("Нарисовать контур")}
                 </Button>
@@ -1908,6 +1903,7 @@ export default function DatasheetConstructor() {
           )}
           {drawMode && (
             <>
+              <ToolHint tool={drawTool} />
               <ContourDrawToolbar
                 drawTool={drawTool}
                 onToolChange={handleSelectTool}
