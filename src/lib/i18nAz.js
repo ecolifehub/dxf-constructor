@@ -699,4 +699,5 @@ export const AZ = {
   "Этот размер нельзя изменить": "Bu ölçünü dəyişmək olmaz",
   "Щёлкните, чтобы изменить": "Dəyişmək üçün klikləyin",
   "Радиус дуги: щёлкните, чтобы изменить": "Qövsün radiusu: dəyişmək üçün klikləyin",
+  "Угол поворота": "Fırlatma bucağı",
 };

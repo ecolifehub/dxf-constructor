@@ -159,6 +159,7 @@ function promptPoints(meta, v) {
     const r = v.d / 2;
     return { points: polygonFromDrag(p0, { x: p0.x + Math.cos(meta.a0) * r, y: p0.y + Math.sin(meta.a0) * r }, { fromCenter: true, sides: meta.sides }).points };
   }
+  if (tool === "rotate") return { points: rotatePoints(meta.base, { x: meta.cx, y: meta.cy }, v.ang) };
   if (tool === "arc") {
     const a = { x: meta.start.x, y: meta.start.y };
     const b = { x: Math.round((a.x + meta.dir.x * v.c) * 100) / 100, y: Math.round((a.y + meta.dir.y * v.c) * 100) / 100 };
@@ -189,7 +190,8 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
     .map((f) => [f.key, Number(String(values[f.key]).replace(",", "."))]));
   const apply = (upTo = prompt.fields.length - 1) => {
     const nums = numbers(upTo);
-    if (Object.values(nums).some((x) => !(x > 0))) { setError(tr("Введите положительное число")); return false; }
+    const bad = prompt.fields.some((f) => f.key in nums && (f.signed ? !Number.isFinite(nums[f.key]) : !(nums[f.key] > 0)));
+    if (bad) { setError(tr("Введите положительное число")); return false; }
     const err = onApply(nums);
     if (err) { setError(err); return false; }
     return true;
@@ -225,7 +227,7 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
             }}
             className={`w-20 rounded border px-1.5 py-0.5 text-right font-mono text-xs focus:outline-none ${i === step ? "border-blue-600 ring-1 ring-blue-600" : "border-zinc-300"}`}
           />
-          <span className="text-zinc-400">{tr("мм")}</span>
+          <span className="text-zinc-400">{f.unit || tr("мм")}</span>
         </label>
       ))}
       <button type="button" title={tr("Готово")} onClick={() => { if (apply()) onClose(); }} className="rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-blue-700">↵</button>
@@ -1527,6 +1529,7 @@ export default function ModelViewer3D({
           while (deg <= -180) deg += 360;
           deg = e.shiftKey ? Math.round(deg / 15) * 15 : Math.round(deg * 10) / 10;
           moved = rotatePoints(d.base, { x: d.rotate.cx, y: d.rotate.cy }, deg);
+          d.angle = deg;
           renderShapePreview({ points: [], closed: false, label: `${deg > 0 ? "+" : ""}${deg}°` }, mm);
         } else {
           const dx = mm.x - d.startMm.x;
@@ -1731,7 +1734,20 @@ export default function ModelViewer3D({
       // мыши — только если объект действительно сдвинули.
       if (wasObjectDrag) {
         const d = stateRef.current.draggingObject;
-        if (d?.rotate) clearShapePreview();
+        if (d?.rotate) {
+          clearShapePreview();
+          // Поворот подтверждается углом: поле с текущим значением, Enter — точно.
+          if (d.angle !== undefined) {
+            const r = renderer.domElement.getBoundingClientRect();
+            stateRef.current.setShapePrompt?.({
+              id: d.id,
+              meta: { tool: "rotate", base: d.base, cx: d.rotate.cx, cy: d.rotate.cy },
+              fields: [{ key: "ang", label: tr("Угол поворота"), value: d.angle, signed: true, unit: "°" }],
+              x: e.clientX - r.left,
+              y: e.clientY - r.top,
+            });
+          }
+        }
         const verts = stateRef.current.drawVerts || [];
         if (d && d.active && d.id && verts.length) {
           stateRef.current.onEditObject?.(
