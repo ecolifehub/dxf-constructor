@@ -14,7 +14,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-10):** `main` canlıdadır (PR #3, #4, #5). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-11-11):** `main` canlıdadır (PR #3, #4, #5, #7). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -32,7 +32,7 @@
 - Secret-lər: `DXF_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
 - GitHub repo secret-i: `CLOUDFLARE_API_TOKEN` (workflow deploy üçün).
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
-- Testlər `tests/` qovluğundadır: `npm test` (70 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
+- Testlər `tests/` qovluğundadır: `npm test` (88 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
 - Lokal işə salma: `npm run dev` → `http://localhost:5173/dxf/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
 - Ofis Windows serveri (`deploy/windows`) silinib, sayt yalnız Cloudflare-dədir.
 - Ortaq saxlama: `server/storage.mjs` (D1, binding `DB`: canlı `ecolife-dxf`, sınaq `ecolife-dxf-test`, `wrangler.jsonc`-da). Binding yoxdursa brauzer `localStorage`-dan istifadə edir (`src/api/localClient.js`). E-poçt: `server/email.mjs` (Resend).
@@ -46,6 +46,15 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #7** (2026-11-11, canlıdadır): rəsm rejimi CAD səviyyəsinə yaxınlaşdırıldı.
+  - Alətlər dartmaqla: düzbucaqlı, dairə, ellips, çoxbucaqlı, 3 nöqtəli qövs (`src/lib/drawShapes.js`); dartdıqdan sonra ölçü sahələri (Enter — növbəti). Sadə klik heç nə yaratmır.
+  - Ölçü redaktəsi istənilən rəsmdə: «Ölçüləri göstər» yazısına və ya sol paneldə dəyərə klik (tərəf, bucaq, radius, diametr). Bucaqlar/radiuslar yazılarda.
+  - Fırlatma markeri + bucaq sahəsi, əyilmə tutacaqları, künclərin yumrulanması, Delete ilə silmə, çərçivə ilə seçim.
+  - Ağıllı bələdçilər (Ctrl — söndür), «Düzləndirmə» paneli (düzləndir, payla, düzəlt) — `src/lib/drawAlign.js`.
+  - Trim kəsişmələrdə, «Modelə tətbiq et» (`src/lib/drawToModel.js`), tor sm/mm və xətkeş iş müstəvisində.
+  - AI: rəsmdə `draw_*` əməliyyatları (`src/lib/aiDraw.js`), «+» ilə şəkil/PDF/CAD əlavələri və Ctrl+V (`src/lib/aiAttachments.js`, `pdfjs-dist`), qaralamanın davamı ilə düzəliş, ölçülərin mənasını soruşmaq. Kimi K3.1 şəkilləri qəbul edir (istifadəçi yoxlayıb).
+  - Dil seçimi AZ/RU başlıqda və giriş səhifəsində (`dxf_lang` cookie).
+  - `fitArcs`: düz tərəflər qövsə qarışmır (skruglənmiş düzbucaqlı DXF-dən dəqiq).
 - **PR #4** (2026-11-09, canlıdadır): rəsm qorunur və geri al (Ctrl+Z); tətbiq dialoqları; layihənin bütöv saxlanması; yeni fiqur boş yerə düşür; ortaq şablonlar (D1); real e-poçt (Resend, hələ qurulmayıb); AI: 429 idarəsi, `cut_hole`, `split_figure parts`, Bedrock dəstəyi, `/api/ai/models`; ~6500 sətir istifadəsiz kod silindi, JS paketi −27%.
 - **PR #3** (2026-11-09, canlıdadır):
   - Rəsm toolbar-ı: tək alət seçimi, sürüşdürülə bilən panel (mövqe yadda qalır), "Объединить" düyməsi.
