@@ -763,4 +763,5 @@ export const AZ = {
   "Число сторон — справа от кнопки. Протяните мышью: из центра одна вершина смотрит на курсор, так фигуру сразу и поворачивают. Затем введите размер и Enter.": "Tərəflərin sayı — düymənin sağında. Siçanla dartın: mərkəzdən bir təpə kursora baxır, fiqur elə dərhal fırladılır. Sonra ölçünü yazın və Enter.",
   "Протяните от начала к концу (или щёлкните две точки), затем ведите мышь — изгиб — и щёлкните. Введите хорду, Enter, радиус, Enter. Esc — отмена.": "Başlanğıcdan sona dartın (və ya iki nöqtəyə klikləyin), sonra siçanı aparın — əyilmə — və klikləyin. Vətəri yazın, Enter, radiusu, Enter. Esc — ləğv.",
   "Радиус R — справа от кнопки. Щёлкните по углу (фиолетовая точка) — он скруглится. «Скруглить все» — все углы выделенных объектов.": "R radiusu — düymənin sağında. Küncə (bənövşəyi nöqtə) klikləyin — yumrulanacaq. «Hamısını yumrula» — seçilmiş obyektlərin bütün küncləri.",
+  "Ширина контура (W)": "Konturun eni (W)",
 };
