@@ -20,6 +20,7 @@ await build({
       export { drawingToFigures, drawRegions } from '@/lib/drawToModel';
       export { dimensionLabels, vertexAngles } from '@/lib/measureLabels';
       export * as shapes from '@/lib/drawShapes';
+      export * as align from '@/lib/drawAlign';
       export { arcFromBulge } from '@/lib/contourArcs';
     `,
     resolveDir: root,
@@ -319,4 +320,35 @@ test('ölçü redaktəsi: tərəf uzunluğu, bucaq, radius (CAD kimi)', () => {
   const a2 = S.setArcRadius(arc, false, 0, 200);
   assert.ok(Math.abs(g.arcFromBulge(a2[0], a2[1], a2[0].bulge).r - 200) < 1e-3);
   assert.equal(S.setArcRadius(arc, false, 0, 50), null, 'radius hörüyün yarısından kiçik ola bilməz');
+});
+
+test('düzləndirmə: ağıllı xətlər, düzləndirmə, paylama, əyriliyin düzəldilməsi', () => {
+  const A = g.align;
+  const sq = (id, x, y, w = 100, h = 100) => ({ id, closed: true, points: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }] });
+  const objs = [sq('a', 0, 0), sq('b', 300, 50, 100, 200), sq('c', 700, -40, 50, 50)];
+  const t = A.guideTargets(objs, { exclude: (o) => o.id === 'b', sheet: { width: 2000, height: 1000 } });
+  assert.ok(t.xs.includes(-1000) && t.xs.includes(0) && t.ys.includes(500));
+  // b-nin aşağısı (50) a-nın aşağısına (0) yapışmır — tolerans 5 mm; 3 mm fərq yapışır.
+  assert.deepEqual(A.snapBox({ minX: 98, x: 148, maxX: 198, minY: 3, y: 103, maxY: 203 }, t, 5), { dx: 2, dy: -3, gx: 100, gy: 0 });
+  assert.deepEqual(A.snapPoint({ x: 99, y: 151 }, t, 2), { x: 100, y: 151, gx: 100, gy: null });
+
+  const left = A.alignObjects(objs, ['a', 'b', 'c'], 'left');
+  assert.deepEqual(left.map((o) => A.objectBox(o).minX), [0, 0, 0]);
+  const top = A.alignObjects(objs, ['a', 'b'], 'top', 'first');
+  assert.deepEqual(top.map((o) => A.objectBox(o).maxY), [100, 100, 10]);
+  const center = A.alignObjects(objs, ['c'], 'hcenter', 'sheet', { width: 2000, height: 1000 });
+  assert.equal(A.objectBox(center[2]).x, 0);
+
+  const dist = A.distributeObjects(objs, ['a', 'b', 'c'], 'x');
+  const xs = dist.map((o) => A.objectBox(o));
+  assert.equal(xs[1].minX - xs[0].maxX, xs[2].minX - xs[1].maxX, 'aralıqlar bərabərdir');
+  const gap = A.distributeObjects(objs, ['a', 'b', 'c'], 'x', 20).map((o) => A.objectBox(o));
+  assert.deepEqual([gap[1].minX, gap[2].minX], [120, 240]);
+
+  // 2° əyilmiş düzbucaqlı düzəlir, 10° əyilmiş toxunulmur.
+  const tilt = (deg) => ({ id: 't' + deg, closed: true, points: g.shapes.rotatePoints(sq('x', 0, 0, 400, 100).points, { x: 200, y: 50 }, deg) });
+  const res = A.straightenObjects([tilt(2), tilt(10)], ['t2', 't10'], 3);
+  assert.equal(res.count, 1);
+  assert.ok(Math.abs(A.skewAngle(res.objects[0])) < 0.01);
+  assert.ok(Math.abs(A.skewAngle(res.objects[1]) - 10) < 0.01);
 });

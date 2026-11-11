@@ -8,6 +8,7 @@ import { pointInPolygon } from "@/lib/dxfSplit";
 import { copyContourPoint, edgePathPoints, getFullCircle } from "@/lib/contourArcs";
 import { objectPolyline, objectBounds, offsetObjectPoints } from "@/lib/drawObjects";
 import { ellipseAxisPoints, ellipsePolyline, resizeEllipseHandle } from "@/lib/drawEllipse";
+import { guideTargets, objectBox, snapBox, snapPoint } from "@/lib/drawAlign";
 import { arcThrough, bulgeThrough, circleFromDrag, edgeMidpoint, ellipseFromDrag, parseDimensionKey, pointsCenter, polygonFromDrag, rectFromDrag, rotatePoints, setArcRadius } from "@/lib/drawShapes";
 import {
   createOffsetPreview,
@@ -750,6 +751,58 @@ export default function ModelViewer3D({
       return best || mm;
     };
 
+    // Умные направляющие: допуск ~7 px экрана; Ctrl временно отключает прилипание.
+    const guideTol = (e, mm) => {
+      const b = screenToMm({ clientX: e.clientX + 7, clientY: e.clientY });
+      return b && mm ? Math.hypot(b.x - mm.x, b.y - mm.y) : 2;
+    };
+    const sheetOf = () => {
+      const wp = stateRef.current.workPlane || {};
+      return { width: Number(wp.width) || 0, height: Number(wp.height) || 0 };
+    };
+    const clearGuides = () => {
+      const st = stateRef.current;
+      if (st.guideLines && st.overlayGroup) {
+        st.overlayGroup.remove(st.guideLines);
+        st.guideLines.geometry.dispose();
+        st.guideLines.material.dispose();
+      }
+      st.guideLines = null;
+    };
+    // Пунктир через весь лист по направляющей, к которой прилипли.
+    const renderGuides = (gx, gy) => {
+      const st = stateRef.current;
+      clearGuides();
+      if ((gx === null || gx === undefined) && (gy === null || gy === undefined)) return;
+      if (!st.overlayGroup || !st.mmToScene) return;
+      const sh = sheetOf();
+      const W = sh.width / 2 || 2000, H = sh.height / 2 || 2000;
+      const y = (st.topY || 0) + 1.2;
+      const v = (mx, my) => {
+        const sp = st.mmToScene(mx, my);
+        return new THREE.Vector3(sp.x, y, sp.z);
+      };
+      const pts = [];
+      if (gx !== null && gx !== undefined) pts.push(v(gx, -H), v(gx, H));
+      if (gy !== null && gy !== undefined) pts.push(v(-W, gy), v(W, gy));
+      const h = labelHeight();
+      const mat = new THREE.LineDashedMaterial({ color: 0xdb2777, dashSize: h * 0.35, gapSize: h * 0.25, depthTest: false });
+      st.guideLines = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), mat);
+      st.guideLines.computeLineDistances();
+      st.guideLines.renderOrder = 12;
+      st.overlayGroup.add(st.guideLines);
+    };
+    // Точка рисования: сначала точное попадание в вершину, иначе — по осям.
+    const snapDrawPoint = (mm, e, exclude) => {
+      const exact = snapMeasurePoint(mm);
+      if (exact !== mm || (e && e.ctrlKey)) { renderGuides(null, null); return exact; }
+      const st = stateRef.current;
+      if (!st.pointTargets) st.pointTargets = guideTargets(st.drawObjects || [], { exclude: exclude || (() => false), sheet: sheetOf() });
+      const sp = snapPoint(mm, st.pointTargets, guideTol(e, mm));
+      renderGuides(sp.gx, sp.gy);
+      return { x: sp.x, y: sp.y };
+    };
+
     // Протягивание измерения: линия до курсора и живая длина на её середине.
     const renderMeasurePreview = (mm) => {
       const st = stateRef.current;
@@ -1026,7 +1079,8 @@ export default function ModelViewer3D({
         // Фигуры рисуются протягиванием: начало — точка нажатия (с привязкой к
         // вершинам), размер виден у курсора, фигура появляется при отпускании.
         if (tool === "rect" || tool === "circle" || tool === "ellipse" || tool === "polygon") {
-          stateRef.current.shapeDraft = { tool, start: snapMeasurePoint(mm), startClient: { x: e.clientX, y: e.clientY } };
+          stateRef.current.pointTargets = null;
+          stateRef.current.shapeDraft = { tool, start: snapDrawPoint(mm, e), startClient: { x: e.clientX, y: e.clientY } };
           return;
         }
 
@@ -1034,7 +1088,8 @@ export default function ModelViewer3D({
         // мышью задать изгиб и щёлкнуть. Esc — отмена.
         if (tool === "arc") {
           const st = stateRef.current;
-          const p = snapMeasurePoint(mm);
+          if (!st.arcDraft) st.pointTargets = null;
+          const p = snapDrawPoint(mm, e);
           const d = st.arcDraft;
           if (d && d.phase === "bend") {
             const pts = arcThrough(d.start, d.end, p);
@@ -1381,7 +1436,7 @@ export default function ModelViewer3D({
         const d = stateRef.current.shapeDraft;
         const mm = screenToMm(e);
         if (!mm) return;
-        const p1 = snapMeasurePoint(mm);
+        const p1 = snapDrawPoint(mm, e);
         renderShapePreview(shapeFromDrag(d.tool, d.start, p1, e), p1);
         return;
       }
@@ -1389,7 +1444,7 @@ export default function ModelViewer3D({
         const d = stateRef.current.arcDraft;
         const mm = screenToMm(e);
         if (!mm) return;
-        const p = snapMeasurePoint(mm);
+        const p = snapDrawPoint(mm, e);
         if (d.phase === "bend") {
           const pts = arcThrough(d.start, d.end, p);
           renderShapePreview({ points: pts, closed: false, label: arcLabel(pts) }, p);
@@ -1475,7 +1530,23 @@ export default function ModelViewer3D({
         }
         const verts = stateRef.current.drawVerts || [];
         if (idx >= verts.length) return;
-        verts[idx] = { ...copyContourPoint(verts[idx]), x: Math.round(mm.x * 100) / 100, y: Math.round(mm.y * 100) / 100 };
+        // Вершина прилипает к осям других вершин, краёв и центров (Ctrl — без этого).
+        let vp = { x: mm.x, y: mm.y };
+        if (!e.ctrlKey && !stateRef.current.circleDragCenter) {
+          const st = stateRef.current;
+          if (!st.vertexTargets) {
+            st.vertexTargets = guideTargets(st.drawObjects || [], {
+              exclude: (o, i) => o.id === st.drawSelectedId && (i === -1 ? false : i === idx),
+              sheet: sheetOf(),
+            });
+          }
+          const sp = snapPoint(vp, st.vertexTargets, guideTol(e, mm));
+          vp = { x: sp.x, y: sp.y };
+          renderGuides(sp.gx, sp.gy);
+        } else {
+          clearGuides();
+        }
+        verts[idx] = { ...copyContourPoint(verts[idx]), x: Math.round(vp.x * 100) / 100, y: Math.round(vp.y * 100) / 100 };
         // У окружности противоположная точка идёт следом — контур остаётся окружностью.
         const cc = stateRef.current.circleDragCenter;
         if (cc && verts.length === 2) {
@@ -1532,8 +1603,26 @@ export default function ModelViewer3D({
           d.angle = deg;
           renderShapePreview({ points: [], closed: false, label: `${deg > 0 ? "+" : ""}${deg}°` }, mm);
         } else {
-          const dx = mm.x - d.startMm.x;
-          const dy = mm.y - d.startMm.y;
+          let dx = mm.x - d.startMm.x;
+          let dy = mm.y - d.startMm.y;
+          // Габарит переносимого объекта прилипает к краям/центрам других и листа.
+          if (!e.ctrlKey) {
+            if (!d.snap) {
+              const st = stateRef.current;
+              const src = (st.drawObjects || []).find((o) => o.id === d.id);
+              d.snap = {
+                box: objectBox({ points: d.base, closed: d.closed, ellipse: !!src?.ellipse }),
+                targets: guideTargets(st.drawObjects || [], { exclude: (o) => o.id === d.id, sheet: sheetOf() }),
+              };
+            }
+            const b = d.snap.box;
+            const sb = snapBox({ minX: b.minX + dx, x: b.x + dx, maxX: b.maxX + dx, minY: b.minY + dy, y: b.y + dy, maxY: b.maxY + dy }, d.snap.targets, guideTol(e, mm));
+            dx += sb.dx;
+            dy += sb.dy;
+            renderGuides(sb.gx, sb.gy);
+          } else {
+            clearGuides();
+          }
           moved = d.base.map((p) => ({ ...copyContourPoint(p), x: Math.round((p.x + dx) * 100) / 100, y: Math.round((p.y + dy) * 100) / 100 }));
         }
         stateRef.current.drawVerts = moved;
@@ -1685,7 +1774,7 @@ export default function ModelViewer3D({
         }
         return;
       }
-      // Фигура создаётся при отпускании; щелчок без протяжки — стандартный размер.
+      // Фигура создаётся при отпускании протяжки.
       const sd = stateRef.current.shapeDraft;
       if (sd) {
         stateRef.current.shapeDraft = null;
@@ -1693,7 +1782,8 @@ export default function ModelViewer3D({
         const mm = screenToMm(e);
         // Простой щелчок ничего не создаёт: фигуру задают протяжкой.
         if (Math.hypot(e.clientX - sd.startClient.x, e.clientY - sd.startClient.y) < 4 || !mm) return;
-        const end = snapMeasurePoint(mm);
+        const end = snapDrawPoint(mm, e);
+        clearGuides();
         const shape = shapeFromDrag(sd.tool, sd.start, end, e);
         if (!shape) return;
         const id = stateRef.current.onCreateObject?.(shape.points, true, shape.ellipse ? { ellipse: true } : null);
@@ -1704,8 +1794,9 @@ export default function ModelViewer3D({
       if (ad && ad.phase === "drag") {
         const mm = screenToMm(e);
         const moved = Math.hypot(e.clientX - ad.startClient.x, e.clientY - ad.startClient.y) >= 4;
-        if (moved && mm) stateRef.current.arcDraft = { ...ad, end: snapMeasurePoint(mm), phase: "bend" };
+        if (moved && mm) stateRef.current.arcDraft = { ...ad, end: snapDrawPoint(mm, e), phase: "bend" };
         else stateRef.current.arcDraft = { ...ad, phase: "awaitEnd" };
+        clearGuides();
         return;
       }
       if (stateRef.current.draggingBulge != null) {
@@ -1716,6 +1807,9 @@ export default function ModelViewer3D({
         if (id) stateRef.current.onEditObject?.(id, verts.map(copyContourPoint));
         return;
       }
+      clearGuides();
+      stateRef.current.vertexTargets = null;
+      stateRef.current.pointTargets = null;
       const wasVertexDrag = stateRef.current.draggingVertex != null;
       const wasObjectDrag = stateRef.current.draggingObject != null;
       const wasOffsetCopy = stateRef.current.offsetDrag != null;
@@ -1914,6 +2008,7 @@ export default function ModelViewer3D({
     stateRef.current.measureLabel = null;
     stateRef.current.measureLabelText = null;
     stateRef.current.shapePreviewLine = null;
+    stateRef.current.guideLines = null;
     stateRef.current.shapeLabel = null;
     stateRef.current.shapeLabelText = null;
     // Надписи пересоздаются ниже — вместе со своими смещениями.

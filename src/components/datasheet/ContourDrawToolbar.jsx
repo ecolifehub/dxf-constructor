@@ -1,6 +1,6 @@
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid } from "lucide-react";
 import { tr } from "@/lib/i18n";
 
 function ToolButton({ icon: Icon, label, onClick, disabled, active }) {
@@ -87,6 +87,70 @@ function NumberMini({ value, onChange, min, max, step = 1, title, prefix }) {
   );
 }
 
+// Выравнивание выделенных объектов, распределение и выпрямление — отдельная
+// плашка, открывается кнопкой «Выравнивание».
+function AlignPanel({ onAlign, onDistribute, onStraighten, onClose }) {
+  const [ref, setRef] = useState("selection");
+  const [gap, setGap] = useState("");
+  const [maxDeg, setMaxDeg] = useState(3);
+  const btn = "flex h-7 w-7 items-center justify-center rounded border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50";
+  const aligns = [
+    ["left", AlignStartVertical, tr("По левому краю")],
+    ["hcenter", AlignCenterVertical, tr("По центру по горизонтали")],
+    ["right", AlignEndVertical, tr("По правому краю")],
+    ["top", AlignStartHorizontal, tr("По верху")],
+    ["vcenter", AlignCenterHorizontal, tr("По середине по вертикали")],
+    ["bottom", AlignEndHorizontal, tr("По низу")],
+  ];
+  const gapValue = gap === "" ? null : Number(String(gap).replace(",", "."));
+  return (
+    <div className="relative h-0 w-full">
+      <div className="absolute left-full top-[-10px] ml-3 z-40 w-64 space-y-2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-md">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold">{tr("Выравнивание")}</span>
+          <button type="button" onClick={onClose} className="px-1 text-zinc-400 hover:text-zinc-700" aria-label={tr("Закрыть")}>✕</button>
+        </div>
+        <div className="flex items-center gap-1">
+          {aligns.map(([mode, Icon, label]) => (
+            <button key={mode} type="button" title={label} aria-label={label} onClick={() => onAlign?.(mode, ref)} className={btn}>
+              <Icon className="h-4 w-4" />
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="text-zinc-500">{tr("Относительно")}:</span>
+          {[["selection", tr("выделения")], ["first", tr("первого")], ["sheet", tr("листа")]].map(([k, label]) => (
+            <SubToggle key={k} active={ref === k} onClick={() => setRef(k)} title={label}>{label}</SubToggle>
+          ))}
+        </div>
+        <div className="flex items-center gap-1 border-t border-zinc-100 pt-2">
+          <span className="text-zinc-500">{tr("Распределить")}:</span>
+          <button type="button" title={tr("Распределить по горизонтали")} onClick={() => onDistribute?.("x", gapValue)} className={btn}>
+            <AlignHorizontalSpaceBetween className="h-4 w-4" />
+          </button>
+          <button type="button" title={tr("Распределить по вертикали")} onClick={() => onDistribute?.("y", gapValue)} className={btn}>
+            <AlignVerticalSpaceBetween className="h-4 w-4" />
+          </button>
+          <label className="ml-auto flex items-center gap-1 text-zinc-500" title={tr("Пусто — равные промежутки между крайними объектами")}>
+            {tr("зазор")}
+            <input value={gap} onChange={(e) => setGap(e.target.value)} placeholder={tr("равн.")} inputMode="decimal" className="w-12 rounded border border-zinc-300 px-1 py-0.5 text-right" />
+          </label>
+        </div>
+        <div className="flex items-center gap-1 border-t border-zinc-100 pt-2">
+          <SubToggle active={false} onClick={() => onStraighten?.(Number(maxDeg) || 3)} title={tr("Повернуть перекошенные объекты так, чтобы главное ребро стало строго горизонтальным или вертикальным")}>
+            {tr("Выпрямить")}
+          </SubToggle>
+          <label className="flex items-center gap-1 text-zinc-500" title={tr("Только объекты с перекосом не больше этого угла")}>
+            {tr("до")}
+            <input type="number" min={0.1} max={45} step={0.5} value={maxDeg} onChange={(e) => setMaxDeg(e.target.value)} className="w-12 rounded border border-zinc-300 px-1 py-0.5 text-right" />°
+          </label>
+        </div>
+        <p className="text-[10px] leading-snug text-zinc-400">{tr("Выделите объекты (рамкой или с Ctrl). Без выделения «Выпрямить» работает для всего рисунка. При переносе объекты сами прилипают к краям и центрам других; Ctrl — без прилипания.")}</p>
+      </div>
+    </div>
+  );
+}
+
 function IconMini({ icon: Icon, label, onClick, disabled }) {
   return (
     <button
@@ -115,6 +179,9 @@ export default function ContourDrawToolbar({
   filletRadius = 20,
   onFilletRadiusChange,
   onFilletAll,
+  onAlign,
+  onDistribute,
+  onStraighten,
   drawOffsetScope = "contour",
   onOffsetScopeChange,
   onUnion,
@@ -127,6 +194,7 @@ export default function ContourDrawToolbar({
   canUndo = false,
   canRedo = false,
 }) {
+  const [alignOpen, setAlignOpen] = useState(false);
   const boxRef = useRef(null);
 
   // Панель перетаскивается за ручку сверху и не выходит за пределы рабочей области.
@@ -291,6 +359,13 @@ export default function ContourDrawToolbar({
           </SubToggle>
         </ToolOptions>
       )}
+      <ToolButton
+        icon={LayoutGrid}
+        label={tr("Выравнивание: выровнять и распределить выделенные, выпрямить перекошенные")}
+        active={alignOpen}
+        onClick={() => setAlignOpen((v) => !v)}
+      />
+      {alignOpen && <AlignPanel onAlign={onAlign} onDistribute={onDistribute} onStraighten={onStraighten} onClose={() => setAlignOpen(false)} />}
       <ToolButton icon={Combine} label={tr("Объединить: замкнутые контуры в один, внутренние линии удаляются")} onClick={onUnion} />
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
       <ToolButton icon={Trash2} label={tr("Удалить выбранный объект")} onClick={onDeleteObject} disabled={!hasSelection} />

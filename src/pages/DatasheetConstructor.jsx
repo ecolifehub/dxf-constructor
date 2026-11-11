@@ -29,6 +29,7 @@ import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle } from '@/lib/contourArcs';
 import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
 import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
+import { alignObjects, distributeObjects, straightenObjects } from '@/lib/drawAlign';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
 import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { trimAt } from '@/lib/drawTrim';
@@ -1295,6 +1296,40 @@ export default function DatasheetConstructor() {
     return k ? editObjectDimension(k.id, k.kind, k.index, value) : tr("Этот размер нельзя изменить");
   }, [editObjectDimension]);
 
+  // Выравнивание и распределение выделенных объектов (Ctrl+Z возвращает).
+  const handleAlign = useCallback((mode, ref) => {
+    const need = ref === "sheet" ? 1 : 2;
+    if (drawSelectedIds.length < need) {
+      notify(ref === "sheet" ? tr("Выделите объекты для выравнивания.") : tr("Выделите два и больше объектов (рамкой или с Ctrl) или выберите «листа»."), "error");
+      return;
+    }
+    setDrawObjects((prev) => alignObjects(prev, drawSelectedIds, mode, ref, workPlane));
+  }, [drawSelectedIds, workPlane]);
+
+  const handleDistribute = useCallback((axis, gap) => {
+    const need = gap === null ? 3 : 2;
+    if (drawSelectedIds.length < need) {
+      notify(gap === null ? tr("Для равных промежутков выделите три и больше объектов или задайте зазор.") : tr("Выделите два и больше объектов."), "error");
+      return;
+    }
+    if (gap !== null && !Number.isFinite(gap)) {
+      notify(tr("Зазор — число в мм."), "error");
+      return;
+    }
+    setDrawObjects((prev) => distributeObjects(prev, drawSelectedIds, axis, gap));
+  }, [drawSelectedIds]);
+
+  const handleStraighten = useCallback((maxDeg) => {
+    const ids = drawSelectedIds.length ? drawSelectedIds : drawObjects.filter((o) => !o.hidden).map((o) => o.id);
+    const res = straightenObjects(drawObjects, ids, maxDeg);
+    if (!res.count) {
+      notify(tr("Перекошенных объектов (до {0}°) нет.", maxDeg));
+      return;
+    }
+    setDrawObjects(res.objects);
+    notify(tr("Выпрямлено объектов: {0}", res.count), "success");
+  }, [drawObjects, drawSelectedIds]);
+
   // Поворот выделенных объектов на угол (против часовой) вокруг общего центра.
   const rotateSelectedObjects = useCallback((deg) => {
     if (!deg || !drawSelectedIds.length) return;
@@ -1886,6 +1921,9 @@ export default function DatasheetConstructor() {
                 filletRadius={filletRadius}
                 onFilletRadiusChange={setFilletRadius}
                 onFilletAll={handleFilletAll}
+                onAlign={handleAlign}
+                onDistribute={handleDistribute}
+                onStraighten={handleStraighten}
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
                 onUnion={handleUnionObjects}
