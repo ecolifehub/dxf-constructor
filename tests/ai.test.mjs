@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
-import { createAi, isStructuredReply, parseModelReply } from '../server/ai.mjs';
+import { cleanImages, createAi, isStructuredReply, parseModelReply } from '../server/ai.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outfile = path.join(root, 'node_modules', '.cache', 'ai-tests', 'bundle.mjs');
@@ -16,6 +16,7 @@ await build({
   stdin: {
     contents: `
       export * from '@/lib/aiActions';
+      export { cadToActions } from '@/lib/aiAttachments';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { buildDxf } from '@/lib/exportDxf';
       export { buildPlt } from '@/lib/exportPlt';
@@ -33,7 +34,7 @@ await build({
   logLevel: 'error',
 });
 
-const { validateActions, applyActions, buildAiContext, historyContent, BUILTIN_TEMPLATES, buildDxf, buildPlt, computeFigureExport } = await import(pathToFileURL(outfile).href);
+const { validateActions, applyActions, buildAiContext, historyContent, cadToActions, BUILTIN_TEMPLATES, buildDxf, buildPlt, computeFigureExport } = await import(pathToFileURL(outfile).href);
 
 const baseData = { construction_type: 'polygon', side_lengths: [100, 100, 100], angles: [60, 60, 60], filled: true, width_mm: 10 };
 const emptyData = { construction_type: 'custom', custom_contour: { polygons: [] }, side_lengths: [], angles: [] };
@@ -447,4 +448,135 @@ test('Amazon Bedrock Converse: mesajlar Converse formatında gedir, cavab mətni
     model.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('rəsm rejimi: draw_* əməliyyatları yoxlanır və rəsmi dəyişir', () => {
+  const { actions, rejected } = validateActions([
+    { type: 'draw_add', shape: 'rect', x: 0, y: 0, width: 500, height: 300 },
+    { type: 'draw_add', shape: 'circle', x: 100, y: 200, diameter: 400 },
+    { type: 'draw_add', shape: 'polyline', points: [{ x: 0, y: 0 }, { x: 300, y: 0 }], closed: false },
+    { type: 'draw_resize', index: 1, width: 800, anchor: 'left' },
+    { type: 'draw_resize', index: 2, diameter: 600 },
+    { type: 'draw_resize', index: 3, length: 1000 },
+    { type: 'draw_move', index: 2, x: -100, y: 50 },
+    { type: 'draw_add', shape: 'triangle', x: 0 },
+    { type: 'draw_add', shape: 'circle', diameter: -5 },
+    { type: 'draw_resize', index: 1 },
+    { type: 'draw_delete', index: 0 },
+  ]);
+  assert.equal(rejected, 4);
+  const state = applyActions({ ...project(), viewMode: 'draw', drawObjects: [] }, actions, deps);
+  assert.equal(state.drawChanged, true);
+  assert.equal(state.figures.length, 1, 'fiqurlar dəyişmir');
+  const ctx = buildAiContext({ ...state, templates: [], lang: 'ru', drawSelectedIds: [state.drawObjects[1].id] }).drawing;
+  assert.deepEqual(ctx.selected, [2]);
+  const [r, c, l] = ctx.objects;
+  assert.equal(r.kind, 'rect');
+  assert.equal(r.width, 800);
+  assert.equal(r.height, 300);
+  assert.equal(r.x, 150, 'sol tərəf yerində qalır');
+  assert.equal(c.kind, 'circle');
+  assert.equal(c.diameter, 600);
+  assert.deepEqual([c.x, c.y], [-100, 50]);
+  assert.equal(l.kind, 'line');
+  assert.equal(l.length, 1000);
+  assert.deepEqual(l.points[0], { x: 0, y: 0 });
+
+  const after = applyActions(state, validateActions([{ type: 'draw_delete', index: 1 }, { type: 'draw_resize', index: 2, width: 500 }]).actions, deps);
+  assert.equal(after.drawObjects.length, 2);
+  assert.equal(buildAiContext({ ...after, templates: [], lang: 'ru' }).drawing.objects[1].length, 500);
+  assert.throws(() => applyActions(state, validateActions([{ type: 'draw_delete', index: 9 }]).actions, deps));
+  assert.equal(buildAiContext({ ...state, viewMode: 'model', templates: [], lang: 'ru' }).drawing, undefined);
+});
+
+test('AI əlavələri: şəkillər yoxlanır və modelə gedir (OpenAI və Converse)', async () => {
+  const img = { media: 'image/jpeg', data: 'QUJD' };
+  assert.deepEqual(cleanImages(undefined), []);
+  assert.deepEqual(cleanImages([img]), [img]);
+  assert.equal(cleanImages([{ media: 'image/svg+xml', data: 'QUJD' }]), null);
+  assert.equal(cleanImages([{ media: 'image/png', data: 'not base64!' }]), null);
+  assert.equal(cleanImages([img, img, img]), null);
+
+  for (const style of ['openai', 'converse']) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dxfai-'));
+    const received = [];
+    const model = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        received.push(JSON.parse(body));
+        const reply = '{"reply":"ok","actions":[]}';
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(style === 'converse'
+          ? { output: { message: { role: 'assistant', content: [{ text: reply }] } } }
+          : { choices: [{ message: { content: reply } }] }));
+      });
+    });
+    await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
+    try {
+      writeFileSync(path.join(dir, 'ai.env'), `AI_BASE_URL=http://127.0.0.1:${model.address().port}\nAI_API_KEY=k\nAI_MODEL=m\nAI_API_STYLE=${style}\n`);
+      const ai = createAi({ dataDir: dir });
+      const ok = await call(ai, '/dxf/api/ai/chat', 'POST', { messages: [{ role: 'user', content: 'çək' }], context: {}, images: [img] });
+      assert.equal(ok.status, 200);
+      const last = (style === 'converse' ? received[0].messages : received[0].messages).at(-1);
+      if (style === 'converse') {
+        assert.deepEqual(last.content[1], { image: { format: 'jpeg', source: { bytes: 'QUJD' } } });
+      } else {
+        assert.deepEqual(last.content[1], { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,QUJD' } });
+      }
+      const bad = await call(ai, '/dxf/api/ai/chat', 'POST', { messages: [{ role: 'user', content: 'x' }], images: [{ media: 'text/html', data: 'QUJD' }] });
+      assert.equal(bad.status, 400);
+    } finally {
+      model.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('AI əlavələri: CAD konturları draw_add olur və rəsmə düşür', () => {
+  const square = [{ x: -50, y: -50 }, { x: 50, y: -50 }, { x: 50, y: 50 }, { x: -50, y: 50 }];
+  const hole = [{ x: -10, y: -10 }, { x: 10, y: -10 }, { x: 10, y: 10 }, { x: -10, y: 10 }];
+  const actions = cadToActions({ custom_contour: { polygons: [{ outer: square, holes: [hole] }] } });
+  assert.equal(actions.length, 2);
+  assert.ok(actions.every((a) => a.type === 'draw_add' && a.closed));
+  const state = applyActions({ ...project(), drawObjects: [] }, actions, deps);
+  const ctx = buildAiContext({ ...state, templates: [], lang: 'ru', attachment: { kind: 'cad', name: 'a.dxf', objects: [1, 2] } });
+  assert.deepEqual(ctx.drawing.objects.map((o) => [o.kind, o.width]), [['rect', 100], ['rect', 20]]);
+  assert.equal(ctx.attachment.kind, 'cad');
+});
+
+test('rəsm: yarıq (slot) çəkilir, tanınır və ölçüsü dəqiq dəyişir', () => {
+  const { actions, rejected } = validateActions([
+    { type: 'draw_add', shape: 'slot', x: 0, y: 0, length: 1800, diameter: 600, angle: 90 },
+    { type: 'draw_add', shape: 'slot', x: 0, y: 0, length: 840, diameter: 220, angle: 90 },
+    { type: 'draw_add', shape: 'slot', length: 100, diameter: 200 },
+  ]);
+  assert.equal(rejected, 1, 'uzunluq diametrdən kiçik ola bilməz');
+  const state = applyActions({ ...project(), drawObjects: [] }, actions, deps);
+  const [outer, inner] = buildAiContext({ ...state, viewMode: 'draw', templates: [], lang: 'ru' }).drawing.objects;
+  assert.deepEqual([outer.kind, outer.length, outer.diameter, outer.angle], ['slot', 1800, 600, 90]);
+  assert.deepEqual([inner.kind, inner.length, inner.diameter], ['slot', 840, 220]);
+  assert.deepEqual([outer.bounds.minY, outer.bounds.maxY, outer.bounds.minX], [-900, 900, -300]);
+  const next = applyActions(state, validateActions([{ type: 'draw_resize', index: 2, length: 800, diameter: 200 }]).actions, deps);
+  const resized = buildAiContext({ ...next, viewMode: 'draw', templates: [], lang: 'ru' }).drawing.objects[1];
+  assert.deepEqual([resized.kind, resized.length, resized.diameter, resized.x, resized.y], ['slot', 800, 200, 0, 0]);
+  const byAxes = applyActions(state, validateActions([{ type: 'draw_resize', index: 2, width: 300, height: 1000 }]).actions, deps);
+  const axes = buildAiContext({ ...byAxes, viewMode: 'draw', templates: [], lang: 'ru' }).drawing.objects[1];
+  assert.deepEqual([axes.length, axes.diameter], [1000, 300], 'şaquli yarıqda hündürlük uzunluqdur');
+});
+
+test('rəsm: yarıq düz hissə və radiusla verilir (1800 düz + R600)', () => {
+  const { actions, rejected } = validateActions([
+    { type: 'draw_add', shape: 'slot', straight: 1800, radius: 600, angle: 90 },
+    { type: 'draw_add', shape: 'circle', radius: 50 },
+    { type: 'draw_add', shape: 'slot', straight: 100 },
+  ]);
+  assert.equal(rejected, 1);
+  const state = applyActions({ ...project(), drawObjects: [] }, actions, deps);
+  const [slot, circle] = buildAiContext({ ...state, viewMode: 'draw', templates: [], lang: 'ru' }).drawing.objects;
+  assert.deepEqual([slot.length, slot.straight, slot.diameter, slot.radius], [3000, 1800, 1200, 600]);
+  assert.equal(circle.diameter, 100);
+  const next = applyActions(state, validateActions([{ type: 'draw_resize', index: 1, radius: 300 }]).actions, deps);
+  const r = buildAiContext({ ...next, viewMode: 'draw', templates: [], lang: 'ru' }).drawing.objects[0];
+  assert.deepEqual([r.straight, r.radius, r.length], [1800, 300, 2400], 'radius dəyişəndə düz hissə saxlanır');
 });

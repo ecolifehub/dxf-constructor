@@ -1,8 +1,8 @@
-// «Обрезать» (CAD Trim): клик по линии или дуге удаляет только кликнутый участок
-// между ближайшими точками пересечения с другими объектами. Дуги остаются дугами.
+// «Обрезать» (CAD Trim): линии делятся в точках пересечения на отдельные куски,
+// клик удаляет кликнутый кусок. Дуги остаются дугами.
 import { arcFromBulge } from "./contourArcs";
 import { ellipsePolyline } from "./drawEllipse";
-import { makeDrawObject } from "./drawObjects";
+import { makeDrawObject, reversePolyline } from "./drawObjects";
 
 const EPS = 1e-7;
 const TAU = Math.PI * 2;
@@ -165,16 +165,10 @@ export function pickEdge(objects, p, tol) {
   return best;
 }
 
-// Главная функция: возвращает новый список объектов или null, если резать нечего.
-export function trimAt(objects = [], p, tol = 2) {
-  const hit = pickEdge(objects, p, tol);
-  if (!hit) return null;
-  const target = hit.obj;
-  const chain = objectChain(target);
-  const edges = chainEdges(chain);
+// Параметры точек пересечения цепочки с остальными видимыми объектами (по возрастанию,
+// совпадающие точки склеены).
+function cutParams(objects, target, chain, edges) {
   const m = edges.length;
-  const click = hit.edgeIndex + hit.t;
-
   const params = [];
   for (const other of objects) {
     if (other === target || other.hidden || (other.points || []).length < 2) continue;
@@ -183,42 +177,181 @@ export function trimAt(objects = [], p, tol = 2) {
       for (const oe of otherEdges) for (const t of edgeIntersections(edge, oe)) params.push(i + t);
     });
   }
-  // Совпадающие параметры (стык рёбер, касание) считаем одной точкой.
   const norm = (s) => (chain.closed ? ((s % m) + m) % m : s);
   const sorted = params.map(norm).sort((a, b) => a - b);
   const cuts = sorted.filter((s, i) => !i || s - sorted[i - 1] > 1e-6);
   if (chain.closed && cuts.length > 1 && cuts[0] + m - cuts[cuts.length - 1] < 1e-6) cuts.pop();
+  return cuts;
+}
 
-  const replace = (pieces) => {
-    const made = pieces
-      .filter((pts) => pts.length >= 2 && chainLength(pts) > 1e-3)
-      .map((pts) => makeDrawObject(pts, { closed: false, color: target.color }));
-    const idx = objects.indexOf(target);
-    const next = objects.slice();
-    next.splice(idx, 1, ...made);
-    return next;
-  };
+// Цепочка → участки между соседними точками деления. Для замкнутой — по кругу.
+// Каждый участок: { from, to } в параметрах цепочки.
+function spans(chain, m, cuts) {
+  if (!chain.closed) {
+    const marks = [0, ...cuts.filter((s) => s > 1e-9 && s < m - 1e-9), m];
+    return marks.slice(1).map((to, i) => ({ from: marks[i], to }));
+  }
+  if (cuts.length === 1) return [{ from: cuts[0], to: cuts[0] + m }];
+  return cuts.map((from, i) => ({ from, to: i + 1 < cuts.length ? cuts[i + 1] : cuts[0] + m }));
+}
+
+// Параметр точки p на цепочке, если она лежит на ней (иначе null).
+function paramOnChain(edges, p, tol = 1e-4) {
+  let best = null;
+  edges.forEach((edge, i) => {
+    const { t, d } = project(edge, p);
+    if (d <= tol && (!best || d < best.d)) best = { s: i + t, d };
+  });
+  return best ? best.s : null;
+}
+
+// Главная функция (CAD Trim): все пересекающиеся линии делятся в точках
+// пересечения на отдельные куски, кликнутый кусок удаляется. Например, два
+// пересекающихся круга дают четыре дуги, и каждый следующий клик удаляет одну.
+// Возвращает новый список объектов или null, если резать нечего.
+export function trimAt(objects = [], p, tol = 2) {
+  const hit = pickEdge(objects, p, tol);
+  if (!hit) return null;
+  const target = hit.obj;
+  const chain = objectChain(target);
+  const edges = chainEdges(chain);
+  const m = edges.length;
+  const click = hit.edgeIndex + hit.t;
+  const cuts = cutParams(objects, target, chain, edges);
+
+  const toObjects = (ch, eds, parts, color) => parts
+    .map(({ from, to }) => extract(ch, eds, from, to))
+    .filter((pts) => pts.length >= 2 && chainLength(pts) > 1e-3)
+    .map((pts) => makeDrawObject(pts, { closed: false, color }));
 
   // Пересечений нет — объект удаляется целиком (как быстрый Trim в CAD).
-  if (!cuts.length) return replace([]);
+  if (!cuts.length) return objects.filter((o) => o !== target);
+  // Замкнутый контур с одной точкой касания не режется: непонятно, что убирать.
+  if (chain.closed && cuts.length < 2) return null;
 
-  if (!chain.closed) {
-    const before = cuts.filter((s) => s < click - 1e-9);
-    const after = cuts.filter((s) => s > click + 1e-9);
-    const lo = before.length ? before[before.length - 1] : 0;
-    const hi = after.length ? after[0] : m;
-    const pieces = [];
-    if (lo > 1e-9) pieces.push(extract(chain, edges, 0, lo));
-    if (hi < m - 1e-9) pieces.push(extract(chain, edges, hi, m));
-    return replace(pieces);
+  const all = spans(chain, m, cuts);
+  const inSpan = ({ from, to }) => {
+    const c = chain.closed && click < from - 1e-9 ? click + m : click;
+    return c >= from - 1e-9 && c <= to + 1e-9;
+  };
+  const removed = all.find(inSpan) || all[0];
+  const kept = all.filter((sp) => sp !== removed);
+
+  // Точки пересечения кликнутого объекта: по ним делятся и остальные объекты.
+  const cutPoints = cuts.map((s) => {
+    const base = Math.min(Math.floor(s + 1e-12), m - 1);
+    return pointAt(edges[base], s - base);
+  });
+
+  const next = [];
+  for (const o of objects) {
+    if (o === target) {
+      next.push(...toObjects(chain, edges, kept, target.color));
+      continue;
+    }
+    if (o.hidden || (o.points || []).length < 2) { next.push(o); continue; }
+    const oChain = objectChain(o);
+    const oEdges = chainEdges(oChain);
+    const om = oEdges.length;
+    const raw = cutPoints.map((q) => paramOnChain(oEdges, q)).filter((s) => s !== null);
+    const norm = (s) => (oChain.closed ? ((s % om) + om) % om : s);
+    const sorted = raw.map(norm).sort((a, b) => a - b);
+    let oc = sorted.filter((s, i) => !i || s - sorted[i - 1] > 1e-6);
+    if (oChain.closed && oc.length > 1 && oc[0] + om - oc[oc.length - 1] < 1e-6) oc.pop();
+    if (!oChain.closed) oc = oc.filter((s) => s > 1e-6 && s < om - 1e-6);
+    if (!oc.length) { next.push(o); continue; }
+    next.push(...toObjects(oChain, oEdges, spans(oChain, om, oc), o.color));
+  }
+  return closeLoops(next);
+}
+
+// Открытые куски, которые однозначно замыкаются в кольцо (в каждой точке стыка
+// сходятся ровно два конца), снова становятся одним замкнутым контуром. Например,
+// после обрезки внутренних дуг двух кругов остаётся один внешний контур.
+export function closeLoops(objects, tol = 1e-3) {
+  const open = objects.filter((o) => !o.closed && !o.hidden && !o.ellipse && (o.points || []).length >= 2);
+  const nodes = [];
+  const nodeOf = (p) => {
+    let n = nodes.find((q) => Math.hypot(q.x - p.x, q.y - p.y) <= tol);
+    if (!n) nodes.push((n = { x: p.x, y: p.y, ends: [] }));
+    return n;
+  };
+  const ends = new Map();
+  for (const o of open) {
+    const s = nodeOf(o.points[0]);
+    const e = nodeOf(o.points[o.points.length - 1]);
+    s.ends.push({ obj: o, at: "s" });
+    e.ends.push({ obj: o, at: "e" });
+    ends.set(o, { s, e });
   }
 
-  // Замкнутый контур с одной точкой касания не режется: непонятно, что убирать.
-  if (cuts.length < 2) return null;
-  let next = cuts.find((s) => s > click + 1e-9);
-  let prev = [...cuts].reverse().find((s) => s < click - 1e-9);
-  if (next === undefined) next = cuts[0] + m;
-  if (prev === undefined) prev = cuts[cuts.length - 1] - m;
-  // Остаётся всё, кроме [prev, next]: от next по ходу контура до prev + m.
-  return replace([extract(chain, edges, next, prev + m)]);
+  const used = new Set();
+  const loops = [];
+  for (const o of open) {
+    if (used.has(o)) continue;
+    const start = ends.get(o).s;
+    if (start.ends.length !== 2) continue;
+    const seq = [{ obj: o, rev: false }];
+    const seen = new Set([o]);
+    let node = ends.get(o).e;
+    let closed = false;
+    for (;;) {
+      if (node === start) { closed = true; break; }
+      if (node.ends.length !== 2) break;
+      const last = seq[seq.length - 1];
+      const exit = last.rev ? "s" : "e";
+      const nxt = node.ends.find((en) => !(en.obj === last.obj && en.at === exit));
+      if (!nxt || seen.has(nxt.obj)) break;
+      seen.add(nxt.obj);
+      const rev = nxt.at === "e";
+      seq.push({ obj: nxt.obj, rev });
+      node = rev ? ends.get(nxt.obj).s : ends.get(nxt.obj).e;
+    }
+    if (!closed) continue;
+    const pts = [];
+    seq.forEach(({ obj, rev }, i) => {
+      const part = rev ? reversePolyline(obj.points) : obj.points.map((p) => ({ ...p }));
+      // Стык: точка конца предыдущего куска заменяется началом следующего (с его дугой).
+      if (i) pts.pop();
+      pts.push(...part);
+    });
+    pts.pop();
+    if (pts.length < 2) continue;
+    for (const { obj } of seq) used.add(obj);
+    loops.push({ seq, obj: makeDrawObject(pts, { closed: true, color: o.color }) });
+  }
+  if (!loops.length) return objects;
+
+  const first = new Map(loops.map((l) => [l.seq[0].obj, l.obj]));
+  const out = [];
+  for (const o of objects) {
+    if (first.has(o)) out.push(first.get(o));
+    else if (!used.has(o)) out.push(o);
+  }
+  return out;
+}
+
+// Все видимые объекты делятся во всех точках взаимного пересечения (и касания
+// концом). Возвращает куски: { points, closed, color }. Объект без пересечений
+// остаётся как есть. Нужно, чтобы найти замкнутые области, которые образуют линии.
+export function splitAtIntersections(objects = []) {
+  const visible = objects.filter((o) => !o.hidden && (o.points || []).length >= 2);
+  const out = [];
+  for (const o of visible) {
+    const chain = objectChain(o);
+    const edges = chainEdges(chain);
+    const m = edges.length;
+    if (!m) continue;
+    let cuts = cutParams(visible, o, chain, edges);
+    if (!chain.closed) cuts = cuts.filter((s) => s > 1e-9 && s < m - 1e-9);
+    if (!cuts.length) {
+      out.push({ points: chain.pts.map((p) => ({ ...p })), closed: chain.closed, color: o.color || null });
+      continue;
+    }
+    for (const { from, to } of spans(chain, m, cuts)) {
+      const pts = extract(chain, edges, from, to);
+      if (pts.length >= 2 && chainLength(pts) > 1e-3) out.push({ points: pts, closed: false, color: o.color || null });
+    }
+  }
+  return out;
 }

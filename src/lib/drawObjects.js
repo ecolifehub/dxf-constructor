@@ -266,7 +266,7 @@ export function offsetObjectPoints(obj, delta, scope = "contour", edgeIndex = nu
   return cand;
 }
 
-function reversePolyline(pts) {
+export function reversePolyline(pts) {
   const n = pts.length;
   const out = [];
   for (let i = n - 1; i >= 0; i--) {

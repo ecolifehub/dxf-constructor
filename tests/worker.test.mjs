@@ -149,3 +149,17 @@ test('prune köhnə qeydləri silir, aktiv bloku saxlayır', async () => {
   assert.equal(await guard.prune(), 1);
   assert.equal(await guard.isLocked('blok'), true);
 });
+
+test('giriş səhifəsi dili: susmaya görə az, ?lang=ru və cookie ilə rus dili', async () => {
+  const app = createApp();
+  const az = await (await app('/dxf/login')).text();
+  assert.match(az, /<html lang="az">/);
+  assert.match(az, /Daxil ol/);
+  const ru = await app('/dxf/login?lang=ru');
+  assert.match(await ru.text(), /Войти/);
+  assert.match(ru.headers.get('Set-Cookie'), /^dxf_lang=ru; Path=\/dxf/);
+  const again = await (await app('/dxf/login', { headers: { cookie: 'dxf_lang=ru' } })).text();
+  assert.match(again, /Имя пользователя/);
+  const bad = await (await app('/dxf/login?lang=xx')).text();
+  assert.match(bad, /<html lang="az">/);
+});

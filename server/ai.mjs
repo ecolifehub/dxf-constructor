@@ -8,7 +8,11 @@ import { appPath } from './auth.mjs';
 import { createGuard } from './guard.mjs';
 
 const TIMEOUT_MS = 90_000;
-const MAX_BODY_BYTES = 256 * 1024;
+// Böyük limit şəkillərə görədir (brauzer onları 1600 px JPEG-ə kiçildir).
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGES = 2;
+const MAX_IMAGE_CHARS = 3 * 1024 * 1024;
+const IMAGE_TYPES = { 'image/jpeg': 'jpeg', 'image/png': 'png', 'image/webp': 'webp' };
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 // Cavab JSON-u qısadır. Böyük rezerv provayderin dəqiqəlik token limitini boş yerə doldurur.
 const MAX_OUTPUT_TOKENS = 3000;
@@ -132,11 +136,36 @@ function converseBody(messages) {
   const turns = [];
   for (const m of messages.filter((x) => x.role !== 'system')) {
     const last = turns.at(-1);
-    if (last && last.role === m.role) last.content[0].text += `\n\n${m.content}`;
-    else turns.push({ role: m.role, content: [{ text: m.content }] });
+    const images = (m.images || []).map((img) => ({ image: { format: IMAGE_TYPES[img.media], source: { bytes: img.data } } }));
+    if (last && last.role === m.role) {
+      last.content[0].text += `\n\n${m.content}`;
+      last.content.push(...images);
+    } else turns.push({ role: m.role, content: [{ text: m.content }, ...images] });
   }
   while (turns.length && turns[0].role !== 'user') turns.shift();
   return { system, messages: turns, inferenceConfig: { maxTokens: MAX_OUTPUT_TOKENS, temperature: 0.2 } };
+}
+
+// OpenAI formatında şəkil mətnin yanında image_url (data: URL) kimi gedir.
+function openaiMessage(m) {
+  if (!m.images?.length) return { role: m.role, content: m.content };
+  return {
+    role: m.role,
+    content: [{ type: 'text', text: m.content }, ...m.images.map((img) => ({ type: 'image_url', image_url: { url: `data:${img.media};base64,${img.data}` } }))],
+  };
+}
+
+// Şəkillər yalnız son istifadəçi mesajına əlavə olunur; format və ölçü yoxlanılır.
+export function cleanImages(list) {
+  if (list === undefined) return [];
+  if (!Array.isArray(list) || list.length > MAX_IMAGES) return null;
+  const out = [];
+  for (const img of list) {
+    if (!img || !IMAGE_TYPES[img.media] || typeof img.data !== 'string') return null;
+    if (!img.data.length || img.data.length > MAX_IMAGE_CHARS || !/^[A-Za-z0-9+/]+={0,2}$/.test(img.data)) return null;
+    out.push({ media: img.media, data: img.data });
+  }
+  return out;
 }
 
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -191,7 +220,7 @@ export function createAi({ dataDir, env, guard = createGuard() } = {}) {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
       body: JSON.stringify(config.style === 'converse'
         ? converseBody(messages)
-        : { model: config.model, messages, temperature: 0.2, max_tokens: MAX_OUTPUT_TOKENS, ...extra }),
+        : { model: config.model, messages: messages.map(openaiMessage), temperature: 0.2, max_tokens: MAX_OUTPUT_TOKENS, ...extra }),
     });
   }
 
@@ -213,6 +242,7 @@ export function createAi({ dataDir, env, guard = createGuard() } = {}) {
       // Provayderin xəta mətni (açar orada olmur) — səbəbi loglardan görmək üçün.
       console.error(`AI endpoint cavabı: ${response.status} ${new URL(config.endpoint).host} ${text.slice(0, 300).replace(/\s+/g, ' ')}`);
       if (response.status === 429) return { error: 'upstream_rate_limited', retryAfter: Math.ceil(retryAfterMs(response) / 1000) };
+      if (response.status === 400 && messages.some((m) => m.images?.length)) return { error: 'images_not_supported' };
       return { error: response.status === 401 || response.status === 403 ? 'auth_failed' : 'upstream_error' };
     }
     if (text.length > MAX_RESPONSE_BYTES) return { error: 'upstream_error' };
@@ -252,10 +282,12 @@ export function createAi({ dataDir, env, guard = createGuard() } = {}) {
       return;
     }
     const history = cleanMessages(body?.messages);
-    if (!history.length || history.at(-1).role !== 'user') {
+    const images = cleanImages(body?.images);
+    if (!history.length || history.at(-1).role !== 'user' || !images) {
       sendJson(res, 400, { error: 'bad_request' });
       return;
     }
+    if (images.length) history[history.length - 1] = { ...history.at(-1), images };
     if (!await guard.allowAi(user.username)) {
       sendJson(res, 429, { error: 'rate_limited' });
       return;

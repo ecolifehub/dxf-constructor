@@ -16,7 +16,12 @@ await build({
       export { makeDrawObject, isCircleObject } from '@/lib/drawObjects';
       export { circleContour } from '@/lib/contourArcs';
       export { symmetricCuts, splitObjectsWithLines } from '@/lib/drawDividers';
-      export { objectPolyline } from '@/lib/drawObjects';
+      export { objectPolyline, figuresToObjects } from '@/lib/drawObjects';
+      export { drawingToFigures, drawRegions } from '@/lib/drawToModel';
+      export { dimensionLabels, vertexAngles } from '@/lib/measureLabels';
+      export * as shapes from '@/lib/drawShapes';
+      export * as align from '@/lib/drawAlign';
+      export { arcFromBulge } from '@/lib/contourArcs';
     `,
     resolveDir: root,
   },
@@ -35,12 +40,44 @@ const circle = (x, y, r) => g.makeDrawObject(g.circleContour(x, y, r), { closed:
 const line = (x1, y1, x2, y2) => g.makeDrawObject([{ x: x1, y: y1 }, { x: x2, y: y2 }], { closed: false });
 const round = (pts) => pts.map((p) => [Math.round(p.x) + 0, Math.round(p.y) + 0]);
 
-test('trim: dairənin içindəki xətt hissəsi kliklə silinir, qıraqlar qalır', () => {
+const straight = (o) => !o.closed && o.points.length === 2 && !o.points.some((p) => p.bulge);
+const sweepDeg = (o) => Math.abs(o.points.reduce((sum, p) => sum + 4 * Math.atan(p.bulge || 0), 0)) * 180 / Math.PI;
+
+test('trim: dairənin içindəki xətt hissəsi kliklə silinir, qıraqlar qalır, dairə iki qövsə bölünür', () => {
   const objs = [circle(0, 0, 100), line(-500, 0, 500, 0)];
   const out = g.trimAt(objs, { x: 10, y: 1 }, 2);
-  const lines = out.filter((o) => !o.closed).map((o) => round(o.points));
+  const lines = out.filter(straight).map((o) => round(o.points));
   assert.deepEqual(lines.sort(), [[[-500, 0], [-100, 0]], [[100, 0], [500, 0]]].sort());
-  assert.ok(out.some((o) => g.isCircleObject(o)), 'dairəyə toxunulmur');
+  const arcs = out.filter((o) => !straight(o));
+  assert.equal(arcs.length, 2, 'dairə kəsişmə nöqtələrində iki yarımdairəyə bölünür');
+  for (const a of arcs) assert.ok(Math.abs(sweepDeg(a) - 180) < 0.5);
+});
+
+test('trim: iki kəsişən dairə dörd qövs verir, hər klik yalnız bir qövsü silir', () => {
+  // Dairələrin kəsişmə nöqtələri (50, ±86.6).
+  const two = () => [circle(0, 0, 100), circle(100, 0, 100)];
+  // İlk klikdən sonra: 1-ci dairənin daxili qövsü 120°, 2-ci dairənin iki qövsü 120° və 240°.
+  const first = g.trimAt(two(), { x: -100, y: 0 }, 2);
+  assert.deepEqual(first.map((o) => Math.round(sweepDeg(o))).sort((a, b) => a - b), [120, 120, 240]);
+  // 1-ci dairə tam silinəndə 2-ci dairənin qövsləri yenə bir qapalı kontur olur.
+  const second = g.trimAt(first, { x: 100, y: 0 }, 2);
+  assert.equal(second.length, 1);
+  assert.ok(second[0].closed);
+  assert.equal(g.trimAt(second, { x: 0, y: 0 }, 2).length, 0);
+});
+
+test('trim: iki dairənin daxili qövsləri silinəndə bir qapalı xarici kontur qalır', () => {
+  let objs = [circle(0, 0, 250), circle(330, -80, 250)];
+  objs = g.trimAt(objs, { x: 250, y: 0 }, 3);
+  assert.equal(objs.length, 3);
+  objs = g.trimAt(objs, { x: 80, y: -80 }, 3);
+  assert.equal(objs.length, 1, 'iki xarici qövs bir obyektdir');
+  const [outline] = objs;
+  assert.ok(outline.closed, 'kontur qapalıdır');
+  assert.ok(outline.points.every((p) => Number(p.bulge)), 'bütün tillər qövsdür');
+  // Mərkəzlər arası d = 339.6: hər dairənin daxili qövsü 2·acos(d/2/250) = 94.45°, xarici 265.55°.
+  const outer = 2 * (360 - 2 * Math.acos(Math.hypot(330, 80) / 2 / 250) * 180 / Math.PI);
+  assert.ok(Math.abs(sweepDeg(outline) - outer) < 0.5, `xarici qövslərin cəmi: ${sweepDeg(outline)}°`);
 });
 
 test('trim: dairənin kliklənən qövsü silinir, qalan hissə qövs olaraq qalır', () => {
@@ -57,12 +94,11 @@ test('trim: üç kəsişən dairədə daxili qövs silinir', () => {
   // 1-ci dairənin -30° nöqtəsi 2-ci dairənin içindədir. Kəsişmələr: -60°, 0°, 60°, 120°.
   const click = { x: 300 * Math.cos(-Math.PI / 6), y: 300 * Math.sin(-Math.PI / 6) };
   const out = g.trimAt(objs, click, 2);
-  assert.equal(out.length, 3);
-  const cut = out.find((o) => !o.closed);
-  assert.ok(cut, 'dairə açıq qövsə çevrilir');
-  assert.ok(cut.points.every((p) => Math.abs(Math.hypot(p.x, p.y) - 300) < 1e-6), 'qalan hissə eyni dairənin üstündədir');
-  const sweep = cut.points.reduce((sum, p) => sum + 4 * Math.atan(p.bulge || 0), 0);
-  assert.ok(Math.abs(Math.abs(sweep) * 180 / Math.PI - 300) < 0.5, `yalnız -60°..0° arası silinir, qalan: ${Math.abs(sweep) * 180 / Math.PI}°`);
+  // 1-ci dairə 4 kəsişmədə 4 qövsə bölünür, biri silinir (3 qalır); 2-ci və 3-cü
+  // dairələr 1-ci ilə kəsişmə nöqtələrində ikiyə bölünür (2 + 2).
+  assert.equal(out.length, 7);
+  const total = out.reduce((sum, o) => sum + sweepDeg(o), 0);
+  assert.ok(Math.abs(total - (300 + 360 + 360)) < 0.5, `yalnız -60°..0° arası silinir, cəmi: ${total}°`);
 });
 
 test('trim: heç nə ilə kəsişməyən xətt tam silinir, boş yerə klik heç nə etmir', () => {
@@ -73,7 +109,7 @@ test('trim: heç nə ilə kəsişməyən xətt tam silinir, boş yerə klik heç
 
 test('trim: dairəni kəsən xəttin içəridəki hissəsi kəsişmə nöqtələrinə qədər silinir', () => {
   const out = g.trimAt([circle(0, 0, 100), line(-200, 50, 200, 50)], { x: 0, y: 50 }, 2);
-  const lines = out.filter((o) => !o.closed).map((o) => round(o.points));
+  const lines = out.filter(straight).map((o) => round(o.points));
   const x = Math.round(Math.sqrt(100 * 100 - 50 * 50));
   assert.deepEqual(lines.sort(), [[[-200, 50], [-x, 50]], [[x, 50], [200, 50]]].sort());
 });
@@ -114,4 +150,216 @@ test('union: qövssüz iki kəsişən kvadrat bir L-şəkilli kontur verir', () 
   const [outline] = res.objects;
   assert.equal(outline.points.length, 8, 'səkkiz künc');
   assert.ok(outline.points.every((p) => !p.bulge));
+});
+
+test('modelə tətbiq: qapalı konturlar fiqur olur, daxili kontur deşikdir, açıq xətlər sayılır', () => {
+  let seq = 0;
+  const makeFigure = (data) => ({ id: ++seq, data: { ...data }, transform: { offsetX: 0, offsetY: 0, angle: 0 }, color: null });
+  const objs = [circle(1000, 500, 300), circle(1000, 500, 100), circle(-800, 0, 50), line(0, 0, 100, 0)];
+  const { figures } = g.drawingToFigures(objs, { baseData: { profile_type: 'rectangular', length: 1000 }, baseColor: '#2563eb', makeFigure });
+  assert.equal(figures.length, 2, 'ayrıca xətt fiqur vermir');
+  const big = figures.find((f) => f.transform.offsetX === 1000);
+  assert.ok(big, 'fiqur rəsmdəki yerində qalır');
+  assert.equal(big.transform.offsetY, 500);
+  assert.equal(big.data.construction_type, 'custom');
+  assert.equal(big.data.custom_contour.polygons[0].holes.length, 1, 'daxili dairə deşikdir');
+  assert.equal(big.data.length, 1000, 'profil parametrləri saxlanır');
+  assert.equal(big.color, '#2563eb');
+  // Geri rəsmə: eyni yer və ölçü.
+  const back = g.figuresToObjects(figures);
+  const xs = back.flatMap((o) => g.objectPolyline(o).map((p) => p.x));
+  assert.ok(Math.abs(Math.max(...xs) - 1300) < 1 && Math.abs(Math.min(...xs) + 850) < 1);
+});
+
+test('modelə tətbiq: bir dairənin daxili qövsü kəsiləndə iki sahə qalır — aypara və dairə', () => {
+  let objs = [circle(0, 0, 100), circle(100, 0, 100)];
+  objs = g.trimAt(objs, { x: 100, y: 0 }, 2);
+  assert.ok(objs.every((o) => !o.closed), 'hamısı açıq qövslərdir');
+  const regions = g.drawRegions(objs);
+  assert.equal(regions.length, 2);
+  const areas = regions.map((r) => {
+    let a = 0;
+    for (let i = 0; i < r.outer.length; i++) {
+      const p = r.outer[i], q = r.outer[(i + 1) % r.outer.length];
+      a += p.x * q.y - q.x * p.y;
+    }
+    return Math.abs(a) / 2;
+  }).sort((a, b) => a - b);
+  // Dairə: π·100² = 31416; aypara: dairə − lens (lens = 2·(r²·(π/3) − r²·sin(2π/3)/2) ≈ 12283).
+  assert.ok(Math.abs(areas[1] - Math.PI * 1e4) < 150, `dairə sahəsi ${areas[1]}`);
+  assert.ok(Math.abs(areas[0] - (Math.PI * 1e4 - 12283)) < 150, `aypara sahəsi ${areas[0]}`);
+  assert.ok(regions.every((r) => !r.holes.length));
+});
+
+test('modelə tətbiq: dairəni kəsən xətt iki yarımdairə verir, kəsişməyən xətt nəzərə alınmır', () => {
+  const regions = g.drawRegions([circle(0, 0, 100), line(-200, 0, 200, 0), line(500, 500, 600, 500)]);
+  assert.equal(regions.length, 2);
+});
+
+test('ölçülər: təpələrdə bucaqlar və qövslərdə radius göstərilir', () => {
+  const texts = (obj) => g.dimensionLabels([obj]).map((l) => l.text);
+  const rect = { id: 'r', closed: true, points: [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 200 }, { x: 0, y: 200 }] };
+  assert.deepEqual(texts(rect).filter((t) => t.endsWith('°')), ['90°', '90°', '90°', '90°']);
+  // Saat əqrəbi istiqamətində çəkilmiş L: daxili bucaqlardan biri 270°.
+  const L = { id: 'l', closed: true, points: [{ x: 0, y: 0 }, { x: 0, y: 200 }, { x: 100, y: 200 }, { x: 100, y: 100 }, { x: 200, y: 100 }, { x: 200, y: 0 }] };
+  assert.deepEqual(g.vertexAngles(L).map((a) => Math.round(a.deg)).sort((a, b) => a - b), [90, 90, 90, 90, 90, 270]);
+  const tri = { id: 't', closed: true, points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 50, y: 86.6025 }] };
+  assert.deepEqual(texts(tri).filter((t) => t.endsWith('°')), ['60°', '60°', '60°']);
+  // Yarıq: qövslər düz xətlərə toxunur — bucaq yoxdur, iki radius var.
+  const slot = { id: 's', closed: true, points: [{ x: -300, y: -100 }, { x: 300, y: -100, bulge: 1 }, { x: 300, y: 100 }, { x: -300, y: 100, bulge: 1 }] };
+  const st = texts(slot);
+  assert.equal(st.filter((t) => t.endsWith('°')).length, 0);
+  assert.deepEqual(st.filter((t) => t.startsWith('R')), ['R 100.0', 'R 100.0']);
+  // Açıq xətt: yalnız daxili təpədə bucaq.
+  const open = { id: 'o', closed: false, points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }] };
+  assert.deepEqual(texts(open).filter((t) => t.endsWith('°')), ['90°']);
+  // Dairədə bucaq və R yoxdur, yalnız diametr.
+  assert.deepEqual(texts({ id: 'c', closed: true, points: g.circleContour(0, 0, 50) }), ['⌀ 100.0']);
+});
+
+test('fitArcs: skruglənmiş düzbucaqlının ləngərli xətləri düz qalır, künclər R100 qövs olur', () => {
+  // Kontur dəqiq xətlərlə və 5° addımla bölünmüş qövslərlə; tikiş qövsün ortasında.
+  const pts = [];
+  const corner = (cx, cy, from) => { for (let k = 0; k <= 18; k++) { const a = ((from + k * 5) * Math.PI) / 180; pts.push({ x: cx + 100 * Math.cos(a), y: cy + 100 * Math.sin(a) }); } };
+  corner(300, -100, -90); corner(300, 100, 0); corner(-300, 100, 90); corner(-300, -100, 180);
+  const rotated = [...pts.slice(40), ...pts.slice(0, 40)];
+  const obj = g.makeDrawObject(rotated, { closed: true });
+  assert.equal(obj.points.length, 8);
+  const bulges = obj.points.map((p) => Math.round((p.bulge || 0) * 1000) / 1000).sort();
+  assert.deepEqual(bulges, [0, 0, 0, 0, 0.414, 0.414, 0.414, 0.414]);
+  const r = g.dimensionLabels([obj]).map((l) => l.text).filter((t) => t.startsWith('R'));
+  assert.deepEqual(r, ['R 100.0', 'R 100.0', 'R 100.0', 'R 100.0']);
+});
+
+test('fiqur alətləri: dartmaqla düzbucaqlı, dairə, ellips, çoxbucaqlı, 3 nöqtəli qövs, əyilmə, fırlatma', () => {
+  const S = g.shapes;
+  const r1 = S.rectFromDrag({ x: 100, y: 100 }, { x: -100, y: 0 });
+  assert.deepEqual([r1.width, r1.height], [200, 100]);
+  assert.deepEqual(r1.points[0], { x: -100, y: 0 });
+  const r2 = S.rectFromDrag({ x: 0, y: 0 }, { x: 100, y: 50 }, { fromCenter: true });
+  assert.deepEqual([r2.width, r2.height], [200, 100]);
+  assert.equal(S.rectFromDrag({ x: 0, y: 0 }, { x: 100, y: 30 }, { square: true }).height, 100);
+
+  assert.deepEqual(['cx', 'cy', 'r'].map((k) => S.circleFromDrag({ x: 0, y: 0 }, { x: 30, y: 40 }, { fromCenter: true })[k]), [0, 0, 50]);
+  assert.deepEqual(['cx', 'cy', 'r'].map((k) => S.circleFromDrag({ x: 0, y: 0 }, { x: 100, y: -60 })[k]), [50, -50, 50]);
+
+  assert.deepEqual(S.ellipseFromDrag({ x: 0, y: 0 }, { x: 200, y: 100 }), { cx: 100, cy: 50, rx: 100, ry: 50 });
+  assert.deepEqual(S.ellipseFromDrag({ x: 0, y: 0 }, { x: 200, y: 100 }, { fromCenter: true }), { cx: 0, cy: 0, rx: 200, ry: 100 });
+
+  const hex = S.polygonFromDrag({ x: 0, y: 0 }, { x: 100, y: 0 }, { fromCenter: true, sides: 6 });
+  assert.equal(hex.points.length, 6);
+  assert.deepEqual(hex.points[0], { x: 100, y: 0 });
+  const boxed = S.polygonFromDrag({ x: 0, y: 0 }, { x: 300, y: 200 }, { sides: 5 });
+  const c = S.pointsCenter(boxed.points);
+  assert.deepEqual([c.minX, c.maxX, c.minY, c.maxY].map(Math.round), [0, 300, 0, 200]);
+
+  // Yarımdairə: (−100,0) → (100,0), aşağıdakı nöqtədən keçir — saat əqrəbinin əksinə, bulge 1.
+  assert.equal(S.bulgeThrough({ x: -100, y: 0 }, { x: 100, y: 0 }, { x: 0, y: -100 }), 1);
+  assert.equal(S.bulgeThrough({ x: -100, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 100 }), -1);
+  assert.equal(S.bulgeThrough({ x: -100, y: 0 }, { x: 100, y: 0 }, { x: 30, y: 0 }), 0);
+  const arc = S.arcThrough({ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 100, y: -50 });
+  const geo = g.arcFromBulge(arc[0], arc[1], arc[0].bulge);
+  assert.ok(Math.abs(geo.r - 125) < 1e-6, 'üç nöqtədən keçən qövsün radiusu 125');
+  const mid = S.edgeMidpoint(arc[0], arc[1]);
+  assert.ok(Math.abs(mid.x - 100) < 1e-6 && Math.abs(mid.y + 50) < 1e-6, 'tutacaq qövsün ortasındadır');
+
+  const rot = S.rotatePoints([{ x: 100, y: 0, bulge: 0.5 }, { x: 0, y: 0 }], { x: 0, y: 0 }, 90);
+  assert.deepEqual(rot[0], { x: 0, y: 100, bulge: 0.5 });
+});
+
+test('skruglənmə: düzbucaqlının küncü R20 qövs olur, bütün künclər bir dəfədə', () => {
+  const S = g.shapes;
+  const sq = [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 100 }, { x: 0, y: 100 }];
+  const one = S.filletVertex(sq, true, 1, 20);
+  assert.equal(one.length, 5);
+  assert.deepEqual(one[1], { x: 180, y: 0, bulge: 0.414214 });
+  assert.deepEqual(one[2], { x: 200, y: 20 });
+  const geo = g.arcFromBulge(one[1], one[2], one[1].bulge);
+  assert.ok(Math.abs(geo.r - 20) < 1e-3 && Math.abs(geo.cx - 180) < 1e-3 && Math.abs(geo.cy - 20) < 1e-3);
+  const all = S.filletAll(sq, true, 20);
+  assert.equal(all.length, 8);
+  const obj = g.makeDrawObject(all, { closed: true });
+  assert.deepEqual(g.dimensionLabels([obj]).map((l) => l.text).filter((t) => t.startsWith('R')), ['R 20.0', 'R 20.0', 'R 20.0', 'R 20.0']);
+  assert.equal(g.vertexAngles(obj).length, 0, 'skruglənmiş künclərdə iti bucaq qalmır');
+  // Saat əqrəbi istiqamətində kontur: qövs də saat əqrəbi istiqamətində (bulge < 0).
+  const cw = S.filletVertex([...sq].reverse(), true, 1, 20);
+  assert.ok(cw[1].bulge < 0);
+  // Böyük radius tilin uzunluğuna qədər kiçildilir; qövsün ucunda skruglənmə yoxdur.
+  assert.equal(S.filletVertex(sq, true, 1, 500)[2].y, 99.9);
+  assert.equal(S.filletVertex(one, true, 2, 20), null);
+});
+
+test('ölçü redaktəsi: tərəf uzunluğu, bucaq, radius (CAD kimi)', () => {
+  const S = g.shapes;
+  const rect = [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 100 }, { x: 0, y: 100 }];
+  // Alt tərəf 300: sağ tərəf birlikdə gedir, düzbucaqlı qalır.
+  assert.deepEqual(S.setEdgeLength(rect, true, 0, 300), [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 100 }, { x: 0, y: 100 }]);
+  // Sol tərəf (3→0, aşağı) 150: kontur yuxarı uzanır (sol alt künc yerində).
+  assert.deepEqual(S.setEdgeLength(rect, true, 3, 150), [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 150 }, { x: 0, y: 150 }]);
+  // Üst tərəf (2→3, sola) 300: kontur sağa uzanır, sola yox.
+  assert.deepEqual(S.setEdgeLength(rect, true, 2, 300), [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 100 }, { x: 0, y: 100 }]);
+  // Açıq xətt: uc və sonrakılar sürüşür.
+  assert.deepEqual(S.setEdgeLength([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }], false, 0, 150), [{ x: 0, y: 0 }, { x: 150, y: 0 }, { x: 150, y: 50 }]);
+  // Bucaq: açıq xəttdə 90° → 120°.
+  const bent = S.setVertexAngle([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], false, 1, 120);
+  assert.equal(Math.round(g.vertexAngles({ id: 'x', closed: false, points: bent })[0].deg), 120);
+  // Üçbucaqda bucaq 60° → 45°.
+  const tri = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 50, y: 86.6 }];
+  const t2 = S.setVertexAngle(tri, true, 0, 45);
+  assert.equal(Math.round(g.vertexAngles({ id: 't', closed: true, points: t2 }).find((a) => a.index === 0).deg), 45);
+  // Skruglənmə R20 → R40: toxunma saxlanılır.
+  const rounded = S.filletAll(rect, true, 20);
+  const arcIdx = rounded.findIndex((p) => p.bulge);
+  const r40 = S.setArcRadius(rounded, true, arcIdx, 40);
+  const obj = g.makeDrawObject(r40, { closed: true });
+  const rs = g.dimensionLabels([obj]).map((l) => l.text).filter((t) => t.startsWith('R')).sort();
+  assert.deepEqual(rs, ['R 20.0', 'R 20.0', 'R 20.0', 'R 40.0']);
+  assert.equal(g.vertexAngles(obj).length, 0, 'iti künc yaranmır');
+  // Sərbəst qövs: uclar yerində, radius dəyişir.
+  const arc = [{ x: 0, y: 0, bulge: 1 }, { x: 200, y: 0 }];
+  const a2 = S.setArcRadius(arc, false, 0, 200);
+  assert.ok(Math.abs(g.arcFromBulge(a2[0], a2[1], a2[0].bulge).r - 200) < 1e-3);
+  assert.equal(S.setArcRadius(arc, false, 0, 50), null, 'radius hörüyün yarısından kiçik ola bilməz');
+});
+
+test('düzləndirmə: ağıllı xətlər, düzləndirmə, paylama, əyriliyin düzəldilməsi', () => {
+  const A = g.align;
+  const sq = (id, x, y, w = 100, h = 100) => ({ id, closed: true, points: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }] });
+  const objs = [sq('a', 0, 0), sq('b', 300, 50, 100, 200), sq('c', 700, -40, 50, 50)];
+  const t = A.guideTargets(objs, { exclude: (o) => o.id === 'b', sheet: { width: 2000, height: 1000 } });
+  assert.ok(t.xs.includes(-1000) && t.xs.includes(0) && t.ys.includes(500));
+  // b-nin aşağısı (50) a-nın aşağısına (0) yapışmır — tolerans 5 mm; 3 mm fərq yapışır.
+  assert.deepEqual(A.snapBox({ minX: 98, x: 148, maxX: 198, minY: 3, y: 103, maxY: 203 }, t, 5), { dx: 2, dy: -3, gx: 100, gy: 0 });
+  assert.deepEqual(A.snapPoint({ x: 99, y: 151 }, t, 2), { x: 100, y: 151, gx: 100, gy: null });
+
+  const left = A.alignObjects(objs, ['a', 'b', 'c'], 'left');
+  assert.deepEqual(left.map((o) => A.objectBox(o).minX), [0, 0, 0]);
+  const top = A.alignObjects(objs, ['a', 'b'], 'top', 'first');
+  assert.deepEqual(top.map((o) => A.objectBox(o).maxY), [100, 100, 10]);
+  const center = A.alignObjects(objs, ['c'], 'hcenter', 'sheet', { width: 2000, height: 1000 });
+  assert.equal(A.objectBox(center[2]).x, 0);
+
+  const dist = A.distributeObjects(objs, ['a', 'b', 'c'], 'x');
+  const xs = dist.map((o) => A.objectBox(o));
+  assert.equal(xs[1].minX - xs[0].maxX, xs[2].minX - xs[1].maxX, 'aralıqlar bərabərdir');
+  const gap = A.distributeObjects(objs, ['a', 'b', 'c'], 'x', 20).map((o) => A.objectBox(o));
+  assert.deepEqual([gap[1].minX, gap[2].minX], [120, 240]);
+
+  // 2° əyilmiş düzbucaqlı düzəlir, 10° əyilmiş toxunulmur.
+  const tilt = (deg) => ({ id: 't' + deg, closed: true, points: g.shapes.rotatePoints(sq('x', 0, 0, 400, 100).points, { x: 200, y: 50 }, deg) });
+  const res = A.straightenObjects([tilt(2), tilt(10)], ['t2', 't10'], 3);
+  assert.equal(res.count, 1);
+  assert.ok(Math.abs(A.skewAngle(res.objects[0])) < 0.01);
+  assert.ok(Math.abs(A.skewAngle(res.objects[1]) - 10) < 0.01);
+});
+
+test('düzəlt: əyilmiş ellips oxları üzrə düzəlir', () => {
+  const A = g.align;
+  const axisPts = [{ x: 300, y: 0 }, { x: 0, y: 100 }, { x: -300, y: 0 }, { x: 0, y: -100 }];
+  const tilted = { id: 'e', closed: true, ellipse: true, points: g.shapes.rotatePoints(axisPts, { x: 0, y: 0 }, 17) };
+  assert.ok(Math.abs(A.skewAngle(tilted) - 17) < 0.01);
+  const res = A.straightenObjects([tilted], ['e'], 45);
+  assert.equal(res.count, 1);
+  const p = res.objects[0].points;
+  assert.ok(Math.abs(p[0].x - 300) < 0.02 && Math.abs(p[0].y) < 0.02 && Math.abs(p[1].y - 100) < 0.02);
 });

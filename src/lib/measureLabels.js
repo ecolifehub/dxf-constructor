@@ -3,7 +3,7 @@
 // полуоси эллипса, диаметр окружности). Надписи — спрайты, поэтому всегда
 // развёрнуты к камере и не тонут в геометрии.
 import * as THREE from "three";
-import { edgePathPoints, getFullCircle } from "./contourArcs";
+import { arcFromBulge, edgePathPoints, getFullCircle } from "./contourArcs";
 import { ellipseAxes } from "./drawEllipse";
 import { tr } from "@/lib/i18n";
 
@@ -35,14 +35,28 @@ export function makeTextSprite(text, { height = 10, color = "#0f172a", bg = "rgb
 export function drawLabel(sprite, text) {
   const cfg = sprite.userData?.label;
   if (!cfg) return;
-  const { canvas, texture, height, color, bg, border } = cfg;
+  const { canvas, height, color, bg, border } = cfg;
   const font = "bold 40px sans-serif";
   const ctx = canvas.getContext("2d");
   ctx.font = font;
   const w = Math.max(56, Math.ceil(ctx.measureText(text).width) + 30);
   const h = 64;
-  canvas.width = w;
-  canvas.height = h;
+  // Размер текстуры в WebGL неизменяем: если надпись стала длиннее или короче,
+  // старая текстура не примет новую картинку и на экране останется прежнее
+  // значение (например, при протягивании измерения). Тогда текстура пересоздаётся.
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+    if (sprite.material.map) {
+      sprite.material.map.dispose();
+      cfg.texture = new THREE.CanvasTexture(canvas);
+      sprite.material.map = cfg.texture;
+      sprite.material.needsUpdate = true;
+    }
+  } else {
+    ctx.clearRect(0, 0, w, h);
+  }
+  const { texture } = cfg;
   ctx.font = font;
   ctx.fillStyle = bg;
   ctx.strokeStyle = border;
@@ -117,7 +131,82 @@ export function dimensionLabels(objects = [], offsetMm = 3, minLen = 0.5) {
       const ny = o.closed ? mid.y - cy : mid.dir.x;
       const nl = Math.hypot(nx, ny) || 1;
       out.push({ key: `${o.id}:s${i}`, text: fmtMm(len), x: mid.x + (nx / nl) * offsetMm, y: mid.y + (ny / nl) * offsetMm });
+      // Дуга: радиус — на середине дуги, со стороны центра.
+      const arc = arcFromBulge(pts[i], pts[(i + 1) % n], pts[i].bulge);
+      if (arc) {
+        const dx = arc.cx - mid.x, dy = arc.cy - mid.y;
+        const dl = Math.hypot(dx, dy) || 1;
+        const step = Math.min(offsetMm * 3.5, arc.r * 0.6);
+        out.push({ key: `${o.id}:r${i}`, text: `R ${fmtMm(arc.r)}`, x: mid.x + (dx / dl) * step, y: mid.y + (dy / dl) * step });
+      }
     }
+    for (const a of vertexAngles(o)) {
+      out.push({ key: `${o.id}:a${a.index}`, text: `${fmtDeg(a.deg)}°`, x: a.x, y: a.y, bx: a.bx, by: a.by, room: a.room, angle: true, offset: offsetMm });
+    }
+  }
+  return out.map((l) => {
+    if (!l.angle) return l;
+    // Угол — внутри угла по биссектрисе; на коротких рёбрах ближе к вершине,
+    // чтобы надписи соседних углов не налезали друг на друга.
+    const d = Math.min(l.offset * 3, l.room * 0.3);
+    return { key: l.key, text: l.text, x: l.x + l.bx * d, y: l.y + l.by * d, angle: true };
+  });
+}
+
+export const fmtDeg = (v) => {
+  const r = Math.round(v * 10) / 10;
+  return Number.isInteger(r) ? String(r) : r.toFixed(1);
+};
+
+// Касательная ребра a→b в начале (at = 0) или в конце (at = 1); у дуги — по bulge.
+function edgeTangent(a, b, at) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-9) return null;
+  const theta = 4 * Math.atan(Number(a.bulge) || 0);
+  const rot = at === 0 ? -theta / 2 : theta / 2;
+  const c = Math.cos(rot), s = Math.sin(rot);
+  return { x: (dx * c - dy * s) / len, y: (dx * s + dy * c) / len };
+}
+
+// Углы в вершинах объекта (между соседними рёбрами, с учётом дуг). Плавные стыки
+// (180°, например прямая и касательная дуга) не показываются. У замкнутого
+// контура — внутренний угол (может быть больше 180°), у ломаной — меньший.
+export function vertexAngles(obj) {
+  const pts = (obj && obj.points) || [];
+  const n = pts.length;
+  if (!obj || obj.ellipse || n < 2 || (!obj.closed && n < 3)) return [];
+  if (getFullCircle(pts)) return [];
+  // Направление обхода замкнутого контура (по ломаной с дугами).
+  let area = 0;
+  if (obj.closed) {
+    const ring = [];
+    for (let i = 0; i < n; i++) ring.push(...edgePathPoints(pts[i], pts[(i + 1) % n]).slice(0, -1));
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i], q = ring[(i + 1) % ring.length];
+      area += p.x * q.y - q.x * p.y;
+    }
+  }
+  const orient = area < 0 ? -1 : 1;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    if (!obj.closed && (i === 0 || i === n - 1)) continue;
+    const prev = pts[(i - 1 + n) % n], cur = pts[i], next = pts[(i + 1) % n];
+    const tin = edgeTangent(prev, cur, 1);
+    const tout = edgeTangent(cur, next, 0);
+    if (!tin || !tout) continue;
+    const turn = (Math.atan2(tin.x * tout.y - tin.y * tout.x, tin.x * tout.x + tin.y * tout.y) * 180) / Math.PI;
+    const deg = obj.closed ? 180 - orient * turn : 180 - Math.abs(turn);
+    if (Math.abs(deg - 180) < 0.5 || deg < 0.05) continue;
+    // Биссектриса меньшего из двух углов между рёбрами.
+    let bx = -tin.x + tout.x, by = -tin.y + tout.y;
+    let bl = Math.hypot(bx, by);
+    if (bl < 1e-9) { bx = -tin.y; by = tin.x; bl = 1; }
+    bx /= bl; by /= bl;
+    // Угол больше 180° подписан со стороны выреза: внутри материала его
+    // надпись налезла бы на надпись противоположного угла.
+    const room = Math.min(Math.hypot(cur.x - prev.x, cur.y - prev.y), Math.hypot(next.x - cur.x, next.y - cur.y));
+    out.push({ index: i, deg, x: cur.x, y: cur.y, bx, by, room });
   }
   return out;
 }
