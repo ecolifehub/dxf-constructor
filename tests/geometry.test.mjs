@@ -19,6 +19,8 @@ await build({
       export { objectPolyline, figuresToObjects } from '@/lib/drawObjects';
       export { drawingToFigures, drawRegions } from '@/lib/drawToModel';
       export { dimensionLabels, vertexAngles } from '@/lib/measureLabels';
+      export * as shapes from '@/lib/drawShapes';
+      export { arcFromBulge } from '@/lib/contourArcs';
     `,
     resolveDir: root,
   },
@@ -226,4 +228,62 @@ test('fitArcs: skruglənmiş düzbucaqlının ləngərli xətləri düz qalır, 
   assert.deepEqual(bulges, [0, 0, 0, 0, 0.414, 0.414, 0.414, 0.414]);
   const r = g.dimensionLabels([obj]).map((l) => l.text).filter((t) => t.startsWith('R'));
   assert.deepEqual(r, ['R 100.0', 'R 100.0', 'R 100.0', 'R 100.0']);
+});
+
+test('fiqur alətləri: dartmaqla düzbucaqlı, dairə, ellips, çoxbucaqlı, 3 nöqtəli qövs, əyilmə, fırlatma', () => {
+  const S = g.shapes;
+  const r1 = S.rectFromDrag({ x: 100, y: 100 }, { x: -100, y: 0 });
+  assert.deepEqual([r1.width, r1.height], [200, 100]);
+  assert.deepEqual(r1.points[0], { x: -100, y: 0 });
+  const r2 = S.rectFromDrag({ x: 0, y: 0 }, { x: 100, y: 50 }, { fromCenter: true });
+  assert.deepEqual([r2.width, r2.height], [200, 100]);
+  assert.equal(S.rectFromDrag({ x: 0, y: 0 }, { x: 100, y: 30 }, { square: true }).height, 100);
+
+  assert.deepEqual(['cx', 'cy', 'r'].map((k) => S.circleFromDrag({ x: 0, y: 0 }, { x: 30, y: 40 }, { fromCenter: true })[k]), [0, 0, 50]);
+  assert.deepEqual(['cx', 'cy', 'r'].map((k) => S.circleFromDrag({ x: 0, y: 0 }, { x: 100, y: -60 })[k]), [50, -50, 50]);
+
+  assert.deepEqual(S.ellipseFromDrag({ x: 0, y: 0 }, { x: 200, y: 100 }), { cx: 100, cy: 50, rx: 100, ry: 50 });
+  assert.deepEqual(S.ellipseFromDrag({ x: 0, y: 0 }, { x: 200, y: 100 }, { fromCenter: true }), { cx: 0, cy: 0, rx: 200, ry: 100 });
+
+  const hex = S.polygonFromDrag({ x: 0, y: 0 }, { x: 100, y: 0 }, { fromCenter: true, sides: 6 });
+  assert.equal(hex.points.length, 6);
+  assert.deepEqual(hex.points[0], { x: 100, y: 0 });
+  const boxed = S.polygonFromDrag({ x: 0, y: 0 }, { x: 300, y: 200 }, { sides: 5 });
+  const c = S.pointsCenter(boxed.points);
+  assert.deepEqual([c.minX, c.maxX, c.minY, c.maxY].map(Math.round), [0, 300, 0, 200]);
+
+  // Yarımdairə: (−100,0) → (100,0), aşağıdakı nöqtədən keçir — saat əqrəbinin əksinə, bulge 1.
+  assert.equal(S.bulgeThrough({ x: -100, y: 0 }, { x: 100, y: 0 }, { x: 0, y: -100 }), 1);
+  assert.equal(S.bulgeThrough({ x: -100, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 100 }), -1);
+  assert.equal(S.bulgeThrough({ x: -100, y: 0 }, { x: 100, y: 0 }, { x: 30, y: 0 }), 0);
+  const arc = S.arcThrough({ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 100, y: -50 });
+  const geo = g.arcFromBulge(arc[0], arc[1], arc[0].bulge);
+  assert.ok(Math.abs(geo.r - 125) < 1e-6, 'üç nöqtədən keçən qövsün radiusu 125');
+  const mid = S.edgeMidpoint(arc[0], arc[1]);
+  assert.ok(Math.abs(mid.x - 100) < 1e-6 && Math.abs(mid.y + 50) < 1e-6, 'tutacaq qövsün ortasındadır');
+
+  const rot = S.rotatePoints([{ x: 100, y: 0, bulge: 0.5 }, { x: 0, y: 0 }], { x: 0, y: 0 }, 90);
+  assert.deepEqual(rot[0], { x: 0, y: 100, bulge: 0.5 });
+});
+
+test('skruglənmə: düzbucaqlının küncü R20 qövs olur, bütün künclər bir dəfədə', () => {
+  const S = g.shapes;
+  const sq = [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 100 }, { x: 0, y: 100 }];
+  const one = S.filletVertex(sq, true, 1, 20);
+  assert.equal(one.length, 5);
+  assert.deepEqual(one[1], { x: 180, y: 0, bulge: 0.414214 });
+  assert.deepEqual(one[2], { x: 200, y: 20 });
+  const geo = g.arcFromBulge(one[1], one[2], one[1].bulge);
+  assert.ok(Math.abs(geo.r - 20) < 1e-3 && Math.abs(geo.cx - 180) < 1e-3 && Math.abs(geo.cy - 20) < 1e-3);
+  const all = S.filletAll(sq, true, 20);
+  assert.equal(all.length, 8);
+  const obj = g.makeDrawObject(all, { closed: true });
+  assert.deepEqual(g.dimensionLabels([obj]).map((l) => l.text).filter((t) => t.startsWith('R')), ['R 20.0', 'R 20.0', 'R 20.0', 'R 20.0']);
+  assert.equal(g.vertexAngles(obj).length, 0, 'skruglənmiş künclərdə iti bucaq qalmır');
+  // Saat əqrəbi istiqamətində kontur: qövs də saat əqrəbi istiqamətində (bulge < 0).
+  const cw = S.filletVertex([...sq].reverse(), true, 1, 20);
+  assert.ok(cw[1].bulge < 0);
+  // Böyük radius tilin uzunluğuna qədər kiçildilir; qövsün ucunda skruglənmə yoxdur.
+  assert.equal(S.filletVertex(sq, true, 1, 500)[2].y, 99.9);
+  assert.equal(S.filletVertex(one, true, 2, 20), null);
 });

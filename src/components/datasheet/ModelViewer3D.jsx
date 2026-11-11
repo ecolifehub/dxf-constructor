@@ -7,7 +7,8 @@ import { transformPiece } from "@/lib/pieceTransform";
 import { pointInPolygon } from "@/lib/dxfSplit";
 import { copyContourPoint, edgePathPoints, getFullCircle } from "@/lib/contourArcs";
 import { objectPolyline, objectBounds, offsetObjectPoints } from "@/lib/drawObjects";
-import { ellipsePolyline, resizeEllipseHandle } from "@/lib/drawEllipse";
+import { ellipseAxisPoints, ellipsePolyline, resizeEllipseHandle } from "@/lib/drawEllipse";
+import { arcThrough, bulgeThrough, circleFromDrag, edgeMidpoint, ellipseFromDrag, pointsCenter, polygonFromDrag, rectFromDrag, rotatePoints } from "@/lib/drawShapes";
 import {
   createOffsetPreview,
   updateOffsetPreview,
@@ -174,6 +175,8 @@ export default function ModelViewer3D({
   measurements = [],
   showDims = false,
   onAddMeasurement = () => {},
+  drawShapeOptions = { from: "corner", sides: 6 },
+  onFilletAt = () => {},
 }) {
   const mountRef = useRef(null);
   const overlayRef = useRef(null);
@@ -207,6 +210,8 @@ export default function ModelViewer3D({
   stateRef.current.onCreateObject = onCreateObject;
   stateRef.current.onTrimAt = onTrimAt;
   stateRef.current.onAddMeasurement = onAddMeasurement;
+  stateRef.current.drawShapeOptions = drawShapeOptions;
+  stateRef.current.onFilletAt = onFilletAt;
   // Смещения надписей и сами надписи: смещения живут до конца сеанса рисования.
   if (!stateRef.current.labelOffsets) stateRef.current.labelOffsets = {};
   if (!stateRef.current.labelSprites) stateRef.current.labelSprites = [];
@@ -214,6 +219,26 @@ export default function ModelViewer3D({
 
   // Размер надписи в единицах сцены: она остаётся читаемой при любом масштабе.
   const labelHeight = () => Math.max((stateRef.current.commonScale || 1) * 45, 4);
+
+  // Предпросмотр рисуемой фигуры (прямоугольник, окружность, дуга...) и её размер.
+  const clearShapePreview = useCallback(() => {
+    const st = stateRef.current;
+    for (const key of ["shapePreviewLine", "shapeLabel"]) {
+      const obj = st[key];
+      if (obj && st.overlayGroup) st.overlayGroup.remove(obj);
+      if (obj?.geometry) obj.geometry.dispose();
+      if (obj?.material) obj.material.dispose();
+      st[key] = null;
+    }
+    st.shapeLabelText = null;
+  }, []);
+
+  const cancelShapeDraft = useCallback(() => {
+    const st = stateRef.current;
+    st.shapeDraft = null;
+    st.arcDraft = null;
+    clearShapePreview();
+  }, [clearShapePreview]);
 
   // Начатое измерение живёт до смены инструмента или объекта.
   const clearMeasurePreview = useCallback(() => {
@@ -313,6 +338,21 @@ export default function ModelViewer3D({
     clearMeasurePreview();
      
   }, [drawTool, drawSelectedId, drawMode]);
+
+  // Начатая фигура сбрасывается при смене инструмента и по Esc.
+  useEffect(() => {
+    cancelShapeDraft();
+  }, [drawTool, drawMode, cancelShapeDraft]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      const st = stateRef.current;
+      if (st.shapeDraft || st.arcDraft) cancelShapeDraft();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cancelShapeDraft]);
 
   // Линейки рабочей плоскости: экранные координаты её левого верхнего угла и масштаб
   // (px на мм) берутся из камеры. Перерисовка — только когда вид изменился.
@@ -631,6 +671,84 @@ export default function ModelViewer3D({
       st.measureLabel.position.set((a.x + b.x) / 2, topY + h * 1.1, (a.z + b.z) / 2);
     };
 
+    // Предпросмотр фигуры при протягивании: контур и его размер у курсора.
+    const renderShapePreview = (shape, labelAt) => {
+      const st = stateRef.current;
+      if (!st.overlayGroup || !st.mmToScene || !shape) return;
+      const topY = st.topY || 0;
+      const h = labelHeight();
+      const poly = objectPolyline({ points: shape.points, closed: shape.closed, ellipse: !!shape.ellipse });
+      const pts = poly.map((p) => {
+        const sp = st.mmToScene(p.x, p.y);
+        return new THREE.Vector3(sp.x, topY + 1, sp.z);
+      });
+      if (shape.closed && pts.length) pts.push(pts[0].clone());
+      if (!st.shapePreviewLine) {
+        st.shapePreviewLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false }));
+        st.shapePreviewLine.renderOrder = 11;
+        st.overlayGroup.add(st.shapePreviewLine);
+      } else {
+        st.shapePreviewLine.geometry.dispose();
+        st.shapePreviewLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+      }
+      if (shape.label && labelAt) {
+        if (!st.shapeLabel) {
+          st.shapeLabel = makeTextSprite(shape.label, { height: h, color: "#1d4ed8", border: "#2563eb" });
+          st.shapeLabelText = shape.label;
+          st.shapeLabel.renderOrder = 12;
+          st.overlayGroup.add(st.shapeLabel);
+        } else if (shape.label !== st.shapeLabelText) {
+          drawLabel(st.shapeLabel, shape.label);
+          st.shapeLabelText = shape.label;
+        }
+        const lp = st.mmToScene(labelAt.x, labelAt.y);
+        st.shapeLabel.position.set(lp.x, topY + h * 1.2, lp.z);
+      }
+    };
+
+    // Фигура по протяжке p0 → p1. Alt меняет «от угла» / «от центра», Shift —
+    // квадрат, окружность, правильный многоугольник без растяжения.
+    const shapeFromDrag = (tool, p0, p1, e) => {
+      const opts = stateRef.current.drawShapeOptions || {};
+      const fromCenter = (opts.from === "center") !== !!(e && e.altKey);
+      const square = !!(e && e.shiftKey);
+      const f = (v) => fmtMm(v).replace(/\.0$/, "");
+      if (tool === "rect") {
+        const r = rectFromDrag(p0, p1, { fromCenter, square });
+        return { points: r.points, closed: true, label: `${f(r.width)} × ${f(r.height)}` };
+      }
+      if (tool === "circle") {
+        const c = circleFromDrag(p0, p1, { fromCenter });
+        return { points: c.points, closed: true, label: `⌀ ${f(c.r * 2)}` };
+      }
+      if (tool === "ellipse") {
+        const el = ellipseFromDrag(p0, p1, { fromCenter, square });
+        return { points: ellipseAxisPoints(el.cx, el.cy, el.rx, el.ry), closed: true, ellipse: true, label: `${f(el.rx * 2)} × ${f(el.ry * 2)}` };
+      }
+      if (tool === "polygon") {
+        const pg = polygonFromDrag(p0, p1, { fromCenter, square, sides: opts.sides || 6 });
+        const b = pointsCenter(pg.points);
+        return { points: pg.points, closed: true, label: `${pg.sides}: ${f(b.maxX - b.minX)} × ${f(b.maxY - b.minY)}` };
+      }
+      return null;
+    };
+
+    // Щелчок без протяжки: фигура стандартного размера с центром в точке щелчка.
+    const defaultShapeEnd = (tool, p0) => {
+      const opts = stateRef.current.drawShapeOptions || {};
+      const center = opts.from === "center";
+      if (tool === "circle" || tool === "polygon") return center ? { x: p0.x + 100, y: p0.y } : { x: p0.x + 200, y: p0.y + 200 };
+      return center ? { x: p0.x + 100, y: p0.y + 100 } : { x: p0.x + 200, y: p0.y + 200 };
+    };
+
+    const arcLabel = (pts) => {
+      const b = Number(pts[0].bulge) || 0;
+      const chord = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      if (!b) return fmtMm(chord);
+      const theta = 4 * Math.atan(Math.abs(b));
+      return `R ${fmtMm(chord / (2 * Math.sin(theta / 2)))}`;
+    };
+
     const splitActive = () => {
       const cl = stateRef.current.vizCutLines;
       const pc = stateRef.current.vizPieces;
@@ -754,6 +872,50 @@ export default function ModelViewer3D({
         }
         const tool = stateRef.current.drawTool || "none";
 
+        // Фигуры рисуются протягиванием: начало — точка нажатия (с привязкой к
+        // вершинам), размер виден у курсора, фигура появляется при отпускании.
+        if (tool === "rect" || tool === "circle" || tool === "ellipse" || tool === "polygon") {
+          stateRef.current.shapeDraft = { tool, start: snapMeasurePoint(mm), startClient: { x: e.clientX, y: e.clientY } };
+          return;
+        }
+
+        // Дуга по трём точкам: протянуть (или щёлкнуть) начало и конец, затем
+        // мышью задать изгиб и щёлкнуть. Esc — отмена.
+        if (tool === "arc") {
+          const st = stateRef.current;
+          const p = snapMeasurePoint(mm);
+          const d = st.arcDraft;
+          if (d && d.phase === "bend") {
+            const pts = arcThrough(d.start, d.end, p);
+            st.arcDraft = null;
+            clearShapePreview();
+            st.onCreateObject?.(pts, false);
+            return;
+          }
+          if (d && d.phase === "awaitEnd") {
+            if (Math.hypot(p.x - d.start.x, p.y - d.start.y) < 0.5) return;
+            st.arcDraft = { ...d, end: p, phase: "bend", fromClick: true };
+            return;
+          }
+          st.arcDraft = { start: p, startClient: { x: e.clientX, y: e.clientY }, phase: "drag" };
+          return;
+        }
+
+        // Скругление: щелчок по углу контура скругляет его заданным радиусом.
+        if (tool === "fillet") {
+          const tol = pickTolMm(e, mm) * 1.6;
+          let best = null, bestD = tol;
+          for (const o of (stateRef.current.drawObjects || [])) {
+            if (o.hidden || o.ellipse || getFullCircle(o.points)) continue;
+            (o.points || []).forEach((p, i) => {
+              const d = Math.hypot(p.x - mm.x, p.y - mm.y);
+              if (d <= bestD) { bestD = d; best = { id: o.id, index: i }; }
+            });
+          }
+          if (best) stateRef.current.onFilletAt?.(best.id, best.index);
+          return;
+        }
+
         // Измерить расстояние: первый клик — начало, второй — конец. Снятые
         // размеры остаются на плане, пока их не снимут.
         if (tool === "measure") {
@@ -831,6 +993,24 @@ export default function ModelViewer3D({
         // нажатие на уже выделенном объекте переносит его целиком. Узлы правятся
         // отдельным инструментом. Клик по пустому месту снимает выделение.
         if (tool === "none" || tool === "select") {
+          // Маркер поворота над выделенным объектом: тянуть по кругу (Shift — шаг 15°).
+          const rh = stateRef.current.rotateHandle;
+          if (rh && Math.hypot(mm.x - rh.x, mm.y - rh.y) <= pickTolMm(e, mm) * 1.8) {
+            const obj = (stateRef.current.drawObjects || []).find((o) => o.id === rh.id);
+            if (obj) {
+              stateRef.current.draggingObject = {
+                id: obj.id,
+                closed: obj.closed,
+                base: obj.points.map(copyContourPoint),
+                startMm: { x: mm.x, y: mm.y },
+                startClient: { x: e.clientX, y: e.clientY },
+                active: true,
+                wasSelected: true,
+                rotate: { cx: rh.cx, cy: rh.cy, a0: Math.atan2(mm.y - rh.cy, mm.x - rh.cx), handle: { x: rh.x, y: rh.y } },
+              };
+              return;
+            }
+          }
           const additive = !!(e.ctrlKey || e.metaKey);
           const hit = pickObjectAtMm(mm, pickTolMm(e, mm));
           if (!hit) {
@@ -878,6 +1058,15 @@ export default function ModelViewer3D({
           stateRef.current.draggingVertex = hit;
           stateRef.current.onSelectVertex?.(hit);
           return;
+        }
+        // Ручка изгиба на середине ребра: дугу выгибают, прямую превращают в дугу.
+        const bh = stateRef.current.bulgeHandles || [];
+        const bulgeTol = Math.max(pickTolMm(e, mm) * 1.6, tol);
+        for (const h of bh) {
+          if (Math.hypot(mm.x - h.x, mm.y - h.y) <= bulgeTol) {
+            stateRef.current.draggingBulge = h.edge;
+            return;
+          }
         }
         // Клик по другому объекту делает его выбранным целиком.
         const other = pickObjectAtMm(mm, pickTolMm(e, mm));
@@ -1031,6 +1220,63 @@ export default function ModelViewer3D({
         }
         return;
       }
+      // Рисуемая фигура: контур и размер у курсора.
+      if (stateRef.current.drawMode && stateRef.current.shapeDraft) {
+        const d = stateRef.current.shapeDraft;
+        const mm = screenToMm(e);
+        if (!mm) return;
+        const p1 = snapMeasurePoint(mm);
+        renderShapePreview(shapeFromDrag(d.tool, d.start, p1, e), p1);
+        return;
+      }
+      if (stateRef.current.drawMode && stateRef.current.arcDraft) {
+        const d = stateRef.current.arcDraft;
+        const mm = screenToMm(e);
+        if (!mm) return;
+        const p = snapMeasurePoint(mm);
+        if (d.phase === "bend") {
+          const pts = arcThrough(d.start, d.end, p);
+          renderShapePreview({ points: pts, closed: false, label: arcLabel(pts) }, p);
+        } else {
+          const pts = [d.start, p];
+          renderShapePreview({ points: pts, closed: false, label: fmtMm(Math.hypot(p.x - d.start.x, p.y - d.start.y)) }, p);
+        }
+        return;
+      }
+      // Изгиб ребра за ручку: дуга проходит через курсор.
+      if (stateRef.current.draggingBulge != null) {
+        const st = stateRef.current;
+        const mm = screenToMm(e);
+        if (!mm) return;
+        const verts = st.drawVerts || [];
+        const n = verts.length;
+        const i = st.draggingBulge;
+        if (i >= n) return;
+        const a = verts[i], b = verts[(i + 1) % n];
+        const bulge = bulgeThrough(a, b, mm);
+        const next = { ...copyContourPoint(a) };
+        if (bulge) next.bulge = bulge; else delete next.bulge;
+        verts[i] = next;
+        const topY = st.topY || 0;
+        const path = edgePathPoints(verts[i], b);
+        for (const [lines, yOff] of [[st.drawEdges, 0.4], [st.drawBodyLines, 0]]) {
+          const line = (lines || [])[i];
+          if (!line) continue;
+          line.geometry.setFromPoints(path.map((p) => {
+            const sp = st.mmToScene(p.x, p.y);
+            return new THREE.Vector3(sp.x, topY + yOff, sp.z);
+          }));
+          line.geometry.attributes.position.needsUpdate = true;
+        }
+        const h = (st.bulgeHandles || []).find((x) => x.edge === i);
+        if (h) {
+          const mid = edgeMidpoint(verts[i], b);
+          const sp = st.mmToScene(mid.x, mid.y);
+          h.mesh.position.set(sp.x, topY + 0.7, sp.z);
+        }
+        renderShapePreview({ points: [], closed: false, label: bulge ? arcLabel([verts[i], b]) : tr("прямая") }, mm);
+        return;
+      }
       if (stateRef.current.drawMode) {
         const st = stateRef.current;
         const busy = st.dragging || st.draggingFigure || st.draggingVertex != null || st.draggingObject != null || st.measureStart || st.offsetDrag || st.pan || st.moveAll;
@@ -1119,9 +1365,20 @@ export default function ModelViewer3D({
           if (Math.hypot(e.clientX - d.startClient.x, e.clientY - d.startClient.y) < need) return;
           d.active = true;
         }
-        const dx = mm.x - d.startMm.x;
-        const dy = mm.y - d.startMm.y;
-        const moved = d.base.map((p) => ({ ...copyContourPoint(p), x: Math.round((p.x + dx) * 100) / 100, y: Math.round((p.y + dy) * 100) / 100 }));
+        let moved;
+        if (d.rotate) {
+          // Поворот вокруг центра габарита; Shift — шаг 15°.
+          let deg = ((Math.atan2(mm.y - d.rotate.cy, mm.x - d.rotate.cx) - d.rotate.a0) * 180) / Math.PI;
+          while (deg > 180) deg -= 360;
+          while (deg <= -180) deg += 360;
+          deg = e.shiftKey ? Math.round(deg / 15) * 15 : Math.round(deg * 10) / 10;
+          moved = rotatePoints(d.base, { x: d.rotate.cx, y: d.rotate.cy }, deg);
+          renderShapePreview({ points: [], closed: false, label: `${deg > 0 ? "+" : ""}${deg}°` }, mm);
+        } else {
+          const dx = mm.x - d.startMm.x;
+          const dy = mm.y - d.startMm.y;
+          moved = d.base.map((p) => ({ ...copyContourPoint(p), x: Math.round((p.x + dx) * 100) / 100, y: Math.round((p.y + dy) * 100) / 100 }));
+        }
         stateRef.current.drawVerts = moved;
         const topY = stateRef.current.topY || 0;
         const handles = stateRef.current.drawHandles || [];
@@ -1271,6 +1528,34 @@ export default function ModelViewer3D({
         }
         return;
       }
+      // Фигура создаётся при отпускании; щелчок без протяжки — стандартный размер.
+      const sd = stateRef.current.shapeDraft;
+      if (sd) {
+        stateRef.current.shapeDraft = null;
+        clearShapePreview();
+        const mm = screenToMm(e);
+        const tiny = Math.hypot(e.clientX - sd.startClient.x, e.clientY - sd.startClient.y) < 4;
+        const end = tiny || !mm ? defaultShapeEnd(sd.tool, sd.start) : snapMeasurePoint(mm);
+        const shape = shapeFromDrag(sd.tool, sd.start, end, tiny ? null : e);
+        if (shape) stateRef.current.onCreateObject?.(shape.points, true, shape.ellipse ? { ellipse: true } : null);
+        return;
+      }
+      const ad = stateRef.current.arcDraft;
+      if (ad && ad.phase === "drag") {
+        const mm = screenToMm(e);
+        const moved = Math.hypot(e.clientX - ad.startClient.x, e.clientY - ad.startClient.y) >= 4;
+        if (moved && mm) stateRef.current.arcDraft = { ...ad, end: snapMeasurePoint(mm), phase: "bend" };
+        else stateRef.current.arcDraft = { ...ad, phase: "awaitEnd" };
+        return;
+      }
+      if (stateRef.current.draggingBulge != null) {
+        stateRef.current.draggingBulge = null;
+        clearShapePreview();
+        const verts = stateRef.current.drawVerts || [];
+        const id = stateRef.current.drawSelectedId;
+        if (id) stateRef.current.onEditObject?.(id, verts.map(copyContourPoint));
+        return;
+      }
       const wasVertexDrag = stateRef.current.draggingVertex != null;
       const wasObjectDrag = stateRef.current.draggingObject != null;
       const wasOffsetCopy = stateRef.current.offsetDrag != null;
@@ -1289,6 +1574,7 @@ export default function ModelViewer3D({
       // мыши — только если объект действительно сдвинули.
       if (wasObjectDrag) {
         const d = stateRef.current.draggingObject;
+        if (d?.rotate) clearShapePreview();
         const verts = stateRef.current.drawVerts || [];
         if (d && d.active && d.id && verts.length) {
           stateRef.current.onEditObject?.(
@@ -1446,6 +1732,9 @@ export default function ModelViewer3D({
     stateRef.current.measurePreviewLine = null;
     stateRef.current.measureLabel = null;
     stateRef.current.measureLabelText = null;
+    stateRef.current.shapePreviewLine = null;
+    stateRef.current.shapeLabel = null;
+    stateRef.current.shapeLabelText = null;
     // Надписи пересоздаются ниже — вместе со своими смещениями.
     stateRef.current.labelSprites = [];
 
@@ -2050,10 +2339,64 @@ export default function ModelViewer3D({
       stateRef.current.drawHandles = handles;
       stateRef.current.drawEdges = edges;
 
+      // Размер экранного пикселя в мм — для маркеров постоянного размера.
+      const viewH = (stateRef.current.renderer?.domElement?.clientHeight) || 600;
+      const pxMm = ((stateRef.current.orthoHalfH || 200) * 2) / viewH / (commonScale || 1);
+      const tool = drawTool || "none";
+
+      // Ручки изгиба (инструмент «Вершины»): ромб на середине каждого ребра.
+      stateRef.current.bulgeHandles = [];
+      if (tool === "vertex" && selObj && !selObj.ellipse && !getFullCircle(selVerts)) {
+        const bulgeGeom = new THREE.BoxGeometry(4, 4, 4);
+        const bulgeMat = new THREE.MeshBasicMaterial({ color: 0x7c3aed });
+        for (let i = 0; i < edgeCount; i++) {
+          const mid = edgeMidpoint(selVerts[i], selVerts[(i + 1) % selVerts.length]);
+          const sp = mmToScene(mid.x, mid.y);
+          const m = new THREE.Mesh(bulgeGeom, bulgeMat);
+          m.rotation.y = Math.PI / 4;
+          m.position.set(sp.x, topY + 0.7, sp.z);
+          overlayGroup.add(m);
+          stateRef.current.bulgeHandles.push({ edge: i, x: mid.x, y: mid.y, mesh: m });
+        }
+      }
+
+      // Маркер поворота над единственным выделенным объектом (инструмент «Выделить»).
+      stateRef.current.rotateHandle = null;
+      if ((tool === "none" || tool === "select") && selObj && selIds.length === 1 && !selObj.hidden && !getFullCircle(selObj.points || [])) {
+        const box = pointsCenter(objectPolyline(selObj));
+        const hy = box.maxY + 26 * pxMm;
+        const top = toVec({ x: box.x, y: box.maxY }, 0.5);
+        const handlePt = toVec({ x: box.x, y: hy }, 0.5);
+        overlayGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([top, handlePt]), new THREE.LineBasicMaterial({ color: 0x16a34a })));
+        const ring = new THREE.Mesh(new THREE.SphereGeometry(3.5, 14, 14), new THREE.MeshBasicMaterial({ color: 0x16a34a }));
+        ring.position.copy(handlePt);
+        overlayGroup.add(ring);
+        stateRef.current.rotateHandle = { id: selObj.id, x: box.x, y: hy, cx: box.x, cy: box.y };
+      }
+
+      // Инструмент «Скругление»: углы, которые можно скруглить, отмечены точками.
+      if (tool === "fillet") {
+        const dotGeom = new THREE.SphereGeometry(2.2, 10, 10);
+        const dotMat = new THREE.MeshBasicMaterial({ color: 0x7c3aed });
+        for (const o of drawObjects) {
+          if (o.hidden || o.ellipse || getFullCircle(o.points)) continue;
+          const pts = o.points || [];
+          const n = pts.length;
+          pts.forEach((p, i) => {
+            if (!o.closed && (i === 0 || i === n - 1)) return;
+            const prev = pts[(i - 1 + n) % n];
+            if (Number(prev.bulge) || Number(p.bulge)) return;
+            const m = new THREE.Mesh(dotGeom, dotMat);
+            m.position.copy(toVec(p, 0.7));
+            overlayGroup.add(m);
+          });
+        }
+      }
+
       // Отрезок рисунка так же активен, как линия реза: показатели угла и длины
       // показываются рядом с его серединой.
       stateRef.current.handlePos = null;
-      if (selObj && !selObj.ellipse && !selObj.closed && (selObj.points || []).length === 2) {
+      if (selObj && !selObj.ellipse && !selObj.closed && (selObj.points || []).length === 2 && !Number(selObj.points[0].bulge)) {
         const midX = (selObj.points[0].x + selObj.points[1].x) / 2;
         const midY = (selObj.points[0].y + selObj.points[1].y) / 2;
         const pos = mmToScene(midX, midY);
@@ -2141,7 +2484,7 @@ export default function ModelViewer3D({
 
     if (fitCamera) fitCamera(overallBox);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
@@ -2154,7 +2497,8 @@ export default function ModelViewer3D({
   const drawSeg = (() => {
     if (!drawMode) return null;
     const o = (drawObjects || []).find((x) => x.id === drawSelectedId);
-    if (!o || o.ellipse || o.closed || (o.points || []).length !== 2) return null;
+    // Дуга правится ручкой изгиба: правка угла и длины выпрямила бы её.
+    if (!o || o.ellipse || o.closed || (o.points || []).length !== 2 || Number(o.points[0].bulge)) return null;
     const [a, b] = o.points;
     return {
       id: o.id,

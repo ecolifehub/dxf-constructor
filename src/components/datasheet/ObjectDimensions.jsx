@@ -1,11 +1,42 @@
-import React from "react";
+import React, { useState } from "react";
+import { RotateCcw, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { objectMetrics } from "@/lib/drawObjects";
+import { vertexAngles } from "@/lib/measureLabels";
 import { tr } from "@/lib/i18n";
 
 const n1 = (v) => (Math.round((Number(v) || 0) * 10) / 10).toFixed(1);
 
-export default function ObjectDimensions({ object, index = 0, selectedVertex = null, onSplit }) {
+// Поворот выделенного: угол в градусах (+ — против часовой стрелки) и ±90°.
+function RotateRow({ onRotate }) {
+  const [deg, setDeg] = useState(15);
+  return (
+    <div className="flex items-center gap-1 border-t border-zinc-200 pt-2 text-[11px]">
+      <span className="text-zinc-400">{tr("Поворот")}</span>
+      <button type="button" title={tr("Повернуть на 90° по часовой")} onClick={() => onRotate(-90)} className="rounded border border-zinc-300 p-1 hover:bg-zinc-50">
+        <RotateCw className="h-3 w-3" />
+      </button>
+      <button type="button" title={tr("Повернуть на 90° против часовой")} onClick={() => onRotate(90)} className="rounded border border-zinc-300 p-1 hover:bg-zinc-50">
+        <RotateCcw className="h-3 w-3" />
+      </button>
+      <input
+        type="number"
+        value={deg}
+        step={1}
+        onChange={(e) => setDeg(Number(e.target.value))}
+        onKeyDown={(e) => { if (e.key === "Enter" && Number.isFinite(deg)) onRotate(deg); }}
+        title={tr("Угол, °: плюс — против часовой стрелки")}
+        className="w-14 rounded border border-zinc-300 px-1 py-0.5 text-right font-mono"
+      />
+      <span>°</span>
+      <button type="button" onClick={() => Number.isFinite(deg) && onRotate(deg)} className="ml-auto rounded border border-zinc-300 px-2 py-0.5 hover:bg-zinc-50">
+        {tr("Повернуть")}
+      </button>
+    </div>
+  );
+}
+
+export default function ObjectDimensions({ object, index = 0, selectedVertex = null, onSplit, onRotate }) {
   if (!object) {
     return (
       <div className="text-[11px] leading-relaxed text-zinc-400">
@@ -15,6 +46,8 @@ export default function ObjectDimensions({ object, index = 0, selectedVertex = n
   }
 
   const m = objectMetrics(object);
+  // Настоящие углы в вершинах (по касательным; плавные стыки с дугами не считаются).
+  const angles = (object.ellipse || m.circle) ? [] : vertexAngles(object);
   const canSplit = !object.closed
     && selectedVertex != null
     && selectedVertex > 0
@@ -52,11 +85,11 @@ export default function ObjectDimensions({ object, index = 0, selectedVertex = n
         ))}
       </div>
 
-      {m.angles.length > 0 && (
+      {angles.length > 0 && (
         <div className="flex flex-wrap gap-1">
-          {m.angles.map((a, i) => (
-            <span key={i} className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-zinc-600">
-              <span className="text-zinc-400">∠{i + 1}:</span> {n1(a)}°
+          {angles.map((a) => (
+            <span key={a.index} className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-zinc-600">
+              <span className="text-zinc-400">∠{a.index + 1}:</span> {n1(a.deg)}°
             </span>
           ))}
         </div>
@@ -78,6 +111,8 @@ export default function ObjectDimensions({ object, index = 0, selectedVertex = n
           </div>
         )}
       </div>
+
+      {onRotate && !m.circle && <RotateRow onRotate={onRotate} />}
 
       {onSplit && !object.ellipse && !m.circle && (
         <Button

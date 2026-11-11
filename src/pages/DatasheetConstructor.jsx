@@ -26,8 +26,9 @@ import MobileTabBar from '@/components/datasheet/MobileTabBar';
 import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
-import { circleContour, getFullCircle } from '@/lib/contourArcs';
+import { getFullCircle } from '@/lib/contourArcs';
 import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
+import { filletAll, filletVertex, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
 import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { trimAt } from '@/lib/drawTrim';
@@ -271,6 +272,11 @@ export default function DatasheetConstructor() {
   const [drawTool, setDrawTool] = useState(null);
   const [drawOffsetScope, setDrawOffsetScope] = useState("contour");
   // Панель инструментов рисования перетаскивается; положение и ширина левой панели запоминаются.
+  // Фигуры протяжкой: от угла или от центра; число сторон многоугольника; радиус скругления.
+  const [shapeFrom, setShapeFrom] = useStoredState("dxf.shapeFrom", "corner", (v) => v === "corner" || v === "center");
+  const [polygonSides, setPolygonSides] = useStoredState("dxf.polygonSides", 6, (v) => Number.isInteger(v) && v >= 3 && v <= 64);
+  const [filletRadius, setFilletRadius] = useStoredState("dxf.filletRadius", 20, (v) => typeof v === "number" && v > 0);
+  const drawShapeOptions = useMemo(() => ({ from: shapeFrom, sides: polygonSides }), [shapeFrom, polygonSides]);
   const [toolbarPos, setToolbarPos] = useStoredState("dxf.drawToolbarPos", { x: 12, y: 12 },
     (v) => v && Number.isFinite(v.x) && Number.isFinite(v.y));
   const [leftWidth, setLeftWidth] = useStoredState("dxf.leftPanelWidth", null,
@@ -1241,24 +1247,39 @@ export default function DatasheetConstructor() {
     setDrawSelectedVertex(null);
   };
 
-  const handleAddSquare = () => {
-    addDrawObject([
-      { x: -100, y: -100 },
-      { x: 100, y: -100 },
-      { x: 100, y: 100 },
-      { x: -100, y: 100 },
-    ], true);
-  };
+  // Скругление угла инструментом: щелчок по вершине.
+  const handleFilletAt = useCallback((id, index) => {
+    const obj = drawObjects.find((o) => o.id === id);
+    if (!obj) return;
+    const pts = filletVertex(obj.points, obj.closed, index, filletRadius);
+    if (!pts) {
+      notify(tr("Этот угол нельзя скруглить: нужен угол между двумя прямыми рёбрами."), "error");
+      return;
+    }
+    updateDrawObject(id, pts);
+    setDrawSelectedIds([id]);
+    setDrawSelectedVertex(null);
+  }, [drawObjects, filletRadius, updateDrawObject]);
 
-  // Дуга добавляется одной дугой (bulge), а не набором отрезков.
-  const handleAddArc = () => {
-    addDrawObject([{ x: -100, y: 0, bulge: -1 }, { x: 100, y: 0 }], false);
-  };
+  const handleFilletAll = useCallback(() => {
+    if (!drawSelectedIds.length) {
+      notify(tr("Выберите объект, у которого нужно скруглить углы."), "error");
+      return;
+    }
+    setDrawObjects((prev) => prev.map((o) => (drawSelectedIds.includes(o.id) && !o.ellipse
+      ? { ...o, points: filletAll(o.points, o.closed, filletRadius) }
+      : o)));
+    setDrawSelectedVertex(null);
+  }, [drawSelectedIds, filletRadius]);
 
-  // Окружность — настоящая окружность без вершин (две дуги, в DXF — CIRCLE).
-  const handleAddCircle = () => {
-    addDrawObject(circleContour(0, 0, 100), true);
-  };
+  // Поворот выделенных объектов на угол (против часовой) вокруг общего центра.
+  const rotateSelectedObjects = useCallback((deg) => {
+    if (!deg || !drawSelectedIds.length) return;
+    const selected = drawObjects.filter((o) => drawSelectedIds.includes(o.id));
+    const c = pointsCenter(selected.flatMap((o) => objectPolyline(o)));
+    setDrawObjects((prev) => prev.map((o) => (drawSelectedIds.includes(o.id) ? { ...o, points: rotatePoints(o.points, c, deg) } : o)));
+    setDrawSelectedVertex(null);
+  }, [drawObjects, drawSelectedIds]);
 
   useEffect(() => {
     if (!drawMode) return;
@@ -1334,6 +1355,8 @@ export default function DatasheetConstructor() {
               measurements={measurements}
               showDims={showDims}
               onAddMeasurement={addMeasurement}
+              drawShapeOptions={drawShapeOptions}
+              onFilletAt={handleFilletAt}
             />
           )}
           {!activeTab && (
@@ -1399,6 +1422,7 @@ export default function DatasheetConstructor() {
                     index={selectedDrawIndex}
                     selectedVertex={drawSelectedVertex}
                     onSplit={handleSplitDrawObject}
+                    onRotate={rotateSelectedObjects}
                   />
                 </div>
                 <div className="space-y-2 border-t border-zinc-200 pt-3">
@@ -1677,6 +1701,7 @@ export default function DatasheetConstructor() {
                   index={selectedDrawIndex}
                   selectedVertex={drawSelectedVertex}
                   onSplit={handleSplitDrawObject}
+                  onRotate={rotateSelectedObjects}
                 />
               </div>
             </>
@@ -1795,6 +1820,8 @@ export default function DatasheetConstructor() {
               measurements={measurements}
               showDims={showDims}
               onAddMeasurement={addMeasurement}
+              drawShapeOptions={drawShapeOptions}
+              onFilletAt={handleFilletAt}
             />
           )}
           {!drawMode && isEmptyProject && (
@@ -1825,9 +1852,13 @@ export default function DatasheetConstructor() {
                 onClear={clearDrawObjects}
                 onDeleteObject={deleteSelectedObjects}
                 hasSelection={drawSelectedIds.length > 0}
-                onAddSquare={handleAddSquare}
-                onAddArc={handleAddArc}
-                onAddCircle={handleAddCircle}
+                shapeFrom={shapeFrom}
+                onShapeFromChange={setShapeFrom}
+                polygonSides={polygonSides}
+                onPolygonSidesChange={setPolygonSides}
+                filletRadius={filletRadius}
+                onFilletRadiusChange={setFilletRadius}
+                onFilletAll={handleFilletAll}
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
                 onUnion={handleUnionObjects}
