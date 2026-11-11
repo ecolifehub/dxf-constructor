@@ -608,4 +608,13 @@ export const AZ = {
   "Нет связи с AI-сервисом. Проверьте интернет и повторите.": "AI xidməti ilə əlaqə yoxdur. İnterneti yoxlayıb təkrarlayın.",
   "AI не настроен. Сообщите администратору (секреты AI_BASE_URL, AI_API_KEY, AI_MODEL).": "AI qurulmayıb. Administratora bildirin (AI_BASE_URL, AI_API_KEY, AI_MODEL secret-ləri).",
   "Проекты": "Layihələr",
+  "Документы": "Sənədlər",
+  "Документ {0}": "Sənəd {0}",
+  "Новый документ": "Yeni sənəd",
+  "Закрыть документ «{0}»": "«{0}» sənədini bağla",
+  "Закрыть документ «{0}»?": "«{0}» sənədi bağlansın?",
+  "Несохранённые изменения этого документа будут потеряны.": "Bu sənəddə saxlanmamış dəyişikliklər itəcək.",
+  "Название документа": "Sənədin adı",
+  "Проект «{0}» открыт в новом документе": "«{0}» layihəsi yeni sənəddə açıldı",
+  "Откат возможен только в документе, где применён ответ AI.": "Geri qaytarmaq yalnız AI cavabının tətbiq olunduğu sənəddə mümkündür.",
 };

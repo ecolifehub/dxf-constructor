@@ -146,8 +146,12 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
   };
 
   const undo = (message) => {
-    onUndo(message.snapshot);
-    updateMessage(message.id, { state: "undone" });
+    try {
+      onUndo(message.snapshot);
+      updateMessage(message.id, { state: "undone" });
+    } catch (error) {
+      updateMessage(message.id, { error: error.message });
+    }
   };
 
   if (!open && docked) {
