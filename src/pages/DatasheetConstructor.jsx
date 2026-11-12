@@ -43,6 +43,8 @@ import { useStoredState } from '@/hooks/use-stored-state';
 import ContourDrawToolbar from '@/components/datasheet/ContourDrawToolbar';
 import MeasurePanel from '@/components/datasheet/MeasurePanel';
 import GroupHeading from "@/components/datasheet/GroupHeading";
+import LibrarySection from "@/components/datasheet/library/LibrarySection";
+import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
 import AiAssistant from "@/components/datasheet/AiAssistant";
 import SheetTabs from "@/components/datasheet/SheetTabs";
 import StartShapes from "@/components/datasheet/StartShapes";
@@ -514,6 +516,46 @@ export default function DatasheetConstructor() {
   }, []);
 
   useEffect(() => { loadLayouts(); }, [loadLayouts]);
+
+  // Готовые шаблоны: новые названия и удаление — общие для всех (сущность Preset,
+  // id = id готового шаблона).
+  const [presets, setPresets] = useState({});
+  const loadPresets = useCallback(async () => {
+    try {
+      const list = await base44.entities.Preset.list();
+      setPresets(Object.fromEntries((list || []).filter((x) => x && x.id).map((x) => [x.id, x])));
+    } catch (e) {
+      console.error(e);
+    }
+  }, []);
+  useEffect(() => { loadPresets(); }, [loadPresets]);
+  const savePreset = async (id, patch) => {
+    const next = { ...(presets[id] || {}), ...patch, id };
+    setPresets((prev) => ({ ...prev, [id]: next }));
+    try {
+      if (presets[id]) await base44.entities.Preset.update(id, next);
+      else await base44.entities.Preset.create(next);
+    } catch (e) {
+      notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
+      loadPresets();
+    }
+  };
+  // Стандартное название не храним — тогда оно переводится вместе с языком.
+  const renamePreset = (template, name) => savePreset(template.id, { name: name === tr(template.label) ? null : name });
+  const deletePreset = async (template, name) => {
+    if (!await confirmDialog({
+      title: tr("Удалить готовый шаблон «{0}»?", name),
+      description: tr("Он пропадёт у всех пользователей. Вернуть можно ссылкой «восстановить» под списком."),
+      confirmText: tr("Удалить"),
+      destructive: true,
+    })) return;
+    savePreset(template.id, { deleted: true });
+  };
+  const restorePresets = async () => {
+    const ids = Object.values(presets).filter((x) => x.deleted).map((x) => x.id);
+    for (const id of ids) await savePreset(id, { deleted: false });
+  };
+  const builtinProps = { presets, onRename: renamePreset, onDelete: deletePreset, onRestoreDeleted: restorePresets };
 
   // Сохранение в режиме рисования: рисунок уходит одним шаблоном в группу
   // «Рисование» — потом его можно загрузить как обычный макет.
@@ -1078,6 +1120,15 @@ export default function DatasheetConstructor() {
     setViewResetVersion((v) => v + 1);
     setCustomView(false);
   }, [data, setData, drawMode, openAsDrawing]);
+
+  const handleRenameLayout = useCallback(async (layout, name) => {
+    try {
+      await base44.entities.Layout.update(layout.id, { name });
+      await loadLayouts();
+    } catch (e) {
+      notify(tr("Не удалось переименовать: ") + (e.message || e), "error");
+    }
+  }, [loadLayouts]);
 
   const handleDeleteLayout = useCallback(async (layout) => {
     if (!await confirmDialog({ title: tr("Удалить макет «{0}»?", layout.name), confirmText: tr("Удалить"), destructive: true })) return;
@@ -2019,6 +2070,7 @@ export default function DatasheetConstructor() {
                     loading={layoutsLoading}
                     onLoad={handleLoadLayout}
                     onDelete={handleDeleteLayout}
+                    onRename={handleRenameLayout}
                   />
                 </div>
               </>
@@ -2103,7 +2155,7 @@ export default function DatasheetConstructor() {
               <LogOut className="w-3.5 h-3.5" /> {tr("Выход")}
             </Button>
           </div>
-          <div className="mb-4"><BuiltinTemplateList onLoad={(template) => { handleLoadBuiltin(template); setActiveTab(null); }} /></div>
+          <div className="mb-4"><BuiltinTemplateList {...builtinProps} onLoad={(template) => { handleLoadBuiltin(template); setActiveTab(null); }} /></div>
           <TemplateList
             templates={templates}
             loading={loading}
@@ -2121,6 +2173,7 @@ export default function DatasheetConstructor() {
               loading={layoutsLoading}
               onLoad={handleLoadLayout}
               onDelete={handleDeleteLayout}
+              onRename={handleRenameLayout}
             />
           </div>
         </MobileBottomSheet>
@@ -2535,21 +2588,19 @@ export default function DatasheetConstructor() {
             />
             )}
           </div>
-          <div className="ui-card p-3 border-t border-zinc-200">
-            <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
+          <LibrarySection id="layouts" title={tr("Автосохранённые")} count={layouts.length} className="border-t border-zinc-200">
             <LayoutList
               layouts={layouts}
               loading={layoutsLoading}
               onLoad={handleLoadLayout}
               onDelete={handleDeleteLayout}
+              onRename={handleRenameLayout}
             />
-          </div>
-          <div className="ui-card p-3">
-            <GroupHeading className="mb-2">{tr("Готовые шаблоны")}</GroupHeading>
-            <BuiltinTemplateList onLoad={handleLoadBuiltin} />
-          </div>
-          <div className="ui-card p-3">
-            <GroupHeading count={templates.length} className="mb-2">{tr("Шаблоны")}</GroupHeading>
+          </LibrarySection>
+          <LibrarySection id="builtin" title={tr("Готовые шаблоны")} count={BUILTIN_TEMPLATES.filter((t) => !presets[t.id]?.deleted).length}>
+            <BuiltinTemplateList {...builtinProps} onLoad={handleLoadBuiltin} />
+          </LibrarySection>
+          <LibrarySection id="templates" title={tr("Шаблоны")} count={templates.length}>
             <TemplateList
               templates={templates}
               loading={loading}
@@ -2560,7 +2611,7 @@ export default function DatasheetConstructor() {
               onDuplicate={handleDuplicate}
               onRename={handleRename}
             />
-          </div>
+          </LibrarySection>
         </aside>
       </div>
       <SheetTabs
