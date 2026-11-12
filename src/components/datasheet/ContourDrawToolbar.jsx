@@ -441,7 +441,7 @@ export default function ContourDrawToolbar({
       <ToolButton
         icon={Spline}
         name={tr("Дуга")}
-        label={tr("Дуга по трём точкам: протяните от начала к концу, затем мышью задайте изгиб и щёлкните (Esc — отмена)")}
+        label={tr("Дуга по трём точкам: начало, точка на дуге, конец (Esc — отмена)")}
         active={drawTool === "arc"}
         onClick={() => onToolChange?.("arc")}
       />

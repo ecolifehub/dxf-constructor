@@ -1221,15 +1221,17 @@ export default function ModelViewer3D({
           return;
         }
 
-        // Дуга по трём точкам: протянуть (или щёлкнуть) начало и конец, затем
-        // мышью задать изгиб и щёлкнуть. Esc — отмена.
+        // Дуга по трём точкам, как в CAD: начало → точка на дуге → конец.
+        // Первые две точки можно протянуть или щёлкнуть. Esc — отмена.
         if (tool === "arc") {
           const st = stateRef.current;
           if (!st.arcDraft) st.pointTargets = null;
           const p = snapDrawPoint(mm, e);
           const d = st.arcDraft;
-          if (d && d.phase === "bend") {
-            const pts = arcThrough(d.start, d.end, p);
+          const near = (q) => Math.hypot(p.x - q.x, p.y - q.y) < 0.5;
+          if (d && d.phase === "end") {
+            if (near(d.start) || near(d.mid)) return;
+            const pts = arcThrough(d.start, p, d.mid);
             st.arcDraft = null;
             clearShapePreview();
             // Иначе браузер после нажатия заберёт фокус у полей размеров.
@@ -1238,9 +1240,9 @@ export default function ModelViewer3D({
             if (id) openArcPrompt(id, pts, e);
             return;
           }
-          if (d && d.phase === "awaitEnd") {
-            if (Math.hypot(p.x - d.start.x, p.y - d.start.y) < 0.5) return;
-            st.arcDraft = { ...d, end: p, phase: "bend", fromClick: true };
+          if (d && d.phase === "awaitMid") {
+            if (near(d.start)) return;
+            st.arcDraft = { ...d, mid: p, phase: "end" };
             return;
           }
           st.arcDraft = { start: p, startClient: { x: e.clientX, y: e.clientY }, phase: "drag" };
@@ -1643,8 +1645,8 @@ export default function ModelViewer3D({
         const mm = screenToMm(e);
         if (!mm) return;
         const p = snapDrawPoint(mm, e);
-        if (d.phase === "bend") {
-          const pts = arcThrough(d.start, d.end, p);
+        if (d.phase === "end") {
+          const pts = arcThrough(d.start, p, d.mid);
           renderShapePreview({ points: pts, closed: false, label: arcLabel(pts) }, p);
         } else {
           const pts = [d.start, p];
@@ -2001,8 +2003,8 @@ export default function ModelViewer3D({
       if (ad && ad.phase === "drag") {
         const mm = screenToMm(e);
         const moved = Math.hypot(e.clientX - ad.startClient.x, e.clientY - ad.startClient.y) >= 4;
-        if (moved && mm) stateRef.current.arcDraft = { ...ad, end: snapDrawPoint(mm, e), phase: "bend" };
-        else stateRef.current.arcDraft = { ...ad, phase: "awaitEnd" };
+        if (moved && mm) stateRef.current.arcDraft = { ...ad, mid: snapDrawPoint(mm, e), phase: "end" };
+        else stateRef.current.arcDraft = { ...ad, phase: "awaitMid" };
         clearGuides();
         return;
       }
