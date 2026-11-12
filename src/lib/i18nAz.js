@@ -875,7 +875,7 @@ export const AZ = {
   "Импорт": "İdxal",
   "DXF / PLT — контур отдельной фигурой в центр площадки, без изменения масштаба. Картинка (PNG, JPG, PDF) — подложка под рисунком: по ней можно обводить и спрашивать AI. DXF с одним объектом можно сохранить в «Готовые шаблоны».": "DXF / PLT — kontur ayrıca fiqur kimi meydançanın mərkəzinə, miqyas dəyişmədən. Şəkil (PNG, JPG, PDF) — rəsmin altında altlıq: onun üzərindən çəkmək və AI-dan soruşmaq olar. Bir obyektli DXF-i «Hazır şablonlar»-a saxlamaq olar.",
   "Файл DXF, PLT или картинка": "DXF, PLT faylı və ya şəkil",
-  "Картинка ляжет под рисунок по центру листа. Размер, видимость и масштаб по двум точкам — в панели картинки справа внизу. Скриншот или скопированную картинку можно вставить прямо на лист: Ctrl+V.": "Şəkil vərəqin mərkəzində rəsmin altına düşəcək. Ölçü, görünmə və iki nöqtə ilə miqyas — sağ aşağıdakı şəkil panelində. Skrinşotu və ya kopyalanmış şəkli birbaşa vərəqə yapışdırmaq olar: Ctrl+V.",
+  "Картинка ляжет под рисунок: первая — по центру листа, следующие — рядом. Размер, видимость и масштаб по двум точкам — в панели картинки справа внизу. Скриншот или скопированную картинку можно вставить прямо на лист: Ctrl+V.": "Şəkil rəsmin altına düşəcək: birincisi vərəqin ortasına, növbətilər yanına. Ölçü, görünmə və iki nöqtə ilə miqyas — sağ aşağıdakı şəkil panelində. Skrinşotu və ya kopyalanmış şəkli birbaşa vərəqə yapışdırmaq olar: Ctrl+V.",
   "Добавить картинку": "Şəkli əlavə et",
   "Заменить картинку?": "Şəkil əvəz edilsin?",
   "На листе уже есть картинка «{0}». Новая заменит её.": "Vərəqdə artıq «{0}» şəkli var. Yenisi onu əvəz edəcək.",

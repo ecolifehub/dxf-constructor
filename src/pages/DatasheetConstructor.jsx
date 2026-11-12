@@ -31,7 +31,7 @@ import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle } from '@/lib/contourArcs';
 import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
 import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
-import { bgAiInfo, bgCalibrate, fitBackground } from "@/lib/bgImage";
+import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
 import SheetNotes from "@/components/datasheet/SheetNotes";
 import MoveCopyPanel from "@/components/datasheet/MoveCopyPanel";
@@ -191,7 +191,7 @@ function takeLanguageCarry() {
       sheets: Array.isArray(carry.sheets) ? carry.sheets : null,
       books: Array.isArray(carry.books) ? carry.books : null,
       activeSheetId: carry.activeSheetId ?? null,
-      bgImage: validBg(carry.bgImage),
+      bgImages: validBgList(carry.bgImages, carry.bgImage),
       notes: validNotes(carry.notes),
     };
   } catch {
@@ -199,13 +199,7 @@ function takeLanguageCarry() {
   }
 }
 
-// Картинка-подложка из сохранённого проекта (или null).
-function validBg(b) {
-  return b && typeof b.src === "string" && b.src.startsWith("data:image/") && b.w > 0 && b.h > 0
-    ? { opacity: 0.6, hidden: false, locked: false, calibrated: false, ...b, x: Number(b.x) || 0, y: Number(b.y) || 0 }
-    : null;
-}
-// В шаблоны и книги картинка уходит, пока она не слишком большая (лимит записи).
+// В шаблоны и книги картинки уходят, пока их общий размер в лимите записи.
 const BG_SAVE_LIMIT = 350 * 1024;
 
 // Вкладки: каждая — отдельный проект. Неактивная вкладка хранит снимок
@@ -246,7 +240,7 @@ function snapFromProject(p, fallbackPlane) {
     drawSource: { figures: null, objects: null },
     projectTemplateId: p?.projectTemplateId ?? null,
     measurements: [],
-    bgImage: validBg(p?.bgImage),
+    bgImages: validBgList(p?.bgImages, p?.bgImage),
     notes: validNotes(p?.notes),
   };
 }
@@ -257,7 +251,10 @@ const projectFromSnap = (snap) => ({
   workPlane: snap.workPlane,
   viewMode: snap.viewMode,
   ...(snap.drawObjects?.length ? { drawObjects: snap.drawObjects } : {}),
-  ...(snap.bgImage && snap.bgImage.src.length <= BG_SAVE_LIMIT ? { bgImage: snap.bgImage } : {}),
+  ...(() => {
+    const list = bgsForSave(snap.bgImages, BG_SAVE_LIMIT);
+    return list.length ? { bgImages: list } : {};
+  })(),
   ...(snap.notes?.length ? { notes: snap.notes } : {}),
 });
 
@@ -391,10 +388,12 @@ export default function DatasheetConstructor() {
   const [measurements, setMeasurements] = useState([]);
   const [showDims, setShowDims] = useState(false);
   // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
-  const [bgImage, setBgImage] = useState(() => carry?.bgImage || null);
+  // Несколько картинок на листе; выделена одна — её правит панель справа внизу.
+  const [bgImages, setBgImages] = useState(() => carry?.bgImages || []);
+  const [bgSelectedId, setBgSelectedId] = useState(null);
+  const bgImage = bgImages.find((b) => b.id === bgSelectedId) || null;
   // Примечания листа: текстовые поля поверх чертежа (src/lib/sheetNotes.js).
   const [notes, setNotes] = useState(() => carry?.notes || []);
-  const [bgSelected, setBgSelected] = useState(false);
   const [bgCalibrating, setBgCalibrating] = useState(false);
   const aiRequestRef = useRef(null);
   const [layouts, setLayouts] = useState([]);
@@ -878,19 +877,25 @@ export default function DatasheetConstructor() {
     setReverseError('');
   };
 
-  // Картинка из «Импорта» ложится подложкой по центру листа (заменяет прежнюю).
+  // Картинка из «Импорта» или Ctrl+V добавляется подложкой к уже лежащим:
+  // первая — по центру на 90 % листа, следующие — в половину листа и на свободное место.
   const handleImportImage = async (pic) => {
-    if (bgImage && !(await confirmDialog({
-      title: tr("Заменить картинку?"),
-      description: tr("На листе уже есть картинка «{0}». Новая заменит её.", bgImage.name || ""),
-      confirmText: tr("Заменить"),
-    }))) return;
-    setBgImage({ src: pic.src, name: pic.name, ...fitBackground(pic.pxW, pic.pxH, workPlane), opacity: 0.6, hidden: false, locked: false, calibrated: false });
-    setBgSelected(true);
+    const id = makeBgId();
+    setBgImages((prev) => {
+      let place = fitBackground(pic.pxW, pic.pxH, workPlane);
+      if (prev.length) {
+        const half = fitBackground(pic.pxW, pic.pxH, { width: workPlane.width / 2, height: workPlane.height / 2 });
+        const spot = placeBox(prev.map(bgBox), { minX: -half.w / 2, maxX: half.w / 2, minY: -half.h / 2, maxY: half.h / 2 }, workPlane);
+        place = { ...half, x: spot.offsetX, y: spot.offsetY };
+      }
+      return [...prev, { id, src: pic.src, name: pic.name, ...place, opacity: 0.6, hidden: false, locked: false, calibrated: false }];
+    });
+    setBgSelectedId(id);
     setViewResetVersion((v) => v + 1);
     notify(tr("Картинка «{0}» добавлена подложкой. Задайте масштаб «По двум точкам», чтобы размеры были точными.", pic.name), "success");
   };
-  const changeBg = (patch) => setBgImage((prev) => (prev ? { ...prev, ...patch } : prev));
+  const updateBg = (id, patch) => setBgImages((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+  const changeBg = (patch) => { if (bgSelectedId) updateBg(bgSelectedId, patch); };
   // Ctrl+V с картинкой в буфере (скриншот, копия из браузера или Word) — подложка
   // на лист, как через «Импорт». Поля ввода, примечания и чат AI вставляют сами.
   const pasteImageRef = useRef(null);
@@ -920,14 +925,16 @@ export default function DatasheetConstructor() {
   // Новое примечание — внизу справа (над плашкой картинки), курсор сразу в нём.
   const addNote = () => {
     const id = makeNoteId();
-    setNotes((list) => [...list, { id, html: "", right: 12 + list.length * 16, bottom: (bgImage ? 52 : 12) + list.length * 16, w: 300, h: 150, cw: 0, ch: 0 }]);
+    setNotes((list) => [...list, { id, html: "", right: 12 + list.length * 16, bottom: (bgImages.length ? 52 : 12) + list.length * 16, w: 300, h: 150, cw: 0, ch: 0 }]);
     setTimeout(() => document.querySelector(`[data-note="${id}"] [role=textbox]`)?.focus(), 50);
   };
 
   const deleteBg = async () => {
-    if (!(await confirmDialog({ title: tr("Удалить картинку?"), description: tr("Картинка «{0}» будет убрана с листа.", bgImage?.name || ""), confirmText: tr("Удалить") }))) return;
-    setBgImage(null);
-    setBgSelected(false);
+    if (!bgImage) return;
+    if (!(await confirmDialog({ title: tr("Удалить картинку?"), description: tr("Картинка «{0}» будет убрана с листа.", bgImage.name || ""), confirmText: tr("Удалить") }))) return;
+    const id = bgImage.id;
+    setBgImages((prev) => prev.filter((b) => b.id !== id));
+    setBgSelectedId(null);
     setBgCalibrating(false);
   };
   const handleBgCalibrate = async (a, b) => {
@@ -950,8 +957,8 @@ export default function DatasheetConstructor() {
       notify(tr("Введите расстояние числом больше нуля."), "error");
       return;
     }
-    setBgImage(next);
-    setBgSelected(true);
+    updateBg(next.id, next);
+    setBgSelectedId(next.id);
     notify(tr("Масштаб картинки задан: ширина {0} мм.", Math.round(next.w)), "success");
   };
   // Выделенная картинка уходит в AI-помощник вложением; AI знает, где она лежит.
@@ -1051,7 +1058,7 @@ export default function DatasheetConstructor() {
         project: x.id === currentSheetId ? null : projectFromSnap(x.snap || emptySnap()),
       })),
       activeSheetId: currentSheetId,
-      bgImage,
+      bgImages,
       notes,
     });
     if (saved) {
@@ -1677,14 +1684,14 @@ export default function DatasheetConstructor() {
   // ---- Вкладки и книги ----
   const captureSheet = () => ({
     figures, activeIndex, workPlane, viewMode, drawObjects,
-    drawSource: drawSourceRef.current, projectTemplateId, measurements, bgImage, notes,
+    drawSource: drawSourceRef.current, projectTemplateId, measurements, bgImages, notes,
     modelHistory: modelHistoryRef.current, drawHistory: drawHistoryRef.current,
   });
   const emptySnap = () => ({
     figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane, viewMode: "model", drawObjects: [],
-    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImage: null, notes: [],
+    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImages: [], notes: [],
   });
-  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !snap.bgImage && !(snap.notes || []).length);
+  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !(snap.bgImages || []).length && !(snap.notes || []).length);
   const sheetSnap = (sheet) => (sheet.id === currentSheetId ? captureSheet() : sheet.snap || emptySnap());
   const applySheetSnap = (snap) => {
     const x = snap || emptySnap();
@@ -1699,9 +1706,9 @@ export default function DatasheetConstructor() {
     setDrawObjects(x.drawObjects);
     setProjectTemplateId(x.projectTemplateId ?? null);
     setMeasurements(x.measurements || []);
-    setBgImage(x.bgImage || null);
+    setBgImages(x.bgImages || []);
     setNotes(x.notes || []);
-    setBgSelected(false);
+    setBgSelectedId(null);
     setBgCalibrating(false);
     setDrawSelectedIds([]);
     setDrawSelectedVertex(null);
@@ -2192,10 +2199,10 @@ export default function DatasheetConstructor() {
             <ModelViewer3D
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
-              bgImage={bgImage}
-              bgSelected={bgSelected}
-              onBgChange={(next) => setBgImage(next)}
-              onBgSelect={setBgSelected}
+              bgImages={bgImages}
+              bgSelectedId={bgSelectedId}
+              onBgChange={(next) => next?.id && updateBg(next.id, next)}
+              onBgSelect={setBgSelectedId}
               bgCalibrating={bgCalibrating}
               onBgCalibrate={handleBgCalibrate}
               viewResetVersion={viewResetVersion}
@@ -2697,10 +2704,10 @@ export default function DatasheetConstructor() {
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
               onAddNote={addNote}
-              bgImage={bgImage}
-              bgSelected={bgSelected}
-              onBgChange={(next) => setBgImage(next)}
-              onBgSelect={setBgSelected}
+              bgImages={bgImages}
+              bgSelectedId={bgSelectedId}
+              onBgChange={(next) => next?.id && updateBg(next.id, next)}
+              onBgSelect={setBgSelectedId}
               bgCalibrating={bgCalibrating}
               onBgCalibrate={handleBgCalibrate}
               viewResetVersion={viewResetVersion}
@@ -2749,7 +2756,7 @@ export default function DatasheetConstructor() {
               onEditDimension={handleEditDimensionLabel}
             />
           )}
-          {!drawMode && isEmptyProject && !bgImage && (
+          {!drawMode && isEmptyProject && !bgImages.length && (
             <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
               <div className="pointer-events-auto w-[380px] max-w-[calc(100%-32px)] rounded-xl border border-zinc-200 bg-white/95 p-5 shadow-lg backdrop-blur">
                 <h2 className="text-base font-semibold text-zinc-900">{tr("С чего начать")}</h2>
@@ -2765,11 +2772,12 @@ export default function DatasheetConstructor() {
           )}
           <SheetNotes notes={notes} onChange={setNotes} />
           <BackgroundImagePanel
+            images={bgImages}
             bg={bgImage}
-            selected={bgSelected}
             calibrating={bgCalibrating}
             onChange={changeBg}
-            onSelect={setBgSelected}
+            onToggleHidden={(id) => updateBg(id, { hidden: !bgImages.find((b) => b.id === id)?.hidden })}
+            onSelect={setBgSelectedId}
             onDelete={deleteBg}
             onCalibrateStart={() => setBgCalibrating(true)}
             onCalibrateCancel={() => setBgCalibrating(false)}

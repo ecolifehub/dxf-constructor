@@ -19,7 +19,7 @@ import {
 import ViewerChips from "./ViewerChips";
 import { makeTextSprite, drawLabel, measureText, measureInfo, dimensionLabels, pickLabelSprite, fmtMm } from "@/lib/measureLabels";
 import { tr } from "@/lib/i18n";
-import { bgContains, bgCornerAt, bgCorners, bgResize } from "@/lib/bgImage";
+import { bgAt, bgContains, bgCornerAt, bgCorners, bgResize } from "@/lib/bgImage";
 import { useStoredState } from "@/hooks/use-stored-state";
 
 function makeNumberSprite(num, color) {
@@ -286,8 +286,8 @@ export default function ModelViewer3D({
   onFilletAt = () => {},
   onEditDimension = null,
   onShapeDrawn = null,
-  bgImage = null,
-  bgSelected = false,
+  bgImages = [],
+  bgSelectedId = null,
   onBgChange = () => {},
   onBgSelect = () => {},
   bgCalibrating = false,
@@ -321,29 +321,38 @@ export default function ModelViewer3D({
       st.bgGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
       st.bgGroup = null;
     }
-    const bg = st.bgLive || st.bgImage;
     const pc = st.planeCorner;
     const cs = st.commonScale;
-    if (!bg || bg.hidden || !bg.src || !pc || !cs) return;
-    if (st.bgTex?.src !== bg.src) {
-      st.bgTex?.tex.dispose();
-      const tex = new THREE.TextureLoader().load(bg.src);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      st.bgTex = { src: bg.src, tex };
-    }
+    // Перетаскиваемая картинка рисуется с живыми координатами.
+    const live = st.bgLive;
+    const list = (st.bgImages || []).map((b) => (live && b.id === live.id ? live : b)).filter((b) => b && !b.hidden && b.src);
+    // Текстуры — по src: лишние освобождаются.
+    st.bgTex = st.bgTex instanceof Map ? st.bgTex : new Map();
+    const want = new Set(list.map((b) => b.src));
+    for (const [src, tex] of st.bgTex) if (!want.has(src)) { tex.dispose(); st.bgTex.delete(src); }
+    if (!list.length || !pc || !cs) return;
     const y = -60 + 0.15;
     const group = new THREE.Group();
-    const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(1, 1),
-      new THREE.MeshBasicMaterial({ map: st.bgTex.tex, transparent: true, opacity: Number.isFinite(bg.opacity) ? bg.opacity : 0.6, side: THREE.DoubleSide, depthTest: false, depthWrite: false })
-    );
-    mesh.rotation.x = -Math.PI / 2;
-    // Верх картинки — к верху экрана, правый край — вправо (как у сетки и линеек).
-    mesh.scale.set(bg.w * cs * pc.dirX, bg.h * cs * pc.dirZ, 1);
-    mesh.position.set(bg.x * cs, y, bg.y * cs);
-    mesh.renderOrder = -0.8;
-    group.add(mesh);
-    if (st.bgSelected) {
+    list.forEach((b, i) => {
+      if (!st.bgTex.has(b.src)) {
+        const tex = new THREE.TextureLoader().load(b.src);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        st.bgTex.set(b.src, tex);
+      }
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({ map: st.bgTex.get(b.src), transparent: true, opacity: Number.isFinite(b.opacity) ? b.opacity : 0.6, side: THREE.DoubleSide, depthTest: false, depthWrite: false })
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      // Верх картинки — к верху экрана, правый край — вправо (как у сетки и линеек).
+      mesh.scale.set(b.w * cs * pc.dirX, b.h * cs * pc.dirZ, 1);
+      mesh.position.set(b.x * cs, y, b.y * cs);
+      // Порядок в списке — порядок наложения: последняя сверху.
+      mesh.renderOrder = -0.9 + i * 0.001;
+      group.add(mesh);
+    });
+    const bg = list.find((b) => b.id === st.bgSelectedId);
+    if (bg) {
       const pts = bgCorners(bg).map((c) => new THREE.Vector3(c.x * cs, y + 0.5, c.y * cs));
       const frame = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false, depthWrite: false }));
       frame.renderOrder = 13;
@@ -361,7 +370,7 @@ export default function ModelViewer3D({
   useEffect(() => {
     rebuildBg();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bgImage, bgSelected]);
+  }, [bgImages, bgSelectedId]);
   // Масштаб по двум точкам: отмена убирает начатую линию.
   useEffect(() => {
     if (bgCalibrating) return;
@@ -398,8 +407,8 @@ export default function ModelViewer3D({
   stateRef.current.onFilletAt = onFilletAt;
   stateRef.current.onEditDimension = onEditDimension;
   stateRef.current.onShapeDrawn = onShapeDrawn;
-  stateRef.current.bgImage = bgImage;
-  stateRef.current.bgSelected = bgSelected;
+  stateRef.current.bgImages = bgImages;
+  stateRef.current.bgSelectedId = bgSelectedId;
   stateRef.current.onBgChange = onBgChange;
   stateRef.current.onBgSelect = onBgSelect;
   stateRef.current.bgCalibrating = bgCalibrating;
@@ -1085,15 +1094,18 @@ export default function ModelViewer3D({
       const cs = stateRef.current.commonScale || 1;
       return s ? { x: s.x / cs, y: s.z / cs } : null;
     };
+    // Выделенная видимая картинка (её тянут и масштабируют).
     const bgVisible = () => {
-      const b = stateRef.current.bgImage;
+      const st = stateRef.current;
+      const b = (st.bgImages || []).find((x) => x.id === st.bgSelectedId);
       return b && !b.hidden ? b : null;
     };
+    const bgUnder = (p) => (p ? bgAt(stateRef.current.bgImages, p) : null);
     // Угол выделенной подложки — масштаб (пропорции сохраняются).
     const startBgCorner = (e, p) => {
       const st = stateRef.current;
       const bg = bgVisible();
-      if (!bg || !p || !st.bgSelected || bg.locked) return false;
+      if (!bg || !p || bg.locked) return false;
       const q = planMm({ clientX: e.clientX + 10, clientY: e.clientY });
       const tol = q ? Math.hypot(q.x - p.x, q.y - p.y) : 10;
       const corner = bgCornerAt(bg, p, tol);
@@ -1105,12 +1117,13 @@ export default function ModelViewer3D({
     const startBgMove = (p) => {
       const st = stateRef.current;
       const bg = bgVisible();
-      if (!bg || !p || !st.bgSelected || bg.locked || !bgContains(bg, p)) return false;
+      // Тянется выделенная, если она под курсором верхняя (иначе щелчок выделит другую).
+      if (!bg || !p || bg.locked || !bgContains(bg, p) || bgUnder(p)?.id !== bg.id) return false;
       st.bgDrag = { kind: "move", start: p, base: bg };
       return true;
     };
     const deselectBg = () => {
-      if (stateRef.current.bgSelected) stateRef.current.onBgSelect?.(false);
+      if (stateRef.current.bgSelectedId) stateRef.current.onBgSelect?.(null);
     };
 
     // Длина объекта — его «вес» при выборе: короткий отрезок важнее длинной детали.
@@ -1427,10 +1440,10 @@ export default function ModelViewer3D({
               stateRef.current.onSelectVertex?.(null);
             }
             // Щелчок по картинке-подложке выделяет её; вне её — снимает выделение.
-            const onBg = bgContains(bgVisible(), pm);
+            const onBg = bgUnder(pm);
             if (!onBg) deselectBg();
             // Протягивание с пустого места — выделение рамкой.
-            stateRef.current.boxSelect = { startClient: { x: e.clientX, y: e.clientY }, startMm: mm, additive, active: false, bgClick: onBg };
+            stateRef.current.boxSelect = { startClient: { x: e.clientX, y: e.clientY }, startMm: mm, additive, active: false, bgClick: onBg?.id || null };
             return;
           }
           deselectBg();
@@ -1587,7 +1600,8 @@ export default function ModelViewer3D({
         }
         // Пустое место: картинка-подложка выделяется щелчком, выделенная — тянется.
         if (startBgMove(pm)) return;
-        if (bgContains(bgVisible(), pm)) stateRef.current.onBgSelect?.(true);
+        const hitBg = bgUnder(pm);
+        if (hitBg) stateRef.current.onBgSelect?.(hitBg.id);
         else deselectBg();
         return;
       }
@@ -2060,7 +2074,7 @@ export default function ModelViewer3D({
       if (bs) {
         stateRef.current.boxSelect = null;
         if (selectBoxRef.current) selectBoxRef.current.style.display = "none";
-        if (!bs.active && bs.bgClick) stateRef.current.onBgSelect?.(true);
+        if (!bs.active && bs.bgClick) stateRef.current.onBgSelect?.(bs.bgClick);
         const end = bs.active ? screenToMm(e) : null;
         if (end) {
           const rect = {

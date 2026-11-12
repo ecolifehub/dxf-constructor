@@ -37,9 +37,36 @@ function SizeField({ label, value, onCommit }) {
   );
 }
 
-// Картинка-подложка: показать/скрыть, размер, прозрачность, масштаб по двум
-// точкам, закрепление, вопрос AI по картинке, удаление.
-export default function BackgroundImagePanel({ bg, selected, calibrating, onChange, onSelect, onDelete, onCalibrateStart, onCalibrateCancel, onAskAi }) {
+// Картинки-подложки листа. Ничего не выделено — список всех картинок (показать /
+// скрыть, выделить). Выделена одна — её панель: размер, прозрачность, масштаб
+// по двум точкам, закрепление, вопрос AI, удаление.
+export default function BackgroundImagePanel({ images = [], bg, calibrating, onChange, onToggleHidden, onSelect, onDelete, onCalibrateStart, onCalibrateCancel, onAskAi }) {
+  if (!images.length) return null;
+  if (!bg && !calibrating) {
+    return (
+      <div className="absolute bottom-3 right-3 z-20 flex max-h-[45%] w-[260px] flex-col items-end gap-1 overflow-y-auto">
+        {images.map((b) => (
+          <div key={b.id} className="flex w-full items-center gap-1 rounded-full border border-zinc-200 bg-white/95 py-0.5 pl-3 pr-1 text-xs shadow">
+            <ImageIcon className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+            <button type="button" className={`min-w-0 flex-1 truncate text-left hover:text-zinc-900 ${b.hidden ? "text-zinc-400" : "text-zinc-700"}`} onClick={() => onSelect(b.id)} title={tr("Настроить картинку")}>
+              {b.name || tr("Картинка")}
+            </button>
+            <Button
+              size="icon" variant="ghost" className="h-7 w-7 shrink-0"
+              onClick={() => onToggleHidden(b.id)}
+              title={b.hidden ? tr("Показать картинку") : tr("Скрыть картинку")}
+              aria-label={b.hidden ? tr("Показать картинку") : tr("Скрыть картинку")}
+            >
+              {b.hidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </Button>
+            <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" onClick={() => onSelect(b.id)} title={tr("Настроить картинку")} aria-label={tr("Настроить картинку")}>
+              <Settings2 className="h-4 w-4" />
+            </Button>
+          </div>
+        ))}
+      </div>
+    );
+  }
   if (!bg) return null;
   const eye = (
     <Button
@@ -62,21 +89,6 @@ export default function BackgroundImagePanel({ bg, selected, calibrating, onChan
     );
   }
 
-  if (!selected) {
-    return (
-      <div className="absolute bottom-3 right-3 z-20 flex max-w-[260px] items-center gap-1 rounded-full border border-zinc-200 bg-white/95 py-0.5 pl-3 pr-1 text-xs shadow">
-        <ImageIcon className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-        <button type="button" className="min-w-0 truncate text-left text-zinc-700 hover:text-zinc-900" onClick={() => onSelect(true)} title={tr("Настроить картинку")}>
-          {bg.name || tr("Картинка")}
-        </button>
-        {eye}
-        <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" onClick={() => onSelect(true)} title={tr("Настроить картинку")} aria-label={tr("Настроить картинку")}>
-          <Settings2 className="h-4 w-4" />
-        </Button>
-      </div>
-    );
-  }
-
   const opacity = Math.round((Number.isFinite(bg.opacity) ? bg.opacity : 0.6) * 100);
   return (
     <div className="absolute bottom-3 right-3 z-20 w-[300px] space-y-2 rounded-lg border border-blue-200 bg-white p-3 text-xs shadow-lg" onMouseDown={(e) => e.stopPropagation()}>
@@ -84,7 +96,7 @@ export default function BackgroundImagePanel({ bg, selected, calibrating, onChan
         <ImageIcon className="h-4 w-4 shrink-0 text-blue-600" />
         <div className="min-w-0 flex-1 truncate font-semibold text-zinc-900" title={bg.name}>{bg.name || tr("Картинка")}</div>
         {eye}
-        <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" onClick={() => onSelect(false)} title={tr("Закрыть")} aria-label={tr("Закрыть")}>
+        <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" onClick={() => onSelect(null)} title={tr("Закрыть")} aria-label={tr("Закрыть")}>
           <X className="h-4 w-4" />
         </Button>
       </div>
