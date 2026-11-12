@@ -182,8 +182,8 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
     // Черновик: последний ответ с действиями, ещё не применённый. Новое сообщение
     // его уточняет — модель видит его результат, и ответы складываются в один.
     const lastAssistant = [...base].reverse().find((m) => m.role === "assistant");
-    const draft = lastAssistant?.state === "ready" && lastAssistant.actions.length ? lastAssistant : null;
-    const draftActions = draft ? draft.actions : [];
+    // Ответ, который не удалось применить, черновиком не считается.
+    let draft = lastAssistant?.state === "ready" && !lastAssistant.error && lastAssistant.actions.length ? lastAssistant : null;
     // Рисунок последнего вложения снова уходит модели, пока идёт уточнение.
     const recent = base.slice(-20).reverse().find((m) => m.role === "user" && m.images?.length);
     const images = att?.images || (recent ? recent.images : null);
@@ -191,9 +191,19 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
     // Ответы на уточнения: AI по-прежнему знает, где лежит картинка-подложка.
     const ctxAttachment = att || (recent?.attachment?.background ? { kind: "image", name: recent.attachment.name, background: recent.attachment.background } : null);
     const history = [...base, userMessage];
+    // Контекст для модели. Если черновик уже не применяется к рисунку (например,
+    // его объект удалён), запрос уходит без черновика — иначе чат «зависает».
+    let context;
+    try {
+      context = getContext(ctxAttachment, draft ? draft.actions : []);
+    } catch {
+      if (draft) setMessages((prev) => prev.map((m) => (m.id === draft.id ? { ...m, state: "stale" } : m)));
+      draft = null;
+      context = getContext(ctxAttachment, []);
+    }
     const merge = (actions) => {
       if (draft && actions.length) setMessages((prev) => prev.map((m) => (m.id === draft.id ? { ...m, state: "merged" } : m)));
-      return draft && actions.length ? [...draftActions, ...actions] : actions;
+      return draft && actions.length ? [...draft.actions, ...actions] : actions;
     };
     setMessages(history);
     if (value === input) {
@@ -219,7 +229,7 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
             role: m.role,
             content: m.attachment ? `${historyContent(m)}\n[${tr("Вложение")}: ${m.attachment.name}]` : historyContent(m),
           })),
-          context: getContext(ctxAttachment, draftActions),
+          context,
           images: images?.map(({ media, data }) => ({ media, data })),
         }),
       });

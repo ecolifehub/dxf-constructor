@@ -214,6 +214,16 @@ test('assistent tarixçəsi JSON kimi, əməliyyatlarla gedir', () => {
   assert.equal(historyContent({ role: 'assistant', content: '', steps: [], actions: [], error: 'x' }), '');
 });
 
+test('tarixçədə cavabın taleyi: ləğv edilib / tətbiq alınmayıb — modeli o obyektlərə istinad etməkdən saxlayır', () => {
+  const actions = [{ type: 'draw_delete', index: 1 }];
+  const status = (m) => JSON.parse(historyContent({ role: 'assistant', content: 'ok', steps: [], options: [], actions, ...m })).status;
+  assert.equal(status({ state: 'undone' }), 'undone');
+  assert.equal(status({ state: 'applied' }), 'applied');
+  assert.equal(status({ state: 'ready' }), 'not_applied');
+  assert.equal(status({ state: 'ready', error: 'Obyekt tapılmadı: 1' }), 'failed');
+  assert.equal(status({ state: 'stale' }), 'failed');
+});
+
 test('böyük tarixçə JSON olaraq qalır və serverin limitinə sığır', () => {
   const data = { construction_type: 'custom', custom_contour: { polygons: [{ outer: Array.from({ length: 900 }, (_, i) => ({ x: i, y: i })) }] } };
   const text = historyContent({ role: 'assistant', content: 'ok', steps: [], actions: [{ type: 'add_figure', data }] });

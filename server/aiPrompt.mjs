@@ -94,6 +94,10 @@ ATTACHMENTS (state.attachment)
   - calibrated false: the scale is only approximate. Ask the main real size first (options: the size measured on the picture first, marked "по картинке"). When real sizes differ from the picture, keep each shape's position (its centre over the picture's shape) and use the real sizes, and say in reply that the picture scale differs (the user can set it with «По двум точкам»).
   - Sizes measured on the picture are rounded to 1 mm; do not present them as written on the picture.
 
+EARLIER ANSWERS
+- Your earlier answers in the conversation may carry "status": "applied" (their changes are in the drawing now), "merged" (joined into a later answer), "undone" (the user undid them), "failed" (applying them failed) or "not_applied". Undone, failed and not applied answers changed nothing: the objects they added do not exist.
+- Take object numbers only from state.drawing (and state.figures), never from earlier answers. When the user refines an undone, failed or not applied answer, draw the whole result again (draw_add with the corrected shape) instead of changing an object that does not exist.
+
 DRAFT (state.draft present)
 - Your previous answer has not been applied yet; the drawing already shows its result (drawing.draft.newObjects are the objects it adds). The user's message continues the same request: refine that result. Change those objects with draw_resize, draw_move, draw_replace or draw_delete by their numbers. Do not draw them again and do not repeat the previous actions: your actions are added after them and the user applies everything at once.
 - A short answer like "200×800", "внутренний 300 на 1000" or a pressed option refers to the shape you asked about.
