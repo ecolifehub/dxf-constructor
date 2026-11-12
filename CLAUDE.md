@@ -14,7 +14,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-12):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-11-12, PR #11-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -46,6 +46,13 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #11** (2026-11-12, canlıdadır):
+  - Deşiklər bir blokda (`HoleSettings.jsx`): «Вдоль контура» və «У линий реза» (əvvəlki optimallaşdırma). `optimizePieceHoles` düzəldildi: iki kəsiyin küncündə tək deşik, üst-üstə düşən deşik yoxdur, 0 dəyəri qəbul olunur, papa-mamadan sonra kənara çıxan deşiklər silinir. DXF görünüşlərində deşiklər və yumru künclər görünür.
+  - «Экспорт» menyusu (`ExportMenu.jsx`): cari vərəq / bütün kitab, formatlar işarə ilə (DXF, PLT, PDF, Excel), seçim yadda qalır. Kitab PDF (hər vərəqə səhifə) və Excel (xülasə + hər vərəqə vərəq) — `src/lib/exportBook.js` (`xlsx`). PDF-də yumru künclər və ölçü yazıları düzəldi.
+  - Vərəqdə qeydlər («Примечание»): dartılan, ölçüsü dəyişən mətn sahəsi, Excel-dən cədvəl yapışdırmaq (`SheetNotes.jsx`, `src/lib/sheetNotes.js`); vərəqlə saxlanır, PDF-ə və Excel-ə düşür.
+  - Rəsm: bir neçə obyekt birlikdə sürüşür, Alt ilə surət, «Перемещение и копии» paneli (ΔX, ΔY, surət sayı; `MoveCopyPanel.jsx`, `moveObjects`/`copyObjectsWithStep`). Boş rəsmdə ilk obyekt yerində qalır (koordinatlar həmişə vərəqə görə).
+  - Basılı təkər bütün rejimlərdə müstəvini sürüşdürür; xətkeş nişan kimi, «Сетка» sözü yoxdur (mm/sm söndürüləndə tor yoxdur).
+  - `scripts/sinaq-yoxlama.cjs`: qeyd + cədvəl və kitabın PDF/Excel ixracı addımları.
 - **PR #10** (2026-11-12, canlıdadır):
   - Vərəqlər iki səviyyədə: yuxarıda kitablar, altında kitabın vərəqləri; «Новый» aktiv kitabda yeni vərəq açır; vərəqləri kitablar arasında sürükləmək. «Сохранить» cari kitabı bütün vərəqləri ilə saxlayır (ad təklif edir); kitabın adı ilə şablonun adı əlaqəlidir.
   - Kitabxana bloku yalnız kitablardır; sağ panel blokları yığılır, adları dəyişir, gizlədilir, silinir (hazır şablonlar üçün `Preset` entity-si, `src/components/datasheet/library/`, `use-hidden-items`). Radix ScrollArea `display: table` daşması düzəldildi (`scroll-area.jsx`).
