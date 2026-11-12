@@ -990,4 +990,12 @@ export const AZ = {
   "Есть поле рамки — ширина контура (W)": "Çərçivə sahəsi var — konturun eni (W)",
   "— у фигуры есть поле рамки (W): кант внутрь, 0 — сплошная.": "— fiqurun çərçivə sahəsi (W) var: içəriyə kant, 0 — bütöv.",
   "Добавить фигуру на лист": "Vərəqə fiqur əlavə et",
+  "Сначала выделите объекты.": "Əvvəlcə obyektləri seçin.",
+  "Сначала выберите фигуру.": "Əvvəlcə fiquru seçin.",
+  "Вырезано: {0}. Вставьте на нужном листе: правый щелчок → «Вставить» или Ctrl+V.": "Kəsildi: {0}. Lazım olan vərəqdə yapışdırın: sağ klik → «Yapışdır» və ya Ctrl+V.",
+  "Скопировано: {0}. Вставьте на нужном листе: правый щелчок → «Вставить» или Ctrl+V.": "Kopyalandı: {0}. Lazım olan vərəqdə yapışdırın: sağ klik → «Yapışdır» və ya Ctrl+V.",
+  "В буфере нет замкнутых контуров — в модель вставить нечего.": "Buferdə qapalı kontur yoxdur — modelə yapışdırılacaq bir şey yoxdur.",
+  "Вырезать": "Kəs",
+  "Вставить ({0})": "Yapışdır ({0})",
+  "Вставить": "Yapışdır",
 };

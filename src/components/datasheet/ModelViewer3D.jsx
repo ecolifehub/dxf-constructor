@@ -270,6 +270,7 @@ export default function ModelViewer3D({
   onSelectObject = () => {},
   onEditObject = () => {},
   onMoveObjects = null,
+  onContextMenu = null,
   onCopyObjects = null,
   onCreateObject = () => {},
   onTrimAt = () => {},
@@ -1101,6 +1102,23 @@ export default function ModelViewer3D({
       return b && !b.hidden ? b : null;
     };
     const bgUnder = (p) => (p ? bgAt(stateRef.current.bgImages, p) : null);
+    // Фигура макета под точкой плана (мм): верхняя — последняя в списке.
+    const figureIndexAt = (pm) => {
+      if (!pm) return -1;
+      const figs = stateRef.current.figures || [];
+      for (let fi = figs.length - 1; fi >= 0; fi--) {
+        const t = figs[fi].transform || {};
+        const ang = (Number(t.angle) || 0) * Math.PI / 180;
+        const cos = Math.cos(ang), sin = Math.sin(ang);
+        const sx = pm.x - (Number(t.offsetX) || 0), sy = pm.y - (Number(t.offsetY) || 0);
+        const q = { x: sx * cos + sy * sin, y: -sx * sin + sy * cos };
+        for (const c of getContours(figs[fi].data)) {
+          if (c.role === "inner") continue;
+          if (c.kind === "circle" ? Math.hypot(q.x - c.cx, q.y - c.cy) <= c.r : (c.points && c.points.length >= 3 && pointInPolygon(q, c.points))) return fi;
+        }
+      }
+      return -1;
+    };
     // Угол выделенной подложки — масштаб (пропорции сохраняются).
     const startBgCorner = (e, p) => {
       const st = stateRef.current;
@@ -1226,6 +1244,8 @@ export default function ModelViewer3D({
       }
       if (e.button === 2) {
         e.preventDefault();
+        // Правый щелчок без протяжки — контекстное меню (копировать / вставить).
+        stateRef.current.ctxStart = { x: e.clientX, y: e.clientY };
         // Рисование ведётся строго сверху: вид не вращается.
         if (stateRef.current.drawMode) return;
         stateRef.current.dragging = true;
@@ -2062,6 +2082,25 @@ export default function ModelViewer3D({
       applyCamera();
     };
     const onUp = (e) => {
+      const cs0 = stateRef.current.ctxStart;
+      if (e.button === 2 && cs0) {
+        stateRef.current.ctxStart = null;
+        if (Math.hypot(e.clientX - cs0.x, e.clientY - cs0.y) < 5) {
+          const st = stateRef.current;
+          const rect = renderer.domElement.getBoundingClientRect();
+          const pm = planMm(e);
+          let hit = null;
+          if (st.drawMode) {
+            const mm = screenToMm(e);
+            const o = mm ? pickObjectAtMm(mm, pickTolMm(e, mm)) : null;
+            if (o) hit = { kind: "object", id: o.id };
+          } else {
+            const fi = figureIndexAt(pm);
+            if (fi >= 0) hit = { kind: "figure", index: fi };
+          }
+          st.onContextMenu?.({ x: e.clientX - rect.left, y: e.clientY - rect.top, mm: pm, hit });
+        }
+      }
       if (stateRef.current.bgDrag) {
         const st = stateRef.current;
         st.bgDrag = null;
@@ -3128,6 +3167,7 @@ export default function ModelViewer3D({
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
     stateRef.current.onEditObject = onEditObject;
+    stateRef.current.onContextMenu = onContextMenu;
     stateRef.current.onMoveObjects = onMoveObjects;
     stateRef.current.onCopyObjects = onCopyObjects;
     stateRef.current.onSelectVertex = onSelectVertex;

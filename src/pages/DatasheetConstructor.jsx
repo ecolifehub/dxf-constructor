@@ -32,6 +32,7 @@ import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
 import SheetNotes from "@/components/datasheet/SheetNotes";
+import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
 import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
 import { readDefaultPlane } from "@/lib/planeSizes";
 import MoveCopyPanel from "@/components/datasheet/MoveCopyPanel";
@@ -62,7 +63,7 @@ import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox } from "@/lib/placement";
-import { Pencil, Square as SquareIcon, Box } from 'lucide-react';
+import { Pencil, Square as SquareIcon, Box, Copy, Scissors, ClipboardPaste } from 'lucide-react';
 
 const DEFAULT_DATA = {
   luminaire_type: "linear",
@@ -201,6 +202,8 @@ function takeLanguageCarry() {
 
 // В шаблоны и книги картинки уходят, пока их общий размер в лимите записи.
 const BG_SAVE_LIMIT = 350 * 1024;
+// Метка в системном буфере: Ctrl+V вставляет скопированные здесь фигуры, а не картинку.
+const CLIP_MARK = "dxf-constructor:clipboard";
 
 // Вкладки: каждая — отдельный проект. Неактивная вкладка хранит снимок
 // состояния (snap); активная живёт в обычных состояниях страницы.
@@ -916,6 +919,108 @@ export default function DatasheetConstructor() {
   const changeBg = (patch) => { if (bgSelectedId) updateBg(bgSelectedId, patch); };
   // Ctrl+V с картинкой в буфере (скриншот, копия из браузера или Word) — подложка
   // на лист, как через «Импорт». Поля ввода, примечания и чат AI вставляют сами.
+  // Буфер фигур и объектов: «Копировать» / «Вырезать» на одном листе, «Вставить»
+  // на любом (правый щелчок на чертеже или Ctrl+C / Ctrl+X / Ctrl+V).
+  const clipRef = useRef(null);
+  const [clipInfo, setClipInfo] = useState(null);
+  const [ctxMenu, setCtxMenu] = useState(null);
+  const pasteClipRef = useRef(null);
+  const copyRef = useRef(null);
+  copyRef.current = (cut = false) => {
+    let count = 0;
+    if (drawMode) {
+      const objs = drawObjects.filter((o) => drawSelectedIds.includes(o.id));
+      if (!objs.length) { notify(tr("Сначала выделите объекты."), "info"); return; }
+      clipRef.current = { kind: "objects", objects: objs.map((o) => ({ ...o, points: o.points.map((p) => ({ ...p })) })) };
+      count = objs.length;
+      if (cut) {
+        setDrawObjects((prev) => prev.filter((o) => !drawSelectedIds.includes(o.id)));
+        setDrawSelectedIds([]);
+        setDrawSelectedVertex(null);
+      }
+    } else {
+      const f = figures[activeIndex];
+      if (!f || isEmptyFigures([f])) { notify(tr("Сначала выберите фигуру."), "info"); return; }
+      clipRef.current = { kind: "figures", figures: serializeFigures([f]) };
+      count = 1;
+      if (cut) deleteFigure(activeIndex);
+    }
+    setClipInfo({ kind: clipRef.current.kind, count });
+    try { navigator.clipboard?.writeText(CLIP_MARK).catch(() => {}); } catch { /* буфер ОС недоступен — вставка из меню всё равно работает */ }
+    notify(cut
+      ? tr("Вырезано: {0}. Вставьте на нужном листе: правый щелчок → «Вставить» или Ctrl+V.", count)
+      : tr("Скопировано: {0}. Вставьте на нужном листе: правый щелчок → «Вставить» или Ctrl+V.", count), "success");
+  };
+  // at — точка плана (мм), куда встаёт центр вставки; null — свободное место.
+  pasteClipRef.current = (at) => {
+    const clip = clipRef.current;
+    if (!clip) return;
+    if (drawMode) {
+      const src = clip.kind === "objects" ? clip.objects : figuresToObjects(restoreFigures(clip.figures));
+      if (!src.length) return;
+      const box = src.map(objectBounds).reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), maxX: Math.max(a.maxX, b.maxX), minY: Math.min(a.minY, b.minY), maxY: Math.max(a.maxY, b.maxY) }));
+      let dx = 0, dy = 0;
+      if (at) { dx = at.x - (box.minX + box.maxX) / 2; dy = at.y - (box.minY + box.maxY) / 2; }
+      else {
+        const spot = placeBox(drawObjects.filter((o) => !o.hidden).map(objectBounds), box, workPlane);
+        dx = spot.offsetX; dy = spot.offsetY;
+      }
+      const made = copyObjectsWithStep(src, src.map((o) => o.id), dx, dy, 1);
+      setDrawObjects((prev) => [...prev, ...made]);
+      setDrawSelectedIds(made.map((o) => o.id));
+      setDrawSelectedVertex(null);
+      return;
+    }
+    const list = clip.kind === "figures"
+      ? restoreFigures(clip.figures)
+      : drawingToFigures(clip.objects, { baseData: DEFAULT_DATA, makeFigure }).figures;
+    if (!list.length) { notify(tr("В буфере нет замкнутых контуров — в модель вставить нечего."), "info"); return; }
+    const keep = isEmptyFigures(figures) ? [] : figures;
+    let placed = [];
+    if (at) {
+      const cx = list.reduce((s0, f) => s0 + (Number(f.transform?.offsetX) || 0), 0) / list.length;
+      const cy = list.reduce((s0, f) => s0 + (Number(f.transform?.offsetY) || 0), 0) / list.length;
+      placed = list.map((f) => ({ ...f, transform: { ...f.transform, offsetX: Math.round((Number(f.transform?.offsetX) || 0) + at.x - cx), offsetY: Math.round((Number(f.transform?.offsetY) || 0) + at.y - cy) } }));
+    } else {
+      for (const f of list) {
+        const t = placeBeside([...keep, ...placed], { ...f, transform: { offsetX: 0, offsetY: 0, angle: f.transform?.angle || 0 } }, workPlane);
+        placed.push({ ...f, transform: { ...f.transform, ...t } });
+      }
+    }
+    setFigures([...keep, ...placed]);
+    setActiveIndex(keep.length + placed.length - 1);
+    setReverseError("");
+  };
+  // Правый щелчок на чертеже: объект/фигура под курсором выделяется, меню у курсора.
+  const handleCanvasMenu = ({ x, y, mm, hit }) => {
+    let hasSel;
+    if (drawMode) {
+      if (hit?.kind === "object" && !drawSelectedIds.includes(hit.id)) setDrawSelectedIds([hit.id]);
+      hasSel = !!hit || drawSelectedIds.length > 0;
+    } else {
+      if (hit?.kind === "figure") setActiveIndex(hit.index);
+      hasSel = hit?.kind === "figure" || !isEmptyFigures([figures[activeIndex]].filter(Boolean));
+    }
+    setCtxMenu({ x, y, mm, hasSel });
+  };
+  // Ctrl+C / Ctrl+X — копировать / вырезать выделенное (не в полях ввода).
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k !== "c" && k !== "x" && k !== "с" && k !== "ч") return;
+      const t = e.target;
+      const tag = (t?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || t?.isContentEditable) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (window.getSelection?.()?.toString()) return;
+      e.preventDefault();
+      copyRef.current?.(k === "x" || k === "ч");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const pasteImageRef = useRef(null);
   pasteImageRef.current = async (file) => {
     try {
@@ -933,6 +1038,13 @@ export default function DatasheetConstructor() {
       if (tag === "input" || tag === "textarea" || tag === "select" || t?.isContentEditable) return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       const file = [...(e.clipboardData?.items || [])].find((it) => it.kind === "file" && it.type.startsWith("image/"))?.getAsFile();
+      // Скопированные здесь фигуры/объекты: в системном буфере — наша метка.
+      const text = e.clipboardData?.getData("text/plain") || "";
+      if (clipRef.current && (text === CLIP_MARK || (!file && !text))) {
+        e.preventDefault();
+        pasteClipRef.current?.(null);
+        return;
+      }
       if (!file) return;
       e.preventDefault();
       pasteImageRef.current?.(file);
@@ -2707,6 +2819,7 @@ export default function DatasheetConstructor() {
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
               onAddNote={addNote}
+              onContextMenu={handleCanvasMenu}
               bgImages={bgImages}
               bgSelectedId={bgSelectedId}
               onBgChange={(next) => next?.id && updateBg(next.id, next)}
@@ -2774,6 +2887,19 @@ export default function DatasheetConstructor() {
             </div>
           )}
           <SheetNotes notes={notes} onChange={setNotes} />
+          <CanvasContextMenu
+            menu={ctxMenu}
+            onClose={() => setCtxMenu(null)}
+            items={[
+              { label: tr("Копировать"), icon: Copy, hint: "Ctrl+C", disabled: !ctxMenu?.hasSel, onClick: () => copyRef.current?.(false) },
+              { label: tr("Вырезать"), icon: Scissors, hint: "Ctrl+X", disabled: !ctxMenu?.hasSel, onClick: () => copyRef.current?.(true) },
+              {
+                label: clipInfo ? tr("Вставить ({0})", clipInfo.count) : tr("Вставить"),
+                icon: ClipboardPaste, hint: "Ctrl+V", disabled: !clipInfo,
+                onClick: () => pasteClipRef.current?.(ctxMenu?.mm || null),
+              },
+            ]}
+          />
           <BackgroundImagePanel
             images={bgImages}
             bg={bgImage}
