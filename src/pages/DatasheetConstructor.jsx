@@ -322,7 +322,7 @@ export default function DatasheetConstructor() {
   // Вкладки внизу экрана в два уровня: книги, под ними — вкладки выбранной книги.
   // «Новый» открывает новую вкладку в текущей книге, старая остаётся.
   const [books, setBooks] = useState(() => {
-    const list = (carry?.books || []).filter((x) => x && x.id).map((x) => ({ id: x.id, name: x.name || tr("Книга {0}", 1), auto: x.auto === true, templateId: x.templateId ?? null }));
+    const list = (carry?.books || []).filter((x) => x && x.id).map((x) => ({ id: x.id, name: x.name || tr("Книга {0}", 1), auto: x.auto === true, fresh: x.fresh === true, templateId: x.templateId ?? null }));
     return list.length ? list : [{ id: makeSheetId(), name: tr("Книга {0}", 1), auto: true, templateId: null }];
   });
   const [sheets, setSheets] = useState(() => {
@@ -592,6 +592,14 @@ export default function DatasheetConstructor() {
   };
 
   const handleSave = async () => {
+    // В новой, открытой из шаблонов или многовкладочной книге «Сохранить»
+    // сохраняет книгу целиком (все вкладки).
+    const curBook = books.find((x) => x.id === currentBookId);
+    const own = sheets.filter((x) => x.bookId === currentBookId);
+    if (curBook && (curBook.fresh || curBook.templateId || own.length > 1)) {
+      await saveSheetsToBook(curBook.id, own.map((x) => x.id), { ask: !curBook.templateId });
+      return;
+    }
     if (drawMode) {
       await handleSaveDrawing();
       return;
@@ -1450,7 +1458,7 @@ export default function DatasheetConstructor() {
     goToSheet(sheet.id, [...sheets, sheet]);
   };
   const addBook = () => {
-    const book = { id: makeSheetId(), name: nextBookName(), auto: true, templateId: null };
+    const book = { id: makeSheetId(), name: nextBookName(), auto: true, fresh: true, templateId: null };
     const sheet = newSheet(book.id);
     setBooks((prev) => [...prev, book]);
     goToSheet(sheet.id, [...sheets, sheet]);
@@ -1617,7 +1625,7 @@ export default function DatasheetConstructor() {
     let bookId = targetBookId;
     let nextBooks = books;
     if (!target) {
-      const book = { id: makeSheetId(), name: nextBookName(), auto: true, templateId: null };
+      const book = { id: makeSheetId(), name: nextBookName(), auto: true, fresh: true, templateId: null };
       nextBooks = [...books, book];
       bookId = book.id;
     }
