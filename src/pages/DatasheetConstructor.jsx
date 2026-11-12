@@ -15,6 +15,7 @@ import TemplateList from "@/components/datasheet/TemplateList";
 import { exportDxf, exportDxfMulti, exportDrawObjects, exportsAllFigures } from "@/lib/exportDxf";
 import { exportPlt, exportPltMulti } from "@/lib/exportPlt";
 import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } from "@/lib/exportDimensionsPdf";
+import ExportMenu from "@/components/datasheet/ExportMenu";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
 import { createReverseContour } from '@/lib/reverseContour';
 import DxfImportDialog from '@/components/datasheet/DxfImportDialog';
@@ -1067,21 +1068,25 @@ export default function DatasheetConstructor() {
     }
   };
 
+  // Экспорт текущего листа. format — строка («dxf», «plt», «both»; PDF всегда,
+  // как раньше — для AI) или набор форматов из меню { dxf, plt, pdf, xlsx }.
   const handleConfirmExport = async (holes, splitOpts, format = "dxf") => {
     try {
       const baseName = `datasheet_${data.model || "export"}`;
-      const wantDxf = format === "dxf" || format === "both";
-      const wantPlt = format === "plt" || format === "both";
+      const want = typeof format === "string"
+        ? { dxf: format === "dxf" || format === "both", plt: format === "plt" || format === "both", pdf: true }
+        : (format || { dxf: true, pdf: true });
       const pltOpts = { pens: activeFigure?.exportState?.pltPens === "pens" ? "pens" : "flat" };
       if (exportsAllFigures(viewMode, figures.length)) {
-        if (wantDxf) exportDxfMulti(figures, `${baseName}.dxf`, holes, activeIndex);
-        if (wantPlt) exportPltMulti(figures, `${baseName}.plt`, holes, activeIndex, pltOpts);
-        await exportDimensionsPdfMulti(figures, holes, activeIndex, `${baseName}.pdf`);
+        if (want.dxf) exportDxfMulti(figures, `${baseName}.dxf`, holes, activeIndex);
+        if (want.plt) exportPltMulti(figures, `${baseName}.plt`, holes, activeIndex, pltOpts);
+        if (want.pdf) await exportDimensionsPdfMulti(figures, holes, activeIndex, `${baseName}.pdf`);
       } else {
-        if (wantDxf) exportDxf(data, `${baseName}.dxf`, holes, splitOpts);
-        if (wantPlt) exportPlt(data, `${baseName}.plt`, holes, splitOpts, pltOpts);
-        await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color);
+        if (want.dxf) exportDxf(data, `${baseName}.dxf`, holes, splitOpts);
+        if (want.plt) exportPlt(data, `${baseName}.plt`, holes, splitOpts, pltOpts);
+        if (want.pdf) await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color);
       }
+      if (want.xlsx) await exportSheetsXlsx(false, baseName);
     } catch (e) {
       notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
     }
@@ -1240,6 +1245,32 @@ export default function DatasheetConstructor() {
     }
   }, [loadLayouts]);
 
+  // Экспорт книги: PDF — страница на лист, Excel — сводка и лист на каждый лист.
+  const fileSafe = (name) => String(name || "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim() || "book";
+  const bookEntries = (all) => {
+    const own = sheets.filter((x) => x.bookId === currentBookId);
+    const list = all ? own : own.filter((x) => x.id === currentSheetId);
+    return list.map((x) => ({ name: x.name, snap: sheetSnap(x) }));
+  };
+  const exportSheetsXlsx = async (all, baseName) => {
+    const bookName = books.find((b) => b.id === currentBookId)?.name || "";
+    const { exportBookXlsx } = await import("@/lib/exportBook");
+    await exportBookXlsx(bookEntries(all), { bookName, filename: `${fileSafe(baseName || bookName)}.xlsx` });
+  };
+  const handleExportBook = async (formats) => {
+    try {
+      const bookName = books.find((b) => b.id === currentBookId)?.name || "";
+      if (formats.pdf) {
+        const { exportBookPdf } = await import("@/lib/exportBook");
+        await exportBookPdf(bookEntries(true), { bookName, filename: `${fileSafe(bookName)}.pdf` });
+      }
+      if (formats.xlsx) await exportSheetsXlsx(true);
+    } catch (e) {
+      notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
+    }
+  };
+  const bookSheetCount = sheets.filter((x) => x.bookId === currentBookId).length;
+
   // Экспорт из режима рисования: всё видимое уходит независимыми объектами.
   const exportDrawDxf = useCallback(() => {
     exportDrawObjects(drawObjects, `datasheet_${data.model || "draw"}.dxf`);
@@ -1252,6 +1283,14 @@ export default function DatasheetConstructor() {
       notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
     }
   }, [drawObjects, data.model]);
+  const handleDrawExport = async ({ scope, formats }) => {
+    if (scope === "book") { await handleExportBook(formats); return; }
+    if (formats.dxf) exportDrawDxf();
+    if (formats.pdf) await exportDrawPdf();
+    if (formats.xlsx) {
+      try { await exportSheetsXlsx(false, `datasheet_${data.model || "draw"}`); } catch (e) { notify(tr("Ошибка экспорта: ") + (e.message || e), "error"); }
+    }
+  };
 
   // «Разделить на части»: построенные линии становятся отрезками рисунка, а всё,
   // что они пересекают, делится на части.
@@ -2139,10 +2178,7 @@ export default function DatasheetConstructor() {
                       ? tr("Замкнутых областей в рисунке: {0} — столько фигур будет в модели.", drawRegionCount)
                       : tr("В рисунке нет замкнутых областей.")}
                   </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button variant="outline" onClick={exportDrawDxf}>DXF</Button>
-                    <Button onClick={exportDrawPdf}>PDF</Button>
-                  </div>
+                  <ExportMenu formats={["dxf", "pdf", "xlsx"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
                 </div>
                 <div className="border-t border-zinc-200 pt-3">
                   <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
@@ -2200,6 +2236,8 @@ export default function DatasheetConstructor() {
                 key={activeFigure?.id}
                 data={data}
                 onExport={handleConfirmExport}
+              onExportBook={handleExportBook}
+              bookSheets={bookSheetCount}
                 onExportReady={handleExportReady}
                 onVizChange={setVizData}
                 interactionRef={interactionRef}
@@ -2665,10 +2703,7 @@ export default function DatasheetConstructor() {
                     : tr("В рисунке нет замкнутых областей.")}
                 </p>
                 <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground pt-1">{tr("Экспорт всего видимого")}</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button variant="outline" onClick={exportDrawDxf}>DXF</Button>
-                  <Button onClick={exportDrawPdf}>PDF</Button>
-                </div>
+                <ExportMenu formats={["dxf", "pdf", "xlsx"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
                 <p className="text-[11px] leading-tight text-zinc-500">
                   {tr("В файл уходят все видимые контуры и отрезки как независимые объекты.")}
                 </p>
@@ -2678,6 +2713,8 @@ export default function DatasheetConstructor() {
               key={activeFigure?.id}
               data={data}
               onExport={handleConfirmExport}
+              onExportBook={handleExportBook}
+              bookSheets={bookSheetCount}
               onVizChange={setVizData}
               interactionRef={interactionRef}
               state={activeFigure?.exportState || DEFAULT_EXPORT_STATE}

@@ -24,6 +24,7 @@ await build({
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { generateHoles } from '@/lib/dxfHoles';
+      export * as book from '@/lib/exportBook';
     `,
     resolveDir: root,
   },
@@ -501,4 +502,43 @@ test('deşiklər: birləşmə (papa-mama) olanda deşik konturdan kənara çıxm
   for (const p of pieces) {
     for (const h of p.holes) assert.ok(minEdgeDist({ x: h.cx, y: h.cy }, p.points) >= h.r + 0.5 - 1e-9, `deşik kənara dəyir: ${JSON.stringify(h)}`);
   }
+});
+
+// Kitabın ixracı: Excel cədvəlləri.
+test('kitab ixracı: xülasə hər fiqur və rəsm obyekti üçün sətir, vərəq adları Excel-ə uyğun', () => {
+  const rect = { data: { construction_type: 'linear', length_mm: 1000, width_mm: 200 }, exportState: { addHoles: true, edgeOffset: 4, step: 50, diameter: 2 } };
+  const ring = { data: { construction_type: 'ring', ring_radius_mm: 100, width_mm: 20 } };
+  const empty = { data: { construction_type: 'custom', custom_contour: { polygons: [] } } };
+  const entries = [
+    { name: 'Panel/1', snap: { figures: [rect, ring], viewMode: 'model' } },
+    { name: 'Rəsm', snap: { figures: [empty], viewMode: 'draw', drawObjects: [line(0, 0, 300, 400)] } },
+    { name: 'Boş', snap: { figures: [empty], viewMode: 'model' } },
+  ];
+  assert.deepEqual(entries.map((e) => g.book.sheetKind(e.snap)), ['model', 'draw', 'empty']);
+  const { summary, sheets } = g.book.bookTables(entries, { bookName: 'Kitab' });
+  assert.equal(summary.length, 1 + 2 + 1, 'başlıq + 2 fiqur + 1 xətt');
+  const [, r1, r2, r3] = summary;
+  assert.deepEqual(r1.slice(0, 2), ['Panel/1', 1]);
+  assert.equal(r1[3], 1000);
+  assert.equal(r1[4], 200);
+  assert.equal(r1[5], 2400, 'perimetr');
+  assert.ok(r1[7] > 0.199 && r1[7] < 0.2, 'sahə, m² (deşiklər çıxılır)');
+  assert.ok(r1[8] > 0, 'deşiklər sayılır');
+  assert.equal(r1[9], 2);
+  assert.equal(r2[3], 200, 'halqanın eni');
+  assert.equal(r3[6], 500, 'xəttin uzunluğu');
+  assert.equal(sheets.length, 3);
+  const used = new Set();
+  assert.equal(g.book.excelSheetName('Panel/1', used), 'Panel 1');
+  assert.equal(g.book.excelSheetName('Panel 1', used), 'Panel 1 (2)');
+  assert.ok(g.book.excelSheetName('x'.repeat(50), used).length <= 31);
+});
+
+test('fiqurun ölçüləri: yumru künclü düzbucaqlı, deşiklər sahədən çıxılır', () => {
+  const m = g.book.figureMetrics({ construction_type: 'polygon', side_lengths: [800, 400, 800, 400], angles: [90, 90, 90, 90], rounded_corners: true, corner_radius_mm: 50, filled: true, width_mm: 50 });
+  assert.ok(Math.abs(m.width - 800) < 0.5 && Math.abs(m.height - 400) < 0.5, `${m.width}×${m.height}`);
+  // 2·(800+400) − 8·50 + 2π·50
+  assert.ok(Math.abs(m.perimeter - (2400 - 400 + 2 * Math.PI * 50)) < 2, `perimetr ${m.perimeter}`);
+  const withHole = g.book.figureMetrics({ construction_type: 'linear', length_mm: 100, width_mm: 100 }, [{ cx: 0, cy: 0, r: 10 }]);
+  assert.ok(Math.abs(withHole.area - (10000 - Math.PI * 100)) < 0.01);
 });

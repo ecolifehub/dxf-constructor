@@ -77,9 +77,12 @@ export function computeFigureExport(data, exportState) {
         const g = lineGeom(l, bbox, midX, midY);
         return { p1: g.p1, p2: g.p2 };
       });
+      const optimizeOpts = es.optimizeHoles
+        ? { enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset, holeDiameter: num(es.diameter) }
+        : null;
       pieces = buildSplitPieces(data, segments, holes, num(es.gap) || 20, {
         enabled: es.jointEnabled, size: num(es.jointSize), ratio: num(es.jointRatio), count: num(es.jointCount) || 1,
-      });
+      }, optimizeOpts);
     }
   }
   return { holes, pieces, segments, bbox, split: !!es.split, gap: num(es.gap) };
