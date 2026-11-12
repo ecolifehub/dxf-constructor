@@ -4,8 +4,6 @@ import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2 } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
@@ -34,6 +32,8 @@ import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
 import SheetNotes from "@/components/datasheet/SheetNotes";
+import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
+import { readDefaultPlane } from "@/lib/planeSizes";
 import MoveCopyPanel from "@/components/datasheet/MoveCopyPanel";
 import BackgroundImagePanel from "@/components/datasheet/BackgroundImagePanel";
 import { alignObjects, distributeObjects, groupBox, scaleObjects, straightenObjects } from '@/lib/drawAlign';
@@ -328,7 +328,7 @@ export default function DatasheetConstructor() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [vizData, setVizData] = useState({ holes: [], cutLines: [] });
-  const [workPlane, setWorkPlane] = useState(() => carry?.workPlane || { width: 1222, height: 2444 });
+  const [workPlane, setWorkPlane] = useState(() => carry?.workPlane || readDefaultPlane());
   const [viewMode, setViewMode] = useState(() => carry?.viewMode || "model"); // "model" | "all" | "active"
   const [customView, setCustomView] = useState(false);
   const [viewResetVersion, setViewResetVersion] = useState(0);
@@ -352,7 +352,7 @@ export default function DatasheetConstructor() {
     const bookIds = new Set(books.map((x) => x.id));
     const list = (carry?.sheets || []).filter((x) => x && x.id && bookIds.has(x.bookId)).map((x) => ({
       id: x.id, bookId: x.bookId, name: x.name || tr("Лист {0}", 1), auto: x.auto === true,
-      snap: x.project ? snapFromProject(x.project, { width: 1222, height: 2444 }) : null,
+      snap: x.project ? snapFromProject(x.project, readDefaultPlane()) : null,
     }));
     return list.length ? list : [{ id: makeSheetId(), bookId: books[0].id, name: tr("Лист {0}", 1), auto: true, snap: null }];
   });
@@ -1688,7 +1688,8 @@ export default function DatasheetConstructor() {
     modelHistory: modelHistoryRef.current, drawHistory: drawHistoryRef.current,
   });
   const emptySnap = () => ({
-    figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane, viewMode: "model", drawObjects: [],
+    // Новый лист — с размером плоскости по умолчанию (галочка в списке размеров).
+    figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane: readDefaultPlane(), viewMode: "model", drawObjects: [],
     drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImages: [], notes: [],
   });
   const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !(snap.bgImages || []).length && !(snap.notes || []).length);
@@ -2368,16 +2369,7 @@ export default function DatasheetConstructor() {
             />
             <div className="pb-3 border-b border-zinc-200">
               <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">{tr("Рабочая плоскость, мм")}</div>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">{tr("Ширина")}</Label>
-                  <Input type="number" value={workPlane.width} onChange={(e) => setWorkPlane((p) => ({ ...p, width: Number(e.target.value) || 0 }))} />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">{tr("Высота")}</Label>
-                  <Input type="number" value={workPlane.height} onChange={(e) => setWorkPlane((p) => ({ ...p, height: Number(e.target.value) || 0 }))} />
-                </div>
-              </div>
+              <WorkPlaneSize plane={workPlane} onChange={setWorkPlane} />
               <Button onClick={handleReverseAction} variant="outline" className="w-full mt-2 gap-1.5 border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 hover:text-amber-800">
                 <FlipHorizontal2 className="w-4 h-4" />
                 {tr("Реверс (негатив)")}
@@ -2631,16 +2623,7 @@ export default function DatasheetConstructor() {
           <div className="ui-cards-scroll flex-1 min-h-0 overflow-y-auto p-3">
           <div className="ui-card mb-3 pb-3 border-b border-zinc-200">
             <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">{tr("Рабочая плоскость, мм")}</div>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label className="text-[11px] text-muted-foreground">{tr("Ширина")}</Label>
-                <Input type="number" value={workPlane.width} onChange={(e) => setWorkPlane((p) => ({ ...p, width: Number(e.target.value) || 0 }))} />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-[11px] text-muted-foreground">{tr("Высота")}</Label>
-                <Input type="number" value={workPlane.height} onChange={(e) => setWorkPlane((p) => ({ ...p, height: Number(e.target.value) || 0 }))} />
-              </div>
-            </div>
+            <WorkPlaneSize plane={workPlane} onChange={setWorkPlane} />
             <Button onClick={handleReverseAction} variant="outline" className="w-full mt-2 gap-1.5 border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 hover:text-amber-800">
               <FlipHorizontal2 className="w-4 h-4" />
               {tr("Реверс (негатив)")}

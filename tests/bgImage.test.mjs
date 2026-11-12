@@ -42,3 +42,13 @@ test('несколько картинок: старый проект с одно
   assert.equal(bgAt([{ ...list[1], hidden: true }, list[0]], { x: 30, y: 0 }).id, 'a', 'скрытая не ловится');
   assert.equal(bgAt(list, { x: 300, y: 300 }), null);
 });
+
+test('размеры листа: стандартные + свои без повторов, по умолчанию без localStorage — 1222×2444', async () => {
+  const { planeList, readDefaultPlane, samePlane, validPlane } = await import('../src/lib/planeSizes.js');
+  assert.deepEqual(readDefaultPlane(), { width: 1222, height: 2444 });
+  const list = planeList([{ width: 1222, height: 2444 }, { width: 12000, height: 8000 }, { width: 0, height: 5 }]);
+  assert.equal(list.filter((p) => samePlane(p, { width: 1222, height: 2444 })).length, 1, 'повтор не добавляется');
+  assert.ok(list.some((p) => p.width === 12000 && p.height === 8000 && !p.preset), 'свой размер в списке');
+  assert.ok(!list.some((p) => p.width === 0), 'пустой размер отбрасывается');
+  assert.equal(validPlane({ width: 12000, height: 8000 }), true);
+});
