@@ -64,7 +64,7 @@ import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox } from "@/lib/placement";
-import { Pencil, Square as SquareIcon, Box, Copy, Scissors, ClipboardPaste } from 'lucide-react';
+import { Pencil, Square as SquareIcon, Box, Copy, Scissors, ClipboardPaste, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 const DEFAULT_DATA = {
   luminaire_type: "linear",
@@ -166,10 +166,46 @@ const DRAW_GROUP = "Рисование";
 // и сразу восстанавливается, поэтому работа не теряется.
 const LANGUAGE_CARRY_KEY = "dxf.languageCarry";
 
+// Открытая работа (книги, листы, всё на них) пишется в браузер после каждого
+// действия и восстанавливается при следующем открытии страницы.
+const WORKSPACE_KEY = "dxf.workspace.v1";
+
 function takeLanguageCarry() {
   try {
     const raw = sessionStorage.getItem(LANGUAGE_CARRY_KEY);
     sessionStorage.removeItem(LANGUAGE_CARRY_KEY);
+    return parseCarry(raw);
+  } catch {
+    return null;
+  }
+}
+
+function takeWorkspace() {
+  try {
+    return parseCarry(localStorage.getItem(WORKSPACE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+// Запись рабочего места; не влезло (картинки) — без картинок, чтобы остальное сохранилось.
+function putWorkspace(ws) {
+  try {
+    localStorage.setItem(WORKSPACE_KEY, JSON.stringify(ws));
+    return true;
+  } catch {
+    try {
+      const lite = { ...ws, bgImages: [], sheets: (ws.sheets || []).map((x) => (x.project ? { ...x, project: { ...x.project, bgImages: undefined } } : x)) };
+      localStorage.setItem(WORKSPACE_KEY, JSON.stringify(lite));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function parseCarry(raw) {
+  try {
     if (!raw) return null;
     const carry = JSON.parse(raw);
     if (!Array.isArray(carry?.figures) || !carry.figures.length) return null;
@@ -320,7 +356,7 @@ export default function DatasheetConstructor() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [carry] = useState(takeLanguageCarry);
+  const [carry] = useState(() => takeLanguageCarry() || takeWorkspace());
   const [figures, setFigures] = useState(() => carry?.figures || [makeFigure(EMPTY_DATA)]);
   const [activeIndex, setActiveIndex] = useState(() => carry?.activeIndex || 0);
   const [templates, setTemplates] = useState([]);
@@ -1174,23 +1210,26 @@ export default function DatasheetConstructor() {
       : tr("«{0}» добавлен на лист. Перетащите его в «Все DXF» или в виде сверху.", name), "success");
   };
 
+  // Всё открытое: текущий лист — живыми данными, остальные — снимками.
+  const workspaceSnapshot = () => ({
+    figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse })),
+    activeIndex, workPlane, viewMode, drawObjects, projectTemplateId,
+    drawSynced: drawObjects.length > 0 && drawObjects === drawSourceRef.current.objects,
+    books,
+    sheets: sheets.map((x) => ({
+      id: x.id, bookId: x.bookId, name: x.name, auto: x.auto,
+      project: x.id === currentSheetId ? null : projectFromSnap(x.snap || emptySnap()),
+    })),
+    activeSheetId: currentSheetId,
+    bgImages: bgsForSave(bgImages, BG_SAVE_LIMIT),
+    notes,
+  });
+
   const changeLanguage = (value) => {
     if (value === getLanguage()) return;
     // Проект переживает перезагрузку через sessionStorage; если он туда не влез —
     // предупреждаем, что несохранённое пропадёт.
-    const saved = putLanguageCarry({
-      figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse })),
-      activeIndex, workPlane, viewMode, drawObjects, projectTemplateId,
-      drawSynced: drawObjects.length > 0 && drawObjects === drawSourceRef.current.objects,
-      books,
-      sheets: sheets.map((x) => ({
-        id: x.id, bookId: x.bookId, name: x.name, auto: x.auto,
-        project: x.id === currentSheetId ? null : projectFromSnap(x.snap || emptySnap()),
-      })),
-      activeSheetId: currentSheetId,
-      bgImages,
-      notes,
-    });
+    const saved = putLanguageCarry(workspaceSnapshot());
     if (saved) {
       setLanguage(value);
       return;
@@ -1956,6 +1995,79 @@ export default function DatasheetConstructor() {
     }
   };
 
+  // ---- Автосохранение ----
+  // 1) Всё открытое пишется в браузер через ~0,7 с после любого действия.
+  // 2) Изменённая книга через ~2,5 с сама сохраняется в «Книги» (новая — под своим
+  //    названием, если такое занято — с номером). Пустые листы не сохраняются.
+  const [autoState, setAutoState] = useState({ status: "idle", at: null });
+  const dirtyBooksRef = useRef(new Set());
+  const autoSaveRef = useRef(null);
+  const autoBusyRef = useRef(false);
+  const autoTimerRef = useRef(null);
+  const firstAutoRef = useRef(true);
+  autoSaveRef.current = async (bookId) => {
+    const book = books.find((x) => x.id === bookId);
+    if (!book) return true;
+    const chosen = sheets.filter((x) => x.bookId === bookId && !snapIsEmpty(sheetSnap(x)));
+    if (!chosen.length) return true;
+    const pages = chosen.map((x) => ({ name: x.name, project: projectFromSnap(sheetSnap(x)) }));
+    let id = book.templateId;
+    let name = book.name;
+    if (id) {
+      try {
+        await base44.entities.Datasheet.update(id, { model: name, book: { sheets: pages } });
+        return true;
+      } catch (e) {
+        if (!/404|not.?found|tapılmadı/i.test(String(e?.message || e))) throw e;
+        id = null; // книгу удалили — сохраняется заново
+      }
+    }
+    const taken = new Set(templates.filter((t) => t.book).map((t) => (t.model || "").trim()));
+    for (let n = 2; taken.has(name); n++) name = `${book.name} (${n})`;
+    const saved = await base44.entities.Datasheet.create({
+      ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [] }, side_lengths: [], angles: [],
+      name: BOOK_GROUP, model: name, is_template: true, book: { sheets: pages },
+    });
+    setBooks((prev) => prev.map((x) => (x.id === bookId ? { ...x, name, templateId: saved?.id ?? null } : x)));
+    loadTemplates();
+    return true;
+  };
+  const flushAutoSave = async () => {
+    if (autoBusyRef.current) { autoTimerRef.current = setTimeout(flushAutoSave, 1000); return; }
+    const ids = [...dirtyBooksRef.current];
+    if (!ids.length) return;
+    dirtyBooksRef.current = new Set();
+    autoBusyRef.current = true;
+    setAutoState((s0) => ({ ...s0, status: "saving" }));
+    try {
+      for (const id of ids) await autoSaveRef.current(id);
+      setAutoState({ status: "saved", at: new Date() });
+    } catch (e) {
+      ids.forEach((id) => dirtyBooksRef.current.add(id));
+      setAutoState({ status: "error", at: new Date(), message: String(e?.message || e) });
+    } finally {
+      autoBusyRef.current = false;
+    }
+  };
+  useEffect(() => {
+    // Первый рендер (загрузка/восстановление) — не изменение.
+    if (firstAutoRef.current) { firstAutoRef.current = false; return undefined; }
+    dirtyBooksRef.current.add(currentBookId);
+    const local = setTimeout(() => putWorkspace(workspaceSnapshot()), 700);
+    clearTimeout(autoTimerRef.current);
+    autoTimerRef.current = setTimeout(flushAutoSave, 2500);
+    return () => clearTimeout(local);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [figures, activeIndex, workPlane, viewMode, drawObjects, bgImages, notes, books, sheets, currentSheetId]);
+  // Закрытие страницы: открытое — в браузер сразу, без ожидания.
+  const flushLocalRef = useRef(null);
+  flushLocalRef.current = () => putWorkspace(workspaceSnapshot());
+  useEffect(() => {
+    const onHide = () => flushLocalRef.current?.();
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, []);
+
   // Убрать вкладки из списка. Если среди них текущая — открыть соседнюю в той же
   // книге, иначе соседнюю книгу; если ничего не осталось — пустую книгу.
   const removeSheets = (ids, { dropBook = null } = {}) => {
@@ -2643,6 +2755,16 @@ export default function DatasheetConstructor() {
             <Plus className="w-4 h-4" />
             {tr("Новый")}
           </Button>
+          <span
+            className={`hidden min-w-[92px] items-center gap-1 text-[11px] lg:flex ${autoState.status === "error" ? "text-red-600" : "text-zinc-500"}`}
+            title={autoState.status === "error" ? tr("Автосохранение не удалось: {0}. Повтор при следующем изменении.", autoState.message || "") : tr("Всё сохраняется автоматически: в браузер сразу, книга — в «Книги» через пару секунд")}
+            aria-live="polite"
+          >
+            {autoState.status === "saving" ? <><Loader2 className="h-3 w-3 animate-spin" />{tr("Сохраняется…")}</>
+              : autoState.status === "error" ? <><AlertCircle className="h-3 w-3" />{tr("Не сохранено")}</>
+              : autoState.status === "saved" ? <><CheckCircle2 className="h-3 w-3 text-emerald-600" />{tr("Сохранено")}</>
+              : <><CheckCircle2 className="h-3 w-3" />{tr("Автосохранение")}</>}
+          </span>
           <Button onClick={handleSave} disabled={saving} className="gap-1.5">
             <Save className="w-4 h-4" />
             {saving ? tr("Сохранение…") : tr("Сохранить")}

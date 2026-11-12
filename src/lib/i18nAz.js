@@ -1012,4 +1012,10 @@ export const AZ = {
   "рамка": "çərçivə",
   "Ширина рамки (W)": "Çərçivənin eni (W)",
   "Ширина кольца (W)": "Halqanın eni (W)",
+  "Автосохранение не удалось: {0}. Повтор при следующем изменении.": "Avtomatik saxlama alınmadı: {0}. Növbəti dəyişiklikdə təkrarlanacaq.",
+  "Всё сохраняется автоматически: в браузер сразу, книга — в «Книги» через пару секунд": "Hər şey avtomatik saxlanır: brauzerə dərhal, kitab — bir-iki saniyəyə «Kitablar»-a",
+  "Сохраняется…": "Saxlanılır…",
+  "Не сохранено": "Saxlanmayıb",
+  "Сохранено": "Saxlanıldı",
+  "Автосохранение": "Avtomatik saxlama",
 };

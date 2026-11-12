@@ -183,6 +183,16 @@ async function ui() {
   }
   check('kitab PDF və Excel kimi ixrac olunur', kinds.includes('pdf') && kinds.includes('xlsx'), kinds.join(', '));
 
+  // Avtomatik saxlama: dəyişiklikdən bir-iki saniyə sonra başlıqda «Saxlanıldı».
+  await page.waitForTimeout(4000);
+  const autoText = await page.locator('header [aria-live=polite]').innerText().catch(() => '');
+  check('avtomatik saxlama işləyir', /Saxlanıldı|Сохранено/.test(autoText), autoText);
+  // Bu yoxlamanın kitabları ortaq bazada qalmasın (avtomatik saxlama onları yenidən yarada bilər).
+  await page.evaluate(async (prefix) => {
+    const list = await (await fetch('/dxf/api/entities/Datasheet')).json().catch(() => []);
+    for (const t of Array.isArray(list) ? list : []) if (t.book && String(t.model || '').startsWith(prefix)) await fetch(`/dxf/api/entities/Datasheet/${t.id}`, { method: 'DELETE' });
+  }, name);
+
   check('brauzer xətaları yoxdur', !log.errors.length, log.errors.join(' | '));
   await browser.close();
 }
