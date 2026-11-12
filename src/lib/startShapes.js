@@ -62,6 +62,7 @@ export const START_SHAPE_SPECS = [
   },
   {
     id: "ring",
+    frameAlways: true,
     label: "Кольцо",
     fields: [["d", "Наружный диаметр", 1000], ["w", "Ширина контура (W)", 50]],
     build: ({ d, w }) => ({ construction_type: "circle", ring_radius_mm: d / 2, width_mm: Math.min(w, d / 2), side_lengths: [], angles: [] }),
@@ -89,6 +90,7 @@ export const START_SHAPE_SPECS = [
   },
   {
     id: "frame",
+    frameAlways: true,
     label: "Рамка",
     fields: [["length", "Длина", 1000], ["height", "Высота", 600], ["band", "Ширина контура (W)", 40]],
     build: ({ length, height, band }) => ({ ...rect(length, height), filled: false, width_mm: Math.min(band, Math.min(length, height) / 2 - 1) }),
@@ -134,4 +136,12 @@ export const START_SHAPE_SPECS = [
 // Метка рамки на значке: у фигуры есть поле «Ширина контура (W)» — её можно
 // сделать рамкой (кантом внутрь) или оставить сплошной.
 export const hasFrameField = (shape) => shape.fields.some(([k]) => k === "w" || k === "band") && !shape.band;
+// «optional» — рамку включают галочкой на значке (поле W), «always» — фигура
+// всегда рамка (кольцо, рамка), null — рамки нет (зигзаг, змейка: W — полоса).
+export const frameKind = (shape) => (shape.frameAlways ? "always" : hasFrameField(shape) ? "optional" : null);
+// Фигура для окна размеров: без галочки рамки поле W убирается, W = 0 — сплошная.
+export function shapeWithFrame(shape, frameOn) {
+  if (frameKind(shape) !== "optional" || frameOn) return shape;
+  return { ...shape, fields: shape.fields.filter(([k]) => k !== "w"), build: (v) => shape.build({ ...v, w: 0 }) };
+}
 

@@ -27,7 +27,7 @@ await build({
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
       export * as dxft from '@/lib/dxfTemplates';
-      export { START_SHAPE_SPECS as START_SHAPES, hasFrameField } from '@/lib/startShapes';
+      export { START_SHAPE_SPECS as START_SHAPES, hasFrameField, frameKind, shapeWithFrame } from '@/lib/startShapes';
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { getPreviewData } from '@/lib/dxfHoles';
@@ -637,4 +637,18 @@ test('qeyd: şriftin ölçüsü saxlanır və 8–48 aralığına salınır', ()
   assert.equal(a.fontSize, 12, 'susmaya görə 12');
   assert.equal(b.fontSize, 20);
   assert.equal(c.fontSize, 48);
+});
+
+test('fiqur menyusu: çərçivə işarəsi götürüləndə W sahəsi yoxdur və fiqur bütövdür', () => {
+  const rect = g.START_SHAPES.find((s) => s.id === 'rect');
+  assert.equal(g.frameKind(rect), 'optional');
+  assert.equal(g.frameKind(g.START_SHAPES.find((s) => s.id === 'ring')), 'always');
+  assert.equal(g.frameKind(g.START_SHAPES.find((s) => s.id === 'snake')), null);
+  const solid = g.shapeWithFrame(rect, false);
+  assert.ok(!solid.fields.some(([k]) => k === 'w'), 'W sahəsi yoxdur');
+  const data = solid.build({ length: 1000, height: 400 });
+  assert.equal(data.filled, true);
+  const framed = g.shapeWithFrame(rect, true).build({ length: 1000, height: 400, w: 40 });
+  assert.equal(framed.filled, false);
+  assert.equal(framed.width_mm, 40);
 });

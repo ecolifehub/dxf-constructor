@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
-import { START_SHAPE_SPECS, hasFrameField } from "@/lib/startShapes";
+import { START_SHAPE_SPECS, frameKind, hasFrameField, shapeWithFrame } from "@/lib/startShapes";
+import { useStoredState } from "@/hooks/use-stored-state";
 
 // «С чего начать»: фигуры вместо готовых шаблонов. Выбрали фигуру — задаёте
 // размеры (Enter — следующее поле, на последнем — создать).
@@ -103,36 +104,51 @@ function SizeForm({ shape, onCreate, onBack }) {
   );
 }
 
+// Галочка рамки на значке: стоит — в окне размеров поле W (кант внутрь),
+// снята — фигура сплошная. Выбор запоминается в этом браузере.
 export default function StartShapes({ onCreate, footer = true }) {
   const [shape, setShape] = useState(null);
-  if (shape) return <SizeForm shape={shape} onCreate={onCreate} onBack={() => setShape(null)} />;
+  const [frames, setFrames] = useStoredState("dxf.shapeFrames", {}, (v) => v && typeof v === "object" && !Array.isArray(v));
+  const frameOn = (s) => frameKind(s) === "always" || (frameKind(s) === "optional" && !!frames[s.id]);
+  if (shape) return <SizeForm shape={shapeWithFrame(shape, frameOn(shape))} onCreate={onCreate} onBack={() => setShape(null)} />;
   return (
     <div>
     <div className="mt-3 grid grid-cols-3 gap-2">
-      {START_SHAPES.map((s) => (
-        <button
-          key={s.id}
-          type="button"
-          onClick={() => setShape(s)}
-          className="flex flex-col items-center gap-1 rounded-lg border border-zinc-200 bg-white px-1 py-2 text-[11px] leading-tight text-zinc-700 hover:border-zinc-400 hover:bg-zinc-50"
-        >
-          <span className="relative text-zinc-600">
-            {s.icon}
-            {hasFrameField(s) && (
-              <span
-                className="absolute -right-2 -top-1 h-2.5 w-2.5 rounded-[2px] border-[1.5px] border-blue-600 bg-white"
-                title={tr("Есть поле рамки — ширина контура (W)")}
-              />
+      {START_SHAPES.map((s) => {
+        const kind = frameKind(s);
+        const on = frameOn(s);
+        return (
+          <div key={s.id} className="relative">
+            <button
+              type="button"
+              onClick={() => setShape(s)}
+              className="flex w-full flex-col items-center gap-1 rounded-lg border border-zinc-200 bg-white px-1 py-2 text-[11px] leading-tight text-zinc-700 hover:border-zinc-400 hover:bg-zinc-50"
+            >
+              <span className="text-zinc-600">{s.icon}</span>
+              {tr(s.label)}
+            </button>
+            {kind && (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={on}
+                disabled={kind === "always"}
+                onClick={() => setFrames((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
+                title={kind === "always" ? tr("Эта фигура всегда рамка (поле W)") : on ? tr("Рамка: в размерах есть поле W. Снять — сплошная фигура") : tr("Сделать рамкой: в размерах появится поле W")}
+                aria-label={tr("Рамка: {0}", tr(s.label))}
+                className={`absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-[3px] border-[1.5px] ${on ? "border-blue-600 bg-blue-600 text-white" : "border-blue-600 bg-white hover:bg-blue-50"} ${kind === "always" ? "cursor-default opacity-60" : "cursor-pointer"}`}
+              >
+                {on && <Check className="h-3 w-3" strokeWidth={3} />}
+              </button>
             )}
-          </span>
-          {tr(s.label)}
-        </button>
-      ))}
+          </div>
+        );
+      })}
     </div>
     {footer && (
       <p className="mt-2 flex items-center gap-1.5 text-[11px] text-zinc-400">
-        <span className="inline-block h-2.5 w-2.5 rounded-[2px] border-[1.5px] border-blue-600 bg-white" />
-        {tr("— у фигуры есть поле рамки (W): кант внутрь, 0 — сплошная.")}
+        <span className="inline-flex h-3 w-3 items-center justify-center rounded-[2px] border-[1.5px] border-blue-600 bg-blue-600 text-white"><Check className="h-2 w-2" strokeWidth={3} /></span>
+        {tr("— рамка: в размерах поле W (кант внутрь). Без галочки — сплошная фигура.")}
       </p>
     )}
     </div>
