@@ -1,4 +1,6 @@
-import React from "react";
+import React, { useState } from "react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import StartShapes from "./StartShapes";
 import { Plus, Trash2, Copy } from "lucide-react";
 import { tr } from "@/lib/i18n";
 
@@ -8,7 +10,9 @@ const TYPE_SHORT = {
   triangle: tr("Треуг"), square: tr("Квад"), custom: tr("Негатив"),
 };
 
-export default function FigureList({ figures = [], activeIndex = 0, onSelect, onAdd, onDelete, onDuplicate }) {
+export default function FigureList({ figures = [], activeIndex = 0, onSelect, onAdd, onAddShape, onDelete, onDuplicate }) {
+  // «+ Фигура» открывает то же меню фигур, что и «С чего начать» на новом листе.
+  const [addOpen, setAddOpen] = useState(false);
   return (
     <div className="flex items-center gap-1.5 flex-wrap">
       {figures.map((f, i) => {
@@ -49,15 +53,34 @@ export default function FigureList({ figures = [], activeIndex = 0, onSelect, on
           </div>
         );
       })}
-      <button
-        type="button"
-        onClick={onAdd}
-        className="flex items-center gap-1 px-2 py-1 rounded-md border border-dashed border-zinc-300 text-xs text-zinc-500 hover:border-zinc-400 hover:text-zinc-700"
-        title={tr("Добавить фигуру")}
-      >
-        <Plus className="w-3 h-3" />
-        {tr("Фигура")}
-      </button>
+      {onAddShape ? (
+        <Popover open={addOpen} onOpenChange={setAddOpen}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="flex items-center gap-1 px-2 py-1 rounded-md border border-dashed border-zinc-300 text-xs text-zinc-500 hover:border-zinc-400 hover:text-zinc-700"
+              title={tr("Добавить фигуру")}
+            >
+              <Plus className="w-3 h-3" />
+              {tr("Фигура")}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-[340px] p-3">
+            <div className="text-sm font-semibold text-zinc-900">{tr("Добавить фигуру на лист")}</div>
+            <StartShapes onCreate={(data, name) => { setAddOpen(false); onAddShape(data, name); }} />
+          </PopoverContent>
+        </Popover>
+      ) : (
+        <button
+          type="button"
+          onClick={onAdd}
+          className="flex items-center gap-1 px-2 py-1 rounded-md border border-dashed border-zinc-300 text-xs text-zinc-500 hover:border-zinc-400 hover:text-zinc-700"
+          title={tr("Добавить фигуру")}
+        >
+          <Plus className="w-3 h-3" />
+          {tr("Фигура")}
+        </button>
+      )}
     </div>
   );
 }

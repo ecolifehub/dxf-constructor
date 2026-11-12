@@ -484,6 +484,24 @@ export default function DatasheetConstructor() {
     setActiveIndex(figures.length);
   }, [figures, workPlane]);
 
+  // «+ Фигура» → меню фигур: выбранная фигура с размерами встаёт рядом с
+  // остальными (пустая активная фигура заменяется).
+  const addShapeFigure = useCallback((data, name) => {
+    const figure = makeFigure({ ...DEFAULT_DATA, ...data, name, model: name });
+    const active = figures[activeIndex];
+    const emptyActive = active && active.data.construction_type === "custom" && !(active.data.custom_contour?.polygons || []).length;
+    const others = emptyActive ? figures.filter((_, i) => i !== activeIndex) : figures;
+    figure.transform = { ...placeBeside(others, figure, workPlane), angle: 0 };
+    if (emptyActive) {
+      setFigures((prev) => prev.map((f, i) => (i === activeIndex ? figure : f)));
+      if (figures.length === 1) nameCurrentSheet(name);
+    } else {
+      setFigures((prev) => [...prev, figure]);
+      setActiveIndex(figures.length);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [figures, activeIndex, workPlane]);
+
   const deleteFigure = useCallback((idx) => {
     setFigures((prev) => {
       if (prev.length <= 1) return [makeFigure(EMPTY_DATA)];
@@ -2386,6 +2404,7 @@ export default function DatasheetConstructor() {
               activeIndex={activeIndex}
               onSelectFigure={setActiveIndex}
               onAddFigure={addFigure}
+              onAddShape={addShapeFigure}
               onDeleteFigure={deleteFigure}
               onDuplicateFigure={duplicateFigure}
               customView={customView}
@@ -2670,6 +2689,7 @@ export default function DatasheetConstructor() {
             activeIndex={activeIndex}
             onSelectFigure={setActiveIndex}
             onAddFigure={addFigure}
+            onAddShape={addShapeFigure}
             onDeleteFigure={deleteFigure}
             onDuplicateFigure={duplicateFigure}
             customView={customView}

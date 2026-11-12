@@ -27,6 +27,8 @@ await build({
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
       export * as dxft from '@/lib/dxfTemplates';
+      export { START_SHAPE_SPECS as START_SHAPES, hasFrameField } from '@/lib/startShapes';
+      export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { getPreviewData } from '@/lib/dxfHoles';
     `,
@@ -611,4 +613,21 @@ test('şablon idxalı: bir neçə obyekt olan DXF rədd edilir', () => {
   const two = g.dxft.builtinDxfTemplates().find((t) => t.id === 'square').dxf
     .replace(/0\nENDSEC\n0\nEOF/, (m) => g.dxft.builtinDxfTemplates().find((t) => t.id === 'disc').dxf.split('ENTITIES')[1].split('0\nENDSEC')[0].replace(/^\n/, '').replace(/10\n0(\.0+)?\n20\n0(\.0+)?\n/, '10\n2000\n20\n0\n') + m);
   assert.throws(() => g.dxft.readTemplateDxf(two), /2/);
+});
+
+test('«+ Fiqur» menyusu: bütün fiqurlar (yumurta, ziqzaq, ilan daxil) bir düzgün obyekt kimi DXF-ə düşür', () => {
+  const ids = g.START_SHAPES.map((s) => s.id);
+  for (const id of ['ovoid', 'zigzag', 'snake']) assert.ok(ids.includes(id), id);
+  for (const shape of g.START_SHAPES) {
+    const values = Object.fromEntries(shape.fields.map(([k, , v]) => [k, v]));
+    const data = shape.build(values);
+    const r = g.dxft.readTemplateDxf(g.buildDxf(data));
+    assert.ok(r.width > 0 && r.height > 0, shape.id);
+    // W = 0 — bütöv fiqur (kənar xətti yoxdur), çərçivə sahəsi olanlarda
+    if (g.hasFrameField(shape) && shape.id !== 'ring' && shape.id !== 'frame') {
+      const solid = g.dxft.readTemplateDxf(g.buildDxf(shape.build({ ...values, w: 0 })));
+      assert.equal(solid.custom_contour.polygons[0].holes.length, 0, `${shape.id}: W=0 bütöv`);
+    }
+  }
+  assert.equal(g.hasFrameField(g.START_SHAPES.find((s) => s.id === 'zigzag')), false, 'ziqzaqda W — zolağın eni, çərçivə deyil');
 });
