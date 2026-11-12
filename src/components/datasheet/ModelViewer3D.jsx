@@ -801,14 +801,14 @@ export default function ModelViewer3D({
     };
     animate();
 
-    const screenToScene = (e) => {
+    const screenToScene = (e, cam = camera) => {
       const rect = renderer.domElement.getBoundingClientRect();
       const mouse = new THREE.Vector2(
         ((e.clientX - rect.left) / rect.width) * 2 - 1,
         -((e.clientY - rect.top) / rect.height) * 2 + 1
       );
       const raycaster = new THREE.Raycaster();
-      raycaster.setFromCamera(mouse, camera);
+      raycaster.setFromCamera(mouse, cam);
       const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
       const intersection = new THREE.Vector3();
       if (!raycaster.ray.intersectPlane(plane, intersection)) return null;
@@ -1185,11 +1185,13 @@ export default function ModelViewer3D({
         }
         return;
       }
-      if (e.button === 1 && stateRef.current.hideModel && stateRef.current.dxfScope === "all") {
+      // Средняя кнопка (нажатое колесо) — сдвиг всей плоскости во всех режимах;
+      // в «Все DXF» с Shift — перенос всех фигур.
+      if (e.button === 1) {
         e.preventDefault();
         const s = screenToScene(e);
         if (!s) return;
-        if (e.shiftKey) {
+        if (e.shiftKey && stateRef.current.hideModel && stateRef.current.dxfScope === "all") {
           const figs = stateRef.current.figures || [];
           stateRef.current.moveAll = {
             startScene: { x: s.x, z: s.z },
@@ -1199,14 +1201,17 @@ export default function ModelViewer3D({
             })),
           };
         } else {
+          // Точка под курсором считается камерой на момент нажатия: она идёт
+          // за мышью точно, без «дрожания» от сдвига самой камеры.
           stateRef.current.pan = {
             startScene: { x: s.x, z: s.z },
             startCenter: (stateRef.current.orbitCenter || new THREE.Vector3(0, 0, 0)).clone(),
+            camera: camera.clone(),
           };
         }
         return;
       }
-      if (e.button === 2 || e.button === 1) {
+      if (e.button === 2) {
         e.preventDefault();
         // Рисование ведётся строго сверху: вид не вращается.
         if (stateRef.current.drawMode) return;
@@ -1951,9 +1956,9 @@ export default function ModelViewer3D({
         return;
       }
       if (stateRef.current.pan) {
-        const s = screenToScene(e);
-        if (!s) return;
         const p = stateRef.current.pan;
+        const s = screenToScene(e, p.camera);
+        if (!s) return;
         const dx = s.x - p.startScene.x;
         const dz = s.z - p.startScene.z;
         stateRef.current.orbitCenter = new THREE.Vector3(
