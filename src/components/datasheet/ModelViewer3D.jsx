@@ -2531,15 +2531,18 @@ export default function ModelViewer3D({
         return { x: rx * commonScale, z: ry * commonScale };
       };
     };
-    // В режиме рисования объекты — уже в общих миллиметрах плана: без переносов фигур.
-    const mmToScene = hasObjects
+    // В режиме рисования объекты — уже в общих миллиметрах плана: без переносов
+    // фигур. И пока рисунок пуст — иначе первый объект рисовался бы относительно
+    // сдвинутой фигуры модели и после создания перескакивал на её сдвиг.
+    const planCoords = hasObjects || drawMode;
+    const mmToScene = planCoords
       ? (x, y) => ({ x: x * commonScale, z: y * commonScale })
       : (x, y) => {
           const rx = x * aCos - y * aSin + aOx;
           const ry = x * aSin + y * aCos + aOy;
           return { x: rx * commonScale, z: ry * commonScale };
         };
-    const sceneToMm = hasObjects
+    const sceneToMm = planCoords
       ? (X, Z) => ({ x: X / commonScale, y: Z / commonScale })
       : (X, Z) => {
           const sxx = X / commonScale - aOx;
