@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
@@ -120,7 +121,6 @@ function startPanelResize(e, panel, setWidth, dir = 1) {
   window.addEventListener("pointerup", up);
 }
 
-const FIGURE_PALETTE = ["#8b95a6", "#2563eb", "#16a34a", "#dc2626", "#ea580c", "#ca8a04", "#0891b2", "#7c3aed", "#db2777", "#0f172a"];
 
 // Макет из режима рисования: один выделенный замкнутый контур даёт заполненный
 // макет, два (один внутри другого) — макет между внешним и внутренним контурами.
@@ -2782,7 +2782,7 @@ export default function DatasheetConstructor() {
               ))}
               <input
                 type="color"
-                value={activeFigure?.color || "#8b95a6"}
+                value={activeFigure?.color || DEFAULT_FIGURE_COLOR}
                 onChange={(e) => updateFigureColor(activeIndex, e.target.value)}
                 className="w-7 h-7 rounded border border-zinc-300 cursor-pointer p-0 bg-white"
                 title={tr("Свой цвет")}

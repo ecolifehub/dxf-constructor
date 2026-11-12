@@ -1,4 +1,5 @@
 import React, { useMemo } from "react";
+import { DEFAULT_FIGURE_COLOR } from "@/lib/figureColors";
 import { getContours } from "@/lib/dxfHoles";
 
 function circleToPts(cx, cy, r, steps = 64) {
@@ -43,7 +44,7 @@ export default function LayoutThumbnail({ figures, workPlane, activeIndex }) {
 
     figures.forEach((fig, i) => {
       const contours = getContours(fig.data || {});
-      const color = fig.color || (i === activeIndex ? "#2563eb" : "#8b95a6");
+      const color = fig.color || (i === activeIndex ? "#2563eb" : DEFAULT_FIGURE_COLOR);
       contours.forEach((c) => {
         const raw = contourPoints(c);
         if (!raw.length) return;

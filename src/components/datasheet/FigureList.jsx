@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { DEFAULT_FIGURE_COLOR } from "@/lib/figureColors";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import StartShapes from "./StartShapes";
 import { Plus, Trash2, Copy } from "lucide-react";
@@ -30,7 +31,7 @@ export default function FigureList({ figures = [], activeIndex = 0, onSelect, on
             <span className="font-medium">{i + 1}</span>
             <span
               className="w-3 h-3 rounded-full border border-black/10 shrink-0"
-              style={{ background: f.color || "#8b95a6" }}
+              style={{ background: f.color || DEFAULT_FIGURE_COLOR }}
               title={f.color || tr("Авто")}
             />
             <span className="opacity-70 max-w-28 truncate" title={label}>{label}</span>

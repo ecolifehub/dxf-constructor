@@ -696,7 +696,18 @@ export default function ModelViewer3D({
     mount.innerHTML = "";
     mount.appendChild(renderer.domElement);
 
-    scene.add(new THREE.AmbientLight(0xffffff, 1.0));
+    // Свет: небо/земля мягко, основной направленный — объём и блики, подсветка
+    // с другой стороны и снизу (вид сверху смотрит на модель снизу) — без тёмных граней.
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xffffff, 1.9));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.0);
+    keyLight.position.set(500, 800, 700);
+    scene.add(keyLight);
+    const fillLight = new THREE.DirectionalLight(0xffffff, 0.4);
+    fillLight.position.set(-700, 300, -500);
+    scene.add(fillLight);
+    const underLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    underLight.position.set(400, -800, 500);
+    scene.add(underLight);
 
     // Сетка есть только на рабочей плоскости (кнопки «мм»/«см»), фоновой сетки на весь экран нет.
 
@@ -2417,7 +2428,9 @@ export default function ModelViewer3D({
     const wpY = -60;
     const fill = new THREE.Mesh(
       new THREE.PlaneGeometry(wpW, wpH),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
+      // Непрозрачная: прозрачные объекты three.js рисует после фигур, и
+      // полупрозрачная плоскость ложилась на них белёсой пеленой.
+      new THREE.MeshBasicMaterial({ color: 0xfafafa, side: THREE.DoubleSide, depthWrite: false })
     );
     fill.rotation.x = -Math.PI / 2;
     fill.position.set(0, wpY + 0.1, 0);
@@ -2541,6 +2554,12 @@ export default function ModelViewer3D({
           }
         });
       }
+      // Фигуры рисуются в прозрачной очереди после плоскости и подложек
+      // (у тех renderOrder меньше), поэтому подложка не ложится поверх фигуры.
+      parent.traverse((o) => {
+        if (!o.material) return;
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { m.transparent = true; });
+      });
       scene.add(parent);
       stateRef.current.figGroups.push(parent);
       overallBox.union(new THREE.Box3().setFromObject(parent));
