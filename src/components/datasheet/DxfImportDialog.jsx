@@ -9,6 +9,7 @@ import { importDxf } from '@/lib/importDxf';
 import { importPlt } from '@/lib/importPlt';
 import { tr } from "@/lib/i18n";
 import { readAttachment } from '@/lib/aiAttachments';
+import { pictureFromFile } from '@/lib/pictureFile';
 
 const PLT_EXT = /\.(plt|hpgl|hpg)$/i;
 const DXF_EXT = /\.dxf$/i;
@@ -16,13 +17,18 @@ const DWG_EXT = /\.dwg$/i;
 const IMG_EXT = /\.(png|jpe?g|webp|gif|bmp|pdf)$/i;
 
 // Картинка (или 1-я страница PDF) → подложка: data URL и размер в пикселях.
+// Картинка — без изменений (большая только уменьшается, прозрачность остаётся);
+// PDF — первая страница картинкой.
 export async function readPicture(file) {
-  const att = await readAttachment(file);
-  const src = att.images?.[0]?.preview;
-  if (!src) throw new Error(tr("Не удалось прочитать файл."));
-  const img = new Image();
-  await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = src; });
-  return { src, name: file.name.replace(/\.[^.]+$/, ''), pxW: img.naturalWidth, pxH: img.naturalHeight };
+  const name = file.name.replace(/\.[^.]+$/, '');
+  if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+    const att = await readAttachment(file);
+    const src = att.images?.[0]?.preview;
+    if (!src) throw new Error(tr("Не удалось прочитать файл."));
+    const blob = await (await fetch(src)).blob();
+    return { ...(await pictureFromFile(blob)), name };
+  }
+  return { ...(await pictureFromFile(file)), name };
 }
 
 export default function DxfImportDialog({ workPlane, onImport, onImportImage, onSaveTemplate }) {

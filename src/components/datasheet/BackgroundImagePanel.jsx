@@ -37,6 +37,30 @@ function SizeField({ label, value, onCommit }) {
   );
 }
 
+// Прозрачность числом: Enter или уход с поля применяет (0–90 %).
+function TransparencyField({ value, onCommit }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const commit = () => {
+    const v = parse(text);
+    if (Number.isFinite(v) && v >= 0) onCommit(v);
+    else setText(String(value));
+  };
+  return (
+    <label className="flex shrink-0 items-center gap-0.5">
+      <input
+        type="text" inputMode="numeric" value={text}
+        aria-label={tr("Прозрачность, %")}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") commit(); if (e.key === "Escape") setText(String(value)); }}
+        className="h-6 w-10 rounded border border-zinc-300 px-1 text-right text-xs text-zinc-900"
+      />
+      <span className="text-zinc-700">%</span>
+    </label>
+  );
+}
+
 // Картинки-подложки листа. Ничего не выделено — список всех картинок (показать /
 // скрыть, выделить). Выделена одна — её панель: размер, прозрачность, масштаб
 // по двум точкам, закрепление, вопрос AI, удаление.
@@ -90,6 +114,12 @@ export default function BackgroundImagePanel({ images = [], bg, calibrating, onC
   }
 
   const opacity = Math.round((Number.isFinite(bg.opacity) ? bg.opacity : 0.6) * 100);
+  // Прозрачность в процентах: 0 — картинка как есть, 90 — едва видна.
+  const transparency = 100 - opacity;
+  const setTransparency = (t) => {
+    const v = Math.min(90, Math.max(0, Math.round(Number(t))));
+    if (Number.isFinite(v)) onChange({ opacity: (100 - v) / 100 });
+  };
   return (
     <div className="absolute bottom-3 right-3 z-20 w-[300px] space-y-2 rounded-lg border border-blue-200 bg-white p-3 text-xs shadow-lg" onMouseDown={(e) => e.stopPropagation()}>
       <div className="flex items-center gap-1.5">
@@ -104,16 +134,16 @@ export default function BackgroundImagePanel({ images = [], bg, calibrating, onC
         <SizeField label={tr("Ширина, мм")} value={bg.w} onCommit={(w) => onChange({ ...bgScale(bg, w), calibrated: false })} />
         <SizeField label={tr("Высота, мм")} value={bg.h} onCommit={(h) => onChange({ ...bgScale(bg, (h * bg.w) / bg.h), calibrated: false })} />
       </div>
-      <label className="flex items-center gap-2 text-[11px] text-zinc-500">
-        {tr("Видимость")}
+      <div className="flex items-center gap-2 text-[11px] text-zinc-500">
+        <span className="shrink-0">{tr("Прозрачность")}</span>
         <input
-          type="range" min={10} max={100} step={5} value={opacity}
-          aria-label={tr("Видимость")}
-          onChange={(e) => onChange({ opacity: Number(e.target.value) / 100 })}
-          className="flex-1"
+          type="range" min={0} max={90} step={5} value={transparency}
+          aria-label={tr("Прозрачность")}
+          onChange={(e) => setTransparency(e.target.value)}
+          className="min-w-0 flex-1"
         />
-        <span className="w-8 text-right text-zinc-700">{opacity}%</span>
-      </label>
+        <TransparencyField value={transparency} onCommit={setTransparency} />
+      </div>
       <div className="flex gap-1.5">
         <Button size="sm" variant="outline" className="h-8 flex-1 gap-1 px-2 text-xs" onClick={onCalibrateStart} title={tr("Задать масштаб: две точки на картинке и их реальное расстояние")}>
           <Ruler className="h-3.5 w-3.5" />{tr("По двум точкам")}

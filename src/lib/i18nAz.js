@@ -968,4 +968,6 @@ export const AZ = {
   "«{0}» добавлен на лист. Перетащите его в «Все DXF» или в виде сверху.": "«{0}» vərəqə əlavə olundu. Onu «Bütün DXF»-də və ya yuxarıdan görünüşdə dartın.",
   "Картинка из буфера": "Buferdən şəkil",
   "Не удалось вставить картинку: ": "Şəkli yapışdırmaq alınmadı: ",
+  "Прозрачность": "Şəffaflıq",
+  "Прозрачность, %": "Şəffaflıq, %",
 };

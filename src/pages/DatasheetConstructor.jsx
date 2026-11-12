@@ -888,7 +888,7 @@ export default function DatasheetConstructor() {
         const spot = placeBox(prev.map(bgBox), { minX: -half.w / 2, maxX: half.w / 2, minY: -half.h / 2, maxY: half.h / 2 }, workPlane);
         place = { ...half, x: spot.offsetX, y: spot.offsetY };
       }
-      return [...prev, { id, src: pic.src, name: pic.name, ...place, opacity: 0.6, hidden: false, locked: false, calibrated: false }];
+      return [...prev, { id, src: pic.src, name: pic.name, ...place, opacity: 1, hidden: false, locked: false, calibrated: false }];
     });
     setBgSelectedId(id);
     setViewResetVersion((v) => v + 1);
