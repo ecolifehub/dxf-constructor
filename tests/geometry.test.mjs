@@ -409,3 +409,19 @@ test('offsetObjectPoints: açıq sınıq xətt «Контур» rejimində büt�
   assert.deepEqual(round(g.offsetObjectPoints(pl, 10, 'contour')), [[0, -10], [110, -10], [110, 100]]);
   assert.deepEqual(round(g.offsetObjectPoints(pl, 10, 'edge', 1)), [[110, 0], [110, 100]]);
 });
+
+test('scaleObjects: mərkəzdən və küncdən miqyas, qövslər qalır, seçilməyənlər dəyişmir', () => {
+  const sq = g.makeDrawObject([{ x: 0, y: 0 }, { x: 100, y: 0, bulge: 0.4 }, { x: 100, y: 100 }, { x: 0, y: 100 }], { closed: true });
+  const other = line(500, 0, 600, 0);
+  const objs = [sq, other];
+  // Qabarit qövsü də nəzərə alır, ona görə mərkəz yoxlaması qövssüz kvadratla.
+  const plain = g.makeDrawObject([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }], { closed: true });
+  const c = g.align.scaleObjects([plain, other], [plain.id], 2, 'center');
+  assert.deepEqual(round(c[0].points), [[-50, -50], [150, -50], [150, 150], [-50, 150]]);
+  assert.equal(c[1], other);
+  const k = g.align.scaleObjects(objs, [sq.id], 0.5, 'corner');
+  assert.deepEqual(round(k[0].points), [[0, 0], [50, 0], [50, 50], [0, 50]]);
+  assert.equal(k[0].points[1].bulge, 0.4, 'qövs qövs qalır');
+  const box = g.align.groupBox(objs, [sq.id, other.id]);
+  assert.equal(box.maxX - box.minX, 600);
+});

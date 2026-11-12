@@ -29,7 +29,7 @@ import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle } from '@/lib/contourArcs';
 import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
 import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
-import { alignObjects, distributeObjects, straightenObjects } from '@/lib/drawAlign';
+import { alignObjects, distributeObjects, groupBox, scaleObjects, straightenObjects } from '@/lib/drawAlign';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
 import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { trimAt } from '@/lib/drawTrim';
@@ -1814,6 +1814,25 @@ export default function DatasheetConstructor() {
     notify(tr("Выпрямлено объектов: {0}", res.count), "success");
   }, [drawObjects, drawSelectedIds]);
 
+  // Масштаб: выделенные объекты, без выделения — весь видимый рисунок.
+  const scaleIds = useMemo(
+    () => (drawSelectedIds.length ? drawSelectedIds : drawObjects.filter((o) => !o.hidden).map((o) => o.id)),
+    [drawSelectedIds, drawObjects]
+  );
+  const scaleBox = useMemo(() => {
+    const b = groupBox(drawObjects, scaleIds);
+    return b ? { w: b.maxX - b.minX, h: b.maxY - b.minY } : null;
+  }, [drawObjects, scaleIds]);
+  const handleScale = useCallback((k, base) => {
+    if (!scaleIds.length) {
+      notify(tr("В рисунке нет объектов."), "error");
+      return;
+    }
+    setDrawObjects((prev) => scaleObjects(prev, scaleIds, k, base));
+    setDrawSelectedVertex(null);
+    notify(tr("Масштаб ×{0}: объектов {1}", Math.round(k * 10000) / 10000, scaleIds.length), "success");
+  }, [scaleIds]);
+
   // Поворот выделенных объектов на угол (против часовой) вокруг общего центра.
   const rotateSelectedObjects = useCallback((deg) => {
     if (!deg || !drawSelectedIds.length) return;
@@ -2412,6 +2431,9 @@ export default function DatasheetConstructor() {
                 onAlign={handleAlign}
                 onDistribute={handleDistribute}
                 onStraighten={handleStraighten}
+                onScale={handleScale}
+                scaleBox={scaleBox}
+                scaleCount={drawSelectedIds.length}
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
                 onUnion={handleUnionObjects}

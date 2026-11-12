@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling } from "lucide-react";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { tr } from "@/lib/i18n";
 
@@ -160,6 +160,68 @@ function AlignPanel({ onAlign, onDistribute, onStraighten, onClose }) {
   );
 }
 
+// Масштаб выделенных объектов (без выделения — всего рисунка): коэффициент или
+// новый размер по ширине / высоте; пропорции сохраняются, дуги остаются дугами.
+function ScalePanel({ box, count, onScale, onClose }) {
+  const [k, setK] = useState("1");
+  const [base, setBase] = useState("center");
+  const num = (v) => Number(String(v).replace(",", "."));
+  const kv = num(k);
+  const valid = Number.isFinite(kv) && kv > 0 && kv !== 1;
+  const fmt = (v) => String(Math.round(v * 10) / 10);
+  const w = box ? box.w : 0, h = box ? box.h : 0;
+  const fromSize = (v, size) => {
+    const n = num(v);
+    if (size > 0 && Number.isFinite(n) && n > 0) setK(String(Math.round((n / size) * 1e6) / 1e6));
+  };
+  const field = "w-16 rounded border border-zinc-300 px-1 py-0.5 text-right text-[11px] text-zinc-800";
+  // После применения поля показывают новый размер (коэффициент снова 1).
+  const apply = (value) => { if (value > 0 && value !== 1) { onScale?.(value, base); setK("1"); } };
+  return (
+    <div className="relative h-0 w-full">
+      <div className="absolute left-full bottom-[-40px] ml-3 z-40 w-60 space-y-2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-md">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold">{tr("Масштаб")}</span>
+          <button type="button" onClick={onClose} className="px-1 text-zinc-400 hover:text-zinc-700" aria-label={tr("Закрыть")}>✕</button>
+        </div>
+        <p className="text-[10px] leading-snug text-zinc-500">
+          {count ? tr("Выделено объектов: {0}", count) : tr("Ничего не выделено — масштабируется весь рисунок.")}
+          {box ? ` · ${fmt(w)}×${fmt(h)} ${tr("мм")}` : ""}
+        </p>
+        <label className="flex items-center justify-between gap-1">
+          <span className="text-zinc-500">{tr("Коэффициент")}</span>
+          <input aria-label={tr("Коэффициент масштаба")} value={k} inputMode="decimal" onChange={(e) => setK(e.target.value)}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && valid) apply(kv); }} className={field} />
+        </label>
+        <label className="flex items-center justify-between gap-1">
+          <span className="text-zinc-500">{tr("Новая ширина, мм")}</span>
+          <input aria-label={tr("Новая ширина, мм")} value={valid || kv === 1 ? fmt(w * kv) : ""} inputMode="decimal" disabled={!w}
+            onChange={(e) => fromSize(e.target.value, w)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && valid) apply(kv); }} className={field} />
+        </label>
+        <label className="flex items-center justify-between gap-1">
+          <span className="text-zinc-500">{tr("Новая высота, мм")}</span>
+          <input aria-label={tr("Новая высота, мм")} value={valid || kv === 1 ? fmt(h * kv) : ""} inputMode="decimal" disabled={!h}
+            onChange={(e) => fromSize(e.target.value, h)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && valid) apply(kv); }} className={field} />
+        </label>
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="text-zinc-500">{tr("Опорная точка")}:</span>
+          <SubToggle active={base === "center"} onClick={() => setBase("center")} title={tr("Масштаб от центра габарита")}>{tr("центр")}</SubToggle>
+          <SubToggle active={base === "corner"} onClick={() => setBase("corner")} title={tr("Масштаб от левого нижнего угла габарита")}>{tr("левый нижний угол")}</SubToggle>
+        </div>
+        <div className="flex items-center gap-1 border-t border-zinc-100 pt-2">
+          {[0.5, 2, 0.1, 10].map((q) => (
+            <SubToggle key={q} active={false} onClick={() => apply(q)} title={tr("Сразу применить ×{0}", q)}>×{q}</SubToggle>
+          ))}
+          <button type="button" disabled={!valid || !box} onClick={() => apply(kv)}
+            className="ml-auto rounded bg-zinc-900 px-2 py-1 text-[11px] text-white hover:bg-zinc-800 disabled:opacity-40">
+            {tr("Применить")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function IconMini({ icon: Icon, label, onClick, disabled }) {
   return (
     <button
@@ -191,6 +253,9 @@ export default function ContourDrawToolbar({
   onAlign,
   onDistribute,
   onStraighten,
+  onScale,
+  scaleBox = null,
+  scaleCount = 0,
   drawOffsetScope = "contour",
   onOffsetScopeChange,
   onUnion,
@@ -204,6 +269,7 @@ export default function ContourDrawToolbar({
   canRedo = false,
 }) {
   const [alignOpen, setAlignOpen] = useState(false);
+  const [scaleOpen, setScaleOpen] = useState(false);
   // Названия инструментов можно скрыть — остаются одни значки (выбор запоминается).
   const [showNames, setShowNames] = useStoredState("dxf.toolNames", true, (v) => typeof v === "boolean");
   const boxRef = useRef(null);
@@ -399,9 +465,17 @@ export default function ContourDrawToolbar({
         name={tr("Выравнивание")}
         label={tr("Выравнивание: выровнять и распределить выделенные, выпрямить перекошенные")}
         active={alignOpen}
-        onClick={() => setAlignOpen((v) => !v)}
+        onClick={() => { setAlignOpen((v) => !v); setScaleOpen(false); }}
       />
       {alignOpen && <AlignPanel onAlign={onAlign} onDistribute={onDistribute} onStraighten={onStraighten} onClose={() => setAlignOpen(false)} />}
+      <ToolButton
+        icon={Scaling}
+        name={tr("Масштаб")}
+        label={tr("Масштаб: увеличить или уменьшить выделенные объекты (без выделения — весь рисунок) в заданное число раз или до нужного размера")}
+        active={scaleOpen}
+        onClick={() => { setScaleOpen((v) => !v); setAlignOpen(false); }}
+      />
+      {scaleOpen && <ScalePanel box={scaleBox} count={scaleCount} onScale={onScale} onClose={() => setScaleOpen(false)} />}
       <ToolButton icon={Combine} name={tr("Объединить")} label={tr("Объединить: замкнутые контуры в один, внутренние линии удаляются")} onClick={onUnion} />
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
       <ToolButton icon={Trash2} name={tr("Удалить")} label={tr("Удалить выбранный объект")} onClick={onDeleteObject} disabled={!hasSelection} />
