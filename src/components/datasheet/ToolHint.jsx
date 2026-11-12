@@ -87,7 +87,7 @@ export default function ToolHint({ tool }) {
     );
   }
   return (
-    <div className="absolute left-1/2 top-9 z-20 w-[min(600px,calc(100%-140px))] -translate-x-1/2 flex gap-3 rounded-xl border border-zinc-200 bg-white/95 p-2.5 shadow-md backdrop-blur">
+    <div className="absolute left-1/2 top-9 z-20 w-[min(600px,calc(100%-340px))] -translate-x-1/2 flex gap-3 rounded-xl border border-zinc-200 bg-white/95 p-2.5 shadow-md backdrop-blur">
       {hint.video && (
         <button type="button" onClick={() => setBig(true)} title={tr("Увеличить видео")} className="group relative shrink-0">
           <video
