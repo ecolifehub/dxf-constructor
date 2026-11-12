@@ -389,26 +389,27 @@ export default function ModelViewer3D({
     if (!base || !preview || !st.mmToScene) return;
     const cand = offsetObjectPoints(base.object, value, base.scope, base.edgeIndex);
     if (!cand) return;
-    // У эллипса копия — тоже гладкая кривая, а не четыре опорные точки.
+    // Дуги и эллипс в превью — гладкие кривые, а не хорды между опорными точками.
     const isEllipse = !!base.object.ellipse;
-    const denseCand = isEllipse ? ellipsePolyline(cand) : cand;
+    const denseCand = isEllipse ? ellipsePolyline(cand) : objectPolyline({ points: cand, closed: base.closed });
+    const from = base.from;
     const topY = st.topY || 0;
     const toScene = (p) => {
       const s = st.mmToScene(p.x, p.y);
       return new THREE.Vector3(s.x, topY + 0.6, s.z);
     };
-    const from = isEllipse ? ellipsePolyline(base.object.points) : (base.object.points || []);
     const arrows = [];
-    if (!base.closed) {
-      arrows.push({
-        from: toScene({ x: (from[0].x + from[1].x) / 2, y: (from[0].y + from[1].y) / 2 }),
-        to: toScene({ x: (denseCand[0].x + denseCand[1].x) / 2, y: (denseCand[0].y + denseCand[1].y) / 2 }),
-      });
+    const n = preview.arrows.length;
+    const mid = (list) => (list.length === 2
+      ? { x: (list[0].x + list[1].x) / 2, y: (list[0].y + list[1].y) / 2 }
+      : list[Math.floor(list.length / 2)]);
+    if (n === 1) {
+      arrows.push({ from: toScene(mid(from)), to: toScene(mid(denseCand)) });
     } else {
-      // Стрелки по контуру показывают, куда добавляется новая копия.
-      const n = preview.arrows.length;
+      // Стрелки по контуру показывают, куда ставится копия.
+      const last = base.closed ? from.length : from.length - 1;
       for (let i = 0; i < n; i++) {
-        const k = Math.min(from.length - 1, Math.floor((i * from.length) / n));
+        const k = Math.min(from.length - 1, Math.round((i * last) / (base.closed ? n : n - 1)));
         arrows.push({ from: toScene(from[k]), to: toScene(denseCand[k] || denseCand[denseCand.length - 1]) });
       }
     }
@@ -419,7 +420,7 @@ export default function ModelViewer3D({
     });
     const anchor = base.closed
       ? { x: from.reduce((s, p) => s + p.x, 0) / from.length, y: from.reduce((s, p) => s + p.y, 0) / from.length }
-      : { x: (cand[0].x + cand[cand.length - 1].x) / 2, y: (cand[0].y + cand[cand.length - 1].y) / 2 };
+      : mid(denseCand);
     const a = st.mmToScene(anchor.x, anchor.y);
     st.offsetAnchorScene = new THREE.Vector3(a.x, topY + 1, a.z);
     st.offsetValue = value;
@@ -446,6 +447,10 @@ export default function ModelViewer3D({
 
   // Смена инструмента или объекта не должна тянуть за собой начатую копию.
   useEffect(() => {
+    // Объект, выделенный самим смещением (клик по невыделенному), копию не сбрасывает.
+    const keep = stateRef.current.offsetKeepId;
+    stateRef.current.offsetKeepId = null;
+    if (keep && keep === drawSelectedId && drawTool === "edge") return;
     clearDrawOffset();
     clearMeasurePreview();
      
@@ -1149,28 +1154,44 @@ export default function ModelViewer3D({
         // Смещение с копированием: 1 клик — отрезок, 2 клика — весь контур.
         // Оригинал остаётся на месте, рядом строится копия (превью + стрелки).
         if (tool === "edge") {
-          const sel = stateRef.current.drawSelected;
+          // Объект под курсором выделяется сразу — отдельно выделять не нужно.
+          let sel = stateRef.current.drawSelected;
+          const hit = pickObjectAtMm(mm, pickTolMm(e, mm));
+          if (hit && hit.id !== sel?.id) {
+            sel = (stateRef.current.drawObjects || []).find((o) => o.id === hit.id) || null;
+            if (sel) {
+              stateRef.current.offsetKeepId = sel.id;
+              stateRef.current.onSelectObject?.(sel.id);
+              stateRef.current.onSelectVertex?.(null);
+            }
+          }
           if (!sel || (sel.points || []).length < 2) {
             clearDrawOffset();
             return;
           }
-          // Копия ставится рядом: контур смещается параллельно сам себе,
-          // отрезок копируется параллельно. Оригинал не меняется.
+          // «Контур» — копия всего объекта параллельно ему (замкнутого или
+          // открытого), «Отрезок» — копия ближайшего участка. Оригинал не меняется.
           const scope = stateRef.current.drawOffsetScope || "contour";
-          const asContour = !!sel.closed && scope !== "edge";
+          const asContour = !!sel.ellipse || scope !== "edge";
+          const closed = asContour && (!!sel.closed || !!sel.ellipse);
           const pts = sel.points;
+          const n = pts.length;
           let nx = 0, ny = 0, edgeIdx = 0;
-          if (asContour) {
-            const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
-            const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+          if (closed) {
+            const cx = pts.reduce((s, p) => s + p.x, 0) / n;
+            const cy = pts.reduce((s, p) => s + p.y, 0) / n;
             nx = mm.x - cx;
             ny = mm.y - cy;
           } else {
-            const n = pts.length;
+            // Ближайший участок; у замкнутого объекта — и замыкающий.
+            const segs = sel.closed ? n : n - 1;
             let at = 0, nd = Infinity;
-            for (let i = 0; i < n - 1; i++) {
-              const d = distToSeg(mm, pts[i], pts[i + 1]);
-              if (d < nd) { nd = d; at = i; }
+            for (let i = 0; i < segs; i++) {
+              const path = edgePathPoints(pts[i], pts[(i + 1) % n]);
+              for (let k = 0; k < path.length - 1; k++) {
+                const d = distToSeg(mm, path[k], path[k + 1]);
+                if (d < nd) { nd = d; at = i; }
+              }
             }
             const a = pts[at], b = pts[(at + 1) % n];
             const ex = b.x - a.x, ey = b.y - a.y;
@@ -1182,17 +1203,21 @@ export default function ModelViewer3D({
           const dl = Math.hypot(nx, ny) || 1;
           const st1 = stateRef.current;
           clearDrawOffset();
+          const from = asContour
+            ? objectPolyline({ ...sel, closed })
+            : edgePathPoints(pts[edgeIdx], pts[(edgeIdx + 1) % n]);
           st1.offsetBase = {
             object: sel,
-            closed: asContour,
+            closed,
             scope: asContour ? "contour" : "edge",
             edgeIndex: edgeIdx,
+            from,
           };
           st1.offsetDrag = { startMm: mm, dir: { x: nx / dl, y: ny / dl } };
           st1.offsetPreview = createOffsetPreview(st1.overlayGroup, {
-            count: asContour ? (sel.ellipse ? 180 : pts.length) : 2,
-            closed: asContour,
-            arrows: asContour ? 8 : 1,
+            count: from.length,
+            closed,
+            arrows: asContour && from.length > 2 ? 8 : 1,
           });
           renderOffsetCopy(0);
           return;
@@ -1857,6 +1882,8 @@ export default function ModelViewer3D({
       if (wasOffsetCopy) {
         stateRef.current.offsetDrag = null;
         if (Math.abs(stateRef.current.offsetValue || 0) >= 0.5) commitOffsetCopy();
+        // Простой клик — превью на месте, значение вводится числом.
+        else setTimeout(() => offsetOverlayRef.current?.querySelector("input")?.focus(), 0);
       }
       stateRef.current.draggingVertex = null;
       stateRef.current.draggingObject = null;
@@ -2882,8 +2909,14 @@ export default function ModelViewer3D({
         drawSeg={drawSeg}
         setDrawSeg={setDrawSeg}
         offsetChip={offsetChip}
-        onOffsetValue={(v) => { setOffsetChip({ value: v }); renderOffsetCopy(v); }}
+        onOffsetValue={(text) => {
+          // Значение можно набирать с минусом (внутрь) и запятой.
+          const v = parseFloat(String(text).replace(",", "."));
+          if (Number.isFinite(v)) renderOffsetCopy(v);
+          setOffsetChip({ value: Number.isFinite(v) ? v : 0, text });
+        }}
         onOffsetCommit={commitOffsetCopy}
+        onOffsetCancel={clearDrawOffset}
       />
     </div>
   );

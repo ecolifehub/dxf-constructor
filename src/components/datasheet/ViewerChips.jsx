@@ -14,6 +14,7 @@ export default function ViewerChips({
   drawSeg,
   setDrawSeg,
   offsetChip,
+  onOffsetCancel,
   onOffsetValue,
   onOffsetCommit,
 }) {
@@ -113,10 +114,17 @@ export default function ViewerChips({
           <div className="flex items-center gap-0.5 bg-white border border-amber-400 rounded shadow-md px-1 py-0.5">
             <span className="text-[10px] text-amber-600 font-medium">Δ</span>
             <input
-              type="number"
-              value={offsetChip.value}
-              onChange={(e) => onOffsetValue?.(Number(e.target.value) || 0)}
-              onKeyDown={(e) => { if (e.key === "Enter") onOffsetCommit?.(); }}
+              type="text"
+              inputMode="decimal"
+              aria-label={tr("Смещение, мм")}
+              value={offsetChip.text ?? String(offsetChip.value)}
+              onChange={(e) => onOffsetValue?.(e.target.value)}
+              onFocus={(e) => e.target.select()}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") { e.preventDefault(); onOffsetCommit?.(); }
+                if (e.key === "Escape") { e.preventDefault(); onOffsetCancel?.(); }
+              }}
               className="w-16 h-7 text-xs text-center border-0 outline-none bg-transparent"
             />
             <span className="text-[10px] text-zinc-400">{tr("мм")}</span>

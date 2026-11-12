@@ -5,7 +5,6 @@ import { getContours } from "./dxfHoles";
 import { circleContour, copyContourPoint, detectCircle, edgePathPoints, getFullCircle } from "./contourArcs";
 import { fitArcsInPolyline } from "./fitArcs";
 import { ellipseAxes, ellipseAxisPoints, ellipsePolyline } from "./drawEllipse";
-import { offsetPolygon } from "./contourOffset";
 import { filletAll } from "./drawShapes";
 import { tr } from "@/lib/i18n";
 
@@ -227,12 +226,74 @@ function signedArea(pts) {
   return a;
 }
 
-// Копия объекта со смещением: контур смещается параллельно сам себе (у окружности
-// меняется радиус), отрезок копируется параллельно с сохранением длины.
+// Единичная касательная участка p→q в его начале или конце; у дуги (bulge)
+// она повёрнута относительно хорды на половину угла дуги.
+function segTangent(p, q, atEnd) {
+  const dx = q.x - p.x, dy = q.y - p.y;
+  const l = Math.hypot(dx, dy) || 1;
+  let ux = dx / l, uy = dy / l;
+  const b = Number(p.bulge) || 0;
+  if (b) {
+    const a = (atEnd ? 2 : -2) * Math.atan(b);
+    const c = Math.cos(a), s = Math.sin(a);
+    [ux, uy] = [ux * c - uy * s, ux * s + uy * c];
+  }
+  return { x: ux, y: uy };
+}
+
+// Параллельная копия ломаной с дугами: прямые участки сдвигаются по нормали,
+// дуги становятся концентрическими (bulge сохраняется — угол дуги тот же).
+// На гладких стыках (скругления) точка сдвигается по общей нормали, на углах —
+// пересечение смещённых касательных. Положительное значение — вправо по ходу.
+function offsetPath(pts, closed, delta) {
+  const n = pts.length;
+  const segCount = closed ? n : n - 1;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    const inSeg = closed ? (i - 1 + n) % n : i - 1;
+    const tIn = inSeg >= 0 ? segTangent(pts[inSeg], pts[(inSeg + 1) % n], true) : null;
+    const tOut = i < segCount ? segTangent(p, pts[(i + 1) % n], false) : null;
+    const nIn = tIn && { x: tIn.y, y: -tIn.x };
+    const nOut = tOut && { x: tOut.y, y: -tOut.x };
+    let q;
+    if (!tIn || !tOut) {
+      const nn = nIn || nOut;
+      q = { x: p.x + nn.x * delta, y: p.y + nn.y * delta };
+    } else {
+      const cross = tIn.x * tOut.y - tIn.y * tOut.x;
+      const dot = tIn.x * tOut.x + tIn.y * tOut.y;
+      if (Math.abs(cross) < 1e-6) {
+        // Гладкий стык (или разворот назад) — сдвиг по нормали.
+        const nn = dot > 0 ? nIn : nOut;
+        q = { x: p.x + nn.x * delta, y: p.y + nn.y * delta };
+      } else {
+        const a = { x: p.x + nIn.x * delta, y: p.y + nIn.y * delta };
+        const b = { x: p.x + nOut.x * delta, y: p.y + nOut.y * delta };
+        const s = ((b.x - a.x) * tOut.y - (b.y - a.y) * tOut.x) / cross;
+        q = { x: a.x + tIn.x * s, y: a.y + tIn.y * s };
+      }
+    }
+    out.push({ ...copyContourPoint(p), x: q.x, y: q.y });
+  }
+  if (!closed && out.length) delete out[out.length - 1].bulge;
+  // Дуга не должна выворачиваться (смещение внутрь больше радиуса).
+  for (let i = 0; i < segCount; i++) {
+    if (!Number(pts[i].bulge)) continue;
+    const a = pts[i], b = pts[(i + 1) % n], c = out[i], d = out[(i + 1) % n];
+    if ((b.x - a.x) * (d.x - c.x) + (b.y - a.y) * (d.y - c.y) <= 0) return null;
+  }
+  return out;
+}
+
+// Копия объекта со смещением: контур (замкнутый или открытый) смещается
+// параллельно сам себе, дуги остаются дугами (у окружности меняется радиус);
+// «Отрезок» — копия одного участка (и замыкающего тоже) параллельно, той же длины.
 export function offsetObjectPoints(obj, delta, scope = "contour", edgeIndex = null) {
   const pts = (obj && obj.points) || [];
   if (pts.length < 2) return null;
-  const asContour = !!obj.closed || scope === "contour";
+  const closed = !!obj.closed || !!obj.ellipse;
+  const asContour = !!obj.ellipse || scope !== "edge";
 
   // Копия эллипса — эллипс с увеличенными полуосями.
   if (obj.ellipse) {
@@ -252,23 +313,30 @@ export function offsetObjectPoints(obj, delta, scope = "contour", edgeIndex = nu
 
   if (!asContour) {
     const n = pts.length;
-    const i = Math.min(Math.max(Number(edgeIndex) || 0, 0), Math.max(n - 2, 0));
+    const last = closed ? n - 1 : n - 2;
+    const i = Math.min(Math.max(Number(edgeIndex) || 0, 0), Math.max(last, 0));
     const a = pts[i], b = pts[(i + 1) % n];
     const dx = b.x - a.x, dy = b.y - a.y;
     const len = Math.hypot(dx, dy) || 1;
     const nx = dy / len, ny = -dx / len;
-    return [a, b].map((p) => ({ x: p.x + nx * delta, y: p.y + ny * delta }));
+    const first = { x: a.x + nx * delta, y: a.y + ny * delta };
+    if (Number(a.bulge)) first.bulge = Number(a.bulge);
+    return [first, { x: b.x + nx * delta, y: b.y + ny * delta }];
   }
+
+  if (!closed) return offsetPath(pts, false, delta);
 
   const full = getFullCircle(pts);
   if (full) return circleContour(full.cx, full.cy, Math.max(full.r + delta, 1));
 
-  // Смещение считаем по вершинам, дуги (bulge) сохраняем.
-  const cand = offsetPolygon(pts, delta).map((p, k) => ({ ...copyContourPoint(pts[k]), x: p.x, y: p.y }));
-  const sign = Math.sign(signedArea(pts));
+  // Положительное значение — наружу: у контура против часовой стрелки
+  // «наружу» — справа по ходу.
+  const sign = Math.sign(signedArea(pts)) || 1;
+  const cand = offsetPath(pts, true, delta * sign);
+  if (!cand) return null;
   const candSign = Math.sign(signedArea(cand));
   // Контур не должен выворачиваться наизнанку — такое значение отклоняем.
-  if (sign !== 0 && candSign !== 0 && sign !== candSign) return null;
+  if (candSign !== 0 && candSign !== sign) return null;
   return cand;
 }
 

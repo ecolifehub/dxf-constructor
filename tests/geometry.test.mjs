@@ -16,7 +16,7 @@ await build({
       export { makeDrawObject, isCircleObject } from '@/lib/drawObjects';
       export { circleContour } from '@/lib/contourArcs';
       export { symmetricCuts, splitObjectsWithLines } from '@/lib/drawDividers';
-      export { objectPolyline, figuresToObjects } from '@/lib/drawObjects';
+      export { objectPolyline, figuresToObjects, offsetObjectPoints } from '@/lib/drawObjects';
       export { drawingToFigures, drawRegions } from '@/lib/drawToModel';
       export { dimensionLabels, vertexAngles } from '@/lib/measureLabels';
       export * as shapes from '@/lib/drawShapes';
@@ -376,4 +376,36 @@ test('figuresToObjects: скруглённые углы макета перех�
   const filled = g.figuresToObjects([{ data: { ...data, filled: true } }]);
   assert.equal(filled.length, 1);
   assert.equal(filled[0].points.filter((p) => Number(p.bulge)).length, 4);
+});
+
+test('offsetObjectPoints: yumru künclü düzbucaqlının surəti eyni mərkəzli qövslərlə (radius R+Δ)', () => {
+  // 200×100, R=20, saat əqrəbinin əksinə; künclər qövsdür.
+  const R = 20, b = Math.tan(Math.PI / 8);
+  const pts = [
+    { x: 20, y: 0 }, { x: 180, y: 0, bulge: b }, { x: 200, y: 20 }, { x: 200, y: 80, bulge: b },
+    { x: 180, y: 100 }, { x: 20, y: 100, bulge: b }, { x: 0, y: 80 }, { x: 0, y: 20, bulge: b },
+  ];
+  const obj = { points: pts, closed: true };
+  const out = g.offsetObjectPoints(obj, 10, 'contour');
+  assert.deepEqual(round(out), [[20, -10], [180, -10], [210, 20], [210, 80], [180, 110], [20, 110], [-10, 80], [-10, 20]]);
+  assert.equal(out.filter((p) => p.bulge).length, 4, 'qövslər qalır');
+  // İçəriyə: radius R−Δ.
+  const inner = g.offsetObjectPoints(obj, -10, 'contour');
+  assert.deepEqual(round(inner).slice(0, 3), [[20, 10], [180, 10], [190, 20]]);
+  // Radiusdan böyük içəri sürüşmə qövsü tərsinə çevirir — rədd edilir.
+  assert.equal(g.offsetObjectPoints(obj, -R - 5, 'contour'), null);
+});
+
+test('offsetObjectPoints: «Отрезок» qapalı fiqurda yalnız bir tərəfi, o cümlədən bağlayan tərəfi köçürür', () => {
+  const sq = { points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }], closed: true };
+  assert.deepEqual(round(g.offsetObjectPoints(sq, 10, 'edge', 0)), [[0, -10], [100, -10]]);
+  // Bağlayan tərəf (0,100)→(0,0).
+  assert.deepEqual(round(g.offsetObjectPoints(sq, 10, 'edge', 3)), [[-10, 100], [-10, 0]]);
+});
+
+test('offsetObjectPoints: açıq sınıq xətt «Контур» rejimində bütöv paralel köçürülür', () => {
+  const pl = { points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], closed: false };
+  // Müsbət — hərəkət istiqamətinin sağı.
+  assert.deepEqual(round(g.offsetObjectPoints(pl, 10, 'contour')), [[0, -10], [110, -10], [110, 100]]);
+  assert.deepEqual(round(g.offsetObjectPoints(pl, 10, 'edge', 1)), [[110, 0], [110, 100]]);
 });
