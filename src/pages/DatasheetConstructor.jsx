@@ -90,14 +90,17 @@ function makeFigure(data) {
 const LEFT_MIN = 260;
 const LEFT_MAX = 760;
 
-// Ширина левой панели меняется перетаскиванием её правой границы.
-function startPanelResize(e, panel, setWidth) {
+// Ширина боковых панелей меняется перетаскиванием их внутренней границы
+// (dir = 1 — левая панель, граница справа; dir = -1 — правая, граница слева).
+function startPanelResize(e, panel, setWidth, dir = 1) {
   if (e.button !== 0 || !panel) return;
   e.preventDefault();
   const startX = e.clientX;
   const startWidth = panel.getBoundingClientRect().width;
-  const max = Math.min(LEFT_MAX, window.innerWidth - 420);
-  const move = (ev) => setWidth(Math.round(Math.min(Math.max(startWidth + ev.clientX - startX, LEFT_MIN), Math.max(LEFT_MIN, max))));
+  // Центру (холсту) остаётся не меньше 360 px.
+  const others = [...document.querySelectorAll("aside.ui-panel")].filter((x) => x !== panel).reduce((a, x) => a + x.getBoundingClientRect().width, 0);
+  const max = Math.min(LEFT_MAX, window.innerWidth - others - 360);
+  const move = (ev) => setWidth(Math.round(Math.min(Math.max(startWidth + dir * (ev.clientX - startX), LEFT_MIN), Math.max(LEFT_MIN, max))));
   const up = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
@@ -368,6 +371,9 @@ export default function DatasheetConstructor() {
   const [layoutsLoading, setLayoutsLoading] = useState(true);
   const isMobile = useIsMobile();
   const leftPanelRef = useRef(null);
+  const rightPanelRef = useRef(null);
+  const [rightWidth, setRightWidth] = useStoredState("dxf.rightPanelWidth", null,
+    (v) => v === null || (Number.isFinite(v) && v >= LEFT_MIN && v <= LEFT_MAX));
   const exportReadyRef = useRef({ holes: [], splitOpts: null });
   const handleExportReady = useCallback((holes, splitOpts) => {
     exportReadyRef.current = { holes, splitOpts };
@@ -2546,7 +2552,20 @@ export default function DatasheetConstructor() {
           </div>
         </main>
 
-        <aside className="ui-panel shrink-0 border-l border-zinc-200 bg-white overflow-y-auto">
+        <div className="relative flex shrink-0">
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          title={tr("Потяните, чтобы изменить ширину панели. Двойной клик — исходная ширина")}
+          onPointerDown={(e) => startPanelResize(e, rightPanelRef.current, setRightWidth, -1)}
+          onDoubleClick={() => setRightWidth(null)}
+          className="absolute inset-y-0 -left-1 z-40 w-2 cursor-col-resize hover:bg-blue-400/40 active:bg-blue-500/50"
+        />
+        <aside
+          ref={rightPanelRef}
+          style={rightWidth ? { width: rightWidth } : undefined}
+          className="ui-panel shrink-0 border-l border-zinc-200 bg-white overflow-y-auto"
+        >
           <div className="ui-card p-3 border-b border-zinc-200">
             {drawMode ? (
               <div className="space-y-2">
@@ -2635,6 +2654,7 @@ export default function DatasheetConstructor() {
             />
           </LibrarySection>
         </aside>
+        </div>
       </div>
       <SheetTabs
         books={books}
