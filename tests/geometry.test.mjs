@@ -21,7 +21,7 @@ await build({
       export { dimensionLabels, vertexAngles } from '@/lib/measureLabels';
       export * as shapes from '@/lib/drawShapes';
       export * as align from '@/lib/drawAlign';
-      export { arcFromBulge } from '@/lib/contourArcs';
+      export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
     `,
     resolveDir: root,
   },
@@ -424,4 +424,21 @@ test('scaleObjects: mərkəzdən və küncdən miqyas, qövslər qalır, seçilm
   assert.equal(k[0].points[1].bulge, 0.4, 'qövs qövs qalır');
   const box = g.align.groupBox(objs, [sq.id, other.id]);
   assert.equal(box.maxX - box.minX, 600);
+});
+
+test('pologi qövs sınıq xətt kimi görünmür: ən azı 16 parça, sapma 0,05 mm-dən az', () => {
+  // Vətər 1785 mm, cəmi ~4° qövs (radius ~25 m).
+  const a = { x: 0, y: 0 }, b = { x: 0, y: 1785 };
+  const bulge = Math.tan((4 * Math.PI) / 180 / 4);
+  const pts = g.arcPoints(a, b, bulge);
+  assert.ok(pts.length >= 17, `parça sayı: ${pts.length - 1}`);
+  const arc = g.arcFromBulge(a, b, bulge);
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const m = { x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2 };
+    const dev = arc.r - Math.hypot(m.x - arc.cx, m.y - arc.cy);
+    assert.ok(dev < 0.05, `sapma ${dev}`);
+  }
+  // Böyük radiuslu yarımdairə də dəqiq, amma parça sayı məhduddur.
+  const big = g.arcPoints({ x: -5000, y: 0 }, { x: 5000, y: 0 }, 1);
+  assert.ok(big.length <= 513);
 });
