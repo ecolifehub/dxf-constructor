@@ -102,7 +102,7 @@ function AssistantMessage({ message, onApply, onUndo, onChoose, onRetry, busy })
 
 // docked: кнопка стоит в левой панели, чат занимает ровно эту панель (не выходит за её край,
 // поэтому не закрывает рабочую область); ширину панели можно менять перетаскиванием.
-export default function AiAssistant({ getContext, onApply, onUndo, docked = false }) {
+export default function AiAssistant({ getContext, onApply, onUndo, docked = false, requestRef = null }) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -115,6 +115,17 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
   const [dragOver, setDragOver] = useState(false);
   const listRef = useRef(null);
   const fileRefs = { image: useRef(null), pdf: useRef(null), cad: useRef(null) };
+  // Страница открывает чат с готовым вложением (картинка-подложка) и черновиком вопроса.
+  useEffect(() => {
+    if (!requestRef) return undefined;
+    requestRef.current = ({ attachment: att, text }) => {
+      setOpen(true);
+      setAttachError("");
+      setAttachment(att);
+      if (text) setInput(text);
+    };
+    return () => { requestRef.current = null; };
+  }, [requestRef]);
 
   const addFile = async (file) => {
     if (!file) return;
@@ -176,7 +187,9 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
     // Рисунок последнего вложения снова уходит модели, пока идёт уточнение.
     const recent = base.slice(-20).reverse().find((m) => m.role === "user" && m.images?.length);
     const images = att?.images || (recent ? recent.images : null);
-    const userMessage = { id: Date.now(), role: "user", content: text, images: att?.images, attachment: att ? { kind: att.kind, name: att.name, preview: att.images?.[0]?.preview } : null };
+    const userMessage = { id: Date.now(), role: "user", content: text, images: att?.images, attachment: att ? { kind: att.kind, name: att.name, preview: att.images?.[0]?.preview, background: att.background } : null };
+    // Ответы на уточнения: AI по-прежнему знает, где лежит картинка-подложка.
+    const ctxAttachment = att || (recent?.attachment?.background ? { kind: "image", name: recent.attachment.name, background: recent.attachment.background } : null);
     const history = [...base, userMessage];
     const merge = (actions) => {
       if (draft && actions.length) setMessages((prev) => prev.map((m) => (m.id === draft.id ? { ...m, state: "merged" } : m)));
@@ -206,7 +219,7 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
             role: m.role,
             content: m.attachment ? `${historyContent(m)}\n[${tr("Вложение")}: ${m.attachment.name}]` : historyContent(m),
           })),
-          context: getContext(att, draftActions),
+          context: getContext(ctxAttachment, draftActions),
           images: images?.map(({ media, data }) => ({ media, data })),
         }),
       });

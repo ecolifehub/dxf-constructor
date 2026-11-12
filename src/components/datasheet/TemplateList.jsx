@@ -132,7 +132,7 @@ export default function TemplateList({ templates: all, onLoad, onDelete, onDupli
     return (
       <div className="text-xs text-muted-foreground p-6 text-center">
         <FileText className="w-6 h-6 mx-auto mb-2 opacity-40" />
-        {tr("Нет сохранённых шаблонов.")}<br />{tr("Настройте параметры и сохраните.")}
+        {tr("Нет сохранённых книг.")}<br />{tr("«Сохранить» вверху сохраняет текущую книгу со всеми листами.")}
       </div>
     );
   }

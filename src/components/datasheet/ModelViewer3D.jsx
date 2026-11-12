@@ -18,6 +18,7 @@ import {
 import ViewerChips from "./ViewerChips";
 import { makeTextSprite, drawLabel, measureText, measureInfo, dimensionLabels, pickLabelSprite, fmtMm } from "@/lib/measureLabels";
 import { tr } from "@/lib/i18n";
+import { bgContains, bgCornerAt, bgCorners, bgResize } from "@/lib/bgImage";
 import { useStoredState } from "@/hooks/use-stored-state";
 
 function makeNumberSprite(num, color) {
@@ -281,6 +282,12 @@ export default function ModelViewer3D({
   onFilletAt = () => {},
   onEditDimension = null,
   onShapeDrawn = null,
+  bgImage = null,
+  bgSelected = false,
+  onBgChange = () => {},
+  onBgSelect = () => {},
+  bgCalibrating = false,
+  onBgCalibrate = () => {},
 }) {
   const mountRef = useRef(null);
   const overlayRef = useRef(null);
@@ -298,6 +305,71 @@ export default function ModelViewer3D({
   const [gridUnit, setGridUnit] = useStoredState("dxf.gridUnit.v2", "cm", (v) => v === null || v === "mm" || v === "cm");
   // Линейки вдоль верхнего и левого края рабочей плоскости (в см) — только в виде сверху.
   const [showRuler, setShowRuler] = useStoredState("dxf.showRuler.v2", true, (v) => typeof v === "boolean");
+
+  // Картинка-подложка: плоскость с текстурой между рабочей плоскостью и сеткой,
+  // поэтому она всегда под рисунком и моделью. Выделенная — с рамкой и углами.
+  const rebuildBg = () => {
+    const st = stateRef.current;
+    const scene = st.scene;
+    if (!scene) return;
+    if (st.bgGroup) {
+      scene.remove(st.bgGroup);
+      st.bgGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+      st.bgGroup = null;
+    }
+    const bg = st.bgLive || st.bgImage;
+    const pc = st.planeCorner;
+    const cs = st.commonScale;
+    if (!bg || bg.hidden || !bg.src || !pc || !cs) return;
+    if (st.bgTex?.src !== bg.src) {
+      st.bgTex?.tex.dispose();
+      const tex = new THREE.TextureLoader().load(bg.src);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      st.bgTex = { src: bg.src, tex };
+    }
+    const y = -60 + 0.15;
+    const group = new THREE.Group();
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: st.bgTex.tex, transparent: true, opacity: Number.isFinite(bg.opacity) ? bg.opacity : 0.6, side: THREE.DoubleSide, depthTest: false, depthWrite: false })
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    // Верх картинки — к верху экрана, правый край — вправо (как у сетки и линеек).
+    mesh.scale.set(bg.w * cs * pc.dirX, bg.h * cs * pc.dirZ, 1);
+    mesh.position.set(bg.x * cs, y, bg.y * cs);
+    mesh.renderOrder = -0.8;
+    group.add(mesh);
+    if (st.bgSelected) {
+      const pts = bgCorners(bg).map((c) => new THREE.Vector3(c.x * cs, y + 0.5, c.y * cs));
+      const frame = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false, depthWrite: false }));
+      frame.renderOrder = 13;
+      group.add(frame);
+      if (!bg.locked) {
+        const handles = new THREE.Points(new THREE.BufferGeometry().setFromPoints(pts), new THREE.PointsMaterial({ color: 0x2563eb, size: 9, sizeAttenuation: false, depthTest: false, depthWrite: false }));
+        handles.renderOrder = 14;
+        group.add(handles);
+      }
+    }
+    group.renderOrder = -0.8;
+    scene.add(group);
+    st.bgGroup = group;
+  };
+  useEffect(() => {
+    rebuildBg();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bgImage, bgSelected]);
+  // Масштаб по двум точкам: отмена убирает начатую линию.
+  useEffect(() => {
+    if (bgCalibrating) return;
+    const st = stateRef.current;
+    st.calibA = null;
+    if (st.calibLine) {
+      st.scene?.remove(st.calibLine);
+      st.calibLine.geometry.dispose();
+      st.calibLine.material.dispose();
+      st.calibLine = null;
+    }
+  }, [bgCalibrating]);
   const stateRef = useRef({ renderer: null, scene: null, camera: null, figGroups: [], raf: null, azimuth: 0, polar: 0, dragging: false, lastX: 0, lastY: 0, dragMode: null, sceneToMm: null, mmToScene: null, topY: 0, handlePos: null, commonScale: 1, orbitCenter: null, orbitRadius: 600, orthoHalfH: 200, fitCamera: null, applyCamera: null, draggingFigure: null });
 
   const activeData = figures[activeIndex]?.data || figures[0]?.data || null;
@@ -322,6 +394,12 @@ export default function ModelViewer3D({
   stateRef.current.onFilletAt = onFilletAt;
   stateRef.current.onEditDimension = onEditDimension;
   stateRef.current.onShapeDrawn = onShapeDrawn;
+  stateRef.current.bgImage = bgImage;
+  stateRef.current.bgSelected = bgSelected;
+  stateRef.current.onBgChange = onBgChange;
+  stateRef.current.onBgSelect = onBgSelect;
+  stateRef.current.bgCalibrating = bgCalibrating;
+  stateRef.current.onBgCalibrate = onBgCalibrate;
   stateRef.current.setLabelEdit = setLabelEdit;
   stateRef.current.setShapePrompt = setShapePrompt;
   // Смещения надписей и сами надписи: смещения живут до конца сеанса рисования.
@@ -969,6 +1047,40 @@ export default function ModelViewer3D({
       return Math.min(Math.max(pxMm * 7, 0.4), base);
     };
 
+    // Подложка: точки в мм плана (без переноса активной фигуры).
+    const planMm = (e) => {
+      const s = screenToScene(e);
+      const cs = stateRef.current.commonScale || 1;
+      return s ? { x: s.x / cs, y: s.z / cs } : null;
+    };
+    const bgVisible = () => {
+      const b = stateRef.current.bgImage;
+      return b && !b.hidden ? b : null;
+    };
+    // Угол выделенной подложки — масштаб (пропорции сохраняются).
+    const startBgCorner = (e, p) => {
+      const st = stateRef.current;
+      const bg = bgVisible();
+      if (!bg || !p || !st.bgSelected || bg.locked) return false;
+      const q = planMm({ clientX: e.clientX + 10, clientY: e.clientY });
+      const tol = q ? Math.hypot(q.x - p.x, q.y - p.y) : 10;
+      const corner = bgCornerAt(bg, p, tol);
+      if (!corner) return false;
+      st.bgDrag = { kind: "resize", corner, base: bg };
+      return true;
+    };
+    // Выделенная подложка переносится протягиванием.
+    const startBgMove = (p) => {
+      const st = stateRef.current;
+      const bg = bgVisible();
+      if (!bg || !p || !st.bgSelected || bg.locked || !bgContains(bg, p)) return false;
+      st.bgDrag = { kind: "move", start: p, base: bg };
+      return true;
+    };
+    const deselectBg = () => {
+      if (stateRef.current.bgSelected) stateRef.current.onBgSelect?.(false);
+    };
+
     // Длина объекта — его «вес» при выборе: короткий отрезок важнее длинной детали.
     const objectLength = (o) => {
       const poly = (o.ellipse || (o.points || []).some((p) => Number(p.bulge))) ? objectPolyline(o) : (o.points || []);
@@ -1021,6 +1133,26 @@ export default function ModelViewer3D({
 
 
     const onDown = (e) => {
+      // Масштаб подложки по двум точкам: два щелчка, затем размер числом.
+      if (e.button === 0 && stateRef.current.bgCalibrating) {
+        const st = stateRef.current;
+        const p = planMm(e);
+        if (!p) return;
+        if (!st.calibA) {
+          st.calibA = p;
+        } else {
+          const a = st.calibA;
+          st.calibA = null;
+          if (st.calibLine) {
+            st.scene?.remove(st.calibLine);
+            st.calibLine.geometry.dispose();
+            st.calibLine.material.dispose();
+            st.calibLine = null;
+          }
+          st.onBgCalibrate?.(a, p);
+        }
+        return;
+      }
       if (e.button === 1 && stateRef.current.hideModel && stateRef.current.dxfScope === "all") {
         e.preventDefault();
         const s = screenToScene(e);
@@ -1246,16 +1378,23 @@ export default function ModelViewer3D({
             }
           }
           const additive = !!(e.ctrlKey || e.metaKey);
+          const pm = planMm(e);
+          if (startBgCorner(e, pm)) return;
           const hit = pickObjectAtMm(mm, pickTolMm(e, mm));
           if (!hit) {
+            if (startBgMove(pm)) return;
             if (!additive) {
               stateRef.current.onSelectObject?.(null);
               stateRef.current.onSelectVertex?.(null);
             }
+            // Щелчок по картинке-подложке выделяет её; вне её — снимает выделение.
+            const onBg = bgContains(bgVisible(), pm);
+            if (!onBg) deselectBg();
             // Протягивание с пустого места — выделение рамкой.
-            stateRef.current.boxSelect = { startClient: { x: e.clientX, y: e.clientY }, startMm: mm, additive, active: false };
+            stateRef.current.boxSelect = { startClient: { x: e.clientX, y: e.clientY }, startMm: mm, additive, active: false, bgClick: onBg };
             return;
           }
+          deselectBg();
           // Клик выделяет объект и не меняет геометрию: перенос включается только
           // после заметного протягивания, поэтому дрожание мыши ничего не сдвигает.
           const wasSelected = !additive && hit.id === stateRef.current.drawSelectedId;
@@ -1350,6 +1489,8 @@ export default function ModelViewer3D({
         const s = screenToScene(e);
         if (!s) return;
         const cs = stateRef.current.commonScale || 1;
+        const pm = { x: s.x / cs, y: s.z / cs };
+        if (startBgCorner(e, pm)) return;
         const figs = stateRef.current.figures || figures;
         for (let fi = figs.length - 1; fi >= 0; fi--) {
           const fig = figs[fi];
@@ -1375,6 +1516,7 @@ export default function ModelViewer3D({
             if (pts && pts.length >= 3 && pointInPolygon({ x: mmX, y: mmY }, pts)) { hit = true; break; }
           }
           if (hit) {
+            deselectBg();
             onSelectFigure(fi);
             stateRef.current.draggingFigure = {
               index: fi,
@@ -1384,6 +1526,10 @@ export default function ModelViewer3D({
             return;
           }
         }
+        // Пустое место: картинка-подложка выделяется щелчком, выделенная — тянется.
+        if (startBgMove(pm)) return;
+        if (bgContains(bgVisible(), pm)) stateRef.current.onBgSelect?.(true);
+        else deselectBg();
         return;
       }
       // 3D iso/front/side: try figure pick first, then orbit on empty space
@@ -1415,6 +1561,33 @@ export default function ModelViewer3D({
       stateRef.current.lastY = e.clientY;
     };
     const onMove = (e) => {
+      const bd = stateRef.current.bgDrag;
+      if (bd) {
+        const p = planMm(e);
+        if (!p) return;
+        const r2 = (v) => Math.round(v * 100) / 100;
+        stateRef.current.bgLive = bd.kind === "move"
+          ? { ...bd.base, x: r2(bd.base.x + p.x - bd.start.x), y: r2(bd.base.y + p.y - bd.start.y) }
+          : bgResize(bd.base, bd.corner, p);
+        rebuildBg();
+        return;
+      }
+      if (stateRef.current.bgCalibrating && stateRef.current.calibA) {
+        const st = stateRef.current;
+        const p = planMm(e);
+        const cs = st.commonScale || 1;
+        if (p && st.scene) {
+          const pts = [new THREE.Vector3(st.calibA.x * cs, 1, st.calibA.y * cs), new THREE.Vector3(p.x * cs, 1, p.y * cs)];
+          if (!st.calibLine) {
+            st.calibLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xdc2626, depthTest: false, depthWrite: false }));
+            st.calibLine.renderOrder = 15;
+            st.scene.add(st.calibLine);
+          } else {
+            st.calibLine.geometry.setFromPoints(pts);
+          }
+        }
+        return;
+      }
       // Рамка выделения: слева направо — сплошная (объекты целиком внутри),
       // справа налево — пунктир (всё, что рамка задевает), как в CAD.
       const bs = stateRef.current.boxSelect;
@@ -1778,10 +1951,19 @@ export default function ModelViewer3D({
       applyCamera();
     };
     const onUp = (e) => {
+      if (stateRef.current.bgDrag) {
+        const st = stateRef.current;
+        st.bgDrag = null;
+        const live = st.bgLive;
+        st.bgLive = null;
+        if (live) st.onBgChange?.(live);
+        return;
+      }
       const bs = stateRef.current.boxSelect;
       if (bs) {
         stateRef.current.boxSelect = null;
         if (selectBoxRef.current) selectBoxRef.current.style.display = "none";
+        if (!bs.active && bs.bgClick) stateRef.current.onBgSelect?.(true);
         const end = bs.active ? screenToMm(e) : null;
         if (end) {
           const rect = {
@@ -2786,6 +2968,7 @@ export default function ModelViewer3D({
       overlayGroup.renderOrder = 10;
     }
 
+    rebuildBg();
     if (fitCamera) fitCamera(overallBox);
      
   }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool]);

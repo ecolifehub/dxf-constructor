@@ -29,6 +29,8 @@ import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle } from '@/lib/contourArcs';
 import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
 import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
+import { bgAiInfo, bgCalibrate, fitBackground } from "@/lib/bgImage";
+import BackgroundImagePanel from "@/components/datasheet/BackgroundImagePanel";
 import { alignObjects, distributeObjects, groupBox, scaleObjects, straightenObjects } from '@/lib/drawAlign';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
 import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
@@ -185,11 +187,21 @@ function takeLanguageCarry() {
       sheets: Array.isArray(carry.sheets) ? carry.sheets : null,
       books: Array.isArray(carry.books) ? carry.books : null,
       activeSheetId: carry.activeSheetId ?? null,
+      bgImage: validBg(carry.bgImage),
     };
   } catch {
     return null;
   }
 }
+
+// Картинка-подложка из сохранённого проекта (или null).
+function validBg(b) {
+  return b && typeof b.src === "string" && b.src.startsWith("data:image/") && b.w > 0 && b.h > 0
+    ? { opacity: 0.6, hidden: false, locked: false, calibrated: false, ...b, x: Number(b.x) || 0, y: Number(b.y) || 0 }
+    : null;
+}
+// В шаблоны и книги картинка уходит, пока она не слишком большая (лимит записи).
+const BG_SAVE_LIMIT = 350 * 1024;
 
 // Вкладки: каждая — отдельный проект. Неактивная вкладка хранит снимок
 // состояния (snap); активная живёт в обычных состояниях страницы.
@@ -229,6 +241,7 @@ function snapFromProject(p, fallbackPlane) {
     drawSource: { figures: null, objects: null },
     projectTemplateId: p?.projectTemplateId ?? null,
     measurements: [],
+    bgImage: validBg(p?.bgImage),
   };
 }
 
@@ -238,6 +251,7 @@ const projectFromSnap = (snap) => ({
   workPlane: snap.workPlane,
   viewMode: snap.viewMode,
   ...(snap.drawObjects?.length ? { drawObjects: snap.drawObjects } : {}),
+  ...(snap.bgImage && snap.bgImage.src.length <= BG_SAVE_LIMIT ? { bgImage: snap.bgImage } : {}),
 });
 
 function putLanguageCarry(project) {
@@ -303,6 +317,8 @@ export default function DatasheetConstructor() {
   const [figures, setFigures] = useState(() => carry?.figures || [makeFigure(EMPTY_DATA)]);
   const [activeIndex, setActiveIndex] = useState(() => carry?.activeIndex || 0);
   const [templates, setTemplates] = useState([]);
+  // В правой панели — только книги; прежние одиночные шаблоны остаются в базе.
+  const bookTemplates = useMemo(() => templates.filter((t) => t.book), [templates]);
   // Bir neçə fiqurlu layihə bütöv şablon kimi saxlanılır; yüklənmiş layihənin id-si.
   const [projectTemplateId, setProjectTemplateId] = useState(() => carry?.projectTemplateId ?? null);
   const [loading, setLoading] = useState(true);
@@ -325,7 +341,7 @@ export default function DatasheetConstructor() {
   // Вкладки внизу экрана в два уровня: книги, под ними — вкладки выбранной книги.
   // «Новый» открывает новую вкладку в текущей книге, старая остаётся.
   const [books, setBooks] = useState(() => {
-    const list = (carry?.books || []).filter((x) => x && x.id).map((x) => ({ id: x.id, name: x.name || tr("Книга {0}", 1), auto: x.auto === true, fresh: x.fresh === true, templateId: x.templateId ?? null }));
+    const list = (carry?.books || []).filter((x) => x && x.id).map((x) => ({ id: x.id, name: x.name || tr("Книга {0}", 1), auto: x.auto === true, templateId: x.templateId ?? null }));
     return list.length ? list : [{ id: makeSheetId(), name: tr("Книга {0}", 1), auto: true, templateId: null }];
   });
   const [sheets, setSheets] = useState(() => {
@@ -367,6 +383,11 @@ export default function DatasheetConstructor() {
   // Измерения и включённые размеры — вспомогательные пометки режима рисования.
   const [measurements, setMeasurements] = useState([]);
   const [showDims, setShowDims] = useState(false);
+  // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
+  const [bgImage, setBgImage] = useState(() => carry?.bgImage || null);
+  const [bgSelected, setBgSelected] = useState(false);
+  const [bgCalibrating, setBgCalibrating] = useState(false);
+  const aiRequestRef = useRef(null);
   const [layouts, setLayouts] = useState([]);
   const [layoutsLoading, setLayoutsLoading] = useState(true);
   const isMobile = useIsMobile();
@@ -598,11 +619,11 @@ export default function DatasheetConstructor() {
   };
 
   const handleSave = async () => {
-    // В новой, открытой из шаблонов или многовкладочной книге «Сохранить»
-    // сохраняет книгу целиком (все вкладки).
+    // «Сохранить» сохраняет текущую книгу целиком (все вкладки): в шаблонах
+    // остаются только книги.
     const curBook = books.find((x) => x.id === currentBookId);
     const own = sheets.filter((x) => x.bookId === currentBookId);
-    if (curBook && (curBook.fresh || curBook.templateId || own.length > 1)) {
+    if (curBook) {
       await saveSheetsToBook(curBook.id, own.map((x) => x.id), { ask: !curBook.templateId });
       return;
     }
@@ -805,6 +826,67 @@ export default function DatasheetConstructor() {
     setReverseError('');
   };
 
+  // Картинка из «Импорта» ложится подложкой по центру листа (заменяет прежнюю).
+  const handleImportImage = async (pic) => {
+    if (bgImage && !(await confirmDialog({
+      title: tr("Заменить картинку?"),
+      description: tr("На листе уже есть картинка «{0}». Новая заменит её.", bgImage.name || ""),
+      confirmText: tr("Заменить"),
+    }))) return;
+    setBgImage({ src: pic.src, name: pic.name, ...fitBackground(pic.pxW, pic.pxH, workPlane), opacity: 0.6, hidden: false, locked: false, calibrated: false });
+    setBgSelected(true);
+    setViewResetVersion((v) => v + 1);
+    notify(tr("Картинка «{0}» добавлена подложкой. Задайте масштаб «По двум точкам», чтобы размеры были точными.", pic.name), "success");
+  };
+  const changeBg = (patch) => setBgImage((prev) => (prev ? { ...prev, ...patch } : prev));
+  const deleteBg = async () => {
+    if (!(await confirmDialog({ title: tr("Удалить картинку?"), description: tr("Картинка «{0}» будет убрана с листа.", bgImage?.name || ""), confirmText: tr("Удалить") }))) return;
+    setBgImage(null);
+    setBgSelected(false);
+    setBgCalibrating(false);
+  };
+  const handleBgCalibrate = async (a, b) => {
+    setBgCalibrating(false);
+    const measured = Math.hypot(b.x - a.x, b.y - a.y);
+    if (!(measured > 0.5)) {
+      notify(tr("Точки слишком близко — выберите две разные точки."), "info");
+      return;
+    }
+    const text = await promptDialog({
+      title: tr("Масштаб по двум точкам"),
+      description: tr("Сейчас между точками {0} мм. Сколько это на самом деле, мм?", Math.round(measured * 10) / 10),
+      defaultValue: String(Math.round(measured)),
+      confirmText: tr("Применить"),
+    });
+    if (!text) return;
+    const real = Number(String(text).replace(",", "."));
+    const next = bgImage && bgCalibrate(bgImage, a, b, real);
+    if (!next) {
+      notify(tr("Введите расстояние числом больше нуля."), "error");
+      return;
+    }
+    setBgImage(next);
+    setBgSelected(true);
+    notify(tr("Масштаб картинки задан: ширина {0} мм.", Math.round(next.w)), "success");
+  };
+  // Выделенная картинка уходит в AI-помощник вложением; AI знает, где она лежит.
+  const askAiAboutBg = () => {
+    if (!bgImage) return;
+    const data = bgImage.src.slice(bgImage.src.indexOf(",") + 1);
+    const media = bgImage.src.slice(5, bgImage.src.indexOf(";"));
+    aiRequestRef.current?.({
+      attachment: { kind: "image", name: bgImage.name || tr("Картинка"), images: [{ media, data, preview: bgImage.src }], background: bgAiInfo(bgImage) },
+      text: tr("Создай объекты по картинке-подложке (обведи контуры поверх неё). Сначала спроси размеры, которые непонятны."),
+    });
+  };
+
+  useEffect(() => {
+    if (!bgCalibrating) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setBgCalibrating(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [bgCalibrating]);
+
   // «Новый» открывает новую вкладку; старая остаётся внизу. На телефоне вкладок нет.
   const handleNew = () => {
     if (!isMobile) {
@@ -836,6 +918,7 @@ export default function DatasheetConstructor() {
         project: x.id === currentSheetId ? null : projectFromSnap(x.snap || emptySnap()),
       })),
       activeSheetId: currentSheetId,
+      bgImage,
     });
     if (saved) {
       setLanguage(value);
@@ -889,6 +972,7 @@ export default function DatasheetConstructor() {
       info = {
         kind: attachment.kind,
         name: attachment.name,
+        background: attachment.background,
         objects: attachment.actions?.length ? [afterDraft + 1, state.drawObjects.length] : undefined,
         size: attachment.width ? { width: attachment.width, height: attachment.height } : undefined,
       };
@@ -1405,14 +1489,14 @@ export default function DatasheetConstructor() {
   // ---- Вкладки и книги ----
   const captureSheet = () => ({
     figures, activeIndex, workPlane, viewMode, drawObjects,
-    drawSource: drawSourceRef.current, projectTemplateId, measurements,
+    drawSource: drawSourceRef.current, projectTemplateId, measurements, bgImage,
     modelHistory: modelHistoryRef.current, drawHistory: drawHistoryRef.current,
   });
   const emptySnap = () => ({
     figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane, viewMode: "model", drawObjects: [],
-    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [],
+    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImage: null,
   });
-  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length);
+  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !snap.bgImage);
   const sheetSnap = (sheet) => (sheet.id === currentSheetId ? captureSheet() : sheet.snap || emptySnap());
   const applySheetSnap = (snap) => {
     const x = snap || emptySnap();
@@ -1427,6 +1511,9 @@ export default function DatasheetConstructor() {
     setDrawObjects(x.drawObjects);
     setProjectTemplateId(x.projectTemplateId ?? null);
     setMeasurements(x.measurements || []);
+    setBgImage(x.bgImage || null);
+    setBgSelected(false);
+    setBgCalibrating(false);
     setDrawSelectedIds([]);
     setDrawSelectedVertex(null);
     setDrawTool(null);
@@ -1464,7 +1551,7 @@ export default function DatasheetConstructor() {
     goToSheet(sheet.id, [...sheets, sheet]);
   };
   const addBook = () => {
-    const book = { id: makeSheetId(), name: nextBookName(), auto: true, fresh: true, templateId: null };
+    const book = { id: makeSheetId(), name: nextBookName(), auto: true, templateId: null };
     const sheet = newSheet(book.id);
     setBooks((prev) => [...prev, book]);
     goToSheet(sheet.id, [...sheets, sheet]);
@@ -1542,44 +1629,6 @@ export default function DatasheetConstructor() {
     }
   };
 
-  // Вкладки → шаблоны: каждая вкладка — отдельный шаблон-проект.
-  const saveSheetsToTemplates = async (ids) => {
-    const chosen = sheets.filter((x) => ids.includes(x.id) && !snapIsEmpty(sheetSnap(x)));
-    if (!chosen.length) {
-      notify(tr("Во вкладках нечего сохранять."), "info");
-      return false;
-    }
-    let names = chosen.map((x) => x.name);
-    if (chosen.length === 1) {
-      const name = (await promptDialog({ title: tr("Сохранить в шаблон"), defaultValue: chosen[0].name, confirmText: tr("Сохранить") }))?.trim();
-      if (!name) return false;
-      names = [name];
-    } else {
-      const ok = await confirmDialog({
-        title: tr("Сохранить в шаблон"),
-        description: tr("Каждая из {0} вкладок станет отдельным шаблоном с именем вкладки.", chosen.length),
-        confirmText: tr("Сохранить"),
-      });
-      if (!ok) return false;
-    }
-    setSaving(true);
-    try {
-      for (const [i, x] of chosen.entries()) {
-        const snap = sheetSnap(x);
-        const { id: _id, created_date: _c, updated_date: _u, created_by_id: _b, ...first } = snap.figures[snap.activeIndex]?.data || DEFAULT_DATA;
-        await base44.entities.Datasheet.create({ ...first, name: PROJECT_GROUP, model: names[i], is_template: true, project: projectFromSnap(snap) });
-      }
-      await loadTemplates();
-      notify(chosen.length === 1 ? tr("Шаблон «{0}» сохранён", names[0]) : tr("Сохранено шаблонов: {0}", chosen.length), "success");
-      return true;
-    } catch (e) {
-      notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  };
-
   // Убрать вкладки из списка. Если среди них текущая — открыть соседнюю в той же
   // книге, иначе соседнюю книгу; если ничего не осталось — пустую книгу.
   const removeSheets = (ids, { dropBook = null } = {}) => {
@@ -1631,7 +1680,7 @@ export default function DatasheetConstructor() {
     let bookId = targetBookId;
     let nextBooks = books;
     if (!target) {
-      const book = { id: makeSheetId(), name: nextBookName(), auto: true, fresh: true, templateId: null };
+      const book = { id: makeSheetId(), name: nextBookName(), auto: true, templateId: null };
       nextBooks = [...books, book];
       bookId = book.id;
     }
@@ -1674,13 +1723,11 @@ export default function DatasheetConstructor() {
         description: tr("Что сделать с вкладкой перед закрытием?"),
         choices: [
           { value: "book", label: tr("Сохранить в книгу «{0}» и закрыть", book?.name || ""), primary: true },
-          { value: "template", label: tr("Сохранить как шаблон и закрыть") },
           { value: "drop", label: tr("Закрыть без сохранения"), destructive: true },
         ],
       });
       if (!choice) return;
       if (choice === "book" && !(await saveSheetsToBook(sheet.bookId, [id], { ask: false }))) return;
-      if (choice === "template" && !(await saveSheetsToTemplates([id]))) return;
     }
     removeSheets([id]);
   };
@@ -1956,6 +2003,12 @@ export default function DatasheetConstructor() {
             <ModelViewer3D
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
+              bgImage={bgImage}
+              bgSelected={bgSelected}
+              onBgChange={(next) => setBgImage(next)}
+              onBgSelect={setBgSelected}
+              bgCalibrating={bgCalibrating}
+              onBgCalibrate={handleBgCalibrate}
               viewResetVersion={viewResetVersion}
               figures={figures}
               activeIndex={activeIndex}
@@ -2126,7 +2179,7 @@ export default function DatasheetConstructor() {
                 {tr("Реверс (негатив)")}
               </Button>
               <div className="grid grid-cols-2 gap-2 mt-2">
-                <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} />
+                <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} />
                 <AutoNestDialog figures={figures} activeIndex={activeIndex} onApply={handleAutoNest} />
               </div>
             </div>
@@ -2185,9 +2238,9 @@ export default function DatasheetConstructor() {
           </div>
           <div className="mb-4"><BuiltinTemplateList {...builtinProps} onLoad={(template) => { handleLoadBuiltin(template); setActiveTab(null); }} /></div>
           <TemplateList
-            templates={templates}
+            templates={bookTemplates}
             loading={loading}
-            isAdmin={true}
+            isAdmin={false}
             can={can}
             onLoad={handleLoadAnyTemplate}
             onDelete={handleDelete}
@@ -2256,7 +2309,7 @@ export default function DatasheetConstructor() {
             </DropdownMenuContent>
           </DropdownMenu>
           <AutoNestDialog figures={figures} activeIndex={activeIndex} onApply={handleAutoNest} />
-          <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} />
+          <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} />
           <Button onClick={handleNew} variant="outline" className="gap-1.5" title={tr("Новая вкладка — текущая остаётся внизу")}>
             <Plus className="w-4 h-4" />
             {tr("Новый")}
@@ -2426,7 +2479,7 @@ export default function DatasheetConstructor() {
           />
           </div>
           )}
-          {!isMobile && <AiAssistant docked getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
+          {!isMobile && <AiAssistant docked requestRef={aiRequestRef} getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
         </aside>
 
         <main className="flex-1 min-w-0 relative bg-zinc-100">
@@ -2435,6 +2488,12 @@ export default function DatasheetConstructor() {
             <ModelViewer3D
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
+              bgImage={bgImage}
+              bgSelected={bgSelected}
+              onBgChange={(next) => setBgImage(next)}
+              onBgSelect={setBgSelected}
+              bgCalibrating={bgCalibrating}
+              onBgCalibrate={handleBgCalibrate}
               viewResetVersion={viewResetVersion}
               figures={figures}
               activeIndex={activeIndex}
@@ -2479,7 +2538,7 @@ export default function DatasheetConstructor() {
               onEditDimension={handleEditDimensionLabel}
             />
           )}
-          {!drawMode && isEmptyProject && (
+          {!drawMode && isEmptyProject && !bgImage && (
             <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
               <div className="pointer-events-auto w-[380px] max-w-[calc(100%-32px)] rounded-xl border border-zinc-200 bg-white/95 p-5 shadow-lg backdrop-blur">
                 <h2 className="text-base font-semibold text-zinc-900">{tr("С чего начать")}</h2>
@@ -2493,6 +2552,17 @@ export default function DatasheetConstructor() {
               </div>
             </div>
           )}
+          <BackgroundImagePanel
+            bg={bgImage}
+            selected={bgSelected}
+            calibrating={bgCalibrating}
+            onChange={changeBg}
+            onSelect={setBgSelected}
+            onDelete={deleteBg}
+            onCalibrateStart={() => setBgCalibrating(true)}
+            onCalibrateCancel={() => setBgCalibrating(false)}
+            onAskAi={askAiAboutBg}
+          />
           {drawMode && (
             <>
               <ToolHint tool={drawTool} />
@@ -2641,11 +2711,11 @@ export default function DatasheetConstructor() {
           <LibrarySection id="builtin" title={tr("Готовые шаблоны")} count={BUILTIN_TEMPLATES.filter((t) => !presets[t.id]?.deleted).length}>
             <BuiltinTemplateList {...builtinProps} onLoad={handleLoadBuiltin} />
           </LibrarySection>
-          <LibrarySection id="templates" title={tr("Шаблоны")} count={templates.length}>
+          <LibrarySection id="templates" title={tr("Книги")} count={bookTemplates.length}>
             <TemplateList
-              templates={templates}
+              templates={bookTemplates}
               loading={loading}
-              isAdmin={true}
+              isAdmin={false}
               can={can}
               onLoad={handleLoadAnyTemplate}
               onDelete={handleDelete}
@@ -2672,7 +2742,6 @@ export default function DatasheetConstructor() {
         onRename={renameSheet}
         onRenameBook={renameBook}
         onSaveBook={(ids) => saveSheetsToBook(currentBookId, ids)}
-        onSaveTemplate={saveSheetsToTemplates}
         onMoveSheets={moveSheetsToBook}
         saving={saving}
       />

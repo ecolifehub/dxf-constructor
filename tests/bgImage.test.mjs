@@ -1,0 +1,30 @@
+// Картинка-подложка: размещение, масштаб за угол и по двум точкам, данные для AI.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { bgAiInfo, bgCalibrate, bgContains, bgCornerAt, bgResize, bgScale, fitBackground } from '../src/lib/bgImage.js';
+
+test('подложка: вписывается в 90 % листа по центру, с пропорциями', () => {
+  assert.deepEqual(fitBackground(2000, 1000, { width: 1222, height: 2444 }), { x: 0, y: 0, w: 1099.8, h: 549.9 });
+  assert.deepEqual(fitBackground(500, 1000, { width: 1000, height: 1000 }), { x: 0, y: 0, w: 450, h: 900 });
+});
+
+test('подложка: попадание, угол, масштаб за угол — противоположный угол стоит', () => {
+  const bg = { x: 0, y: 0, w: 200, h: 100 };
+  assert.ok(bgContains(bg, { x: 99, y: -49 }));
+  assert.ok(!bgContains(bg, { x: 101, y: 0 }));
+  const c = bgCornerAt(bg, { x: 98, y: 52 }, 5);
+  assert.deepEqual([c.sx, c.sy], [1, 1]);
+  assert.equal(bgCornerAt(bg, { x: 50, y: 50 }, 5), null);
+  const r = bgResize(bg, c, { x: 300, y: 0 });
+  assert.deepEqual(r, { x: 100, y: 50, w: 400, h: 200 }, 'левый нижний угол (-100,-50) остаётся на месте');
+  assert.deepEqual(bgScale(bg, 100), { x: 0, y: 0, w: 100, h: 50 });
+});
+
+test('подложка: масштаб по двум точкам — первая точка неподвижна, отмечается calibrated', () => {
+  const bg = { x: 0, y: 0, w: 200, h: 100 };
+  const k = bgCalibrate(bg, { x: -100, y: 0 }, { x: 100, y: 0 }, 1000);
+  assert.deepEqual(k, { x: 400, y: 0, w: 1000, h: 500, calibrated: true });
+  assert.equal(bgCalibrate(bg, { x: 0, y: 0 }, { x: 0, y: 0 }, 100), null);
+  assert.equal(bgCalibrate(bg, { x: 0, y: 0 }, { x: 10, y: 0 }, 0), null);
+  assert.deepEqual(bgAiInfo(k), { left: -100, right: 900, top: 250, bottom: -250, width: 1000, height: 500, calibrated: true });
+});

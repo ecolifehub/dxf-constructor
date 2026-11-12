@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { BookOpen, BookPlus, FilePlus2, Plus, X } from "lucide-react";
+import { BookOpen, BookPlus, Plus, X } from "lucide-react";
 import { tr } from "@/lib/i18n";
 
 // Вкладки внизу экрана в два уровня: сверху книги, под ними — вкладки выбранной
@@ -90,7 +90,7 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = 
 export default function SheetTabs({
   books, sheets, activeBookId, activeId, selectedIds,
   onActivate, onActivateBook, onSelect, onAdd, onAddBook, onClose, onCloseBook, onRename, onRenameBook,
-  onSaveBook, onSaveTemplate, onMoveSheets, saving,
+  onSaveBook, onMoveSheets, saving,
 }) {
   const [newBookOver, setNewBookOver] = useState(false);
   // Видны только вкладки выбранной книги.
@@ -191,14 +191,6 @@ export default function SheetTabs({
             className="flex h-7 items-center gap-1 rounded-md border border-zinc-300 bg-white px-2 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
           >
             <BookPlus className="h-3.5 w-3.5" /> {tr("Сохранить книгу")}
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => onSaveTemplate(chosen)}
-            className="flex h-7 items-center gap-1 rounded-md border border-zinc-300 bg-white px-2 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-          >
-            <FilePlus2 className="h-3.5 w-3.5" /> {tr("Сохранить в шаблон")}
           </button>
         </div>
       </div>
