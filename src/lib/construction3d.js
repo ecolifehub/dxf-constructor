@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { DEFAULT_FIGURE_COLOR_HEX } from "./figureColors";
 import { buildSnakePath, ovoidPolygon } from "./construction";
 import { buildCustomContourGroup } from '@/lib/customContour3d';
 
@@ -93,7 +94,7 @@ function buildTruncatedAnnulusShape(shape, ro, ri, startAng, endAng, cr) {
 export function buildConstructionGroup({ type, sides = [], angles = [], radius = 0, length = 0, width = 0, height = 0, lightDirection = "down", roundedCorners = false, cornerRadius = 0, filled = false, circleTruncated = false, truncationMode = "angle", truncationAngle = 0, truncationChord = 0, truncationArc = 0, truncationRound = false, truncationRoundRadius = 0, ellipseRx = 0, ellipseRy = 0, eggWidth = 0, eggHeight = 0, eggK = 0, viewAngle = "iso", bodyColor = null, customContour = null }) {
   if (type === 'custom') return buildCustomContourGroup(customContour, bodyColor);
   const group = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color: bodyColor || 0x8b95a6, metalness: 0, roughness: 0.65 });
+  const bodyMat = new THREE.MeshStandardMaterial({ color: bodyColor || DEFAULT_FIGURE_COLOR_HEX, metalness: 0, roughness: 0.85 });
   const lightMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.95, roughness: 0.3 });
   const t = type || "linear";
   const ld = (viewAngle === "top") ? "none" : (lightDirection || "down");

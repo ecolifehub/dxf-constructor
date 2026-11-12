@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
+import { builtinDxfTemplates } from "@/lib/dxfTemplates";
 import { tr } from "@/lib/i18n";
 import { useHiddenItems } from "@/hooks/use-hidden-items";
 import { HiddenFooter, ItemActions, RenameInput } from "@/components/datasheet/library/ItemActions";
@@ -9,46 +9,59 @@ export function builtinName(template, presets = {}) {
   return presets[template.id]?.name || tr(template.label);
 }
 
-// Готовые формы: клик загружает шаблон. Переименование и удаление — общие для
-// всех (хранятся в «Preset»), скрытие — только в этом браузере.
-export default function BuiltinTemplateList({ onLoad, presets = {}, onRename, onDelete, onRestoreDeleted }) {
+// Готовые шаблоны — только DXF: встроенные и загруженные через «Импорт».
+// Щелчок кладёт шаблон на текущий лист. Переименование и удаление — общие для
+// всех (встроенные — через «Preset», загруженные — сама запись DxfTemplate),
+// скрытие — только в этом браузере.
+export default function BuiltinTemplateList({ onLoad, presets = {}, onRename, onDelete, onRestoreDeleted, userTemplates = [], onRenameUser, onDeleteUser }) {
   const hid = useHiddenItems("builtin");
   const [editing, setEditing] = useState(null);
-  const alive = BUILTIN_TEMPLATES.filter((t) => !presets[t.id]?.deleted);
-  const deleted = BUILTIN_TEMPLATES.length - alive.length;
-  const visible = alive.filter((t) => hid.showHidden || !hid.isHidden(t.id));
+  const builtins = builtinDxfTemplates();
+  const alive = builtins.filter((t) => !presets[t.id]?.deleted);
+  const deleted = builtins.length - alive.length;
+  const items = [
+    ...alive.map((t) => ({ key: t.id, template: t, name: builtinName(t, presets), user: false })),
+    ...userTemplates.map((t) => ({ key: t.id, template: t, name: t.name || tr("Шаблон"), user: true })),
+  ];
+  const visible = items.filter((it) => hid.showHidden || !hid.isHidden(it.key));
+  const load = (it) => editing !== it.key && onLoad({ ...it.template, name: it.name });
   return (
     <div>
       <div className="grid grid-cols-2 gap-1.5">
-        {visible.map((template) => {
-          const name = builtinName(template, presets);
-          const hidden = hid.isHidden(template.id);
+        {visible.map((it) => {
+          const hidden = hid.isHidden(it.key);
           return (
             <div
-              key={template.id}
+              key={it.key}
               role="button"
               tabIndex={0}
-              onClick={() => editing !== template.id && onLoad({ ...template, label: name })}
-              onKeyDown={(e) => { if (e.key === "Enter" && editing !== template.id) onLoad({ ...template, label: name }); }}
+              title={tr("Добавить на лист")}
+              onClick={() => load(it)}
+              onKeyDown={(e) => { if (e.key === "Enter") load(it); }}
               className={`group relative flex min-h-[34px] cursor-pointer items-start gap-1 rounded-md border bg-white px-2 py-1.5 text-left text-[11px] leading-tight hover:border-zinc-400 ${hidden ? "border-dashed border-zinc-300 text-zinc-400" : "border-zinc-200 text-zinc-700"}`}
             >
-              {editing === template.id ? (
+              {editing === it.key ? (
                 <RenameInput
-                  value={name}
-                  onCommit={(v) => { setEditing(null); onRename?.(template, v); }}
+                  value={it.name}
+                  onCommit={(v) => { setEditing(null); (it.user ? onRenameUser : onRename)?.(it.template, v); }}
                   onCancel={() => setEditing(null)}
                 />
               ) : (
-                <span className="min-w-0 flex-1 break-words">{name}</span>
+                <span className="min-w-0 flex-1 break-words">
+                  {it.name}
+                  {it.user && it.template.width > 0 && (
+                    <span className="block text-[10px] text-zinc-400">{Math.round(it.template.width)}×{Math.round(it.template.height)} {tr("мм")}</span>
+                  )}
+                </span>
               )}
-              {editing !== template.id && (
+              {editing !== it.key && (
                 <ItemActions
                   className="absolute right-0.5 top-0.5 rounded bg-white/95"
                   hidden={hidden}
-                  onRename={onRename ? () => setEditing(template.id) : null}
-                  onToggleHidden={() => (hidden ? hid.unhide(template.id) : hid.hide(template.id))}
-                  onDelete={onDelete ? () => onDelete(template, name) : null}
-                  deleteTitle={tr("Удалить для всех (можно восстановить)")}
+                  onRename={(it.user ? onRenameUser : onRename) ? () => setEditing(it.key) : null}
+                  onToggleHidden={() => (hidden ? hid.unhide(it.key) : hid.hide(it.key))}
+                  onDelete={(it.user ? onDeleteUser : onDelete) ? () => (it.user ? onDeleteUser : onDelete)(it.template, it.name) : null}
+                  deleteTitle={it.user ? tr("Удалить шаблон для всех") : tr("Удалить для всех (можно восстановить)")}
                 />
               )}
             </div>
@@ -56,8 +69,9 @@ export default function BuiltinTemplateList({ onLoad, presets = {}, onRename, on
         })}
       </div>
       {!visible.length && <div className="py-2 text-center text-[11px] text-zinc-400">{tr("Все готовые шаблоны скрыты.")}</div>}
+      <p className="mt-1.5 text-[10px] leading-snug text-zinc-400">{tr("Шаблоны хранятся как DXF. Свой шаблон — «Импорт» → «Сохранить в шаблоны».")}</p>
       <HiddenFooter
-        count={hid.countIn(alive.map((t) => t.id))}
+        count={hid.countIn(items.map((it) => it.key))}
         show={hid.showHidden}
         onToggle={() => hid.setShowHidden(!hid.showHidden)}
         onRestoreAll={hid.unhideAll}

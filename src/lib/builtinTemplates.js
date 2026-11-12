@@ -56,5 +56,5 @@ export const BUILTIN_TEMPLATES = [
     [circleHole(-170, -70, 6), circleHole(170, -70, 6), circleHole(170, 70, 6), circleHole(-170, 70, 6)],
   ), filled: true } },
   { id: "zigzag", label: "Зигзаг", data: { construction_type: "zigzag", side_lengths: [400, 400, 400, 400], angles: [120, 240, 120], width_mm: 50 } },
-  { id: "snake", label: "Змейка", data: { construction_type: "snake", side_lengths: [200, 200, 200], angles: [180, 180, 180], width_mm: 50 } },
+  { id: "snake", label: "Змейка", data: { construction_type: "snake", side_lengths: [200, 200, 200], angles: [180, -180, 180], width_mm: 50 } },
 ];

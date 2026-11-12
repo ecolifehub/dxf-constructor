@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { BookOpen, BookPlus, Plus, X } from "lucide-react";
+import { BookOpen, BookPlus, Pencil, Plus, X } from "lucide-react";
 import { tr } from "@/lib/i18n";
 
 // Вкладки внизу экрана в два уровня: сверху книги, под ними — вкладки выбранной
@@ -21,6 +21,7 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = 
     }
   }, [editing]);
   const [over, setOver] = useState(false);
+  const startEdit = () => { setValue(sheet.name); setEditing(true); };
   const commit = () => {
     const name = value.trim();
     if (name && name !== sheet.name) onRename(name);
@@ -31,7 +32,10 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = 
       role="tab"
       aria-selected={active}
       onClick={(e) => { if (!editing) onClick(e); }}
-      onDoubleClick={() => { setValue(sheet.name); setEditing(true); }}
+      onDoubleClick={() => { if (!editing) startEdit(); }}
+      // Второе нажатие двойного щелчка ловится и здесь: если мышь чуть сдвинулась,
+      // браузер начинает перетаскивание вкладки и dblclick не приходит.
+      onMouseDown={(e) => { if (e.detail === 2 && !editing && e.button === 0) { e.preventDefault(); startEdit(); } }}
       title={title || tr("Двойной щелчок — переименовать · перетащите на другую книгу")}
       draggable={!book && !editing}
       onDragStart={onDragStart}
@@ -72,6 +76,17 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = 
         />
       ) : (
         <span className="truncate">{sheet.name}</span>
+      )}
+      {!editing && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); startEdit(); }}
+          title={tr("Переименовать")}
+          aria-label={tr("Переименовать")}
+          className={`rounded p-0.5 text-zinc-400 opacity-0 group-hover:opacity-100 ${book && !active ? "hover:bg-zinc-600 hover:text-white" : "hover:bg-zinc-200 hover:text-zinc-700"}`}
+        >
+          <Pencil className="h-3 w-3" />
+        </button>
       )}
       {book && <span className={`text-[10px] font-normal ${active ? "text-zinc-500" : "text-zinc-400"}`}>{count}</span>}
       <button

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEFAULT_FIGURE_COLOR_HEX } from '@/lib/figureColors';
 import { tessellateContour } from '@/lib/contourArcs';
 
 export function buildCustomContourGroup(contour, color) {
@@ -16,7 +17,7 @@ export function buildCustomContourGroup(contour, color) {
       .map((ring) => tessellateContour(ring || []))
       .filter((ring) => ring.length >= 3)
       .map((ring) => trace(new THREE.Path(), ring));
-    const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: color ?? 0x8b95a6, side: THREE.DoubleSide }));
+    const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: color ?? DEFAULT_FIGURE_COLOR_HEX, side: THREE.DoubleSide }));
     mesh.rotation.x = -Math.PI / 2;
     group.add(mesh);
   }

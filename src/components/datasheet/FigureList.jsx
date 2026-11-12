@@ -1,4 +1,7 @@
-import React from "react";
+import React, { useState } from "react";
+import { DEFAULT_FIGURE_COLOR } from "@/lib/figureColors";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import StartShapes from "./StartShapes";
 import { Plus, Trash2, Copy } from "lucide-react";
 import { tr } from "@/lib/i18n";
 
@@ -8,25 +11,28 @@ const TYPE_SHORT = {
   triangle: tr("Треуг"), square: tr("Квад"), custom: tr("Негатив"),
 };
 
-export default function FigureList({ figures = [], activeIndex = 0, onSelect, onAdd, onDelete, onDuplicate }) {
+export default function FigureList({ figures = [], activeIndex = 0, selectedIds = [], onSelect, onAdd, onAddShape, onDelete, onDuplicate }) {
+  // «+ Фигура» открывает то же меню фигур, что и «С чего начать» на новом листе.
+  const [addOpen, setAddOpen] = useState(false);
   return (
     <div className="flex items-center gap-1.5 flex-wrap">
       {figures.map((f, i) => {
         const isActive = i === activeIndex;
+        const isSelected = !isActive && selectedIds.includes(f.id);
         const label = f.data?.construction_type === 'custom' ? (f.data.model || tr("Контур")) : (TYPE_SHORT[f.data?.construction_type] || tr("Фиг"));
         return (
           <div
             key={f.id}
             className={`group flex items-center gap-1 pl-2 pr-1 py-1 rounded-md border text-xs cursor-pointer transition-colors ${
-              isActive ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300"
+              isActive ? "bg-zinc-900 text-white border-zinc-900" : isSelected ? "bg-blue-50 text-blue-800 border-blue-400 ring-1 ring-blue-300" : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300"
             }`}
-            onClick={() => onSelect(i)}
-            title={tr("Фигура {0} · {1}", i + 1, f.data?.construction_type || "")}
+            onClick={(e) => onSelect(i, e)}
+            title={tr("Фигура {0} · {1} · Ctrl — выделить несколько", i + 1, f.data?.construction_type || "")}
           >
             <span className="font-medium">{i + 1}</span>
             <span
               className="w-3 h-3 rounded-full border border-black/10 shrink-0"
-              style={{ background: f.color || "#8b95a6" }}
+              style={{ background: f.color || DEFAULT_FIGURE_COLOR }}
               title={f.color || tr("Авто")}
             />
             <span className="opacity-70 max-w-28 truncate" title={label}>{label}</span>
@@ -49,15 +55,34 @@ export default function FigureList({ figures = [], activeIndex = 0, onSelect, on
           </div>
         );
       })}
-      <button
-        type="button"
-        onClick={onAdd}
-        className="flex items-center gap-1 px-2 py-1 rounded-md border border-dashed border-zinc-300 text-xs text-zinc-500 hover:border-zinc-400 hover:text-zinc-700"
-        title={tr("Добавить фигуру")}
-      >
-        <Plus className="w-3 h-3" />
-        {tr("Фигура")}
-      </button>
+      {onAddShape ? (
+        <Popover open={addOpen} onOpenChange={setAddOpen}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="flex items-center gap-1 px-2 py-1 rounded-md border border-dashed border-zinc-300 text-xs text-zinc-500 hover:border-zinc-400 hover:text-zinc-700"
+              title={tr("Добавить фигуру")}
+            >
+              <Plus className="w-3 h-3" />
+              {tr("Фигура")}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-[340px] p-3">
+            <div className="text-sm font-semibold text-zinc-900">{tr("Добавить фигуру на лист")}</div>
+            <StartShapes onCreate={(data, name) => { setAddOpen(false); onAddShape(data, name); }} />
+          </PopoverContent>
+        </Popover>
+      ) : (
+        <button
+          type="button"
+          onClick={onAdd}
+          className="flex items-center gap-1 px-2 py-1 rounded-md border border-dashed border-zinc-300 text-xs text-zinc-500 hover:border-zinc-400 hover:text-zinc-700"
+          title={tr("Добавить фигуру")}
+        >
+          <Plus className="w-3 h-3" />
+          {tr("Фигура")}
+        </button>
+      )}
     </div>
   );
 }

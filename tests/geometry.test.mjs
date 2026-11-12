@@ -26,6 +26,11 @@ await build({
       export { generateHoles } from '@/lib/dxfHoles';
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
+      export * as dxft from '@/lib/dxfTemplates';
+      export { START_SHAPE_SPECS as START_SHAPES, buildShape } from '@/lib/startShapes';
+      export { buildDxf } from '@/lib/exportDxf';
+      export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
+      export { getPreviewData } from '@/lib/dxfHoles';
     `,
     resolveDir: root,
   },
@@ -587,4 +592,54 @@ test('rəsm: seçilmiş obyektlər birlikdə sürüşür, surətlər aralıqla, 
   const ys = copies.filter((o) => o.points.length === 2 && !o.points[0].bulge).map((o) => o.points[0].y);
   assert.deepEqual(ys, [25, 50, 75]);
   assert.equal(copies.find((o) => o.color === '#dc2626').color, '#dc2626', 'rəng saxlanır');
+});
+
+// Hazır şablonlar yalnız DXF kimi: hər biri bir obyekt, ölçülər dəyişmir.
+test('hazır şablonlar: 18-i də DXF-ə çevrilir və bir obyekt kimi oxunur', () => {
+  const list = g.dxft.builtinDxfTemplates();
+  assert.equal(list.length, g.BUILTIN_TEMPLATES.length);
+  for (const t of list) {
+    const r = g.dxft.readTemplateDxf(t.dxf);
+    const src = g.BUILTIN_TEMPLATES.find((x) => x.id === t.id).data;
+    const b = g.getPreviewData(src, null).bbox;
+    assert.ok(Math.abs(r.width - (b.maxX - b.minX)) < 1 && Math.abs(r.height - (b.maxY - b.minY)) < 1, `${t.id}: ${r.width}×${r.height} vs ${b.maxX - b.minX}×${b.maxY - b.minY}`);
+  }
+  const plate = g.dxft.readTemplateDxf(list.find((t) => t.id === 'mount-plate').dxf);
+  assert.equal(plate.custom_contour.polygons[0].holes.length, 4, 'montaj lövhəsinin 4 deşiyi');
+  assert.equal(g.dxft.findDxfTemplate('звезда ø800').id, 'star');
+});
+
+test('şablon idxalı: bir neçə obyekt olan DXF rədd edilir', () => {
+  const two = g.dxft.builtinDxfTemplates().find((t) => t.id === 'square').dxf
+    .replace(/0\nENDSEC\n0\nEOF/, (m) => g.dxft.builtinDxfTemplates().find((t) => t.id === 'disc').dxf.split('ENTITIES')[1].split('0\nENDSEC')[0].replace(/^\n/, '').replace(/10\n0(\.0+)?\n20\n0(\.0+)?\n/, '10\n2000\n20\n0\n') + m);
+  assert.throws(() => g.dxft.readTemplateDxf(two), /2/);
+});
+
+test('qeyd: şriftin ölçüsü saxlanır və 8–48 aralığına salınır', () => {
+  const [a, b, c] = g.notes.validNotes([{ id: 'a', html: 'x' }, { id: 'b', html: 'x', fontSize: 20 }, { id: 'c', html: 'x', fontSize: 500 }]);
+  assert.equal(a.fontSize, 12, 'susmaya görə 12');
+  assert.equal(b.fontSize, 20);
+  assert.equal(c.fontSize, 48);
+});
+
+test('fiqur menyusu: hər fiqur və variantları («Doldur», «Künclər yumru») düzgün bir DXF obyektidir', () => {
+  const ids = g.START_SHAPES.map((s) => s.id);
+  assert.deepEqual(ids, ['triangle', 'rect', 'circle', 'ellipse', 'polygon', 'ovoid', 'zigzag', 'snake'], 'kvadrat, yumru künclü, çərçivə, halqa — ayrıca yox');
+  for (const shape of g.START_SHAPES) {
+    const values = Object.fromEntries(shape.fields.map(([k, , v]) => [k, v]));
+    const combos = [{ fill: true }, ...(shape.canFrame ? [{ fill: false, w: 40 }] : []), ...(shape.canRound ? [{ round: true, radius: 30 }, { fill: false, w: 40, round: true, radius: 30 }] : [])];
+    for (const o of combos) {
+      const { data, name } = g.buildShape(shape, values, o);
+      const r = g.dxft.readTemplateDxf(g.buildDxf(data));
+      const holes = r.custom_contour.polygons[0].holes.length;
+      if (shape.canFrame) assert.equal(holes > 0, o.fill === false, `${shape.id} ${JSON.stringify(o)}: çərçivə = iç kontur`);
+      assert.ok(name.length > 0);
+    }
+  }
+  const sq = g.buildShape(g.START_SHAPES.find((s) => s.id === 'rect'), { length: 500, height: 500 }, { fill: false, w: 40, round: true, radius: 50 });
+  assert.match(sq.name, /500×500 R50 \S+ 40$/);
+  assert.equal(sq.data.rounded_corners, true);
+  assert.equal(sq.data.filled, false);
+  const ring = g.buildShape(g.START_SHAPES.find((s) => s.id === 'circle'), { d: 1000 }, { fill: false, w: 50 });
+  assert.equal(ring.data.width_mm, 50, 'halqa — doldurulmamış dairə');
 });

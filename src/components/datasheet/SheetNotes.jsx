@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { GripHorizontal, Table2, Trash2 } from "lucide-react";
 import { confirmDialog } from "@/lib/dialogs";
 import { tr } from "@/lib/i18n";
-import { NOTE_MIN_H, NOTE_MIN_W, emptyTableHtml, noteIsEmpty, sanitizeNoteHtml, tableHtml, tsvToTable } from "@/lib/sheetNotes";
+import { NOTE_MIN_H, NOTE_MIN_W, clampNoteFont, emptyTableHtml, noteIsEmpty, sanitizeNoteHtml, tableHtml, tsvToTable } from "@/lib/sheetNotes";
 
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
 
@@ -14,6 +14,15 @@ function NoteBox({ note, area, onChange, onDelete }) {
   const editRef = useRef(null);
   const [live, setLive] = useState(null);
   const n = live ? { ...note, ...live } : note;
+  // Размер шрифта всего примечания (px): A− / A+ или число.
+  const font = clampNoteFont(note.fontSize);
+  const [fontText, setFontText] = useState(String(font));
+  useEffect(() => setFontText(String(font)), [font]);
+  const setFont = (v) => {
+    const next = clampNoteFont(v);
+    setFontText(String(next));
+    if (next !== note.fontSize) onChange({ fontSize: next });
+  };
   const w = clamp(n.w, NOTE_MIN_W, area.w - 8);
   const h = clamp(n.h, NOTE_MIN_H, area.h - 8);
   const right = clamp(n.right, 0, area.w - w);
@@ -99,6 +108,18 @@ function NoteBox({ note, area, onChange, onDelete }) {
         />
         <GripHorizontal className="h-3.5 w-3.5 shrink-0 opacity-60" />
         <span className="min-w-0 flex-1 truncate font-medium">{tr("Примечание")}</span>
+        <div className="flex shrink-0 items-center" onPointerDown={(e) => e.stopPropagation()} title={tr("Размер шрифта")}>
+          <button type="button" className="rounded px-1 text-[10px] font-semibold hover:bg-amber-200" onMouseDown={(e) => e.preventDefault()} onClick={() => setFont(font - 1)} aria-label={tr("Уменьшить шрифт")}>A−</button>
+          <input
+            type="text" inputMode="numeric" value={fontText}
+            aria-label={tr("Размер шрифта")}
+            onChange={(e) => setFontText(e.target.value)}
+            onBlur={() => setFont(fontText)}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); setFont(fontText); } if (e.key === "Escape") setFontText(String(font)); }}
+            className="h-4 w-6 rounded border border-amber-300 bg-white text-center text-[10px] text-amber-900"
+          />
+          <button type="button" className="rounded px-1 text-xs font-semibold hover:bg-amber-200" onMouseDown={(e) => e.preventDefault()} onClick={() => setFont(font + 1)} aria-label={tr("Увеличить шрифт")}>A+</button>
+        </div>
         <button
           type="button"
           className="rounded p-0.5 hover:bg-amber-200"
@@ -129,7 +150,8 @@ function NoteBox({ note, area, onChange, onDelete }) {
         aria-multiline="true"
         aria-label={tr("Текст примечания")}
         data-placeholder={tr("Текст примечания… Таблицу можно вставить из Excel (Ctrl+V).")}
-        className="sheet-note min-h-0 flex-1 overflow-auto px-2 py-1.5 text-xs leading-snug text-zinc-900 outline-none"
+        className="sheet-note min-h-0 flex-1 overflow-auto px-2 py-1.5 leading-snug text-zinc-900 outline-none"
+        style={{ fontSize: font }}
         onInput={commitHtml}
         onBlur={commitHtml}
         onPaste={onPaste}

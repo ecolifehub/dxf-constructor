@@ -74,10 +74,9 @@ async function ui() {
 
   await shot(page, 'ui-1-bos');
   check('ilk açılış kartı', await page.getByText(/Haradan başlamaq|С чего начать/).count() === 1);
+  // Hazır şablonlar (DXF) vərəqə əlavə olunur: iki klik — iki fiqur.
   await right.getByRole('button').filter({ hasText: /500×500/ }).first().click();
   await page.waitForTimeout(500);
-  await left.getByRole('button').filter({ hasText: /Fiqur|Фигура/ }).last().click();
-  await page.waitForTimeout(400);
   await right.getByRole('button').filter({ hasText: /Disk Ø600|Диск Ø600/ }).first().click();
   await page.waitForTimeout(600);
   await shot(page, 'ui-2-iki-fiqur');
@@ -138,7 +137,7 @@ async function ui() {
 
   // Vərəqə qeyd əlavə olunur, Excel-dən cədvəl yapışdırılır.
   await main.getByRole('button', { name: /^(Qeyd|Примечание)$/ }).click();
-  const note = page.getByRole('textbox', { name: /Qeydin mətni|Текст примечания/ });
+  const note = page.getByRole('textbox', { name: /Qeydin mətni|Текст примечания/ }).last();
   await page.keyboard.type('Yoxlama qeydi');
   await note.evaluate((el) => {
     const dt = new DataTransfer();
@@ -147,6 +146,24 @@ async function ui() {
   });
   check('qeyd əlavə olunur, cədvəl yapışdırılır', await note.locator('td').count() === 4);
   await shot(page, 'ui-5-qeyd');
+
+  // DXF (bir obyekt) «Şablonlara saxla» ilə hazır şablonlara düşür; sonra silinir.
+  const tplName = `Yoxlama şablonu ${Date.now()}`;
+  const dxfFile = path.join(SHOTS, 'sablon.dxf');
+  fs.writeFileSync(dxfFile, ['0', 'SECTION', '2', 'ENTITIES', '0', 'LWPOLYLINE', '8', '0', '90', '4', '70', '1',
+    '10', '0', '20', '0', '10', '300', '20', '0', '10', '300', '20', '150', '10', '0', '20', '150', '0', 'ENDSEC', '0', 'EOF', ''].join('\n'));
+  await page.locator('header').getByRole('button', { name: /^(İdxal|Импорт)$/ }).click();
+  await page.setInputFiles('#import-file', dxfFile);
+  await page.getByRole('dialog').getByRole('button', { name: /Faylı oxu|Прочитать файл/ }).click();
+  await page.getByRole('button', { name: /Şablonlara saxla|Сохранить в шаблоны/ }).click();
+  await page.locator('[role=alertdialog] input').fill(tplName);
+  await page.locator('[role=alertdialog]').getByRole('button').last().click();
+  await page.waitForTimeout(1500);
+  check('DXF hazır şablonlara saxlanır', await right.getByText(tplName).count() === 1);
+  await page.evaluate(async (n) => {
+    const list = await (await fetch('/dxf/api/entities/DxfTemplate')).json().catch(() => []);
+    for (const t of Array.isArray(list) ? list : []) if (t.name === n) await fetch(`/dxf/api/entities/DxfTemplate/${t.id}`, { method: 'DELETE' });
+  }, tplName);
 
   // Kitab PDF və Excel kimi ixrac olunur: «İxrac» menyusu → «Bütün kitab».
   const files = [];
@@ -165,6 +182,16 @@ async function ui() {
     kinds.push(head.startsWith('%PDF') ? 'pdf' : head.startsWith('PK') ? 'xlsx' : '?');
   }
   check('kitab PDF və Excel kimi ixrac olunur', kinds.includes('pdf') && kinds.includes('xlsx'), kinds.join(', '));
+
+  // Avtomatik saxlama: dəyişiklikdən bir-iki saniyə sonra başlıqda «Saxlanıldı».
+  await page.waitForTimeout(4000);
+  const autoText = await page.locator('header [aria-live=polite]').innerText().catch(() => '');
+  check('avtomatik saxlama işləyir', /Saxlanıldı|Сохранено/.test(autoText), autoText);
+  // Bu yoxlamanın kitabları ortaq bazada qalmasın (avtomatik saxlama onları yenidən yarada bilər).
+  await page.evaluate(async (prefix) => {
+    const list = await (await fetch('/dxf/api/entities/Datasheet')).json().catch(() => []);
+    for (const t of Array.isArray(list) ? list : []) if (t.book && String(t.model || '').startsWith(prefix)) await fetch(`/dxf/api/entities/Datasheet/${t.id}`, { method: 'DELETE' });
+  }, name);
 
   check('brauzer xətaları yoxdur', !log.errors.length, log.errors.join(' | '));
   await browser.close();

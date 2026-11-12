@@ -3,6 +3,7 @@
 import { createReverseContour } from "@/lib/reverseContour";
 import { autoNest } from "@/lib/autoNest";
 import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
+import { findDxfTemplate, readTemplateDxf, templateFigureData } from "@/lib/dxfTemplates";
 import { cutHolesInFigure, figureLocalBox, unionFigures } from "@/lib/shapeUnion";
 import { figuresToObjects, objectBounds } from "@/lib/drawObjects";
 import { tr } from "@/lib/i18n";
@@ -394,10 +395,11 @@ function applyOne(state, action, deps) {
     }
     case "load_template": {
       const name = action.name.toLowerCase();
-      const builtin = BUILTIN_TEMPLATES.find((t) => tr(t.label).toLowerCase() === name || t.label.toLowerCase() === name);
+      // Готовые шаблоны — DXF: контур читается так же, как при щелчке в списке.
+      const builtin = findDxfTemplate(name);
       const saved = templates.find((t) => [t.name, t.model].some((v) => (v || "").toLowerCase() === name));
       if (!builtin && !saved) throw new Error(`${tr("Шаблон не найден")}: ${action.name}`);
-      const data = builtin ? { ...baseData, ...builtin.data, name: tr(builtin.label), model: tr(builtin.label) } : { ...saved };
+      const data = builtin ? { ...baseData, ...templateFigureData(readTemplateDxf(builtin.dxf), builtin.name) } : { ...saved };
       patchFigure(state, state.activeIndex, { data });
       break;
     }

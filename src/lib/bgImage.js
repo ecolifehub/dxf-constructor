@@ -77,3 +77,46 @@ export function bgAiInfo(bg) {
     calibrated: bg.calibrated === true,
   };
 }
+
+// ---- Несколько картинок на листе: [{ id, src, name, x, y, w, h, ... }] ----
+
+let bgSeq = 0;
+export const makeBgId = () => `bg${Date.now().toString(36)}_${++bgSeq}`;
+
+// Картинка из сохранённого проекта (или null).
+export function validBg(b) {
+  return b && typeof b.src === "string" && b.src.startsWith("data:image/") && b.w > 0 && b.h > 0
+    ? { opacity: 0.6, hidden: false, locked: false, calibrated: false, ...b, id: typeof b.id === "string" && b.id ? b.id : makeBgId(), x: Number(b.x) || 0, y: Number(b.y) || 0 }
+    : null;
+}
+
+// Список картинок; старые проекты хранили одну картинку (bgImage).
+export function validBgList(list, single) {
+  const src = Array.isArray(list) ? list : (single ? [single] : []);
+  const seen = new Set();
+  return src.map(validBg).filter((b) => b && !seen.has(b.id) && seen.add(b.id));
+}
+
+// В шаблон / книгу уходят картинки по порядку, пока их общий размер в лимите.
+export function bgsForSave(list, limit) {
+  let total = 0;
+  const out = [];
+  for (const b of list || []) {
+    const n = b.src.length;
+    if (total + n > limit) continue;
+    total += n;
+    out.push(b);
+  }
+  return out;
+}
+
+// Верхняя видимая картинка под точкой (последняя в списке лежит сверху).
+export function bgAt(list, p) {
+  for (let i = (list || []).length - 1; i >= 0; i--) {
+    const b = list[i];
+    if (b && !b.hidden && bgContains(b, p)) return b;
+  }
+  return null;
+}
+
+export const bgBox = (b) => ({ minX: b.x - b.w / 2, maxX: b.x + b.w / 2, minY: b.y - b.h / 2, maxY: b.y + b.h / 2 });

@@ -7,7 +7,7 @@ import { getContours, roundedContourPoints } from "./dxfHoles";
 import { computeFigureExport, pieceBounds } from "./figureExport";
 import { objectPolyline, objectMetrics, isCircleObject } from "./drawObjects";
 import { tr } from "@/lib/i18n";
-import { noteBlocks } from "./sheetNotes";
+import { NOTE_FONT_DEFAULT, clampNoteFont, noteBlocks } from "./sheetNotes";
 
 const num = (v) => Number(v) || 0;
 
@@ -105,16 +105,19 @@ function centerPts(pts) {
 
 // Примечания листа в рамке чертежа: то же место от правого нижнего угла, что и
 // на экране (в долях области чертежа). Высота — по содержимому.
-const NOTE_FONT = 7, NOTE_LINE = 3;
+const NOTE_FONT = 7, NOTE_LINE = 3; // при 12 px на экране
 function drawNotes(pdf, notes, frame) {
   for (const note of notes || []) {
     const blocks = noteBlocks(note.html);
     if (!blocks.length) continue;
+    // Шрифт пропорционально экранному размеру примечания.
+    const k = clampNoteFont(note.fontSize) / NOTE_FONT_DEFAULT;
+    const FONT = NOTE_FONT * k, LINE = NOTE_LINE * k;
     const cw = note.cw || 1000, ch = note.ch || 700;
     const w = Math.min(frame.w - 4, Math.max(50, (frame.w * note.w) / cw));
     const inner = w - 4;
     pdf.setFont("Roboto", "normal");
-    pdf.setFontSize(NOTE_FONT);
+    pdf.setFontSize(FONT);
     // Сначала раскладка: строки текста и строки таблиц с высотой.
     const layout = [];
     let hNeed = 2;
@@ -122,13 +125,13 @@ function drawNotes(pdf, notes, frame) {
       if (b.type === "text") {
         const lines = pdf.splitTextToSize(b.text, inner);
         layout.push({ type: "text", lines });
-        hNeed += lines.length * NOTE_LINE + 1;
+        hNeed += lines.length * LINE + 1;
       } else {
         const cols = b.rows[0]?.length || 1;
         const colW = inner / cols;
         const rows = b.rows.map((r) => {
           const cells = r.map((c) => pdf.splitTextToSize(String(c || ""), colW - 1.5));
-          return { cells, h: Math.max(1, ...cells.map((c) => c.length)) * NOTE_LINE + 1 };
+          return { cells, h: Math.max(1, ...cells.map((c) => c.length)) * LINE + 1 };
         });
         layout.push({ type: "table", rows, colW });
         hNeed += rows.reduce((s, r) => s + r.h, 0) + 2;
@@ -149,9 +152,9 @@ function drawNotes(pdf, notes, frame) {
       if (cy > y + h - 1) break;
       if (item.type === "text") {
         for (const line of item.lines) {
-          if (cy + NOTE_LINE > y + h) break;
-          pdf.text(line, x + 2, cy + NOTE_LINE - 0.7);
-          cy += NOTE_LINE;
+          if (cy + LINE > y + h) break;
+          pdf.text(line, x + 2, cy + LINE - 0.7);
+          cy += LINE;
         }
         cy += 1;
       } else {
@@ -161,7 +164,7 @@ function drawNotes(pdf, notes, frame) {
           row.cells.forEach((lines, ci) => {
             const cx = x + 2 + ci * item.colW;
             pdf.rect(cx, cy, item.colW, row.h);
-            lines.forEach((line, li) => pdf.text(line, cx + 0.8, cy + (li + 1) * NOTE_LINE - 0.4));
+            lines.forEach((line, li) => pdf.text(line, cx + 0.8, cy + (li + 1) * LINE - 0.4));
           });
           cy += row.h;
         }

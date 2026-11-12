@@ -30,7 +30,7 @@ function Field({ label, children }) {
   );
 }
 
-export default function MechanicalParameterForm({ data, onChange, figures, activeIndex, onSelectFigure, onAddFigure, onDeleteFigure, onDuplicateFigure, customView, onViewAngleChange }) {
+export default function MechanicalParameterForm({ data, onChange, figures, activeIndex, onSelectFigure, selectedFigureIds = [], onAddFigure, onAddShape, onDeleteFigure, onDuplicateFigure, customView, onViewAngleChange }) {
   const set = (key, value) => onChange((prev) => ({ ...prev, [key]: value }));
 
   return (
@@ -63,7 +63,9 @@ export default function MechanicalParameterForm({ data, onChange, figures, activ
               figures={figures}
               activeIndex={activeIndex}
               onSelect={onSelectFigure}
+              selectedIds={selectedFigureIds}
               onAdd={onAddFigure}
+              onAddShape={onAddShape}
               onDelete={onDeleteFigure}
               onDuplicate={onDuplicateFigure}
             />
