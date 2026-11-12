@@ -948,4 +948,6 @@ export const AZ = {
   "Копии с интервалом ΔX, ΔY; оригиналы остаются": "ΔX, ΔY aralıqla surətlər; orijinallar qalır",
   "Мышью: тяните выделенные объекты; с Alt — копия на новом месте.": "Siçanla: seçilmiş obyektləri dartın; Alt ilə — yeni yerdə surət.",
   "Копия": "Surət",
+  "Сетка: клетка 1 мм, крупная — 10 мм (ещё раз — убрать сетку)": "Tor: xana 1 mm, iri — 10 mm (yenə klik — toru götür)",
+  "Сетка: клетка 1 см, крупная — 10 см (ещё раз — убрать сетку)": "Tor: xana 1 sm, iri — 10 sm (yenə klik — toru götür)",
 };

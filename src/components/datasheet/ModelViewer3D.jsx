@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
-import { StickyNote } from "lucide-react";
+import { Ruler, StickyNote } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
 import { generateHoles, getContours, roundedContourPoints } from "@/lib/dxfHoles";
@@ -3196,9 +3196,10 @@ export default function ModelViewer3D({
           onClick={() => setShowRuler(!showRuler)}
           title={tr("Линейки сверху и слева в сантиметрах (в виде сверху)")}
           aria-pressed={showRuler}
-          className={`rounded px-1.5 py-0.5 font-medium border ${showRuler ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-300 hover:bg-zinc-50"}`}
+          aria-label={tr("Линейка")}
+          className={`flex h-[22px] w-[26px] items-center justify-center rounded border ${showRuler ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-300 hover:bg-zinc-50"}`}
         >
-          {tr("Линейка")}
+          <Ruler className="h-3.5 w-3.5" />
         </button>
         {onAddNote && (
           <button
@@ -3210,13 +3211,12 @@ export default function ModelViewer3D({
             <StickyNote className="h-3 w-3" />{tr("Примечание")}
           </button>
         )}
-        <span className="px-1 text-zinc-500">{tr("Сетка")}</span>
         {["mm", "cm"].map((u) => (
           <button
             key={u}
             type="button"
             onClick={() => setGridUnit(gridUnit === u ? null : u)}
-            title={u === "mm" ? tr("Показать сетку: клетка 1 мм, крупная — 10 мм") : tr("Показать сетку: клетка 1 см, крупная — 10 см")}
+            title={u === "mm" ? tr("Сетка: клетка 1 мм, крупная — 10 мм (ещё раз — убрать сетку)") : tr("Сетка: клетка 1 см, крупная — 10 см (ещё раз — убрать сетку)")}
             aria-pressed={gridUnit === u}
             className={`min-w-[30px] rounded px-1.5 py-0.5 font-medium border ${gridUnit === u ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-300 hover:bg-zinc-50"}`}
           >
