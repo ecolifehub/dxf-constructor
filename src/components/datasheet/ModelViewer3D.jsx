@@ -1113,6 +1113,19 @@ export default function ModelViewer3D({
       return b && !b.hidden ? b : null;
     };
     const bgUnder = (p) => (p ? bgAt(stateRef.current.bgImages, p) : null);
+    // Точка фигуры (её мм, без переноса) лежит на материале: внутри внешнего
+    // контура и не в вырезе — по чётности вложенных контуров. Пустую середину
+    // рамки или кольца мышью не взять.
+    const onFigureMaterial = (data, q) => {
+      let inside = 0;
+      for (const c of getContours(data)) {
+        const hit = c.kind === "circle"
+          ? Math.hypot(q.x - c.cx, q.y - c.cy) <= c.r
+          : !!(c.points && c.points.length >= 3 && pointInPolygon(q, c.points));
+        if (hit) inside++;
+      }
+      return inside % 2 === 1;
+    };
     // Фигура макета под точкой плана (мм): верхняя — последняя в списке.
     const figureIndexAt = (pm) => {
       if (!pm) return -1;
@@ -1123,10 +1136,7 @@ export default function ModelViewer3D({
         const cos = Math.cos(ang), sin = Math.sin(ang);
         const sx = pm.x - (Number(t.offsetX) || 0), sy = pm.y - (Number(t.offsetY) || 0);
         const q = { x: sx * cos + sy * sin, y: -sx * sin + sy * cos };
-        for (const c of getContours(figs[fi].data)) {
-          if (c.role === "inner") continue;
-          if (c.kind === "circle" ? Math.hypot(q.x - c.cx, q.y - c.cy) <= c.r : (c.points && c.points.length >= 3 && pointInPolygon(q, c.points))) return fi;
-        }
+        if (onFigureMaterial(figs[fi].data, q)) return fi;
       }
       return -1;
     };
@@ -1606,19 +1616,7 @@ export default function ModelViewer3D({
           const syy = s.z / cs - oy;
           const mmX = sxx * cos + syy * sin;
           const mmY = -sxx * sin + syy * cos;
-          const contours = getContours(fig.data);
-          let hit = false;
-          for (const c of contours) {
-            if (c.role === "inner") continue;
-            let pts;
-            if (c.kind === "circle") {
-              pts = Array.from({ length: 72 }, (_, i) => ({ x: c.cx + c.r * Math.cos(i * Math.PI / 36), y: c.cy + c.r * Math.sin(i * Math.PI / 36) }));
-            } else {
-              pts = c.points;
-            }
-            if (pts && pts.length >= 3 && pointInPolygon({ x: mmX, y: mmY }, pts)) { hit = true; break; }
-          }
-          if (hit) {
+          if (onFigureMaterial(fig.data, { x: mmX, y: mmY })) {
             deselectBg();
             onSelectFigure(fi);
             stateRef.current.draggingFigure = {
