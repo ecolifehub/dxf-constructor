@@ -961,6 +961,8 @@ export default function DatasheetConstructor() {
     try {
       await base44.entities.Datasheet.update(t.id, { model: newModel });
       if (data.id === t.id) setData({ ...data, model: newModel });
+      // Открытая книга этого шаблона получает то же имя во вкладке.
+      if (t.book) setBooks((prev) => prev.map((x) => (x.templateId === t.id ? { ...x, name: newModel, auto: false } : x)));
       await loadTemplates();
     } catch (e) {
       notify(tr("Не удалось изменить модель: ") + (e.message || e), "error");
@@ -1454,7 +1456,19 @@ export default function DatasheetConstructor() {
     goToSheet(sheet.id, [...sheets, sheet]);
   };
   const renameSheet = (id, name) => setSheets((prev) => prev.map((x) => (x.id === id ? { ...x, name, auto: false } : x)));
-  const renameBook = (id, name) => setBooks((prev) => prev.map((x) => (x.id === id ? { ...x, name, auto: false } : x)));
+  // Сохранённая книга переименовывается и в шаблонах.
+  const renameBook = async (id, name) => {
+    const book = books.find((x) => x.id === id);
+    setBooks((prev) => prev.map((x) => (x.id === id ? { ...x, name, auto: false } : x)));
+    const linked = book?.templateId ? templates.find((t) => t.id === book.templateId && t.book) : null;
+    if (!linked || (linked.model || "") === name) return;
+    try {
+      await base44.entities.Datasheet.update(linked.id, { model: name });
+      await loadTemplates();
+    } catch (e) {
+      notify(tr("Не удалось изменить модель: ") + (e.message || e), "error");
+    }
+  };
   // Шаблон, открытый во вкладке с именем по умолчанию, даёт ей своё имя.
   const nameCurrentSheet = (name) => {
     if (!name) return;
