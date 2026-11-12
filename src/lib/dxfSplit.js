@@ -511,81 +511,98 @@ function distToPolyEdge(pt, poly) {
   return min;
 }
 
+// Число из настройки: 0 — допустимое значение, пусто/мусор — значение по умолчанию.
+const optNum = (v, def) => {
+  const n = Number(v);
+  return v === "" || v == null || !Number.isFinite(n) || n < 0 ? def : n;
+};
+
+// Участки контура детали, лежащие на линии реза s: [tFrom, tTo] вдоль s.
+// Соседние рёбра склеиваются; разрывы (вогнутая деталь) дают разные участки.
+function cutSpans(outer, s, tol = 0.5) {
+  const sdx = s.p2.x - s.p1.x, sdy = s.p2.y - s.p1.y;
+  const slen = Math.hypot(sdx, sdy) || 1;
+  const ux = sdx / slen, uy = sdy / slen;
+  const raw = [];
+  const n = outer.length;
+  for (let i = 0; i < n; i++) {
+    const a = outer[i], b = outer[(i + 1) % n];
+    if (projectOnSeg(a, s.p1, s.p2).dist >= tol || projectOnSeg(b, s.p1, s.p2).dist >= tol) continue;
+    const ta = (a.x - s.p1.x) * ux + (a.y - s.p1.y) * uy;
+    const tb = (b.x - s.p1.x) * ux + (b.y - s.p1.y) * uy;
+    if (Math.abs(tb - ta) > 1e-6) raw.push([Math.min(ta, tb), Math.max(ta, tb)]);
+  }
+  raw.sort((x, y) => x[0] - y[0]);
+  const spans = [];
+  for (const r of raw) {
+    const last = spans[spans.length - 1];
+    if (last && r[0] <= last[1] + tol) last[1] = Math.max(last[1], r[1]);
+    else spans.push([r[0], r[1]]);
+  }
+  return spans;
+}
+
 // Оптимизация отверстий детали после разделения:
-//  - удаляет только отверстия, вышедшие за периметр детали или слишком близко
-//    к линии реза (< edgeMargin + r); отверстия на внешнем контуре остаются;
-//  - добавляет по 2 отверстия у каждого ребра реза — по одному у каждого конца,
-//    на addInset от конца ребра и на addInset внутрь детали от линии реза.
+//  - удаляет отверстия ближе edgeMargin (от края отверстия) к линии реза;
+//    отверстия вдоль внешнего контура остаются;
+//  - добавляет по 2 отверстия на каждый участок реза — у его концов: центр на
+//    addInset от конца участка и на addInset внутрь детали от линии реза
+//    (так же, как «От края» у отверстий вдоль контура). Короткий участок — одно
+//    отверстие посередине;
+//  - новое отверстие не ставится, если рядом уже есть другое (угол двух резов,
+//    отверстие контура рядом с резом) — двойных и слипшихся отверстий нет.
 // optimizeOpts: { enabled, edgeMargin (мм, по умолч. 3), addInset (мм, по умолч. 4), holeDiameter (мм) }
-function optimizePieceHoles(piece, holes, segments, opts) {
+export function optimizePieceHoles(piece, holes, segments, opts) {
   const outer = piece.outer;
   if (!outer || outer.length < 3) return holes;
-  const edgeMargin = Number(opts && opts.edgeMargin) || 3;
-  const addInset = Number(opts && opts.addInset) || 4;
-  const holeDiameter = Number(opts && opts.holeDiameter) || 0;
+  const edgeMargin = optNum(opts && opts.edgeMargin, 3);
+  const addInset = optNum(opts && opts.addInset, 4);
+  const holeDiameter = optNum(opts && opts.holeDiameter, 0);
   const segs = (segments || []).filter((s) => s && s.p1 && s.p2);
+  const inside = (pt) => pointInPolygon(pt, outer) && !(piece.holes || []).some((ring) => pointInPolygon(pt, ring));
 
-  // 1. Фильтруем: оставляем отверстия на внешнем контуре, удаляем только
-  //    вышедшие за периметр или слишком близко к линии реза.
-  const kept = (holes || []).filter((h) => {
+  // 1. Отверстия вне детали и слишком близко к резу убираются.
+  const result = (holes || []).filter((h) => {
     const r = h.r || 0;
-    if (!pointInPolygon({ x: h.cx, y: h.cy }, outer)) return false;
-    for (const s of segs) {
-      const d = projectOnSeg({ x: h.cx, y: h.cy }, s.p1, s.p2).dist;
-      if (d <= edgeMargin + r) return false;
-    }
-    return true;
+    if (!inside({ x: h.cx, y: h.cy })) return false;
+    return !segs.some((s) => projectOnSeg({ x: h.cx, y: h.cy }, s.p1, s.p2).dist < edgeMargin + r - 1e-6);
   });
 
-  // 2. Добавляем по 2 отверстия у каждого отрезка реза — у концов ребра,
-  //    на addInset от конца вдоль реза и на addInset внутрь от линии реза.
-  const added = [];
+  // 2. По 2 отверстия у концов каждого участка реза.
   if (holeDiameter > 0 && segs.length) {
     const r = holeDiameter / 2;
-    const tol = 0.5;
+    // Между краями соседних отверстий — не меньше edgeMargin (минимум 1 мм).
+    const minGap = 2 * r + Math.max(edgeMargin, 1);
     const centroid = polygonCentroid(outer);
-    const n = outer.length;
     for (const s of segs) {
       const sdx = s.p2.x - s.p1.x, sdy = s.p2.y - s.p1.y;
       const slen = Math.hypot(sdx, sdy) || 1;
       const ux = sdx / slen, uy = sdy / slen;
       const nx = sdy / slen, ny = -sdx / slen;
-      const side = (centroid.x - s.p1.x) * nx + (centroid.y - s.p1.y) * ny;
-      if (Math.abs(side) < 1e-6) continue;
-      const sgn = Math.sign(side);
-      // Полный охват рёбер детали на отрезке реза вдоль направления реза.
-      let tMin = Infinity, tMax = -Infinity, found = false;
-      for (let i = 0; i < n; i++) {
-        const a = outer[i], b = outer[(i + 1) % n];
-        const d1 = projectOnSeg(a, s.p1, s.p2).dist;
-        const d2 = projectOnSeg(b, s.p1, s.p2).dist;
-        if (d1 < tol && d2 < tol) {
-          const ta = (a.x - s.p1.x) * ux + (a.y - s.p1.y) * uy;
-          const tb = (b.x - s.p1.x) * ux + (b.y - s.p1.y) * uy;
-          tMin = Math.min(tMin, ta, tb);
-          tMax = Math.max(tMax, ta, tb);
-          found = true;
+      for (const [tMin, tMax] of cutSpans(outer, s)) {
+        // Сторона детали — по точке чуть внутрь от середины участка.
+        const tm = (tMin + tMax) / 2;
+        const mx = s.p1.x + ux * tm, my = s.p1.y + uy * tm;
+        let sgn = inside({ x: mx + nx * 0.5, y: my + ny * 0.5 }) ? 1 : inside({ x: mx - nx * 0.5, y: my - ny * 0.5 }) ? -1 : 0;
+        if (!sgn) {
+          const side = (centroid.x - s.p1.x) * nx + (centroid.y - s.p1.y) * ny;
+          if (Math.abs(side) < 1e-6) continue;
+          sgn = Math.sign(side);
         }
-      }
-      if (!found || !isFinite(tMin)) continue;
-      const span = tMax - tMin;
-      // 2 отверстия у концов; если ребро слишком короткое — одно по центру.
-      const ts = span >= 2 * addInset + holeDiameter
-        ? [tMin + addInset, tMax - addInset]
-        : [(tMin + tMax) / 2];
-      for (const t of ts) {
-        const cx = s.p1.x + ux * t;
-        const cy = s.p1.y + uy * t;
-        const hx = cx + sgn * nx * addInset;
-        const hy = cy + sgn * ny * addInset;
-        if (pointInPolygon({ x: hx, y: hy }, outer) &&
-            !(piece.holes || []).some((ring) => pointInPolygon({ x: hx, y: hy }, ring))) {
-          added.push({ cx: hx, cy: hy, r });
+        const span = tMax - tMin;
+        const ts = span >= 2 * addInset + minGap ? [tMin + addInset, tMax - addInset] : [tm];
+        for (const t of ts) {
+          const hx = s.p1.x + ux * t + sgn * nx * addInset;
+          const hy = s.p1.y + uy * t + sgn * ny * addInset;
+          if (!inside({ x: hx, y: hy })) continue;
+          if (distToPolyEdge({ x: hx, y: hy }, outer) < r + 0.5) continue;
+          if (result.some((h) => Math.hypot(h.cx - hx, h.cy - hy) < minGap - 1e-6)) continue;
+          result.push({ cx: hx, cy: hy, r });
         }
       }
     }
   }
-  return [...kept, ...added];
+  return result;
 }
 
 // Разбивает контур, распределяет отверстия, разносит детали на зазор.
@@ -607,10 +624,15 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
     const finalHoles = (optimizeOpts && optimizeOpts.enabled)
       ? optimizePieceHoles(p, baseHoles, segs, optimizeOpts)
       : baseHoles;
+    const points = jointR > 0 ? applyJointsToPieceOuter(p.outer, segs, jointR, { ratio: jointRatio, count: jointOpts && jointOpts.count }) : p.outer;
+    // Соединения меняют край у реза: отверстие не должно оказаться снаружи
+    // или задевать край (стенка не тоньше 0,5 мм).
+    const safeHoles = points === p.outer ? finalHoles : finalHoles.filter((h) =>
+      pointInPolygon({ x: h.cx, y: h.cy }, points) && distToPolyEdge({ x: h.cx, y: h.cy }, points) >= (h.r || 0) + 0.5);
     return {
-      points: jointR > 0 ? applyJointsToPieceOuter(p.outer, segs, jointR, { ratio: jointRatio, count: jointOpts && jointOpts.count }) : p.outer,
+      points,
       innerHoles: p.holes,
-      holes: finalHoles,
+      holes: safeHoles,
     };
   });
   const g = num(gap);

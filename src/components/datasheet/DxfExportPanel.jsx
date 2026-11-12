@@ -3,8 +3,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Trash2, Scissors, Move, Undo2, Redo2, Copy, MousePointer, Wand2, ChevronDown } from "lucide-react";
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { Trash2, Scissors, Move, Undo2, Redo2, Copy, MousePointer } from "lucide-react";
+import HoleSettings from "./HoleSettings";
+import ExportMenu from "./ExportMenu";
 import { getPreviewData, generateHoles } from "@/lib/dxfHoles";
 import SplitLineButtons from "./SplitLineButtons";
 import EmailSendPanel from "./EmailSendPanel";
@@ -81,7 +82,7 @@ const SIDE_LABELS = {
   top: tr("Сверху"), bottom: tr("Снизу"),
 };
 
-export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState }) {
+export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0 }) {
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
   const set = useCallback((patch) => onChange?.(patch), [onChange]);
 
@@ -299,7 +300,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     if (!piecesBase.length) return [];
     const hArr = addHoles ? generateHoles(data, { edgeOffset: Number(edgeOffset) || 0, step: Number(step) || 0, diameter: Number(diameter) || 0 }) : [];
     const optimizeOpts = es.optimizeHoles
-      ? { enabled: true, edgeMargin: Number(es.optEdgeMargin) || 3, addInset: Number(es.optAddInset) || 4, holeDiameter: Number(diameter) || 0 }
+      ? { enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset, holeDiameter: Number(diameter) || 0 }
       : null;
     const built = buildSplitPieces(data, segments, hArr, Number(gap) || 0, {
       enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1,
@@ -692,7 +693,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   const exportSplitOpts = useMemo(() => {
     const splitGap = Number(gap) > 0 ? Number(gap) : 20;
     return (split && splittable && cutLines.length)
-      ? { cutLines: segments, gap: splitGap, selectedIndices: selectedPieces, pieceTransforms, hiddenPieces: es.hiddenPieces || [], useLayout: useLayoutForExport, copies: pieceTransforms.slice(piecesPreview.length).filter((t) => t && t.copyOf != null), jointOpts: { enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1 }, optimizeOpts: es.optimizeHoles ? { enabled: true, edgeMargin: Number(es.optEdgeMargin) || 3, addInset: Number(es.optAddInset) || 4, holeDiameter: Number(diameter) || 0 } : null }
+      ? { cutLines: segments, gap: splitGap, selectedIndices: selectedPieces, pieceTransforms, hiddenPieces: es.hiddenPieces || [], useLayout: useLayoutForExport, copies: pieceTransforms.slice(piecesPreview.length).filter((t) => t && t.copyOf != null), jointOpts: { enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1 }, optimizeOpts: es.optimizeHoles ? { enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset, holeDiameter: Number(diameter) || 0 } : null }
       : null;
   }, [split, splittable, cutLines, gap, selectedPieces, segments, pieceTransforms, useLayoutForExport, jointEnabled, jointSize, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, diameter]);
   const handleExport = (format = "dxf") => onExport(exportHoles, exportSplitOpts, format);
@@ -975,35 +976,14 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
 
   return (
     <div className="space-y-2">
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            className="w-full gap-1.5"
-            disabled={split && splittable && cutLines.length > 0 && selectedPieces.length === 0}
-          >
-            {tr("Экспорт")}
-            <ChevronDown className="w-3.5 h-3.5" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-52">
-          <DropdownMenuItem onClick={() => handleExport("dxf")}>DXF + PDF</DropdownMenuItem>
-          <DropdownMenuItem onClick={() => handleExport("plt")}>PLT + PDF</DropdownMenuItem>
-          <DropdownMenuItem onClick={() => handleExport("both")}>DXF + PLT + PDF</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      <button
-        type="button"
-        onClick={() => set({ pltPens: es.pltPens === "pens" ? "flat" : "pens" })}
-        className={`w-full h-6 rounded text-[10px] border flex items-center justify-center gap-1 transition-colors ${
-          es.pltPens === "pens"
-            ? "bg-amber-100 text-amber-700 border-amber-300"
-            : "bg-white text-muted-foreground border-zinc-200 hover:border-zinc-300"
-        }`}
-        title={tr("Запись PLT: как DXF (одно перо) или с разбивкой по перьям")}
-      >
-        PLT: {es.pltPens === "pens" ? tr("перья 1/2/3") : tr("как DXF")}
-      </button>
+      <ExportMenu
+        formats={["dxf", "plt", "pdf", "xlsx"]}
+        bookSheets={bookSheets}
+        pltPens={es.pltPens}
+        onPltPensChange={(v) => set({ pltPens: v })}
+        disabled={split && splittable && cutLines.length > 0 && selectedPieces.length === 0}
+        onExport={({ scope, formats }) => (scope === "book" ? onExportBook?.(formats) : handleExport(formats))}
+      />
 
       <div className="flex items-center gap-1">
         <Button
@@ -1087,57 +1067,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         </div>
       )}
 
-      <div className="space-y-2">
-        <div className="flex items-center gap-2">
-          <Checkbox id="add-holes" checked={addHoles} onCheckedChange={(v) => set({ addHoles: v === true })} />
-          <Label htmlFor="add-holes" className="text-sm cursor-pointer">
-            {tr("Добавить отверстия вдоль контура")}
-          </Label>
-        </div>
-
-        {addHoles && (
-          <div className="grid grid-cols-3 gap-2">
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">{tr("От края, мм")}</Label>
-              <Input type="number" value={edgeOffset} onChange={(e) => set({ edgeOffset: e.target.value })} />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">{tr("Шаг, мм")}</Label>
-              <Input type="number" value={step} onChange={(e) => set({ step: e.target.value })} />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">{tr("Диаметр, мм")}</Label>
-              <Input type="number" value={diameter} onChange={(e) => set({ diameter: e.target.value })} />
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className="border-t border-zinc-200 pt-2 space-y-1.5">
-        <div className="flex items-center gap-2">
-          <Checkbox id="opt-holes" checked={es.optimizeHoles} onCheckedChange={(v) => set({ optimizeHoles: v === true })} />
-          <Label htmlFor="opt-holes" className="text-xs cursor-pointer flex items-center gap-1">
-            <Wand2 className="w-3 h-3" /> {tr("Оптимизировать отверстия")}
-          </Label>
-        </div>
-        {es.optimizeHoles && (
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <Label className="text-[11px] text-muted-foreground">{tr("Удалять ближе чем, мм")}</Label>
-              <Input type="number" min={0} className="h-8" value={es.optEdgeMargin} onChange={(e) => set({ optEdgeMargin: Number(e.target.value) || 0 })} />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-[11px] text-muted-foreground">{tr("Отступ от реза, мм")}</Label>
-              <Input type="number" min={0} className="h-8" value={es.optAddInset} onChange={(e) => set({ optAddInset: Number(e.target.value) || 0 })} />
-            </div>
-          </div>
-        )}
-        {es.optimizeHoles && (
-          <p className="text-[10px] text-muted-foreground">
-            {tr("Удаляет отверстия вне детали и ближе")} {Number(es.optEdgeMargin) || 3} {tr("мм к линии реза (отверстия на внешнем контуре остаются), добавляет по 2 отверстия у краёв каждого ребра реза (отступ")} {Number(es.optAddInset) || 4} {tr("мм от конца и от линии реза).")}
-          </p>
-        )}
-      </div>
+      <HoleSettings es={es} set={set} split={!!(split && splittable)} idPrefix="dxf-holes" />
 
       <div className="border-t border-zinc-200 pt-2 space-y-2">
         <div className="flex items-center gap-2">

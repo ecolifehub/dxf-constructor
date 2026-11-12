@@ -136,6 +136,36 @@ async function ui() {
   check('şəkil altlıq kimi idxal olunur', width > 0 && await shown.count() === 1, `en ${width} mm`);
   await shot(page, 'ui-4-altliq');
 
+  // Vərəqə qeyd əlavə olunur, Excel-dən cədvəl yapışdırılır.
+  await main.getByRole('button', { name: /^(Qeyd|Примечание)$/ }).click();
+  const note = page.getByRole('textbox', { name: /Qeydin mətni|Текст примечания/ });
+  await page.keyboard.type('Yoxlama qeydi');
+  await note.evaluate((el) => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'Hissə\tSay\nA\t4\n');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  check('qeyd əlavə olunur, cədvəl yapışdırılır', await note.locator('td').count() === 4);
+  await shot(page, 'ui-5-qeyd');
+
+  // Kitab PDF və Excel kimi ixrac olunur: «İxrac» menyusu → «Bütün kitab».
+  const files = [];
+  page.on('download', (d) => files.push(d));
+  await right.getByRole('button', { name: /^(İxrac|Экспорт)/ }).first().click();
+  await page.getByRole('button', { name: /Bütün kitab|Вся книга/ }).click();
+  for (const n of ['PDF', 'Excel']) {
+    const c = page.getByRole('checkbox', { name: n });
+    if (await c.getAttribute('data-state') !== 'checked') await c.click();
+  }
+  await page.getByRole('button', { name: /^(Yüklə|Скачать)$/ }).click();
+  for (let i = 0; i < 30 && files.length < 2; i++) await page.waitForTimeout(500);
+  const kinds = [];
+  for (const d of files) {
+    const head = fs.readFileSync(await d.path()).subarray(0, 4).toString('latin1');
+    kinds.push(head.startsWith('%PDF') ? 'pdf' : head.startsWith('PK') ? 'xlsx' : '?');
+  }
+  check('kitab PDF və Excel kimi ixrac olunur', kinds.includes('pdf') && kinds.includes('xlsx'), kinds.join(', '));
+
   check('brauzer xətaları yoxdur', !log.errors.length, log.errors.join(' | '));
   await browser.close();
 }

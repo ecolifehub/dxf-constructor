@@ -1,6 +1,5 @@
 // jsPDF (~330 KB, html2canvas və canvg ilə) yalnız PDF lazım olanda yüklənir.
 const loadJsPdf = async () => (await import("jspdf")).jsPDF;
-import { buildSnakePath, computeTruncationAngle, ellipsePolygon } from "./construction";
 import { buildSplitPieces } from "./dxfSplit";
 import { transformPiece } from "./pieceTransform";
 import { registerFonts } from "./pdfFont";
@@ -8,8 +7,36 @@ import { getContours, roundedContourPoints } from "./dxfHoles";
 import { computeFigureExport, pieceBounds } from "./figureExport";
 import { objectPolyline, objectMetrics, isCircleObject } from "./drawObjects";
 import { tr } from "@/lib/i18n";
+import { noteBlocks } from "./sheetNotes";
 
 const num = (v) => Number(v) || 0;
+
+// Новый документ A4 со шрифтами.
+export async function newPdfDoc() {
+  const pdf = new (await loadJsPdf())({ orientation: "portrait", unit: "mm", format: "a4" });
+  await registerFonts(pdf);
+  return pdf;
+}
+
+// Страница для экспорта: в переданном документе (книга) — следующая страница,
+// иначе новый документ. subtitle — книга и лист мелко сверху.
+async function openPage(opts) {
+  let pdf = opts && opts.pdf;
+  if (pdf) {
+    if (pdf.__dxfPages) pdf.addPage("a4", "portrait");
+    pdf.__dxfPages = (pdf.__dxfPages || 0) + 1;
+  } else {
+    pdf = await newPdfDoc();
+  }
+  if (opts && opts.subtitle) {
+    pdf.setFont("Roboto", "normal");
+    pdf.setFontSize(8);
+    pdf.setTextColor(120);
+    pdf.text(String(opts.subtitle), 10, 8);
+    pdf.setTextColor(0);
+  }
+  return pdf;
+}
 
 function transformPt(p, t) {
   if (!t) return { x: p.x, y: p.y };
@@ -76,46 +103,73 @@ function centerPts(pts) {
   return pts.map((p) => ({ x: p.x - cx, y: p.y - cy }));
 }
 
-function offsetPath(pts, dist) {
-  const n = pts.length;
-  if (n < 2) return pts;
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    let tx, ty;
-    if (i === 0) { tx = pts[1].x - pts[0].x; ty = pts[1].y - pts[0].y; }
-    else if (i === n - 1) { tx = pts[n - 1].x - pts[n - 2].x; ty = pts[n - 1].y - pts[n - 2].y; }
-    else { tx = pts[i + 1].x - pts[i - 1].x; ty = pts[i + 1].y - pts[i - 1].y; }
-    const tl = Math.hypot(tx, ty) || 1;
-    out.push({ x: pts[i].x + (-(ty / tl)) * dist, y: pts[i].y + (tx / tl) * dist });
-  }
-  return out;
-}
-
-function offsetPolygon(verts, dist) {
-  const n = verts.length;
-  const cxC = verts.reduce((s, p) => s + p.x, 0) / n;
-  const cyC = verts.reduce((s, p) => s + p.y, 0) / n;
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    const pPrev = verts[(i - 1 + n) % n], pCur = verts[i], pNext = verts[(i + 1) % n];
-    const epx = pCur.x - pPrev.x, epy = pCur.y - pPrev.y;
-    const enx = pNext.x - pCur.x, eny = pNext.y - pCur.y;
-    const el1 = Math.hypot(epx, epy) || 1, el2 = Math.hypot(enx, eny) || 1;
-    let bx = epx / el1 - enx / el2, by = epy / el1 - eny / el2;
-    const bl = Math.hypot(bx, by) || 1;
-    bx /= bl; by /= bl;
-    if ((pCur.x - cxC) * bx + (pCur.y - cyC) * by < 0) { bx = -bx; by = -by; }
-    const v1x = pPrev.x - pCur.x, v1y = pPrev.y - pCur.y;
-    const v2x = pNext.x - pCur.x, v2y = pNext.y - pCur.y;
-    const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
-    let sh = 1;
-    if (l1 > 1e-6 && l2 > 1e-6) {
-      const dot = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2)));
-      sh = Math.sin(Math.acos(dot) / 2);
+// Примечания листа в рамке чертежа: то же место от правого нижнего угла, что и
+// на экране (в долях области чертежа). Высота — по содержимому.
+const NOTE_FONT = 7, NOTE_LINE = 3;
+function drawNotes(pdf, notes, frame) {
+  for (const note of notes || []) {
+    const blocks = noteBlocks(note.html);
+    if (!blocks.length) continue;
+    const cw = note.cw || 1000, ch = note.ch || 700;
+    const w = Math.min(frame.w - 4, Math.max(50, (frame.w * note.w) / cw));
+    const inner = w - 4;
+    pdf.setFont("Roboto", "normal");
+    pdf.setFontSize(NOTE_FONT);
+    // Сначала раскладка: строки текста и строки таблиц с высотой.
+    const layout = [];
+    let hNeed = 2;
+    for (const b of blocks) {
+      if (b.type === "text") {
+        const lines = pdf.splitTextToSize(b.text, inner);
+        layout.push({ type: "text", lines });
+        hNeed += lines.length * NOTE_LINE + 1;
+      } else {
+        const cols = b.rows[0]?.length || 1;
+        const colW = inner / cols;
+        const rows = b.rows.map((r) => {
+          const cells = r.map((c) => pdf.splitTextToSize(String(c || ""), colW - 1.5));
+          return { cells, h: Math.max(1, ...cells.map((c) => c.length)) * NOTE_LINE + 1 };
+        });
+        layout.push({ type: "table", rows, colW });
+        hNeed += rows.reduce((s, r) => s + r.h, 0) + 2;
+      }
     }
-    out.push({ x: pCur.x + (dist * bx) / Math.max(sh, 1e-6), y: pCur.y + (dist * by) / Math.max(sh, 1e-6) });
+    const h = Math.min(frame.h - 4, Math.max(hNeed, (frame.h * note.h) / ch));
+    const right = Math.min((frame.w * note.right) / cw, frame.w - w - 2);
+    const bottom = Math.min((frame.h * note.bottom) / ch, frame.h - h - 2);
+    const x = frame.x + frame.w - Math.max(2, right) - w;
+    const y = frame.y + frame.h - Math.max(2, bottom) - h;
+    pdf.setFillColor(255, 255, 255);
+    pdf.setDrawColor(150);
+    pdf.setLineWidth(0.2);
+    pdf.rect(x, y, w, h, "FD");
+    pdf.setTextColor(30);
+    let cy = y + 2;
+    for (const item of layout) {
+      if (cy > y + h - 1) break;
+      if (item.type === "text") {
+        for (const line of item.lines) {
+          if (cy + NOTE_LINE > y + h) break;
+          pdf.text(line, x + 2, cy + NOTE_LINE - 0.7);
+          cy += NOTE_LINE;
+        }
+        cy += 1;
+      } else {
+        cy += 0.5;
+        for (const row of item.rows) {
+          if (cy + row.h > y + h) break;
+          row.cells.forEach((lines, ci) => {
+            const cx = x + 2 + ci * item.colW;
+            pdf.rect(cx, cy, item.colW, row.h);
+            lines.forEach((line, li) => pdf.text(line, cx + 0.8, cy + (li + 1) * NOTE_LINE - 0.4));
+          });
+          cy += row.h;
+        }
+        cy += 1.5;
+      }
+    }
+    pdf.setTextColor(0);
   }
-  return out;
 }
 
 function getContourData(data, holes = [], splitOpts = null) {
@@ -158,72 +212,12 @@ function getContourData(data, holes = [], splitOpts = null) {
     }
   }
 
-  const type = data.construction_type || "linear";
-  const w = num(data.width_mm);
-
-  if (type === 'custom') {
-    for (const c of getContours(data)) {
-      // Окружность уходит в PDF настоящей окружностью, а не ломаной.
-      if (c.kind === 'circle') { circles.push({ cx: c.cx, cy: c.cy, r: c.r }); continue; }
-      polylines.push({ pts: c.points, closed: true, isHole: c.role === 'inner' });
-    }
-  } else if (type === "linear") {
-    const L = num(data.length_mm);
-    polylines.push({ pts: [
-      { x: -L / 2, y: -w / 2 }, { x: L / 2, y: -w / 2 },
-      { x: L / 2, y: w / 2 }, { x: -L / 2, y: w / 2 },
-    ], closed: true });
-  } else if (type === "circle" || type === "ring") {
-    const R = num(data.ring_radius_mm);
-    circles.push({ cx: 0, cy: 0, r: R });
-    if (w > 0) circles.push({ cx: 0, cy: 0, r: Math.max(R - w, 0.01) });
-  } else if (type === "ellipse") {
-    const rx = num(data.ellipse_rx_mm);
-    const ry = num(data.ellipse_ry_mm);
-    if (rx > 0 && ry > 0) {
-      polylines.push({ pts: ellipsePolygon(rx, ry, 96), closed: true });
-      if (!data.filled && w > 0) {
-        const irx = Math.max(rx - w, 0.5);
-        const iry = Math.max(ry - w, 0.5);
-        polylines.push({ pts: ellipsePolygon(irx, iry, 96), closed: true, isHole: true });
-      }
-    }
-  } else if (type === "snake" || type === "zigzag" || type === "double_sided") {
-    let pts;
-    if (type === "snake") {
-      pts = buildSnakePath(
-        Array.isArray(data.side_lengths) ? data.side_lengths : [],
-        Array.isArray(data.angles) ? data.angles : []
-      ).pts;
-    } else {
-      pts = buildPath(
-        Array.isArray(data.side_lengths) ? data.side_lengths : [],
-        Array.isArray(data.angles) ? data.angles : []
-      );
-    }
-    if (pts.length >= 2) {
-      const centered = centerPts(pts);
-      const halfW = w / 2;
-      if (halfW > 0) {
-        const outer = offsetPath(centered, halfW);
-        const inner = offsetPath(centered, -halfW).reverse();
-        polylines.push({ pts: [...outer, ...inner], closed: true });
-      } else {
-        polylines.push({ pts: centered, closed: false });
-      }
-    }
-  } else {
-    const sides = Array.isArray(data.side_lengths) ? data.side_lengths : [];
-    const angles = Array.isArray(data.angles) ? data.angles : [];
-    if (sides.length >= 3) {
-      const raw = buildPath(sides, angles).slice(0, sides.length);
-      const verts = centerPts(raw);
-      polylines.push({ pts: verts, closed: true });
-      if (!data.filled && w > 0) {
-        const inner = offsetPolygon(verts, -w);
-        polylines.push({ pts: inner, closed: true });
-      }
-    }
+  // Те же контуры, что уходят в DXF: скругления углов, усечения, кольца.
+  for (const c of getContours(data)) {
+    if (c.kind === 'circle') { circles.push({ cx: c.cx, cy: c.cy, r: c.r }); continue; }
+    if (!c.points || c.points.length < 2) continue;
+    const pts = (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
+    polylines.push({ pts, closed: c.closed !== false, isHole: c.role === 'inner' });
   }
 
   for (const h of (holes || [])) circles.push({ cx: h.cx, cy: h.cy, r: h.r });
@@ -246,7 +240,7 @@ function getBounds(polylines, circles) {
   return { minX, maxX, minY, maxY };
 }
 
-const TYPE_LABELS = {
+export const TYPE_LABELS = {
   linear: tr("Линейный"), double_sided: tr("Двусторонний"), triangle: tr("Треугольник"),
   square: tr("Квадрат"), ring: tr("Кольцо"), zigzag: tr("Зигзаг"), snake: tr("Змейка"),
   polygon: tr("Многоугольник"), circle: tr("Окружность"), ellipse: tr("Эллипс"), custom: tr("Контур"),
@@ -257,13 +251,12 @@ const PROFILE_LABELS = {
   recessed: tr("Встраиваемый"), pendant: tr("Подвесной"),
 };
 
-export async function exportDimensionsPdf(data, holes = [], splitOpts = null, filename = "datasheet.pdf", color = null) {
+export async function exportDimensionsPdf(data, holes = [], splitOpts = null, filename = "datasheet.pdf", color = null, opts = null) {
   const { polylines, circles } = getContourData(data, holes, splitOpts);
   const bounds = getBounds(polylines, circles);
   const figStroke = color ? hexToRgb(color) : { r: 40, g: 40, b: 40 };
 
-  const pdf = new (await loadJsPdf())({ orientation: "portrait", unit: "mm", format: "a4" });
-  await registerFonts(pdf);
+  const pdf = await openPage(opts);
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
 
@@ -351,13 +344,25 @@ export async function exportDimensionsPdf(data, holes = [], splitOpts = null, fi
   } else {
     const sides = Array.isArray(data.side_lengths) ? data.side_lengths : [];
     const pts = centerPts(buildPath(sides, Array.isArray(data.angles) ? data.angles : []).slice(0, sides.length));
+    let area2 = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      area2 += a.x * b.y - b.x * a.y;
+    }
+    const ccw = area2 > 0 ? 1 : -1;
     for (let i = 0; i < pts.length; i++) {
       const a = pts[i], b = pts[(i + 1) % pts.length];
       const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      pdf.text(`${Math.round(num(sides[i]))}`, sx(mx), sy(my) - 3, { align: "center" });
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      // Наружу от контура на 3 мм страницы (с поправкой на высоту текста).
+      const nx = (dy / len) * ccw, ny = (-dx / len) * ccw;
+      const px = sx(mx) + nx * 3, py = sy(my) - ny * 3 + 1;
+      pdf.text(`${Math.round(num(sides[i]))}`, px, py, { align: Math.abs(nx) > 0.7 ? (nx > 0 ? "left" : "right") : "center" });
     }
   }
   pdf.setTextColor(0);
+  drawNotes(pdf, opts?.notes, { x: drawX, y: drawY, w: drawW, h: drawH });
 
   let tableY = drawY + drawH + 8;
   pdf.setFontSize(10);
@@ -408,7 +413,7 @@ export async function exportDimensionsPdf(data, holes = [], splitOpts = null, fi
 }
 
 // Режим рисования: PDF со всеми видимыми контурами и отрезками и их размерами.
-export async function exportDrawObjectsPdf(objects = [], filename = "datasheet.pdf") {
+export async function exportDrawObjectsPdf(objects = [], filename = "datasheet.pdf", opts = null) {
   const visible = (objects || []).filter((o) => o && !o.hidden && (o.points || []).length >= 2);
   const polylines = visible.map((o) => ({
     pts: objectPolyline(o),
@@ -417,8 +422,7 @@ export async function exportDrawObjectsPdf(objects = [], filename = "datasheet.p
   }));
   const bounds = getBounds(polylines, []);
 
-  const pdf = new (await loadJsPdf())({ orientation: "portrait", unit: "mm", format: "a4" });
-  await registerFonts(pdf);
+  const pdf = await openPage(opts);
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
 
@@ -461,6 +465,7 @@ export async function exportDrawObjectsPdf(objects = [], filename = "datasheet.p
   pdf.text(tr("{0} мм", geomW.toFixed(1)), sx((bounds.minX + bounds.maxX) / 2), sy(bounds.minY) + 5, { align: "center" });
   pdf.text(tr("{0} мм", geomH.toFixed(1)), sx(bounds.minX) - 2, sy((bounds.minY + bounds.maxY) / 2), { angle: 90 });
   pdf.setTextColor(0);
+  drawNotes(pdf, opts?.notes, { x: drawX, y: drawY, w: drawW, h: drawH });
 
   let tableY = drawY + drawH + 8;
   pdf.setFontSize(10);
@@ -498,7 +503,7 @@ export async function getDimensionsPdfBlob(data, holes = [], splitOpts = null) {
   return pdf.output("blob");
 }
 
-export async function exportDimensionsPdfMulti(figures, activeHoles = [], activeIndex = 0, filename = "datasheet.pdf") {
+export async function exportDimensionsPdfMulti(figures, activeHoles = [], activeIndex = 0, filename = "datasheet.pdf", opts = null) {
   const polylines = [];
   const circles = [];
   const figureInfos = [];
@@ -560,6 +565,12 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
         circles.push({ cx: cc.x, cy: cc.y, r: c.r, strokeColor });
       }
     }
+    if (!(fe.pieces && fe.pieces.length) && !(fi === activeIndex && activeHoles && activeHoles.length)) {
+      for (const h of figHoles) {
+        const center = pdfPt({ x: h.cx, y: h.cy }, t);
+        circles.push({ cx: center.x, cy: center.y, r: h.r, strokeColor });
+      }
+    }
     if (fi === activeIndex && activeHoles && activeHoles.length) {
       for (const h of activeHoles) {
         const center = pdfPt({ x: h.cx, y: h.cy }, t);
@@ -580,8 +591,7 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
   }
 
   const bounds = getBounds(polylines, circles);
-  const pdf = new (await loadJsPdf())({ orientation: "portrait", unit: "mm", format: "a4" });
-  await registerFonts(pdf);
+  const pdf = await openPage(opts);
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
 
@@ -642,6 +652,8 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
     pdf.setDrawColor(sc.r, sc.g, sc.b);
     pdf.circle(sx(c.cx), sy(c.cy), Math.max(c.r * scale, 0.3));
   }
+
+  drawNotes(pdf, opts?.notes, { x: drawX, y: drawY, w: drawW, h: drawH });
 
   // Таблица технических данных
   let tableY = drawY + drawH + 6;

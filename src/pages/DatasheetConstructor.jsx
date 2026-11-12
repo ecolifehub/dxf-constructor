@@ -15,6 +15,7 @@ import TemplateList from "@/components/datasheet/TemplateList";
 import { exportDxf, exportDxfMulti, exportDrawObjects, exportsAllFigures } from "@/lib/exportDxf";
 import { exportPlt, exportPltMulti } from "@/lib/exportPlt";
 import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } from "@/lib/exportDimensionsPdf";
+import ExportMenu from "@/components/datasheet/ExportMenu";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
 import { createReverseContour } from '@/lib/reverseContour';
 import DxfImportDialog from '@/components/datasheet/DxfImportDialog';
@@ -27,9 +28,12 @@ import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle } from '@/lib/contourArcs';
-import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
+import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
 import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgCalibrate, fitBackground } from "@/lib/bgImage";
+import { makeNoteId, validNotes } from "@/lib/sheetNotes";
+import SheetNotes from "@/components/datasheet/SheetNotes";
+import MoveCopyPanel from "@/components/datasheet/MoveCopyPanel";
 import BackgroundImagePanel from "@/components/datasheet/BackgroundImagePanel";
 import { alignObjects, distributeObjects, groupBox, scaleObjects, straightenObjects } from '@/lib/drawAlign';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
@@ -188,6 +192,7 @@ function takeLanguageCarry() {
       books: Array.isArray(carry.books) ? carry.books : null,
       activeSheetId: carry.activeSheetId ?? null,
       bgImage: validBg(carry.bgImage),
+      notes: validNotes(carry.notes),
     };
   } catch {
     return null;
@@ -242,6 +247,7 @@ function snapFromProject(p, fallbackPlane) {
     projectTemplateId: p?.projectTemplateId ?? null,
     measurements: [],
     bgImage: validBg(p?.bgImage),
+    notes: validNotes(p?.notes),
   };
 }
 
@@ -252,6 +258,7 @@ const projectFromSnap = (snap) => ({
   viewMode: snap.viewMode,
   ...(snap.drawObjects?.length ? { drawObjects: snap.drawObjects } : {}),
   ...(snap.bgImage && snap.bgImage.src.length <= BG_SAVE_LIMIT ? { bgImage: snap.bgImage } : {}),
+  ...(snap.notes?.length ? { notes: snap.notes } : {}),
 });
 
 function putLanguageCarry(project) {
@@ -385,6 +392,8 @@ export default function DatasheetConstructor() {
   const [showDims, setShowDims] = useState(false);
   // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
   const [bgImage, setBgImage] = useState(() => carry?.bgImage || null);
+  // Примечания листа: текстовые поля поверх чертежа (src/lib/sheetNotes.js).
+  const [notes, setNotes] = useState(() => carry?.notes || []);
   const [bgSelected, setBgSelected] = useState(false);
   const [bgCalibrating, setBgCalibrating] = useState(false);
   const aiRequestRef = useRef(null);
@@ -839,6 +848,13 @@ export default function DatasheetConstructor() {
     notify(tr("Картинка «{0}» добавлена подложкой. Задайте масштаб «По двум точкам», чтобы размеры были точными.", pic.name), "success");
   };
   const changeBg = (patch) => setBgImage((prev) => (prev ? { ...prev, ...patch } : prev));
+  // Новое примечание — внизу справа (над плашкой картинки), курсор сразу в нём.
+  const addNote = () => {
+    const id = makeNoteId();
+    setNotes((list) => [...list, { id, html: "", right: 12 + list.length * 16, bottom: (bgImage ? 52 : 12) + list.length * 16, w: 300, h: 150, cw: 0, ch: 0 }]);
+    setTimeout(() => document.querySelector(`[data-note="${id}"] [role=textbox]`)?.focus(), 50);
+  };
+
   const deleteBg = async () => {
     if (!(await confirmDialog({ title: tr("Удалить картинку?"), description: tr("Картинка «{0}» будет убрана с листа.", bgImage?.name || ""), confirmText: tr("Удалить") }))) return;
     setBgImage(null);
@@ -919,6 +935,7 @@ export default function DatasheetConstructor() {
       })),
       activeSheetId: currentSheetId,
       bgImage,
+      notes,
     });
     if (saved) {
       setLanguage(value);
@@ -1067,21 +1084,25 @@ export default function DatasheetConstructor() {
     }
   };
 
+  // Экспорт текущего листа. format — строка («dxf», «plt», «both»; PDF всегда,
+  // как раньше — для AI) или набор форматов из меню { dxf, plt, pdf, xlsx }.
   const handleConfirmExport = async (holes, splitOpts, format = "dxf") => {
     try {
       const baseName = `datasheet_${data.model || "export"}`;
-      const wantDxf = format === "dxf" || format === "both";
-      const wantPlt = format === "plt" || format === "both";
+      const want = typeof format === "string"
+        ? { dxf: format === "dxf" || format === "both", plt: format === "plt" || format === "both", pdf: true }
+        : (format || { dxf: true, pdf: true });
       const pltOpts = { pens: activeFigure?.exportState?.pltPens === "pens" ? "pens" : "flat" };
       if (exportsAllFigures(viewMode, figures.length)) {
-        if (wantDxf) exportDxfMulti(figures, `${baseName}.dxf`, holes, activeIndex);
-        if (wantPlt) exportPltMulti(figures, `${baseName}.plt`, holes, activeIndex, pltOpts);
-        await exportDimensionsPdfMulti(figures, holes, activeIndex, `${baseName}.pdf`);
+        if (want.dxf) exportDxfMulti(figures, `${baseName}.dxf`, holes, activeIndex);
+        if (want.plt) exportPltMulti(figures, `${baseName}.plt`, holes, activeIndex, pltOpts);
+        if (want.pdf) await exportDimensionsPdfMulti(figures, holes, activeIndex, `${baseName}.pdf`, { notes });
       } else {
-        if (wantDxf) exportDxf(data, `${baseName}.dxf`, holes, splitOpts);
-        if (wantPlt) exportPlt(data, `${baseName}.plt`, holes, splitOpts, pltOpts);
-        await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color);
+        if (want.dxf) exportDxf(data, `${baseName}.dxf`, holes, splitOpts);
+        if (want.plt) exportPlt(data, `${baseName}.plt`, holes, splitOpts, pltOpts);
+        if (want.pdf) await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color, { notes });
       }
+      if (want.xlsx) await exportSheetsXlsx(false, baseName);
     } catch (e) {
       notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
     }
@@ -1146,6 +1167,22 @@ export default function DatasheetConstructor() {
     setDrawSelectedVertex(null);
     return obj.id;
   }, []);
+
+  // Перенос и копии нескольких объектов (мышью — с Alt копия; панель — с шагом).
+  const moveDrawObjects = useCallback((ids, dx, dy) => {
+    if (!ids?.length || (!dx && !dy)) return;
+    setDrawObjects((prev) => moveObjects(prev, ids, dx, dy));
+    setDrawSelectedVertex(null);
+  }, []);
+  const copyDrawObjects = useCallback((ids, dx, dy, count = 1) => {
+    if (!ids?.length) return;
+    const made = copyObjectsWithStep(drawObjects, ids, dx, dy, count);
+    if (!made.length) return;
+    setDrawObjects((prev) => [...prev, ...made]);
+    // Выделяются новые копии — их можно сразу тянуть дальше.
+    setDrawSelectedIds(made.map((o) => o.id));
+    setDrawSelectedVertex(null);
+  }, [drawObjects]);
 
   const deleteDrawObject = useCallback((id) => {
     setDrawObjects((prev) => prev.filter((o) => o.id !== id));
@@ -1240,6 +1277,32 @@ export default function DatasheetConstructor() {
     }
   }, [loadLayouts]);
 
+  // Экспорт книги: PDF — страница на лист, Excel — сводка и лист на каждый лист.
+  const fileSafe = (name) => String(name || "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim() || "book";
+  const bookEntries = (all) => {
+    const own = sheets.filter((x) => x.bookId === currentBookId);
+    const list = all ? own : own.filter((x) => x.id === currentSheetId);
+    return list.map((x) => ({ name: x.name, snap: sheetSnap(x) }));
+  };
+  const exportSheetsXlsx = async (all, baseName) => {
+    const bookName = books.find((b) => b.id === currentBookId)?.name || "";
+    const { exportBookXlsx } = await import("@/lib/exportBook");
+    await exportBookXlsx(bookEntries(all), { bookName, filename: `${fileSafe(baseName || bookName)}.xlsx` });
+  };
+  const handleExportBook = async (formats) => {
+    try {
+      const bookName = books.find((b) => b.id === currentBookId)?.name || "";
+      if (formats.pdf) {
+        const { exportBookPdf } = await import("@/lib/exportBook");
+        await exportBookPdf(bookEntries(true), { bookName, filename: `${fileSafe(bookName)}.pdf` });
+      }
+      if (formats.xlsx) await exportSheetsXlsx(true);
+    } catch (e) {
+      notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
+    }
+  };
+  const bookSheetCount = sheets.filter((x) => x.bookId === currentBookId).length;
+
   // Экспорт из режима рисования: всё видимое уходит независимыми объектами.
   const exportDrawDxf = useCallback(() => {
     exportDrawObjects(drawObjects, `datasheet_${data.model || "draw"}.dxf`);
@@ -1247,11 +1310,19 @@ export default function DatasheetConstructor() {
 
   const exportDrawPdf = useCallback(async () => {
     try {
-      await exportDrawObjectsPdf(drawObjects, `datasheet_${data.model || "draw"}.pdf`);
+      await exportDrawObjectsPdf(drawObjects, `datasheet_${data.model || "draw"}.pdf`, { notes });
     } catch (e) {
       notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
     }
-  }, [drawObjects, data.model]);
+  }, [drawObjects, data.model, notes]);
+  const handleDrawExport = async ({ scope, formats }) => {
+    if (scope === "book") { await handleExportBook(formats); return; }
+    if (formats.dxf) exportDrawDxf();
+    if (formats.pdf) await exportDrawPdf();
+    if (formats.xlsx) {
+      try { await exportSheetsXlsx(false, `datasheet_${data.model || "draw"}`); } catch (e) { notify(tr("Ошибка экспорта: ") + (e.message || e), "error"); }
+    }
+  };
 
   // «Разделить на части»: построенные линии становятся отрезками рисунка, а всё,
   // что они пересекают, делится на части.
@@ -1489,14 +1560,14 @@ export default function DatasheetConstructor() {
   // ---- Вкладки и книги ----
   const captureSheet = () => ({
     figures, activeIndex, workPlane, viewMode, drawObjects,
-    drawSource: drawSourceRef.current, projectTemplateId, measurements, bgImage,
+    drawSource: drawSourceRef.current, projectTemplateId, measurements, bgImage, notes,
     modelHistory: modelHistoryRef.current, drawHistory: drawHistoryRef.current,
   });
   const emptySnap = () => ({
     figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane, viewMode: "model", drawObjects: [],
-    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImage: null,
+    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImage: null, notes: [],
   });
-  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !snap.bgImage);
+  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !snap.bgImage && !(snap.notes || []).length);
   const sheetSnap = (sheet) => (sheet.id === currentSheetId ? captureSheet() : sheet.snap || emptySnap());
   const applySheetSnap = (snap) => {
     const x = snap || emptySnap();
@@ -1512,6 +1583,7 @@ export default function DatasheetConstructor() {
     setProjectTemplateId(x.projectTemplateId ?? null);
     setMeasurements(x.measurements || []);
     setBgImage(x.bgImage || null);
+    setNotes(x.notes || []);
     setBgSelected(false);
     setBgCalibrating(false);
     setDrawSelectedIds([]);
@@ -2037,6 +2109,8 @@ export default function DatasheetConstructor() {
               drawSelectedIds={drawSelectedIds}
               onSelectObject={selectDrawObject}
               onEditObject={updateDrawObject}
+              onMoveObjects={moveDrawObjects}
+              onCopyObjects={copyDrawObjects}
               onCreateObject={addDrawObject}
               onTrimAt={handleTrimAt}
               drawSelectedVertex={drawSelectedVertex}
@@ -2120,6 +2194,15 @@ export default function DatasheetConstructor() {
                     onEditDimension={(kind, index, value) => editObjectDimension(selectedDrawObject?.id, kind, index, value)}
                   />
                 </div>
+                {drawSelectedIds.length > 0 && (
+                  <div className="border-t border-zinc-200 pt-3">
+                    <MoveCopyPanel
+                      count={drawSelectedIds.length}
+                      onMove={(dx, dy) => moveDrawObjects(drawSelectedIds, dx, dy)}
+                      onCopy={(dx, dy, k) => copyDrawObjects(drawSelectedIds, dx, dy, k)}
+                    />
+                  </div>
+                )}
                 <div className="space-y-2 border-t border-zinc-200 pt-3">
                   <Button className="w-full gap-1.5" onClick={handleCreateLayout} disabled={!layoutDraft}>
                     <SquareIcon className="w-4 h-4" />
@@ -2139,10 +2222,7 @@ export default function DatasheetConstructor() {
                       ? tr("Замкнутых областей в рисунке: {0} — столько фигур будет в модели.", drawRegionCount)
                       : tr("В рисунке нет замкнутых областей.")}
                   </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button variant="outline" onClick={exportDrawDxf}>DXF</Button>
-                    <Button onClick={exportDrawPdf}>PDF</Button>
-                  </div>
+                  <ExportMenu formats={["dxf", "pdf", "xlsx"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
                 </div>
                 <div className="border-t border-zinc-200 pt-3">
                   <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
@@ -2200,6 +2280,8 @@ export default function DatasheetConstructor() {
                 key={activeFigure?.id}
                 data={data}
                 onExport={handleConfirmExport}
+              onExportBook={handleExportBook}
+              bookSheets={bookSheetCount}
                 onExportReady={handleExportReady}
                 onVizChange={setVizData}
                 interactionRef={interactionRef}
@@ -2410,6 +2492,15 @@ export default function DatasheetConstructor() {
                   onRotate={rotateSelectedObjects}
                   onEditDimension={(kind, index, value) => editObjectDimension(selectedDrawObject?.id, kind, index, value)}
                 />
+                {drawSelectedIds.length > 0 && (
+                  <div className="mt-3 border-t border-zinc-200 pt-3">
+                    <MoveCopyPanel
+                      count={drawSelectedIds.length}
+                      onMove={(dx, dy) => moveDrawObjects(drawSelectedIds, dx, dy)}
+                      onCopy={(dx, dy, k) => copyDrawObjects(drawSelectedIds, dx, dy, k)}
+                    />
+                  </div>
+                )}
               </div>
             </>
           ) : (
@@ -2488,6 +2579,7 @@ export default function DatasheetConstructor() {
             <ModelViewer3D
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
+              onAddNote={addNote}
               bgImage={bgImage}
               bgSelected={bgSelected}
               onBgChange={(next) => setBgImage(next)}
@@ -2522,6 +2614,8 @@ export default function DatasheetConstructor() {
               drawSelectedIds={drawSelectedIds}
               onSelectObject={selectDrawObject}
               onEditObject={updateDrawObject}
+              onMoveObjects={moveDrawObjects}
+              onCopyObjects={copyDrawObjects}
               onCreateObject={addDrawObject}
               onTrimAt={handleTrimAt}
               drawSelectedVertex={drawSelectedVertex}
@@ -2552,6 +2646,7 @@ export default function DatasheetConstructor() {
               </div>
             </div>
           )}
+          <SheetNotes notes={notes} onChange={setNotes} />
           <BackgroundImagePanel
             bg={bgImage}
             selected={bgSelected}
@@ -2617,8 +2712,8 @@ export default function DatasheetConstructor() {
           )}
           <div className="absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-zinc-500 pointer-events-none">
             {drawMode
-              ? tr("Вид сверху · ЛКМ — выделить или изменить · значение размера можно перетащить")
-              : (hideModel || data.view_angle === "top") ? tr("ЛКМ — перетащить фигуру · линии/детали · ПКМ — вращение вида") : tr("Перетащите мышью для вращения модели")}
+              ? tr("Вид сверху · ЛКМ — выделить или изменить · нажатое колесо — сдвиг листа")
+              : (hideModel || data.view_angle === "top") ? tr("ЛКМ — перетащить фигуру · линии/детали · ПКМ — вращение вида · нажатое колесо — сдвиг") : tr("Перетащите мышью для вращения модели · нажатое колесо — сдвиг")}
           </div>
         </main>
 
@@ -2665,10 +2760,7 @@ export default function DatasheetConstructor() {
                     : tr("В рисунке нет замкнутых областей.")}
                 </p>
                 <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground pt-1">{tr("Экспорт всего видимого")}</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button variant="outline" onClick={exportDrawDxf}>DXF</Button>
-                  <Button onClick={exportDrawPdf}>PDF</Button>
-                </div>
+                <ExportMenu formats={["dxf", "pdf", "xlsx"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
                 <p className="text-[11px] leading-tight text-zinc-500">
                   {tr("В файл уходят все видимые контуры и отрезки как независимые объекты.")}
                 </p>
@@ -2678,6 +2770,8 @@ export default function DatasheetConstructor() {
               key={activeFigure?.id}
               data={data}
               onExport={handleConfirmExport}
+              onExportBook={handleExportBook}
+              bookSheets={bookSheetCount}
               onVizChange={setVizData}
               interactionRef={interactionRef}
               state={activeFigure?.exportState || DEFAULT_EXPORT_STATE}

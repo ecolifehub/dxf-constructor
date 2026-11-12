@@ -16,12 +16,16 @@ await build({
       export { makeDrawObject, isCircleObject } from '@/lib/drawObjects';
       export { circleContour } from '@/lib/contourArcs';
       export { symmetricCuts, splitObjectsWithLines } from '@/lib/drawDividers';
-      export { objectPolyline, figuresToObjects, offsetObjectPoints } from '@/lib/drawObjects';
+      export { objectPolyline, figuresToObjects, offsetObjectPoints, moveObjects, copyObjectsWithStep } from '@/lib/drawObjects';
       export { drawingToFigures, drawRegions } from '@/lib/drawToModel';
       export { dimensionLabels, vertexAngles } from '@/lib/measureLabels';
       export * as shapes from '@/lib/drawShapes';
       export * as align from '@/lib/drawAlign';
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
+      export { buildSplitPieces } from '@/lib/dxfSplit';
+      export { generateHoles } from '@/lib/dxfHoles';
+      export * as book from '@/lib/exportBook';
+      export * as notes from '@/lib/sheetNotes';
     `,
     resolveDir: root,
   },
@@ -441,4 +445,146 @@ test('pologi qövs sınıq xətt kimi görünmür: ən azı 16 parça, sapma 0,0
   // Böyük radiuslu yarımdairə də dəqiq, amma parça sayı məhduddur.
   const big = g.arcPoints({ x: -5000, y: 0 }, { x: 5000, y: 0 }, 1);
   assert.ok(big.length <= 513);
+});
+
+// Deşiklərin optimallaşdırılması (kəsik xətlərinin yanında).
+const panel = { construction_type: 'linear', length_mm: 1000, width_mm: 200 };
+const closePairs = (hs, gap) => {
+  const out = [];
+  for (let a = 0; a < hs.length; a++) for (let b = a + 1; b < hs.length; b++) {
+    if (Math.hypot(hs[a].cx - hs[b].cx, hs[a].cy - hs[b].cy) < hs[a].r + hs[b].r + gap) out.push([hs[a], hs[b]]);
+  }
+  return out;
+};
+const minEdgeDist = (pt, poly) => {
+  let m = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+    m = Math.min(m, Math.hypot(pt.x - a.x - t * dx, pt.y - a.y - t * dy));
+  }
+  return m;
+};
+
+test('deşiklər: iki kəsiyin küncündə bir deşik, üst-üstə düşən deşik yoxdur', () => {
+  const holes = g.generateHoles(panel, { edgeOffset: 4, step: 50, diameter: 2 });
+  const segs = [{ p1: { x: 10, y: -150 }, p2: { x: 10, y: 150 } }, { p1: { x: -600, y: 30 }, p2: { x: 600, y: 30 } }];
+  const pieces = g.buildSplitPieces(panel, segs, holes, 0, null, { enabled: true, edgeMargin: 3, addInset: 4, holeDiameter: 2 });
+  assert.equal(pieces.length, 4);
+  for (const p of pieces) {
+    assert.deepEqual(closePairs(p.holes, 1), [], 'deşiklər bir-birinə dəymir');
+    const nearCorner = p.holes.filter((h) => Math.abs(Math.abs(h.cx - 10) - 4) < 1e-6 && Math.abs(Math.abs(h.cy - 30) - 4) < 1e-6);
+    assert.equal(nearCorner.length, 1, 'kəsiklərin küncündə bir deşik');
+  }
+});
+
+test('deşiklər: kontur deşiyi kəsiyə yaxındırsa, yanına ikinci deşik qoyulmur', () => {
+  // Kontur deşikləri x = -475, -425, ...; kəsik x = -470 — deşik kəsikdən 5 mm-də qalır.
+  const holes = g.generateHoles(panel, { edgeOffset: 4, step: 50, diameter: 2 });
+  const segs = [{ p1: { x: -470, y: -150 }, p2: { x: -470, y: 150 } }];
+  const pieces = g.buildSplitPieces(panel, segs, holes, 0, null, { enabled: true, edgeMargin: 3, addInset: 4, holeDiameter: 2 });
+  for (const p of pieces) assert.deepEqual(closePairs(p.holes, 1), []);
+});
+
+test('deşiklər: «Zazor» 0 qəbul olunur, kəsiyə yaxın deşik silinmir', () => {
+  const holes = [{ cx: 2.5, cy: 0, r: 1 }, { cx: -50, cy: 0, r: 1 }];
+  const segs = [{ p1: { x: 0, y: -150 }, p2: { x: 0, y: 150 } }];
+  const count = (margin) => g.buildSplitPieces(panel, segs, holes, 0, null, { enabled: true, edgeMargin: margin, addInset: 4, holeDiameter: 0 })
+    .reduce((n, p) => n + p.holes.length, 0);
+  assert.equal(count(0), 2);
+  assert.equal(count(3), 1);
+});
+
+test('deşiklər: birləşmə (papa-mama) olanda deşik konturdan kənara çıxmır', () => {
+  const holes = g.generateHoles(panel, { edgeOffset: 4, step: 50, diameter: 2 });
+  const segs = [{ p1: { x: 0, y: -150 }, p2: { x: 0, y: 150 } }];
+  const pieces = g.buildSplitPieces(panel, segs, holes, 0, { enabled: true, size: 190, ratio: 0.5, count: 1 }, { enabled: true, edgeMargin: 0, addInset: 4, holeDiameter: 2 });
+  for (const p of pieces) {
+    for (const h of p.holes) assert.ok(minEdgeDist({ x: h.cx, y: h.cy }, p.points) >= h.r + 0.5 - 1e-9, `deşik kənara dəyir: ${JSON.stringify(h)}`);
+  }
+});
+
+// Kitabın ixracı: Excel cədvəlləri.
+test('kitab ixracı: xülasə hər fiqur və rəsm obyekti üçün sətir, vərəq adları Excel-ə uyğun', () => {
+  const rect = { data: { construction_type: 'linear', length_mm: 1000, width_mm: 200 }, exportState: { addHoles: true, edgeOffset: 4, step: 50, diameter: 2 } };
+  const ring = { data: { construction_type: 'ring', ring_radius_mm: 100, width_mm: 20 } };
+  const empty = { data: { construction_type: 'custom', custom_contour: { polygons: [] } } };
+  const entries = [
+    { name: 'Panel/1', snap: { figures: [rect, ring], viewMode: 'model' } },
+    { name: 'Rəsm', snap: { figures: [empty], viewMode: 'draw', drawObjects: [line(0, 0, 300, 400)] } },
+    { name: 'Boş', snap: { figures: [empty], viewMode: 'model' } },
+  ];
+  assert.deepEqual(entries.map((e) => g.book.sheetKind(e.snap)), ['model', 'draw', 'empty']);
+  const { summary, sheets } = g.book.bookTables(entries, { bookName: 'Kitab' });
+  assert.equal(summary.length, 1 + 2 + 1, 'başlıq + 2 fiqur + 1 xətt');
+  const [, r1, r2, r3] = summary;
+  assert.deepEqual(r1.slice(0, 2), ['Panel/1', 1]);
+  assert.equal(r1[3], 1000);
+  assert.equal(r1[4], 200);
+  assert.equal(r1[5], 2400, 'perimetr');
+  assert.ok(r1[7] > 0.199 && r1[7] < 0.2, 'sahə, m² (deşiklər çıxılır)');
+  assert.ok(r1[8] > 0, 'deşiklər sayılır');
+  assert.equal(r1[9], 2);
+  assert.equal(r2[3], 200, 'halqanın eni');
+  assert.equal(r3[6], 500, 'xəttin uzunluğu');
+  assert.equal(sheets.length, 3);
+  const used = new Set();
+  assert.equal(g.book.excelSheetName('Panel/1', used), 'Panel 1');
+  assert.equal(g.book.excelSheetName('Panel 1', used), 'Panel 1 (2)');
+  assert.ok(g.book.excelSheetName('x'.repeat(50), used).length <= 31);
+});
+
+test('fiqurun ölçüləri: yumru künclü düzbucaqlı, deşiklər sahədən çıxılır', () => {
+  const m = g.book.figureMetrics({ construction_type: 'polygon', side_lengths: [800, 400, 800, 400], angles: [90, 90, 90, 90], rounded_corners: true, corner_radius_mm: 50, filled: true, width_mm: 50 });
+  assert.ok(Math.abs(m.width - 800) < 0.5 && Math.abs(m.height - 400) < 0.5, `${m.width}×${m.height}`);
+  // 2·(800+400) − 8·50 + 2π·50
+  assert.ok(Math.abs(m.perimeter - (2400 - 400 + 2 * Math.PI * 50)) < 2, `perimetr ${m.perimeter}`);
+  const withHole = g.book.figureMetrics({ construction_type: 'linear', length_mm: 100, width_mm: 100 }, [{ cx: 0, cy: 0, r: 10 }]);
+  assert.ok(Math.abs(withHole.area - (10000 - Math.PI * 100)) < 0.01);
+});
+
+// Vərəqin qeydləri: mətn və cədvəl.
+test('qeyd: Excel-dən kopyalanan mətn cədvələ çevrilir, HTML bloklara bölünür', () => {
+  assert.deepEqual(g.notes.tsvToTable('A\tB\n1\t2\n'), [['A', 'B'], ['1', '2']]);
+  assert.equal(g.notes.tsvToTable('sadə mətn\nikinci sətir'), null);
+  const html = '<p>Material: alüminium</p><p>Qalınlıq 2 mm</p><table><tbody><tr><td>Hissə</td><td>Say</td></tr><tr><td>A &amp; B</td><td>4</td></tr></tbody></table><ul><li>bir</li><li>iki</li></ul>';
+  assert.deepEqual(g.notes.noteBlocks(html), [
+    { type: 'text', text: 'Material: alüminium\nQalınlıq 2 mm' },
+    { type: 'table', rows: [['Hissə', 'Say'], ['A & B', '4']] },
+    { type: 'text', text: '• bir\n• iki' },
+  ]);
+  assert.ok(g.notes.noteIsEmpty({ html: '<p><br></p>' }));
+  assert.ok(g.notes.tableHtml([['<b>', 'x']]).includes('&lt;b&gt;'), 'xanadakı mətn HTML kimi icra olunmur');
+  const valid = g.notes.validNotes([{ id: 'n1', html: 'x', w: 10, h: 5 }, { html: 'id yoxdur' }, null]);
+  assert.equal(valid.length, 1);
+  assert.equal(valid[0].w, g.notes.NOTE_MIN_W);
+});
+
+test('qeyd: Excel-də vərəqin sonunda, ədədlər ədəd kimi; yalnız qeydi olan vərəq boş sayılmır', () => {
+  const html = '<p>Qeyd mətni</p>' + g.notes.tableHtml([['Hissə', 'Say'], ['A', '4']]);
+  const entries = [{ name: 'V1', snap: { figures: [], viewMode: 'model', notes: [{ id: 'n1', html }] } }];
+  assert.equal(g.book.sheetKind(entries[0].snap), 'draw');
+  const { sheets } = g.book.bookTables(entries, { bookName: 'K' });
+  const rows = sheets[0].rows;
+  const at = rows.findIndex((r) => r[0] === 'Примечание' || r[0] === 'Qeyd');
+  assert.ok(at > 0);
+  assert.deepEqual(rows.slice(at + 1), [['Qeyd mətni'], ['Hissə', 'Say'], ['A', 4]]);
+});
+
+test('rəsm: seçilmiş obyektlər birlikdə sürüşür, surətlər aralıqla, qövs saxlanır', () => {
+  const a = line(0, 0, 100, 0);
+  const b = { ...circle(0, 50, 10), color: '#dc2626' };
+  const c = line(0, 200, 10, 200);
+  const moved = g.moveObjects([a, b, c], [a.id, b.id], 5, -3);
+  assert.deepEqual(moved[0].points.map((p) => [p.x, p.y]), [[5, -3], [105, -3]]);
+  assert.equal(moved[1].points[0].bulge, b.points[0].bulge, 'dairə dairə qalır');
+  assert.equal(moved[2], c, 'seçilməyən dəyişmir');
+  const copies = g.copyObjectsWithStep([a, b, c], [a.id, b.id], 0, 25, 3);
+  assert.equal(copies.length, 6);
+  assert.equal(new Set(copies.map((o) => o.id)).size, 6);
+  assert.ok(copies.every((o) => ![a.id, b.id, c.id].includes(o.id)), 'yeni id');
+  const ys = copies.filter((o) => o.points.length === 2 && !o.points[0].bulge).map((o) => o.points[0].y);
+  assert.deepEqual(ys, [25, 50, 75]);
+  assert.equal(copies.find((o) => o.color === '#dc2626').color, '#dc2626', 'rəng saxlanır');
 });
