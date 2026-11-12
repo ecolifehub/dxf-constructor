@@ -28,11 +28,12 @@ import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle } from '@/lib/contourArcs';
-import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
+import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
 import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgCalibrate, fitBackground } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
 import SheetNotes from "@/components/datasheet/SheetNotes";
+import MoveCopyPanel from "@/components/datasheet/MoveCopyPanel";
 import BackgroundImagePanel from "@/components/datasheet/BackgroundImagePanel";
 import { alignObjects, distributeObjects, groupBox, scaleObjects, straightenObjects } from '@/lib/drawAlign';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
@@ -1167,6 +1168,22 @@ export default function DatasheetConstructor() {
     return obj.id;
   }, []);
 
+  // Перенос и копии нескольких объектов (мышью — с Alt копия; панель — с шагом).
+  const moveDrawObjects = useCallback((ids, dx, dy) => {
+    if (!ids?.length || (!dx && !dy)) return;
+    setDrawObjects((prev) => moveObjects(prev, ids, dx, dy));
+    setDrawSelectedVertex(null);
+  }, []);
+  const copyDrawObjects = useCallback((ids, dx, dy, count = 1) => {
+    if (!ids?.length) return;
+    const made = copyObjectsWithStep(drawObjects, ids, dx, dy, count);
+    if (!made.length) return;
+    setDrawObjects((prev) => [...prev, ...made]);
+    // Выделяются новые копии — их можно сразу тянуть дальше.
+    setDrawSelectedIds(made.map((o) => o.id));
+    setDrawSelectedVertex(null);
+  }, [drawObjects]);
+
   const deleteDrawObject = useCallback((id) => {
     setDrawObjects((prev) => prev.filter((o) => o.id !== id));
     setDrawSelectedIds((prev) => prev.filter((x) => x !== id));
@@ -2092,6 +2109,8 @@ export default function DatasheetConstructor() {
               drawSelectedIds={drawSelectedIds}
               onSelectObject={selectDrawObject}
               onEditObject={updateDrawObject}
+              onMoveObjects={moveDrawObjects}
+              onCopyObjects={copyDrawObjects}
               onCreateObject={addDrawObject}
               onTrimAt={handleTrimAt}
               drawSelectedVertex={drawSelectedVertex}
@@ -2175,6 +2194,15 @@ export default function DatasheetConstructor() {
                     onEditDimension={(kind, index, value) => editObjectDimension(selectedDrawObject?.id, kind, index, value)}
                   />
                 </div>
+                {drawSelectedIds.length > 0 && (
+                  <div className="border-t border-zinc-200 pt-3">
+                    <MoveCopyPanel
+                      count={drawSelectedIds.length}
+                      onMove={(dx, dy) => moveDrawObjects(drawSelectedIds, dx, dy)}
+                      onCopy={(dx, dy, k) => copyDrawObjects(drawSelectedIds, dx, dy, k)}
+                    />
+                  </div>
+                )}
                 <div className="space-y-2 border-t border-zinc-200 pt-3">
                   <Button className="w-full gap-1.5" onClick={handleCreateLayout} disabled={!layoutDraft}>
                     <SquareIcon className="w-4 h-4" />
@@ -2464,6 +2492,15 @@ export default function DatasheetConstructor() {
                   onRotate={rotateSelectedObjects}
                   onEditDimension={(kind, index, value) => editObjectDimension(selectedDrawObject?.id, kind, index, value)}
                 />
+                {drawSelectedIds.length > 0 && (
+                  <div className="mt-3 border-t border-zinc-200 pt-3">
+                    <MoveCopyPanel
+                      count={drawSelectedIds.length}
+                      onMove={(dx, dy) => moveDrawObjects(drawSelectedIds, dx, dy)}
+                      onCopy={(dx, dy, k) => copyDrawObjects(drawSelectedIds, dx, dy, k)}
+                    />
+                  </div>
+                )}
               </div>
             </>
           ) : (
@@ -2577,6 +2614,8 @@ export default function DatasheetConstructor() {
               drawSelectedIds={drawSelectedIds}
               onSelectObject={selectDrawObject}
               onEditObject={updateDrawObject}
+              onMoveObjects={moveDrawObjects}
+              onCopyObjects={copyDrawObjects}
               onCreateObject={addDrawObject}
               onTrimAt={handleTrimAt}
               drawSelectedVertex={drawSelectedVertex}

@@ -420,3 +420,28 @@ export function splitObjectAtVertex(obj, vertexIndex) {
     makeDrawObject(pts.slice(i), { closed: false, color: obj.color }),
   ];
 }
+// Сдвиг точек объекта; дуги (bulge) при сдвиге не меняются.
+export function shiftObjectPoints(points, dx, dy) {
+  return (points || []).map((p) => ({ ...copyContourPoint(p), x: Math.round((p.x + dx) * 100) / 100, y: Math.round((p.y + dy) * 100) / 100 }));
+}
+
+export function moveObjects(objects, ids, dx, dy) {
+  const set = new Set(ids);
+  return (objects || []).map((o) => (set.has(o.id) ? { ...o, points: shiftObjectPoints(o.points, dx, dy) } : o));
+}
+
+// Копии выделенных объектов с шагом: копия k сдвинута на k·(dx, dy).
+// Возвращает только новые объекты (цвет, эллипс, видимость — как у оригинала).
+export function copyObjectsWithStep(objects, ids, dx, dy, count = 1) {
+  const set = new Set(ids);
+  const src = (objects || []).filter((o) => set.has(o.id));
+  const n = Math.max(1, Math.min(500, Math.round(Number(count) || 1)));
+  const out = [];
+  for (let k = 1; k <= n; k++) {
+    for (const o of src) {
+      seq += 1;
+      out.push({ ...o, id: `o${seq}_${Math.random().toString(36).slice(2, 7)}`, points: shiftObjectPoints(o.points, k * dx, k * dy), hidden: false });
+    }
+  }
+  return out;
+}

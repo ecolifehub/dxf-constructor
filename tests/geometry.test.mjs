@@ -16,7 +16,7 @@ await build({
       export { makeDrawObject, isCircleObject } from '@/lib/drawObjects';
       export { circleContour } from '@/lib/contourArcs';
       export { symmetricCuts, splitObjectsWithLines } from '@/lib/drawDividers';
-      export { objectPolyline, figuresToObjects, offsetObjectPoints } from '@/lib/drawObjects';
+      export { objectPolyline, figuresToObjects, offsetObjectPoints, moveObjects, copyObjectsWithStep } from '@/lib/drawObjects';
       export { drawingToFigures, drawRegions } from '@/lib/drawToModel';
       export { dimensionLabels, vertexAngles } from '@/lib/measureLabels';
       export * as shapes from '@/lib/drawShapes';
@@ -570,4 +570,21 @@ test('qeyd: Excel-də vərəqin sonunda, ədədlər ədəd kimi; yalnız qeydi o
   const at = rows.findIndex((r) => r[0] === 'Примечание' || r[0] === 'Qeyd');
   assert.ok(at > 0);
   assert.deepEqual(rows.slice(at + 1), [['Qeyd mətni'], ['Hissə', 'Say'], ['A', 4]]);
+});
+
+test('rəsm: seçilmiş obyektlər birlikdə sürüşür, surətlər aralıqla, qövs saxlanır', () => {
+  const a = line(0, 0, 100, 0);
+  const b = { ...circle(0, 50, 10), color: '#dc2626' };
+  const c = line(0, 200, 10, 200);
+  const moved = g.moveObjects([a, b, c], [a.id, b.id], 5, -3);
+  assert.deepEqual(moved[0].points.map((p) => [p.x, p.y]), [[5, -3], [105, -3]]);
+  assert.equal(moved[1].points[0].bulge, b.points[0].bulge, 'dairə dairə qalır');
+  assert.equal(moved[2], c, 'seçilməyən dəyişmir');
+  const copies = g.copyObjectsWithStep([a, b, c], [a.id, b.id], 0, 25, 3);
+  assert.equal(copies.length, 6);
+  assert.equal(new Set(copies.map((o) => o.id)).size, 6);
+  assert.ok(copies.every((o) => ![a.id, b.id, c.id].includes(o.id)), 'yeni id');
+  const ys = copies.filter((o) => o.points.length === 2 && !o.points[0].bulge).map((o) => o.points[0].y);
+  assert.deepEqual(ys, [25, 50, 75]);
+  assert.equal(copies.find((o) => o.color === '#dc2626').color, '#dc2626', 'rəng saxlanır');
 });
