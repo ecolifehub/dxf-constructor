@@ -21,8 +21,12 @@ const occupied = (figures) => figures.map(figureBounds).filter(Boolean);
 
 // figure — əlavə olunacaq fiqur (transform sıfır sayılır). {offsetX, offsetY} qaytarır.
 export function placeBeside(figures = [], figure, workPlane = { width: 1222, height: 2444 }) {
-  const taken = occupied(figures);
-  const own = figureBounds({ ...figure, transform: { offsetX: 0, offsetY: 0, angle: 0 } });
+  return placeBox(occupied(figures), figureBounds({ ...figure, transform: { offsetX: 0, offsetY: 0, angle: 0 } }), workPlane);
+}
+
+// Ümumi hissə: taken — tutulmuş qutular, own — yeni obyektin qutusu (sürüşməsiz).
+// Rəsmdə də işlədilir (hazır şablon vərəqə qoyulanda).
+export function placeBox(taken = [], own, workPlane = { width: 1222, height: 2444 }) {
   if (!taken.length || !own) return { offsetX: 0, offsetY: 0 };
   const w = own.maxX - own.minX, h = own.maxY - own.minY;
   const halfW = (Number(workPlane.width) || 1222) / 2, halfH = (Number(workPlane.height) || 2444) / 2;

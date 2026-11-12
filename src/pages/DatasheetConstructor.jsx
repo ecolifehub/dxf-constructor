@@ -12,7 +12,8 @@ import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterF
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
 import DxfExportPanel from "@/components/datasheet/DxfExportPanel";
 import TemplateList from "@/components/datasheet/TemplateList";
-import { exportDxf, exportDxfMulti, exportDrawObjects, exportsAllFigures } from "@/lib/exportDxf";
+import { buildDxf, exportDxf, exportDxfMulti, exportDrawObjects, exportsAllFigures } from "@/lib/exportDxf";
+import { DXF_TEMPLATE_LIMIT, builtinDxfTemplates, readTemplateDxf, templateFigureData } from "@/lib/dxfTemplates";
 import { exportPlt, exportPltMulti } from "@/lib/exportPlt";
 import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } from "@/lib/exportDimensionsPdf";
 import ExportMenu from "@/components/datasheet/ExportMenu";
@@ -28,7 +29,7 @@ import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle } from '@/lib/contourArcs';
-import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
+import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
 import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgCalibrate, fitBackground } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
@@ -50,7 +51,6 @@ import ContourDrawToolbar from '@/components/datasheet/ContourDrawToolbar';
 import MeasurePanel from '@/components/datasheet/MeasurePanel';
 import GroupHeading from "@/components/datasheet/GroupHeading";
 import LibrarySection from "@/components/datasheet/library/LibrarySection";
-import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
 import AiAssistant from "@/components/datasheet/AiAssistant";
 import SheetTabs from "@/components/datasheet/SheetTabs";
 import StartShapes from "@/components/datasheet/StartShapes";
@@ -61,7 +61,7 @@ import SettingsDialog from "@/components/datasheet/SettingsDialog";
 import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
-import { placeBeside } from "@/lib/placement";
+import { placeBeside, placeBox } from "@/lib/placement";
 import { Pencil, Square as SquareIcon, Box } from 'lucide-react';
 
 const DEFAULT_DATA = {
@@ -591,7 +591,50 @@ export default function DatasheetConstructor() {
     const ids = Object.values(presets).filter((x) => x.deleted).map((x) => x.id);
     for (const id of ids) await savePreset(id, { deleted: false });
   };
-  const builtinProps = { presets, onRename: renamePreset, onDelete: deletePreset, onRestoreDeleted: restorePresets };
+  // Шаблоны DXF пользователей (через «Импорт» → «Сохранить в шаблоны»): общие для всех.
+  const [dxfTemplates, setDxfTemplates] = useState([]);
+  const loadDxfTemplates = useCallback(async () => {
+    try {
+      const list = await base44.entities.DxfTemplate.list();
+      setDxfTemplates((list || []).filter((x) => x && x.id && typeof x.dxf === "string"));
+    } catch (e) {
+      console.error(e);
+    }
+  }, []);
+  useEffect(() => { loadDxfTemplates(); }, [loadDxfTemplates]);
+  const saveDxfTemplate = async (result, defaultName) => {
+    const name = await promptDialog({ title: tr("Сохранить в шаблоны"), description: tr("Название шаблона — так он будет виден в «Готовых шаблонах»."), defaultValue: defaultName, confirmText: tr("Сохранить") });
+    if (!name || !name.trim()) return false;
+    // Хранится нормализованный DXF в мм (центр — в нуле): единицы файла больше не важны.
+    const dxf = buildDxf(templateFigureData(result, name.trim()));
+    if (dxf.length > DXF_TEMPLATE_LIMIT) {
+      notify(tr("Контур слишком подробный для шаблона. Упростите его в CAD."), "error");
+      return false;
+    }
+    try {
+      await base44.entities.DxfTemplate.create({ name: name.trim(), dxf, width: Math.round(result.width * 10) / 10, height: Math.round(result.height * 10) / 10 });
+      await loadDxfTemplates();
+      notify(tr("Шаблон «{0}» сохранён в «Готовые шаблоны».", name.trim()), "success");
+      return true;
+    } catch (e) {
+      notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
+      return false;
+    }
+  };
+  const renameDxfTemplate = async (t, name) => {
+    if (!name || name === t.name) return;
+    setDxfTemplates((prev) => prev.map((x) => (x.id === t.id ? { ...x, name } : x)));
+    try { await base44.entities.DxfTemplate.update(t.id, { name }); } catch (e) { notify(tr("Не удалось сохранить: ") + (e.message || e), "error"); loadDxfTemplates(); }
+  };
+  const deleteDxfTemplate = async (t, name) => {
+    if (!await confirmDialog({ title: tr("Удалить шаблон «{0}»?", name), description: tr("Он пропадёт у всех пользователей."), confirmText: tr("Удалить"), destructive: true })) return;
+    setDxfTemplates((prev) => prev.filter((x) => x.id !== t.id));
+    try { await base44.entities.DxfTemplate.delete(t.id); } catch (e) { notify(tr("Не удалось удалить: ") + (e.message || e), "error"); loadDxfTemplates(); }
+  };
+  const builtinProps = {
+    presets, onRename: renamePreset, onDelete: deletePreset, onRestoreDeleted: restorePresets,
+    userTemplates: dxfTemplates, onRenameUser: renameDxfTemplate, onDeleteUser: deleteDxfTemplate,
+  };
 
   // Сохранение в режиме рисования: рисунок уходит одним шаблоном в группу
   // «Рисование» — потом его можно загрузить как обычный макет.
@@ -914,10 +957,58 @@ export default function DatasheetConstructor() {
     setProjectTemplateId(null);
   };
 
+  // Готовый шаблон (DXF) ложится на текущий лист отдельным объектом рядом с
+  // тем, что уже есть, и выделяется — его можно сразу перетащить.
   const handleLoadBuiltin = (template) => {
-    const name = tr(template.label);
-    nameCurrentSheet(name);
-    handleLoadTemplate({ ...DEFAULT_DATA, ...template.data, name, model: name });
+    const name = template.name || tr(template.label || "") || tr("Шаблон");
+    let result;
+    try {
+      result = readTemplateDxf(template.dxf);
+    } catch (e) {
+      notify(tr("Не удалось прочитать шаблон: ") + (e.message || e), "error");
+      return;
+    }
+    const data = { ...DEFAULT_DATA, ...templateFigureData(result, name) };
+    if (drawMode) {
+      const fig = makeFigure(data);
+      let objs = figuresToObjects([fig]);
+      const visible = drawObjects.filter((o) => !o.hidden);
+      if (visible.length) {
+        const nb = objs.map(objectBounds).reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), maxX: Math.max(a.maxX, b.maxX), minY: Math.min(a.minY, b.minY), maxY: Math.max(a.maxY, b.maxY) }));
+        // Свободное место на листе рядом с рисунком (как у новых фигур макета).
+        const spot = placeBox(visible.map(objectBounds), nb, workPlane);
+        objs = moveObjects(objs, objs.map((o) => o.id), spot.offsetX, spot.offsetY);
+      }
+      setDrawObjects((prev) => [...prev, ...objs]);
+      setDrawSelectedIds(objs.map((o) => o.id));
+      setDrawSelectedVertex(null);
+    } else if (isEmptyProject) {
+      nameCurrentSheet(name);
+      const figure = makeFigure(data);
+      figure.transform = { offsetX: 0, offsetY: 0, angle: 0 };
+      setFigures([figure]);
+      setActiveIndex(0);
+      setViewResetVersion((v) => v + 1);
+    } else {
+      const figure = makeFigure(data);
+      // Активная фигура пуста (только что «+ Фигура») — шаблон встаёт на её место.
+      const active = figures[activeIndex];
+      const emptyActive = active && active.data.construction_type === "custom" && !(active.data.custom_contour?.polygons || []).length;
+      const others = emptyActive ? figures.filter((_, i) => i !== activeIndex) : figures;
+      figure.transform = { ...placeBeside(others, figure, workPlane), angle: 0 };
+      if (emptyActive) {
+        setFigures((prev) => prev.map((f, i) => (i === activeIndex ? figure : f)));
+      } else {
+        setFigures((prev) => {
+          setActiveIndex(prev.length);
+          return [...prev, figure];
+        });
+      }
+    }
+    setReverseError("");
+    notify(drawMode
+      ? tr("«{0}» добавлен на лист и выделен — его можно перетащить.", name)
+      : tr("«{0}» добавлен на лист. Перетащите его в «Все DXF» или в виде сверху.", name), "success");
   };
 
   const changeLanguage = (value) => {
@@ -2259,7 +2350,7 @@ export default function DatasheetConstructor() {
                 {tr("Реверс (негатив)")}
               </Button>
               <div className="grid grid-cols-2 gap-2 mt-2">
-                <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} />
+                <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} />
                 <AutoNestDialog figures={figures} activeIndex={activeIndex} onApply={handleAutoNest} />
               </div>
             </div>
@@ -2391,7 +2482,7 @@ export default function DatasheetConstructor() {
             </DropdownMenuContent>
           </DropdownMenu>
           <AutoNestDialog figures={figures} activeIndex={activeIndex} onApply={handleAutoNest} />
-          <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} />
+          <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} />
           <Button onClick={handleNew} variant="outline" className="gap-1.5" title={tr("Новая вкладка — текущая остаётся внизу")}>
             <Plus className="w-4 h-4" />
             {tr("Новый")}
@@ -2802,7 +2893,7 @@ export default function DatasheetConstructor() {
               onRename={handleRenameLayout}
             />
           </LibrarySection>
-          <LibrarySection id="builtin" title={tr("Готовые шаблоны")} count={BUILTIN_TEMPLATES.filter((t) => !presets[t.id]?.deleted).length}>
+          <LibrarySection id="builtin" title={tr("Готовые шаблоны")} count={builtinDxfTemplates().filter((t) => !presets[t.id]?.deleted).length + dxfTemplates.length}>
             <BuiltinTemplateList {...builtinProps} onLoad={handleLoadBuiltin} />
           </LibrarySection>
           <LibrarySection id="templates" title={tr("Книги")} count={bookTemplates.length}>

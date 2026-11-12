@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FileUp, Loader2 } from 'lucide-react';
+import { BookmarkPlus, FileUp, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -12,6 +12,7 @@ import { readAttachment } from '@/lib/aiAttachments';
 
 const PLT_EXT = /\.(plt|hpgl|hpg)$/i;
 const DXF_EXT = /\.dxf$/i;
+const DWG_EXT = /\.dwg$/i;
 const IMG_EXT = /\.(png|jpe?g|webp|gif|bmp|pdf)$/i;
 
 // Картинка (или 1-я страница PDF) → подложка: data URL и размер в пикселях.
@@ -24,11 +25,13 @@ async function readPicture(file) {
   return { src, name: file.name.replace(/\.[^.]+$/, ''), pxW: img.naturalWidth, pxH: img.naturalHeight };
 }
 
-export default function DxfImportDialog({ workPlane, onImport, onImportImage }) {
+export default function DxfImportDialog({ workPlane, onImport, onImportImage, onSaveTemplate }) {
   const [open, setOpen] = useState(false), [file, setFile] = useState(null), [units, setUnits] = useState('auto'), [pen, setPen] = useState('all');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [result, setResult] = useState(null), [expand, setExpand] = useState(false);
   const isPlt = !!file && PLT_EXT.test(file.name);
-  const isPic = !!file && (IMG_EXT.test(file.name) || (file.type || '').startsWith('image/'));
+  // .dxf / .dwg браузер отдаёт как image/vnd.dxf, image/vnd.dwg — это чертежи, не картинки.
+  const isCad = !!file && (DXF_EXT.test(file.name) || DWG_EXT.test(file.name) || PLT_EXT.test(file.name));
+  const isPic = !!file && !isCad && (IMG_EXT.test(file.name) || (file.type || '').startsWith('image/'));
   const reset = () => { setFile(null); setResult(null); setError(''); setExpand(false); };
   const read = async () => {
     setBusy(true); setError(''); setResult(null);
@@ -41,6 +44,7 @@ export default function DxfImportDialog({ workPlane, onImport, onImportImage }) 
         reset();
         return;
       }
+      if (DWG_EXT.test(file.name)) throw new Error(tr("DWG пока не поддерживается. Сохраните чертёж как DXF (в AutoCAD / nanoCAD: «Сохранить как» → DXF) и импортируйте DXF."));
       if (!DXF_EXT.test(file.name) && !PLT_EXT.test(file.name)) throw new Error(tr("Поддерживаются файлы .dxf, .plt (HPGL), картинки и PDF."));
       if (file.size > 10 * 1024 * 1024) throw new Error(tr("Максимальный размер файла — 10 МБ."));
       const text = await file.text();
@@ -49,11 +53,21 @@ export default function DxfImportDialog({ workPlane, onImport, onImportImage }) 
     } catch (e) { setError(e.message || tr("Не удалось прочитать файл.")); }
     finally { setBusy(false); }
   };
-  const add = () => { onImport(result, file.name.replace(/\.(dxf|plt|hpgl|hpg)$/i, ''), expand); setOpen(false); reset(); };
+  const baseName = () => file.name.replace(/\.(dxf|plt|hpgl|hpg)$/i, '');
+  const add = () => { onImport(result, baseName(), expand); setOpen(false); reset(); };
+  // В шаблоны — только DXF и только один объект (контур, вырезы внутри можно).
+  const objects = result?.custom_contour?.polygons?.length || 0;
+  const canTemplate = !!result && !!file && DXF_EXT.test(file.name) && !!onSaveTemplate;
+  const saveTemplate = async () => {
+    setBusy(true);
+    try {
+      if (await onSaveTemplate(result, baseName())) { setOpen(false); reset(); }
+    } finally { setBusy(false); }
+  };
   return <Dialog open={open} onOpenChange={(v) => { if (!busy) { setOpen(v); if (v) reset(); } }}>
-    <DialogTrigger asChild><Button variant="outline" className="gap-1.5" title={tr("Импорт DXF / PLT или картинки (подложка)")}><FileUp className="w-4 h-4" />{tr("Импорт")}</Button></DialogTrigger>
-    <DialogContent className="max-w-lg"><DialogHeader><DialogTitle>{tr("Импорт чертежа")}</DialogTitle><DialogDescription>{tr("DXF / PLT — контур отдельной фигурой в центр площадки, без изменения масштаба. Картинка (PNG, JPG, PDF) — подложка под рисунком: по ней можно обводить и спрашивать AI.")}</DialogDescription></DialogHeader>
-      <div className="space-y-2"><Label htmlFor="import-file">{tr("Файл DXF, PLT или картинка")}</Label><Input id="import-file" type="file" accept=".dxf,.plt,.hpgl,.hpg,image/*,.pdf" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] || null); setResult(null); setError(''); }} /></div>
+    <DialogTrigger asChild><Button variant="outline" className="gap-1.5" title={tr("Импорт DXF / PLT, картинки (подложка) или DXF в шаблоны")}><FileUp className="w-4 h-4" />{tr("Импорт")}</Button></DialogTrigger>
+    <DialogContent className="max-w-lg"><DialogHeader><DialogTitle>{tr("Импорт чертежа")}</DialogTitle><DialogDescription>{tr("DXF / PLT — контур отдельной фигурой в центр площадки, без изменения масштаба. Картинка (PNG, JPG, PDF) — подложка под рисунком: по ней можно обводить и спрашивать AI. DXF с одним объектом можно сохранить в «Готовые шаблоны».")}</DialogDescription></DialogHeader>
+      <div className="space-y-2"><Label htmlFor="import-file">{tr("Файл DXF, PLT или картинка")}</Label><Input id="import-file" type="file" accept=".dxf,.dwg,.plt,.hpgl,.hpg,image/*,.pdf" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] || null); setResult(null); setError(''); }} /></div>
       {isPic ? null : isPlt
         ? <div className="space-y-2"><Label htmlFor="import-pen">{tr("Перо")}</Label><select id="import-pen" value={pen} disabled={busy} onChange={(e) => { setPen(e.target.value); setResult(null); setError(''); }} className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="all">{tr("Все перья")}</option><option value="1">{tr("Перо 1")}</option><option value="2">{tr("Перо 2")}</option><option value="3">{tr("Перо 3")}</option><option value="4">{tr("Перо 4")}</option></select></div>
         : <div className="space-y-2"><Label htmlFor="import-units">{tr("Единицы чертежа")}</Label><select id="import-units" value={units} disabled={busy} onChange={(e) => { setUnits(e.target.value); setResult(null); setError(''); }} className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="auto">{tr("Из файла (если не заданы — мм)")}</option><option value="1">{tr("Миллиметры")}</option><option value="10">{tr("Сантиметры")}</option><option value="1000">{tr("Метры")}</option><option value="25.4">{tr("Дюймы")}</option><option value="304.8">{tr("Футы")}</option></select></div>}
@@ -65,6 +79,16 @@ export default function DxfImportDialog({ workPlane, onImport, onImportImage }) 
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {result && <DxfImportReport result={result} workPlane={workPlane} expand={expand} onExpand={setExpand} />}
       <Button disabled={!file || busy} onClick={result ? add : read}>{busy && <Loader2 className="w-4 h-4 animate-spin" />}{busy ? tr("Чтение файла…") : result ? tr("Добавить в рабочую область") : isPic ? tr("Добавить картинку") : tr("Прочитать файл")}</Button>
+      {canTemplate && (
+        <div className="space-y-1">
+          <Button variant="outline" className="w-full gap-1.5" disabled={busy || objects !== 1} onClick={saveTemplate}>
+            <BookmarkPlus className="w-4 h-4" />{tr("Сохранить в шаблоны")}
+          </Button>
+          <p className={`text-[11px] ${objects === 1 ? 'text-muted-foreground' : 'text-amber-700'}`}>{objects === 1
+            ? tr("Шаблон хранится как DXF и появится в «Готовых шаблонах» у всех; щелчок по нему кладёт объект на лист.")
+            : tr("В шаблон сохраняется только один объект, а в файле их {0}. Оставьте в DXF один контур (вырезы внутри можно).", objects)}</p>
+        </div>
+      )}
     </DialogContent>
   </Dialog>;
 }

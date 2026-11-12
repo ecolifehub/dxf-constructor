@@ -2,7 +2,7 @@
 // bütün işçilər eyni siyahını görür, brauzer keşi təmizlənəndə heç nə itmir.
 // db — D1 bazası (prepare().bind().run()/all()/first()); testlərdə eyni API-li yaddaş bazası.
 
-export const ENTITIES = ['Datasheet', 'Layout', 'EmailRecipient', 'Preset'];
+export const ENTITIES = ['Datasheet', 'Layout', 'EmailRecipient', 'Preset', 'DxfTemplate'];
 const MAX_ITEM_BYTES = 450 * 1024;
 const MAX_ITEMS = 2000;
 const ID = /^[A-Za-z0-9_.:-]{1,80}$/;
