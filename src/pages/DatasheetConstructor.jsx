@@ -19,7 +19,7 @@ import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } f
 import ExportMenu from "@/components/datasheet/ExportMenu";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
 import { createReverseContour } from '@/lib/reverseContour';
-import DxfImportDialog from '@/components/datasheet/DxfImportDialog';
+import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDialog';
 import AutoNestDialog from '@/components/datasheet/AutoNestDialog';
 import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -891,6 +891,32 @@ export default function DatasheetConstructor() {
     notify(tr("Картинка «{0}» добавлена подложкой. Задайте масштаб «По двум точкам», чтобы размеры были точными.", pic.name), "success");
   };
   const changeBg = (patch) => setBgImage((prev) => (prev ? { ...prev, ...patch } : prev));
+  // Ctrl+V с картинкой в буфере (скриншот, копия из браузера или Word) — подложка
+  // на лист, как через «Импорт». Поля ввода, примечания и чат AI вставляют сами.
+  const pasteImageRef = useRef(null);
+  pasteImageRef.current = async (file) => {
+    try {
+      const pic = await readPicture(file);
+      if (!file.name || /^image\.(png|jpe?g|gif|webp|bmp)$/i.test(file.name)) pic.name = tr("Картинка из буфера");
+      await handleImportImage(pic);
+    } catch (e) {
+      notify(tr("Не удалось вставить картинку: ") + (e.message || e), "error");
+    }
+  };
+  useEffect(() => {
+    const onPaste = (e) => {
+      const t = e.target;
+      const tag = (t?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || t?.isContentEditable) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      const file = [...(e.clipboardData?.items || [])].find((it) => it.kind === "file" && it.type.startsWith("image/"))?.getAsFile();
+      if (!file) return;
+      e.preventDefault();
+      pasteImageRef.current?.(file);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
   // Новое примечание — внизу справа (над плашкой картинки), курсор сразу в нём.
   const addNote = () => {
     const id = makeNoteId();

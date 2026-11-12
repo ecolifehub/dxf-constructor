@@ -16,7 +16,7 @@ const DWG_EXT = /\.dwg$/i;
 const IMG_EXT = /\.(png|jpe?g|webp|gif|bmp|pdf)$/i;
 
 // Картинка (или 1-я страница PDF) → подложка: data URL и размер в пикселях.
-async function readPicture(file) {
+export async function readPicture(file) {
   const att = await readAttachment(file);
   const src = att.images?.[0]?.preview;
   if (!src) throw new Error(tr("Не удалось прочитать файл."));
@@ -72,7 +72,7 @@ export default function DxfImportDialog({ workPlane, onImport, onImportImage, on
         ? <div className="space-y-2"><Label htmlFor="import-pen">{tr("Перо")}</Label><select id="import-pen" value={pen} disabled={busy} onChange={(e) => { setPen(e.target.value); setResult(null); setError(''); }} className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="all">{tr("Все перья")}</option><option value="1">{tr("Перо 1")}</option><option value="2">{tr("Перо 2")}</option><option value="3">{tr("Перо 3")}</option><option value="4">{tr("Перо 4")}</option></select></div>
         : <div className="space-y-2"><Label htmlFor="import-units">{tr("Единицы чертежа")}</Label><select id="import-units" value={units} disabled={busy} onChange={(e) => { setUnits(e.target.value); setResult(null); setError(''); }} className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="auto">{tr("Из файла (если не заданы — мм)")}</option><option value="1">{tr("Миллиметры")}</option><option value="10">{tr("Сантиметры")}</option><option value="1000">{tr("Метры")}</option><option value="25.4">{tr("Дюймы")}</option><option value="304.8">{tr("Футы")}</option></select></div>}
       <p className="text-xs text-muted-foreground">{isPic
-        ? tr("Картинка ляжет под рисунок по центру листа. Размер, видимость и масштаб по двум точкам — в панели картинки справа внизу.")
+        ? tr("Картинка ляжет под рисунок по центру листа. Размер, видимость и масштаб по двум точкам — в панели картинки справа внизу. Скриншот или скопированную картинку можно вставить прямо на лист: Ctrl+V.")
         : isPlt
         ? tr("PLT (HPGL): линии PU/PD и окружности CI, 1 единица = 0,025 мм. Если файл нарисован несколькими перьями, выберите нужное — незамкнутые линии не сшиваются.")
         : tr("ASCII DXF: линии, полилинии, дуги, окружности, эллипсы и блоки. Границы должны быть замкнутыми; вложенные контуры становятся вырезами. Кривые преобразуются в отрезки. SPLINE и 3D-объекты нужно преобразовать в плоские полилинии в CAD.")}</p>
