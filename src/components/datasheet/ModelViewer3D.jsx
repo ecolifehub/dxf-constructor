@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState, useCallback } from "react";
 import { StickyNote } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
-import { getContours } from "@/lib/dxfHoles";
+import { generateHoles, getContours, roundedContourPoints } from "@/lib/dxfHoles";
 import { computeFigurePieces } from "@/lib/figurePieces";
 import { transformPiece } from "@/lib/pieceTransform";
 import { pointInPolygon } from "@/lib/dxfSplit";
@@ -2638,7 +2638,9 @@ export default function ModelViewer3D({
             }
             overlayGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
           } else if (c.points && c.points.length >= 2) {
-            const pts = c.points.map((p) => {
+            // Скругления углов — как в DXF-файле.
+            const src = (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
+            const pts = src.map((p) => {
               const pos = figMmToScene(p.x, p.y);
               return new THREE.Vector3(pos.x, topY, pos.z);
             });
@@ -2649,6 +2651,24 @@ export default function ModelViewer3D({
             }
           }
         }
+      };
+      // Отверстия вдоль контура в DXF-виде: у активной фигуры — из панели
+      // (обновляются сразу), у остальных — по их настройкам.
+      const dxfHoleMat = new THREE.MeshBasicMaterial({ color: 0xdc2626, side: THREE.DoubleSide });
+      const drawHolesFor = (holes, figMmToScene) => {
+        for (const h of holes || []) {
+          const pos = figMmToScene(h.cx, h.cy);
+          const circle = new THREE.Mesh(new THREE.CircleGeometry(Math.max(h.r * commonScale, 0.8), 16), dxfHoleMat);
+          circle.position.set(pos.x, topY + 0.5, pos.z);
+          circle.rotation.x = -Math.PI / 2;
+          overlayGroup.add(circle);
+        }
+      };
+      const figureHoles = (fig, isActive) => {
+        if (isActive) return vizHoles;
+        const es = fig.exportState || {};
+        if (!es.addHoles) return [];
+        return generateHoles(fig.data, { edgeOffset: Number(es.edgeOffset) || 0, step: Number(es.step) || 0, diameter: Number(es.diameter) || 0 });
       };
       if (dxfScope === "all") {
         const drawPiecesFor = (fig, figMmToScene, figColor, selIndices) => {
@@ -2734,12 +2754,16 @@ export default function ModelViewer3D({
           const figMmToScene = makeMmToScene(fig, layoutOffsets[fi]);
           const selIndices = isActive ? vizSelectedPieces : null;
           const hasSplitPieces = drawPiecesFor(fig, figMmToScene, outer, selIndices);
-          if (!hasSplitPieces) drawContoursFor(fig, figMmToScene, outer, inner);
+          if (!hasSplitPieces) {
+            drawContoursFor(fig, figMmToScene, outer, inner);
+            drawHolesFor(figureHoles(fig, isActive), figMmToScene);
+          }
         }
       } else if (dxfScope === "active" && !hasPieces) {
         const fig = figures[activeIndex] || figures[0];
         const color = fig.data.construction_type === 'custom' && fig.color ? parseInt(fig.color.slice(1), 16) : null;
         drawContoursFor(fig, mmToScene, color ?? 0x334155, color ?? 0x94a3b8);
+        drawHolesFor(vizHoles, mmToScene);
       }
     }
 
