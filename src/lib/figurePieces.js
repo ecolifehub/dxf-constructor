@@ -88,8 +88,8 @@ export function computeFigurePieces(data, exportState) {
   const optimizeOpts = es.optimizeHoles
     ? {
         enabled: true,
-        edgeMargin: Number(es.optEdgeMargin) || 3,
-        addInset: Number(es.optAddInset) || 4,
+        edgeMargin: es.optEdgeMargin,
+        addInset: es.optAddInset,
         holeDiameter: Number(es.diameter) || 0,
       }
     : null;

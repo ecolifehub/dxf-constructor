@@ -22,6 +22,8 @@ await build({
       export * as shapes from '@/lib/drawShapes';
       export * as align from '@/lib/drawAlign';
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
+      export { buildSplitPieces } from '@/lib/dxfSplit';
+      export { generateHoles } from '@/lib/dxfHoles';
     `,
     resolveDir: root,
   },
@@ -441,4 +443,62 @@ test('pologi qövs sınıq xətt kimi görünmür: ən azı 16 parça, sapma 0,0
   // Böyük radiuslu yarımdairə də dəqiq, amma parça sayı məhduddur.
   const big = g.arcPoints({ x: -5000, y: 0 }, { x: 5000, y: 0 }, 1);
   assert.ok(big.length <= 513);
+});
+
+// Deşiklərin optimallaşdırılması (kəsik xətlərinin yanında).
+const panel = { construction_type: 'linear', length_mm: 1000, width_mm: 200 };
+const closePairs = (hs, gap) => {
+  const out = [];
+  for (let a = 0; a < hs.length; a++) for (let b = a + 1; b < hs.length; b++) {
+    if (Math.hypot(hs[a].cx - hs[b].cx, hs[a].cy - hs[b].cy) < hs[a].r + hs[b].r + gap) out.push([hs[a], hs[b]]);
+  }
+  return out;
+};
+const minEdgeDist = (pt, poly) => {
+  let m = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+    m = Math.min(m, Math.hypot(pt.x - a.x - t * dx, pt.y - a.y - t * dy));
+  }
+  return m;
+};
+
+test('deşiklər: iki kəsiyin küncündə bir deşik, üst-üstə düşən deşik yoxdur', () => {
+  const holes = g.generateHoles(panel, { edgeOffset: 4, step: 50, diameter: 2 });
+  const segs = [{ p1: { x: 10, y: -150 }, p2: { x: 10, y: 150 } }, { p1: { x: -600, y: 30 }, p2: { x: 600, y: 30 } }];
+  const pieces = g.buildSplitPieces(panel, segs, holes, 0, null, { enabled: true, edgeMargin: 3, addInset: 4, holeDiameter: 2 });
+  assert.equal(pieces.length, 4);
+  for (const p of pieces) {
+    assert.deepEqual(closePairs(p.holes, 1), [], 'deşiklər bir-birinə dəymir');
+    const nearCorner = p.holes.filter((h) => Math.abs(Math.abs(h.cx - 10) - 4) < 1e-6 && Math.abs(Math.abs(h.cy - 30) - 4) < 1e-6);
+    assert.equal(nearCorner.length, 1, 'kəsiklərin küncündə bir deşik');
+  }
+});
+
+test('deşiklər: kontur deşiyi kəsiyə yaxındırsa, yanına ikinci deşik qoyulmur', () => {
+  // Kontur deşikləri x = -475, -425, ...; kəsik x = -470 — deşik kəsikdən 5 mm-də qalır.
+  const holes = g.generateHoles(panel, { edgeOffset: 4, step: 50, diameter: 2 });
+  const segs = [{ p1: { x: -470, y: -150 }, p2: { x: -470, y: 150 } }];
+  const pieces = g.buildSplitPieces(panel, segs, holes, 0, null, { enabled: true, edgeMargin: 3, addInset: 4, holeDiameter: 2 });
+  for (const p of pieces) assert.deepEqual(closePairs(p.holes, 1), []);
+});
+
+test('deşiklər: «Zazor» 0 qəbul olunur, kəsiyə yaxın deşik silinmir', () => {
+  const holes = [{ cx: 2.5, cy: 0, r: 1 }, { cx: -50, cy: 0, r: 1 }];
+  const segs = [{ p1: { x: 0, y: -150 }, p2: { x: 0, y: 150 } }];
+  const count = (margin) => g.buildSplitPieces(panel, segs, holes, 0, null, { enabled: true, edgeMargin: margin, addInset: 4, holeDiameter: 0 })
+    .reduce((n, p) => n + p.holes.length, 0);
+  assert.equal(count(0), 2);
+  assert.equal(count(3), 1);
+});
+
+test('deşiklər: birləşmə (papa-mama) olanda deşik konturdan kənara çıxmır', () => {
+  const holes = g.generateHoles(panel, { edgeOffset: 4, step: 50, diameter: 2 });
+  const segs = [{ p1: { x: 0, y: -150 }, p2: { x: 0, y: 150 } }];
+  const pieces = g.buildSplitPieces(panel, segs, holes, 0, { enabled: true, size: 190, ratio: 0.5, count: 1 }, { enabled: true, edgeMargin: 0, addInset: 4, holeDiameter: 2 });
+  for (const p of pieces) {
+    for (const h of p.holes) assert.ok(minEdgeDist({ x: h.cx, y: h.cy }, p.points) >= h.r + 0.5 - 1e-9, `deşik kənara dəyir: ${JSON.stringify(h)}`);
+  }
 });

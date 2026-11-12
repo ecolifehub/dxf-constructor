@@ -3,8 +3,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
-import { MousePointer, Move, Copy, LayoutGrid, CircleDot, Wand2, Scissors, MoreHorizontal, X } from "lucide-react";
+import { MousePointer, Move, Copy, LayoutGrid, CircleDot, Scissors, MoreHorizontal, X } from "lucide-react";
 import SplitLineButtons from "./SplitLineButtons";
+import HoleSettings from "./HoleSettings";
 import { tr } from "@/lib/i18n";
 
 const TOOLS = [
@@ -13,7 +14,6 @@ const TOOLS = [
   { id: "copy", label: tr("Копировать"), icon: Copy },
   { id: "layout", label: tr("Раскладка"), icon: LayoutGrid },
   { id: "holes", label: tr("Отверстия"), icon: CircleDot },
-  { id: "optimize", label: tr("Оптимизировать"), icon: Wand2 },
   { id: "split", label: tr("Разделить"), icon: Scissors },
   { id: "more", label: tr("Доп."), icon: MoreHorizontal },
 ];
@@ -23,8 +23,7 @@ function isToolActive(id, interactionMode, es) {
   if (id === "move") return interactionMode === "move";
   if (id === "copy") return interactionMode === "copy";
   if (id === "layout") return !!es.useLayoutForExport;
-  if (id === "holes") return !!es.addHoles;
-  if (id === "optimize") return !!es.optimizeHoles;
+  if (id === "holes") return !!es.addHoles || !!es.optimizeHoles;
   if (id === "split") return !!es.split;
   if (id === "more") return !!es.jointEnabled;
   return false;
@@ -45,8 +44,6 @@ export function MobileToolRail({
     else if (id === "move") setInteractionMode("move");
     else if (id === "copy") setInteractionMode("copy");
     else if (id === "layout") set({ useLayoutForExport: !es.useLayoutForExport });
-    else if (id === "holes") set({ addHoles: !es.addHoles });
-    else if (id === "optimize") set({ optimizeHoles: !es.optimizeHoles });
     else if (id === "split") set({ split: !es.split });
     else if (id === "more") set({ jointEnabled: !es.jointEnabled });
   };
@@ -146,48 +143,7 @@ export function MobileToolPanel({
           </div>
         )}
         {activeTool === "holes" && (
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
-              <Checkbox id="rail-holes" checked={!!es.addHoles} onCheckedChange={(v) => set({ addHoles: v === true })} />
-              <Label htmlFor="rail-holes" className="text-xs cursor-pointer">{tr("Добавить отверстия вдоль контура")}</Label>
-            </div>
-            {es.addHoles && (
-              <div className="grid grid-cols-3 gap-2">
-                <div className="space-y-0.5">
-                  <Label className="text-[10px] text-muted-foreground">{tr("От края")}</Label>
-                  <Input type="number" className="h-7 text-xs" value={es.edgeOffset} onChange={(e) => set({ edgeOffset: e.target.value })} />
-                </div>
-                <div className="space-y-0.5">
-                  <Label className="text-[10px] text-muted-foreground">{tr("Шаг")}</Label>
-                  <Input type="number" className="h-7 text-xs" value={es.step} onChange={(e) => set({ step: e.target.value })} />
-                </div>
-                <div className="space-y-0.5">
-                  <Label className="text-[10px] text-muted-foreground">{tr("Диаметр")}</Label>
-                  <Input type="number" className="h-7 text-xs" value={es.diameter} onChange={(e) => set({ diameter: e.target.value })} />
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-        {activeTool === "optimize" && (
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
-              <Checkbox id="rail-opt" checked={!!es.optimizeHoles} onCheckedChange={(v) => set({ optimizeHoles: v === true })} />
-              <Label htmlFor="rail-opt" className="text-xs cursor-pointer">{tr("Оптимизировать отверстия")}</Label>
-            </div>
-            {es.optimizeHoles && (
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-0.5">
-                  <Label className="text-[10px] text-muted-foreground">{tr("Ближе чем, мм")}</Label>
-                  <Input type="number" min={0} className="h-7 text-xs" value={es.optEdgeMargin} onChange={(e) => set({ optEdgeMargin: Number(e.target.value) || 0 })} />
-                </div>
-                <div className="space-y-0.5">
-                  <Label className="text-[10px] text-muted-foreground">{tr("Отступ от реза")}</Label>
-                  <Input type="number" min={0} className="h-7 text-xs" value={es.optAddInset} onChange={(e) => set({ optAddInset: Number(e.target.value) || 0 })} />
-                </div>
-              </div>
-            )}
-          </div>
+          <HoleSettings es={es} set={set} split={!!(es.split && splittable)} idPrefix="rail-holes" small />
         )}
         {activeTool === "split" && (
           <div className="space-y-1.5">
