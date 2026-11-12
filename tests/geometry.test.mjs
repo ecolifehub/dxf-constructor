@@ -27,7 +27,7 @@ await build({
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
       export * as dxft from '@/lib/dxfTemplates';
-      export { START_SHAPE_SPECS as START_SHAPES, hasFrameField, frameKind, shapeWithFrame } from '@/lib/startShapes';
+      export { START_SHAPE_SPECS as START_SHAPES, buildShape } from '@/lib/startShapes';
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { getPreviewData } from '@/lib/dxfHoles';
@@ -615,23 +615,6 @@ test('şablon idxalı: bir neçə obyekt olan DXF rədd edilir', () => {
   assert.throws(() => g.dxft.readTemplateDxf(two), /2/);
 });
 
-test('«+ Fiqur» menyusu: bütün fiqurlar (yumurta, ziqzaq, ilan daxil) bir düzgün obyekt kimi DXF-ə düşür', () => {
-  const ids = g.START_SHAPES.map((s) => s.id);
-  for (const id of ['ovoid', 'zigzag', 'snake']) assert.ok(ids.includes(id), id);
-  for (const shape of g.START_SHAPES) {
-    const values = Object.fromEntries(shape.fields.map(([k, , v]) => [k, v]));
-    const data = shape.build(values);
-    const r = g.dxft.readTemplateDxf(g.buildDxf(data));
-    assert.ok(r.width > 0 && r.height > 0, shape.id);
-    // W = 0 — bütöv fiqur (kənar xətti yoxdur), çərçivə sahəsi olanlarda
-    if (g.hasFrameField(shape) && shape.id !== 'ring' && shape.id !== 'frame') {
-      const solid = g.dxft.readTemplateDxf(g.buildDxf(shape.build({ ...values, w: 0 })));
-      assert.equal(solid.custom_contour.polygons[0].holes.length, 0, `${shape.id}: W=0 bütöv`);
-    }
-  }
-  assert.equal(g.hasFrameField(g.START_SHAPES.find((s) => s.id === 'zigzag')), false, 'ziqzaqda W — zolağın eni, çərçivə deyil');
-});
-
 test('qeyd: şriftin ölçüsü saxlanır və 8–48 aralığına salınır', () => {
   const [a, b, c] = g.notes.validNotes([{ id: 'a', html: 'x' }, { id: 'b', html: 'x', fontSize: 20 }, { id: 'c', html: 'x', fontSize: 500 }]);
   assert.equal(a.fontSize, 12, 'susmaya görə 12');
@@ -639,16 +622,24 @@ test('qeyd: şriftin ölçüsü saxlanır və 8–48 aralığına salınır', ()
   assert.equal(c.fontSize, 48);
 });
 
-test('fiqur menyusu: çərçivə işarəsi götürüləndə W sahəsi yoxdur və fiqur bütövdür', () => {
-  const rect = g.START_SHAPES.find((s) => s.id === 'rect');
-  assert.equal(g.frameKind(rect), 'optional');
-  assert.equal(g.frameKind(g.START_SHAPES.find((s) => s.id === 'ring')), 'always');
-  assert.equal(g.frameKind(g.START_SHAPES.find((s) => s.id === 'snake')), null);
-  const solid = g.shapeWithFrame(rect, false);
-  assert.ok(!solid.fields.some(([k]) => k === 'w'), 'W sahəsi yoxdur');
-  const data = solid.build({ length: 1000, height: 400 });
-  assert.equal(data.filled, true);
-  const framed = g.shapeWithFrame(rect, true).build({ length: 1000, height: 400, w: 40 });
-  assert.equal(framed.filled, false);
-  assert.equal(framed.width_mm, 40);
+test('fiqur menyusu: hər fiqur və variantları («Doldur», «Künclər yumru») düzgün bir DXF obyektidir', () => {
+  const ids = g.START_SHAPES.map((s) => s.id);
+  assert.deepEqual(ids, ['triangle', 'rect', 'circle', 'ellipse', 'polygon', 'ovoid', 'zigzag', 'snake'], 'kvadrat, yumru künclü, çərçivə, halqa — ayrıca yox');
+  for (const shape of g.START_SHAPES) {
+    const values = Object.fromEntries(shape.fields.map(([k, , v]) => [k, v]));
+    const combos = [{ fill: true }, ...(shape.canFrame ? [{ fill: false, w: 40 }] : []), ...(shape.canRound ? [{ round: true, radius: 30 }, { fill: false, w: 40, round: true, radius: 30 }] : [])];
+    for (const o of combos) {
+      const { data, name } = g.buildShape(shape, values, o);
+      const r = g.dxft.readTemplateDxf(g.buildDxf(data));
+      const holes = r.custom_contour.polygons[0].holes.length;
+      if (shape.canFrame) assert.equal(holes > 0, o.fill === false, `${shape.id} ${JSON.stringify(o)}: çərçivə = iç kontur`);
+      assert.ok(name.length > 0);
+    }
+  }
+  const sq = g.buildShape(g.START_SHAPES.find((s) => s.id === 'rect'), { length: 500, height: 500 }, { fill: false, w: 40, round: true, radius: 50 });
+  assert.match(sq.name, /500×500 R50 \S+ 40$/);
+  assert.equal(sq.data.rounded_corners, true);
+  assert.equal(sq.data.filled, false);
+  const ring = g.buildShape(g.START_SHAPES.find((s) => s.id === 'circle'), { d: 1000 }, { fill: false, w: 50 });
+  assert.equal(ring.data.width_mm, 50, 'halqa — doldurulmamış dairə');
 });

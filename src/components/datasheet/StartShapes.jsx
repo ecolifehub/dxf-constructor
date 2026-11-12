@@ -2,8 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
-import { START_SHAPE_SPECS, frameKind, hasFrameField, shapeWithFrame } from "@/lib/startShapes";
-import { useStoredState } from "@/hooks/use-stored-state";
+import { DEFAULT_SHAPE_OPTIONS, START_SHAPE_SPECS, buildShape } from "@/lib/startShapes";
 
 // «С чего начать»: фигуры вместо готовых шаблонов. Выбрали фигуру — задаёте
 // размеры (Enter — следующее поле, на последнем — создать).
@@ -17,79 +16,117 @@ const Icon = ({ children }) => (
 
 const ICONS = {
   triangle: <Icon><path d="M12 4 21 20H3Z" /></Icon>,
-  square: <Icon><rect x="4" y="4" width="16" height="16" /></Icon>,
   rect: <Icon><rect x="2.5" y="7" width="19" height="10" /></Icon>,
-  rounded: <Icon><rect x="2.5" y="7" width="19" height="10" rx="3.5" /></Icon>,
   circle: <Icon><circle cx="12" cy="12" r="8.5" /></Icon>,
-  ring: <Icon><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /></Icon>,
   ellipse: <Icon><ellipse cx="12" cy="12" rx="9.5" ry="6" /></Icon>,
   polygon: <Icon><path d="M12 3 20 8.5V15.5L12 21 4 15.5V8.5Z" /></Icon>,
-  frame: <Icon><rect x="3" y="5" width="18" height="14" /><rect x="6.5" y="8.5" width="11" height="7" /></Icon>,
   ovoid: <Icon><path d="M12 3C7.5 3 5 9 5 13.5a7 7 0 0 0 14 0C19 9 16.5 3 12 3Z" /></Icon>,
   zigzag: <Icon><path d="M3 16 8 8l4 8 4-8 5 8" /></Icon>,
   snake: <Icon><path d="M3 12c0-4 4-4 4.5 0S12 16 12 12s4-4 4.5 0 4.5 4 4.5 0" /></Icon>,
 };
 
 export const START_SHAPES = START_SHAPE_SPECS.map((s) => ({ ...s, icon: ICONS[s.id] }));
-export { hasFrameField };
 
+// Окно размеров: поля фигуры и варианты, как в левой панели — «Залить»
+// (снять — рамка с полем W) и «Скруглить углы» (поле радиуса).
+// Enter — следующее поле, на последнем — создать.
 function SizeForm({ shape, onCreate, onBack }) {
   const [values, setValues] = useState(() => Object.fromEntries(shape.fields.map(([k, , v]) => [k, String(v)])));
+  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius) });
   const [error, setError] = useState("");
-  const refs = useRef([]);
+  const refs = useRef({});
+  // Видимые поля по порядку: размеры, затем W (без заливки) и радиус (скругление).
+  const rows = [
+    ...shape.fields.map(([k, label, , o]) => ({ k, label, o: o || {}, opt: false })),
+    ...(shape.canFrame && !opts.fill ? [{ k: "w", label: shape.circle ? "Ширина кольца (W)" : "Ширина рамки (W)", o: {}, opt: true }] : []),
+    ...(shape.canRound && opts.round ? [{ k: "radius", label: "Радиус углов", o: {}, opt: true }] : []),
+  ];
   useEffect(() => {
-    refs.current[0]?.focus();
-    refs.current[0]?.select();
+    refs.current[rows[0].k]?.focus();
+    refs.current[rows[0].k]?.select();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const num = (v) => Number(String(v).replace(",", "."));
   const submit = () => {
     const nums = {};
-    for (const [k, , , opts = {}] of shape.fields) {
-      const v = Number(String(values[k]).replace(",", "."));
-      const min = opts.min ?? 0.1, max = opts.max ?? 100000;
-      if (!Number.isFinite(v) || v < min || v > max || (opts.integer && !Number.isInteger(v))) {
-        setError(opts.integer ? tr("Целое число от {0} до {1}", min, max) : tr("Введите положительное число"));
+    for (const r of rows) {
+      const v = num(r.opt ? opts[r.k] : values[r.k]);
+      const min = r.o.min ?? 0.1, max = r.o.max ?? 100000;
+      if (!Number.isFinite(v) || v < min || v > max || (r.o.integer && !Number.isInteger(v))) {
+        setError(r.o.integer ? tr("Целое число от {0} до {1}", min, max) : tr("Введите положительное число"));
+        refs.current[r.k]?.focus();
         return;
       }
-      nums[k] = v;
+      nums[r.k] = v;
     }
-    onCreate(shape.build(nums), shape.name(nums));
+    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: opts.round, radius: nums.radius });
+    onCreate(data, name);
   };
+  const focusNext = (i) => {
+    const next = rows[i + 1];
+    if (!next) { submit(); return; }
+    refs.current[next.k]?.focus();
+    refs.current[next.k]?.select();
+  };
+  const unit = (k) => (k === "n" ? "" : k === "angle" ? "°" : tr("мм"));
+  const toggle = (key) => {
+    setOpts((o) => ({ ...o, [key]: !o[key] }));
+    setError("");
+    // Появившееся поле (W или радиус) — сразу под курсор.
+    setTimeout(() => {
+      const k = key === "fill" ? "w" : "radius";
+      refs.current[k]?.focus();
+      refs.current[k]?.select();
+    }, 0);
+  };
+  const Check2 = ({ on, label, onClick }) => (
+    <button type="button" role="checkbox" aria-checked={on} onClick={onClick} className="flex items-center gap-1.5 text-xs text-zinc-700">
+      <span className={`flex h-4 w-4 items-center justify-center rounded border ${on ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white"}`}>
+        {on && <Check className="h-3 w-3" strokeWidth={3} />}
+      </span>
+      {label}
+    </button>
+  );
   return (
-    // Не <form>: браузер не отправит её сам по Enter. Enter — следующее поле,
-    // на последнем — создать; щелчок мышью просто ставит курсор в поле.
+    // Не <form>: браузер не отправит её сам по Enter.
     <div className="mt-3 space-y-2">
       <div className="flex items-center gap-2 text-sm font-medium text-zinc-800">
         <span className="text-zinc-500">{shape.icon}</span>
         {tr(shape.label)}
       </div>
-      {shape.fields.map(([k, label], i) => (
-        <label key={k} className="flex items-center justify-between gap-3 text-xs text-zinc-600">
-          {tr(label)}
+      {rows.map((r, i) => (
+        <label key={r.k} className="flex items-center justify-between gap-3 text-xs text-zinc-600">
+          {tr(r.label)}
           <span className="flex items-center gap-1">
             <input
-              ref={(el) => { refs.current[i] = el; }}
-              value={values[k]}
+              ref={(el) => { refs.current[r.k] = el; }}
+              value={r.opt ? opts[r.k] : values[r.k]}
               inputMode="decimal"
-              onChange={(e) => { setValues({ ...values, [k]: e.target.value }); setError(""); }}
+              onChange={(e) => {
+                if (r.opt) setOpts({ ...opts, [r.k]: e.target.value });
+                else setValues({ ...values, [r.k]: e.target.value });
+                setError("");
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Escape") { e.preventDefault(); onBack(); }
                 if (e.key !== "Enter") return;
                 e.preventDefault();
-                if (i < shape.fields.length - 1) {
-                  refs.current[i + 1]?.focus();
-                  refs.current[i + 1]?.select();
-                } else {
-                  submit();
-                }
+                focusNext(i);
               }}
               className="w-24 rounded-md border border-zinc-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
             />
-            <span className="w-6 text-zinc-400">{k === "n" ? "" : k === "angle" ? "°" : tr("мм")}</span>
+            <span className="w-6 text-zinc-400">{unit(r.k)}</span>
           </span>
         </label>
       ))}
-      {hasFrameField(shape) && (
-        <p className="text-[11px] text-zinc-400">{tr("W — кант внутрь от контура; 0 — сплошная фигура без канта.")}</p>
+      {(shape.canFrame || shape.canRound) && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-zinc-100 pt-2">
+          {shape.canFrame && <Check2 on={opts.fill} label={tr("Залить")} onClick={() => toggle("fill")} />}
+          {shape.canRound && <Check2 on={opts.round} label={tr("Скруглить углы")} onClick={() => toggle("round")} />}
+        </div>
+      )}
+      {shape.canFrame && !opts.fill && (
+        <p className="text-[11px] text-zinc-400">{tr("Без заливки — рамка: W — ширина канта внутрь от контура.")}</p>
       )}
       {error && <p className="text-xs text-destructive">{error}</p>}
       <div className="flex gap-2 pt-1">
@@ -104,53 +141,22 @@ function SizeForm({ shape, onCreate, onBack }) {
   );
 }
 
-// Галочка рамки на значке: стоит — в окне размеров поле W (кант внутрь),
-// снята — фигура сплошная. Выбор запоминается в этом браузере.
-export default function StartShapes({ onCreate, footer = true }) {
+export default function StartShapes({ onCreate }) {
   const [shape, setShape] = useState(null);
-  const [frames, setFrames] = useStoredState("dxf.shapeFrames", {}, (v) => v && typeof v === "object" && !Array.isArray(v));
-  const frameOn = (s) => frameKind(s) === "always" || (frameKind(s) === "optional" && !!frames[s.id]);
-  if (shape) return <SizeForm shape={shapeWithFrame(shape, frameOn(shape))} onCreate={onCreate} onBack={() => setShape(null)} />;
+  if (shape) return <SizeForm shape={shape} onCreate={onCreate} onBack={() => setShape(null)} />;
   return (
-    <div>
     <div className="mt-3 grid grid-cols-3 gap-2">
-      {START_SHAPES.map((s) => {
-        const kind = frameKind(s);
-        const on = frameOn(s);
-        return (
-          <div key={s.id} className="relative">
-            <button
-              type="button"
-              onClick={() => setShape(s)}
-              className="flex w-full flex-col items-center gap-1 rounded-lg border border-zinc-200 bg-white px-1 py-2 text-[11px] leading-tight text-zinc-700 hover:border-zinc-400 hover:bg-zinc-50"
-            >
-              <span className="text-zinc-600">{s.icon}</span>
-              {tr(s.label)}
-            </button>
-            {kind && (
-              <button
-                type="button"
-                role="checkbox"
-                aria-checked={on}
-                disabled={kind === "always"}
-                onClick={() => setFrames((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
-                title={kind === "always" ? tr("Эта фигура всегда рамка (поле W)") : on ? tr("Рамка: в размерах есть поле W. Снять — сплошная фигура") : tr("Сделать рамкой: в размерах появится поле W")}
-                aria-label={tr("Рамка: {0}", tr(s.label))}
-                className={`absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-[3px] border-[1.5px] ${on ? "border-blue-600 bg-blue-600 text-white" : "border-blue-600 bg-white hover:bg-blue-50"} ${kind === "always" ? "cursor-default opacity-60" : "cursor-pointer"}`}
-              >
-                {on && <Check className="h-3 w-3" strokeWidth={3} />}
-              </button>
-            )}
-          </div>
-        );
-      })}
-    </div>
-    {footer && (
-      <p className="mt-2 flex items-center gap-1.5 text-[11px] text-zinc-400">
-        <span className="inline-flex h-3 w-3 items-center justify-center rounded-[2px] border-[1.5px] border-blue-600 bg-blue-600 text-white"><Check className="h-2 w-2" strokeWidth={3} /></span>
-        {tr("— рамка: в размерах поле W (кант внутрь). Без галочки — сплошная фигура.")}
-      </p>
-    )}
+      {START_SHAPES.map((s) => (
+        <button
+          key={s.id}
+          type="button"
+          onClick={() => setShape(s)}
+          className="flex flex-col items-center gap-1 rounded-lg border border-zinc-200 bg-white px-1 py-2 text-[11px] leading-tight text-zinc-700 hover:border-zinc-400 hover:bg-zinc-50"
+        >
+          <span className="text-zinc-600">{s.icon}</span>
+          {tr(s.label)}
+        </button>
+      ))}
     </div>
   );
 }
