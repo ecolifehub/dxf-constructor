@@ -14,7 +14,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-12, PR #11-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-11-12, PR #12-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -46,6 +46,16 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #12** (2026-11-12, canlıdadır):
+  - Hazır şablonlar yalnız DXF kimi (`src/lib/dxfTemplates.js`; istifadəçi şablonları `DxfTemplate` entity-si); klik şablonu vərəqə boş yerə qoyur. İdxal → «Сохранить в шаблоны» (yalnız bir obyektli DXF; DWG — DXF-ə çevirmək tövsiyəsi, GPL kitabxanası qoşulmayıb). «Змейка» şablonu düzəldi.
+  - Düzəliş: brauzer .dxf/.dwg-ni `image/vnd.*` verirdi, idxal onları şəkil sayırdı.
+  - Şəkil-altlıqlar: bir vərəqdə bir neçə şəkil, Ctrl+V ilə yapışdırmaq, dəyişmədən yüklənir (300 KB-dan böyük — WebP/JPEG-ə kiçildilir, `src/lib/pictureFile.js`), «Прозрачность, %». İş müstəvisi və şəkillər ayrıca arxa təbəqədədir (`backScene`) — fiqurlar və xətlər həmişə üstdə.
+  - İş müstəvisinin ölçüsü siyahıdan, işarə — susmaya görə (`src/lib/planeSizes.js`, `WorkPlaneSize.jsx`).
+  - Fiqur menyusu (`src/lib/startShapes.js`): 8 fiqur (kvadrat/yumru künclü/çərçivə — bir «Düzbucaqlı», halqa — doldurulmamış dairə; yumurta, ziqzaq, ilan əlavə), ölçü pəncərəsində «Залить» (W) və «Скруглить углы» (radius); «+ Фигура» eyni menyunu açır.
+  - Sağ klik menyusu (Kopyala / Kəs / Yapışdır) və Ctrl+C/X/V — fiqurları və rəsm obyektlərini başqa vərəqə köçürmək (`CanvasContextMenu.jsx`). Modeldə bir neçə fiqur: Ctrl+klik, çərçivə, birlikdə dartmaq, Delete, rəng.
+  - Hər əməl avtomatik saxlanır: açıq iş brauzerdə (`dxf.workspace.v1`, yenidən açılanda bərpa), dəyişmiş kitab ~2,5 s sonra «Kitablar»-a (yeni kitab öz adı ilə); başlıqda vəziyyət.
+  - 3D-də parlaq rənglər (işıqlandırma, susmaya görə #3b82f6, palitra `src/lib/figureColors.js`); boş içli fiqur yalnız materialından tutulur; qeyddə şrift ölçüsü; vərəq adı iki kliklə etibarlı + qələm.
+  - `scripts/sinaq-yoxlama.cjs`: DXF şablon, avtomatik saxlama addımları; yoxlamanın kitabları silinir.
 - **PR #11** (2026-11-12, canlıdadır):
   - Deşiklər bir blokda (`HoleSettings.jsx`): «Вдоль контура» və «У линий реза» (əvvəlki optimallaşdırma). `optimizePieceHoles` düzəldildi: iki kəsiyin küncündə tək deşik, üst-üstə düşən deşik yoxdur, 0 dəyəri qəbul olunur, papa-mamadan sonra kənara çıxan deşiklər silinir. DXF görünüşlərində deşiklər və yumru künclər görünür.
   - «Экспорт» menyusu (`ExportMenu.jsx`): cari vərəq / bütün kitab, formatlar işarə ilə (DXF, PLT, PDF, Excel), seçim yadda qalır. Kitab PDF (hər vərəqə səhifə) və Excel (xülasə + hər vərəqə vərəq) — `src/lib/exportBook.js` (`xlsx`). PDF-də yumru künclər və ölçü yazıları düzəldi.
