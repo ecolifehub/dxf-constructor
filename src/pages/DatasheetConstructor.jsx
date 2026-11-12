@@ -31,6 +31,8 @@ import { getFullCircle } from '@/lib/contourArcs';
 import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
 import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgCalibrate, fitBackground } from "@/lib/bgImage";
+import { makeNoteId, validNotes } from "@/lib/sheetNotes";
+import SheetNotes from "@/components/datasheet/SheetNotes";
 import BackgroundImagePanel from "@/components/datasheet/BackgroundImagePanel";
 import { alignObjects, distributeObjects, groupBox, scaleObjects, straightenObjects } from '@/lib/drawAlign';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
@@ -189,6 +191,7 @@ function takeLanguageCarry() {
       books: Array.isArray(carry.books) ? carry.books : null,
       activeSheetId: carry.activeSheetId ?? null,
       bgImage: validBg(carry.bgImage),
+      notes: validNotes(carry.notes),
     };
   } catch {
     return null;
@@ -243,6 +246,7 @@ function snapFromProject(p, fallbackPlane) {
     projectTemplateId: p?.projectTemplateId ?? null,
     measurements: [],
     bgImage: validBg(p?.bgImage),
+    notes: validNotes(p?.notes),
   };
 }
 
@@ -253,6 +257,7 @@ const projectFromSnap = (snap) => ({
   viewMode: snap.viewMode,
   ...(snap.drawObjects?.length ? { drawObjects: snap.drawObjects } : {}),
   ...(snap.bgImage && snap.bgImage.src.length <= BG_SAVE_LIMIT ? { bgImage: snap.bgImage } : {}),
+  ...(snap.notes?.length ? { notes: snap.notes } : {}),
 });
 
 function putLanguageCarry(project) {
@@ -386,6 +391,8 @@ export default function DatasheetConstructor() {
   const [showDims, setShowDims] = useState(false);
   // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
   const [bgImage, setBgImage] = useState(() => carry?.bgImage || null);
+  // Примечания листа: текстовые поля поверх чертежа (src/lib/sheetNotes.js).
+  const [notes, setNotes] = useState(() => carry?.notes || []);
   const [bgSelected, setBgSelected] = useState(false);
   const [bgCalibrating, setBgCalibrating] = useState(false);
   const aiRequestRef = useRef(null);
@@ -840,6 +847,13 @@ export default function DatasheetConstructor() {
     notify(tr("Картинка «{0}» добавлена подложкой. Задайте масштаб «По двум точкам», чтобы размеры были точными.", pic.name), "success");
   };
   const changeBg = (patch) => setBgImage((prev) => (prev ? { ...prev, ...patch } : prev));
+  // Новое примечание — внизу справа (над плашкой картинки), курсор сразу в нём.
+  const addNote = () => {
+    const id = makeNoteId();
+    setNotes((list) => [...list, { id, html: "", right: 12 + list.length * 16, bottom: (bgImage ? 52 : 12) + list.length * 16, w: 300, h: 150, cw: 0, ch: 0 }]);
+    setTimeout(() => document.querySelector(`[data-note="${id}"] [role=textbox]`)?.focus(), 50);
+  };
+
   const deleteBg = async () => {
     if (!(await confirmDialog({ title: tr("Удалить картинку?"), description: tr("Картинка «{0}» будет убрана с листа.", bgImage?.name || ""), confirmText: tr("Удалить") }))) return;
     setBgImage(null);
@@ -920,6 +934,7 @@ export default function DatasheetConstructor() {
       })),
       activeSheetId: currentSheetId,
       bgImage,
+      notes,
     });
     if (saved) {
       setLanguage(value);
@@ -1080,11 +1095,11 @@ export default function DatasheetConstructor() {
       if (exportsAllFigures(viewMode, figures.length)) {
         if (want.dxf) exportDxfMulti(figures, `${baseName}.dxf`, holes, activeIndex);
         if (want.plt) exportPltMulti(figures, `${baseName}.plt`, holes, activeIndex, pltOpts);
-        if (want.pdf) await exportDimensionsPdfMulti(figures, holes, activeIndex, `${baseName}.pdf`);
+        if (want.pdf) await exportDimensionsPdfMulti(figures, holes, activeIndex, `${baseName}.pdf`, { notes });
       } else {
         if (want.dxf) exportDxf(data, `${baseName}.dxf`, holes, splitOpts);
         if (want.plt) exportPlt(data, `${baseName}.plt`, holes, splitOpts, pltOpts);
-        if (want.pdf) await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color);
+        if (want.pdf) await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color, { notes });
       }
       if (want.xlsx) await exportSheetsXlsx(false, baseName);
     } catch (e) {
@@ -1278,11 +1293,11 @@ export default function DatasheetConstructor() {
 
   const exportDrawPdf = useCallback(async () => {
     try {
-      await exportDrawObjectsPdf(drawObjects, `datasheet_${data.model || "draw"}.pdf`);
+      await exportDrawObjectsPdf(drawObjects, `datasheet_${data.model || "draw"}.pdf`, { notes });
     } catch (e) {
       notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
     }
-  }, [drawObjects, data.model]);
+  }, [drawObjects, data.model, notes]);
   const handleDrawExport = async ({ scope, formats }) => {
     if (scope === "book") { await handleExportBook(formats); return; }
     if (formats.dxf) exportDrawDxf();
@@ -1528,14 +1543,14 @@ export default function DatasheetConstructor() {
   // ---- Вкладки и книги ----
   const captureSheet = () => ({
     figures, activeIndex, workPlane, viewMode, drawObjects,
-    drawSource: drawSourceRef.current, projectTemplateId, measurements, bgImage,
+    drawSource: drawSourceRef.current, projectTemplateId, measurements, bgImage, notes,
     modelHistory: modelHistoryRef.current, drawHistory: drawHistoryRef.current,
   });
   const emptySnap = () => ({
     figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane, viewMode: "model", drawObjects: [],
-    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImage: null,
+    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImage: null, notes: [],
   });
-  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !snap.bgImage);
+  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !snap.bgImage && !(snap.notes || []).length);
   const sheetSnap = (sheet) => (sheet.id === currentSheetId ? captureSheet() : sheet.snap || emptySnap());
   const applySheetSnap = (snap) => {
     const x = snap || emptySnap();
@@ -1551,6 +1566,7 @@ export default function DatasheetConstructor() {
     setProjectTemplateId(x.projectTemplateId ?? null);
     setMeasurements(x.measurements || []);
     setBgImage(x.bgImage || null);
+    setNotes(x.notes || []);
     setBgSelected(false);
     setBgCalibrating(false);
     setDrawSelectedIds([]);
@@ -2526,6 +2542,7 @@ export default function DatasheetConstructor() {
             <ModelViewer3D
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
+              onAddNote={addNote}
               bgImage={bgImage}
               bgSelected={bgSelected}
               onBgChange={(next) => setBgImage(next)}
@@ -2590,6 +2607,7 @@ export default function DatasheetConstructor() {
               </div>
             </div>
           )}
+          <SheetNotes notes={notes} onChange={setNotes} />
           <BackgroundImagePanel
             bg={bgImage}
             selected={bgSelected}

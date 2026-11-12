@@ -25,6 +25,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { generateHoles } from '@/lib/dxfHoles';
       export * as book from '@/lib/exportBook';
+      export * as notes from '@/lib/sheetNotes';
     `,
     resolveDir: root,
   },
@@ -541,4 +542,32 @@ test('fiqurun ölçüləri: yumru künclü düzbucaqlı, deşiklər sahədən ç
   assert.ok(Math.abs(m.perimeter - (2400 - 400 + 2 * Math.PI * 50)) < 2, `perimetr ${m.perimeter}`);
   const withHole = g.book.figureMetrics({ construction_type: 'linear', length_mm: 100, width_mm: 100 }, [{ cx: 0, cy: 0, r: 10 }]);
   assert.ok(Math.abs(withHole.area - (10000 - Math.PI * 100)) < 0.01);
+});
+
+// Vərəqin qeydləri: mətn və cədvəl.
+test('qeyd: Excel-dən kopyalanan mətn cədvələ çevrilir, HTML bloklara bölünür', () => {
+  assert.deepEqual(g.notes.tsvToTable('A\tB\n1\t2\n'), [['A', 'B'], ['1', '2']]);
+  assert.equal(g.notes.tsvToTable('sadə mətn\nikinci sətir'), null);
+  const html = '<p>Material: alüminium</p><p>Qalınlıq 2 mm</p><table><tbody><tr><td>Hissə</td><td>Say</td></tr><tr><td>A &amp; B</td><td>4</td></tr></tbody></table><ul><li>bir</li><li>iki</li></ul>';
+  assert.deepEqual(g.notes.noteBlocks(html), [
+    { type: 'text', text: 'Material: alüminium\nQalınlıq 2 mm' },
+    { type: 'table', rows: [['Hissə', 'Say'], ['A & B', '4']] },
+    { type: 'text', text: '• bir\n• iki' },
+  ]);
+  assert.ok(g.notes.noteIsEmpty({ html: '<p><br></p>' }));
+  assert.ok(g.notes.tableHtml([['<b>', 'x']]).includes('&lt;b&gt;'), 'xanadakı mətn HTML kimi icra olunmur');
+  const valid = g.notes.validNotes([{ id: 'n1', html: 'x', w: 10, h: 5 }, { html: 'id yoxdur' }, null]);
+  assert.equal(valid.length, 1);
+  assert.equal(valid[0].w, g.notes.NOTE_MIN_W);
+});
+
+test('qeyd: Excel-də vərəqin sonunda, ədədlər ədəd kimi; yalnız qeydi olan vərəq boş sayılmır', () => {
+  const html = '<p>Qeyd mətni</p>' + g.notes.tableHtml([['Hissə', 'Say'], ['A', '4']]);
+  const entries = [{ name: 'V1', snap: { figures: [], viewMode: 'model', notes: [{ id: 'n1', html }] } }];
+  assert.equal(g.book.sheetKind(entries[0].snap), 'draw');
+  const { sheets } = g.book.bookTables(entries, { bookName: 'K' });
+  const rows = sheets[0].rows;
+  const at = rows.findIndex((r) => r[0] === 'Примечание' || r[0] === 'Qeyd');
+  assert.ok(at > 0);
+  assert.deepEqual(rows.slice(at + 1), [['Qeyd mətni'], ['Hissə', 'Say'], ['A', 4]]);
 });

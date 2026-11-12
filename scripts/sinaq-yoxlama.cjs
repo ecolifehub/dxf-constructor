@@ -136,6 +136,18 @@ async function ui() {
   check('şəkil altlıq kimi idxal olunur', width > 0 && await shown.count() === 1, `en ${width} mm`);
   await shot(page, 'ui-4-altliq');
 
+  // Vərəqə qeyd əlavə olunur, Excel-dən cədvəl yapışdırılır.
+  await main.getByRole('button', { name: /^(Qeyd|Примечание)$/ }).click();
+  const note = page.getByRole('textbox', { name: /Qeydin mətni|Текст примечания/ });
+  await page.keyboard.type('Yoxlama qeydi');
+  await note.evaluate((el) => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'Hissə\tSay\nA\t4\n');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  check('qeyd əlavə olunur, cədvəl yapışdırılır', await note.locator('td').count() === 4);
+  await shot(page, 'ui-5-qeyd');
+
   // Kitab PDF və Excel kimi ixrac olunur: «İxrac» menyusu → «Bütün kitab».
   const files = [];
   page.on('download', (d) => files.push(d));

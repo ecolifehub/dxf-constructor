@@ -6,6 +6,7 @@ import { computeFigureExport, pieceBounds } from "./figureExport";
 import { getContours, roundedContourPoints } from "./dxfHoles";
 import { objectMetrics, isCircleObject } from "./drawObjects";
 import { tr } from "@/lib/i18n";
+import { noteBlocks } from "./sheetNotes";
 
 const num = (v) => Number(v) || 0;
 const r1 = (v) => Math.round(num(v) * 10) / 10;
@@ -20,6 +21,8 @@ export function sheetKind(snap) {
   if (snap?.viewMode === "draw" && objects.length) return "draw";
   if (figures.length) return "model";
   if (objects.length) return "draw";
+  // Лист только с примечаниями — страница с рамкой и примечаниями.
+  if ((snap?.notes || []).some((n) => noteBlocks(n.html).length)) return "draw";
   return "empty";
 }
 
@@ -120,10 +123,11 @@ export async function exportBookPdf(entries, { bookName = "", filename = "book.p
     const kind = sheetKind(e.snap);
     if (kind === "empty") continue;
     const subtitle = bookName ? `${bookName} · ${e.name}` : e.name;
-    if (kind === "draw") await exportDrawObjectsPdf(visibleObjects(e.snap), null, { pdf, subtitle });
+    const notes = e.snap.notes || [];
+    if (kind === "draw") await exportDrawObjectsPdf(visibleObjects(e.snap), null, { pdf, subtitle, notes });
     else {
       const figures = e.snap.figures.filter((f) => !figureIsEmpty(f));
-      await exportDimensionsPdfMulti(figures, [], -1, null, { pdf, subtitle });
+      await exportDimensionsPdfMulti(figures, [], -1, null, { pdf, subtitle, notes });
     }
     pages++;
   }
@@ -198,6 +202,16 @@ export function bookTables(entries, { bookName = "" } = {}) {
     } else {
       rows.push([tr("Лист пуст.")]);
     }
+    // Примечания листа: текст по строкам, таблицы — как есть.
+    (e.snap.notes || []).forEach((n, i, all) => {
+      const blocks = noteBlocks(n.html);
+      if (!blocks.length) return;
+      rows.push([], [all.length > 1 ? tr("Примечание {0}", i + 1) : tr("Примечание")]);
+      for (const b of blocks) {
+        if (b.type === "text") rows.push(...b.text.split("\n").map((line) => [line]));
+        else rows.push(...b.rows.map((r) => r.map((c) => (/^-?\d+([.,]\d+)?$/.test(c) ? Number(c.replace(",", ".")) : c))));
+      }
+    });
     sheets.push({ name: e.name, rows });
   }
   return { summary, sheets };

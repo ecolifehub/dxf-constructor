@@ -7,6 +7,7 @@ import { getContours, roundedContourPoints } from "./dxfHoles";
 import { computeFigureExport, pieceBounds } from "./figureExport";
 import { objectPolyline, objectMetrics, isCircleObject } from "./drawObjects";
 import { tr } from "@/lib/i18n";
+import { noteBlocks } from "./sheetNotes";
 
 const num = (v) => Number(v) || 0;
 
@@ -100,6 +101,75 @@ function centerPts(pts) {
   const minY = Math.min(...ys), maxY = Math.max(...ys);
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
   return pts.map((p) => ({ x: p.x - cx, y: p.y - cy }));
+}
+
+// Примечания листа в рамке чертежа: то же место от правого нижнего угла, что и
+// на экране (в долях области чертежа). Высота — по содержимому.
+const NOTE_FONT = 7, NOTE_LINE = 3;
+function drawNotes(pdf, notes, frame) {
+  for (const note of notes || []) {
+    const blocks = noteBlocks(note.html);
+    if (!blocks.length) continue;
+    const cw = note.cw || 1000, ch = note.ch || 700;
+    const w = Math.min(frame.w - 4, Math.max(50, (frame.w * note.w) / cw));
+    const inner = w - 4;
+    pdf.setFont("Roboto", "normal");
+    pdf.setFontSize(NOTE_FONT);
+    // Сначала раскладка: строки текста и строки таблиц с высотой.
+    const layout = [];
+    let hNeed = 2;
+    for (const b of blocks) {
+      if (b.type === "text") {
+        const lines = pdf.splitTextToSize(b.text, inner);
+        layout.push({ type: "text", lines });
+        hNeed += lines.length * NOTE_LINE + 1;
+      } else {
+        const cols = b.rows[0]?.length || 1;
+        const colW = inner / cols;
+        const rows = b.rows.map((r) => {
+          const cells = r.map((c) => pdf.splitTextToSize(String(c || ""), colW - 1.5));
+          return { cells, h: Math.max(1, ...cells.map((c) => c.length)) * NOTE_LINE + 1 };
+        });
+        layout.push({ type: "table", rows, colW });
+        hNeed += rows.reduce((s, r) => s + r.h, 0) + 2;
+      }
+    }
+    const h = Math.min(frame.h - 4, Math.max(hNeed, (frame.h * note.h) / ch));
+    const right = Math.min((frame.w * note.right) / cw, frame.w - w - 2);
+    const bottom = Math.min((frame.h * note.bottom) / ch, frame.h - h - 2);
+    const x = frame.x + frame.w - Math.max(2, right) - w;
+    const y = frame.y + frame.h - Math.max(2, bottom) - h;
+    pdf.setFillColor(255, 255, 255);
+    pdf.setDrawColor(150);
+    pdf.setLineWidth(0.2);
+    pdf.rect(x, y, w, h, "FD");
+    pdf.setTextColor(30);
+    let cy = y + 2;
+    for (const item of layout) {
+      if (cy > y + h - 1) break;
+      if (item.type === "text") {
+        for (const line of item.lines) {
+          if (cy + NOTE_LINE > y + h) break;
+          pdf.text(line, x + 2, cy + NOTE_LINE - 0.7);
+          cy += NOTE_LINE;
+        }
+        cy += 1;
+      } else {
+        cy += 0.5;
+        for (const row of item.rows) {
+          if (cy + row.h > y + h) break;
+          row.cells.forEach((lines, ci) => {
+            const cx = x + 2 + ci * item.colW;
+            pdf.rect(cx, cy, item.colW, row.h);
+            lines.forEach((line, li) => pdf.text(line, cx + 0.8, cy + (li + 1) * NOTE_LINE - 0.4));
+          });
+          cy += row.h;
+        }
+        cy += 1.5;
+      }
+    }
+    pdf.setTextColor(0);
+  }
 }
 
 function getContourData(data, holes = [], splitOpts = null) {
@@ -292,6 +362,7 @@ export async function exportDimensionsPdf(data, holes = [], splitOpts = null, fi
     }
   }
   pdf.setTextColor(0);
+  drawNotes(pdf, opts?.notes, { x: drawX, y: drawY, w: drawW, h: drawH });
 
   let tableY = drawY + drawH + 8;
   pdf.setFontSize(10);
@@ -394,6 +465,7 @@ export async function exportDrawObjectsPdf(objects = [], filename = "datasheet.p
   pdf.text(tr("{0} мм", geomW.toFixed(1)), sx((bounds.minX + bounds.maxX) / 2), sy(bounds.minY) + 5, { align: "center" });
   pdf.text(tr("{0} мм", geomH.toFixed(1)), sx(bounds.minX) - 2, sy((bounds.minY + bounds.maxY) / 2), { angle: 90 });
   pdf.setTextColor(0);
+  drawNotes(pdf, opts?.notes, { x: drawX, y: drawY, w: drawW, h: drawH });
 
   let tableY = drawY + drawH + 8;
   pdf.setFontSize(10);
@@ -580,6 +652,8 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
     pdf.setDrawColor(sc.r, sc.g, sc.b);
     pdf.circle(sx(c.cx), sy(c.cy), Math.max(c.r * scale, 0.3));
   }
+
+  drawNotes(pdf, opts?.notes, { x: drawX, y: drawY, w: drawW, h: drawH });
 
   // Таблица технических данных
   let tableY = drawY + drawH + 6;

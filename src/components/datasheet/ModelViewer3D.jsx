@@ -1,4 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
+import { StickyNote } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
 import { getContours } from "@/lib/dxfHoles";
@@ -240,6 +241,7 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
 }
 
 export default function ModelViewer3D({
+  onAddNote = null,
   figures = [],
   activeIndex = 0,
   holes: vizHoles = [], cutLines: vizCutLines = [], pieces: vizPieces = [], selectedPieces: vizSelectedPieces = [],
@@ -3070,6 +3072,16 @@ export default function ModelViewer3D({
         >
           {tr("Линейка")}
         </button>
+        {onAddNote && (
+          <button
+            type="button"
+            onClick={onAddNote}
+            title={tr("Добавить примечание: текстовое поле на листе (можно вставить таблицу)")}
+            className="flex items-center gap-1 rounded border border-zinc-300 bg-white px-1.5 py-0.5 font-medium text-zinc-600 hover:bg-zinc-50"
+          >
+            <StickyNote className="h-3 w-3" />{tr("Примечание")}
+          </button>
+        )}
         <span className="px-1 text-zinc-500">{tr("Сетка")}</span>
         {["mm", "cm"].map((u) => (
           <button
