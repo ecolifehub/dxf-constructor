@@ -506,6 +506,56 @@ export default function DatasheetConstructor() {
     });
   }, []);
 
+  // Несколько выделенных фигур модели (id); пусто — выделена только активная.
+  const [figSelIds, setFigSelIds] = useState([]);
+  const selectedFigureIndices = (() => {
+    const ids = figSelIds.filter((id) => figures.some((f) => f.id === id));
+    if (ids.length > 1) return figures.map((f, i) => (ids.includes(f.id) ? i : -1)).filter((i) => i >= 0);
+    return figures[activeIndex] ? [activeIndex] : [];
+  })();
+  const selectedFigureIdList = selectedFigureIndices.map((i) => figures[i].id);
+  // mode: single — только она; toggle — Ctrl; keep — активной, выделение не трогать; clear.
+  const pickFigure = (fi, mode = "single") => {
+    if (mode === "clear") { setFigSelIds([]); return; }
+    const id = figures[fi]?.id;
+    if (!id) return;
+    if (mode === "toggle") {
+      const cur = selectedFigureIdList;
+      const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+      setFigSelIds(next.length > 1 ? next : []);
+      const activeId = cur.includes(id) ? next[next.length - 1] : id;
+      const ai = figures.findIndex((f) => f.id === activeId);
+      if (ai >= 0) setActiveIndex(ai);
+      return;
+    }
+    if (mode !== "keep") setFigSelIds([]);
+    setActiveIndex(fi);
+  };
+  const pickFigures = (indices, additive) => {
+    const ids = indices.map((i) => figures[i]?.id).filter(Boolean);
+    const all = additive ? [...new Set([...selectedFigureIdList, ...ids])] : ids;
+    if (!all.length) { if (!additive) setFigSelIds([]); return; }
+    setFigSelIds(all.length > 1 ? all : []);
+    const ai = figures.findIndex((f) => f.id === all[all.length - 1]);
+    if (ai >= 0) setActiveIndex(ai);
+  };
+  const deleteSelectedRef = useRef(null);
+  const colorSelectedFigures = (color) => {
+    const ids = new Set(selectedFigureIdList);
+    setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, color } : f)));
+  };
+  const deleteSelectedFigures = () => {
+    if (selectedFigureIndices.length <= 1) { deleteFigure(activeIndex); return; }
+    const ids = new Set(selectedFigureIdList);
+    setFigures((prev) => {
+      const rest = prev.filter((f) => !ids.has(f.id));
+      return rest.length ? rest : [makeFigure(EMPTY_DATA)];
+    });
+    setFigSelIds([]);
+    setActiveIndex(0);
+  };
+  deleteSelectedRef.current = deleteSelectedFigures;
+
   const updateFigureExportState = useCallback((idx, patch) => {
     setFigures((prev) => {
       if (!prev[idx]) return prev;
@@ -578,11 +628,11 @@ export default function DatasheetConstructor() {
       if (vizData.selectedLineIndex != null && vizData.selectedLineIndex >= 0) return;
       if (drawMode) return;
       e.preventDefault();
-      deleteFigure(activeIndex);
+      deleteSelectedRef.current?.();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [vizData.selectedPieceIndex, vizData.selectedLineIndex, activeIndex, deleteFigure, drawMode]);
+  }, [vizData.selectedPieceIndex, vizData.selectedLineIndex, drawMode]);
 
   const loadTemplates = useCallback(async () => {
     try {
@@ -975,11 +1025,11 @@ export default function DatasheetConstructor() {
         setDrawSelectedVertex(null);
       }
     } else {
-      const f = figures[activeIndex];
-      if (!f || isEmptyFigures([f])) { notify(tr("Сначала выберите фигуру."), "info"); return; }
-      clipRef.current = { kind: "figures", figures: serializeFigures([f]) };
-      count = 1;
-      if (cut) deleteFigure(activeIndex);
+      const figs = selectedFigureIndices.map((i) => figures[i]).filter((f) => f && !isEmptyFigures([f]));
+      if (!figs.length) { notify(tr("Сначала выберите фигуру."), "info"); return; }
+      clipRef.current = { kind: "figures", figures: serializeFigures(figs) };
+      count = figs.length;
+      if (cut) deleteSelectedFigures();
     }
     setClipInfo({ kind: clipRef.current.kind, count });
     try { navigator.clipboard?.writeText(CLIP_MARK).catch(() => {}); } catch { /* буфер ОС недоступен — вставка из меню всё равно работает */ }
@@ -1025,6 +1075,7 @@ export default function DatasheetConstructor() {
     }
     setFigures([...keep, ...placed]);
     setActiveIndex(keep.length + placed.length - 1);
+    setFigSelIds(placed.length > 1 ? placed.map((f) => f.id) : []);
     setReverseError("");
   };
   // Правый щелчок на чертеже: объект/фигура под курсором выделяется, меню у курсора.
@@ -1034,7 +1085,7 @@ export default function DatasheetConstructor() {
       if (hit?.kind === "object" && !drawSelectedIds.includes(hit.id)) setDrawSelectedIds([hit.id]);
       hasSel = !!hit || drawSelectedIds.length > 0;
     } else {
-      if (hit?.kind === "figure") setActiveIndex(hit.index);
+      if (hit?.kind === "figure") pickFigure(hit.index, selectedFigureIdList.includes(figures[hit.index]?.id) ? "keep" : "single");
       hasSel = hit?.kind === "figure" || !isEmptyFigures([figures[activeIndex]].filter(Boolean));
     }
     setCtxMenu({ x, y, mm, hasSel });
@@ -1878,6 +1929,7 @@ export default function DatasheetConstructor() {
     setMeasurements(x.measurements || []);
     setBgImages(x.bgImages || []);
     setNotes(x.notes || []);
+    setFigSelIds([]);
     setBgSelectedId(null);
     setBgCalibrating(false);
     setDrawSelectedIds([]);
@@ -2452,6 +2504,9 @@ export default function DatasheetConstructor() {
               figures={figures}
               activeIndex={activeIndex}
               onSelectFigure={setActiveIndex}
+              selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
+              onPickFigure={pickFigure}
+              onPickFigures={pickFigures}
               onUpdateTransform={updateTransform}
               onUpdateWorkPlane={updateWorkPlane}
               holes={vizData.holes}
@@ -2626,7 +2681,8 @@ export default function DatasheetConstructor() {
               onChange={setData}
               figures={figures}
               activeIndex={activeIndex}
-              onSelectFigure={setActiveIndex}
+              onSelectFigure={(i, e) => pickFigure(i, e && (e.ctrlKey || e.metaKey) ? "toggle" : "single")}
+              selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
               onAddFigure={addFigure}
               onAddShape={addShapeFigure}
               onDeleteFigure={deleteFigure}
@@ -2887,7 +2943,7 @@ export default function DatasheetConstructor() {
             <div className="flex items-center gap-1.5 flex-wrap">
               <button
                 type="button"
-                onClick={() => updateFigureColor(activeIndex, null)}
+                onClick={() => colorSelectedFigures(null)}
                 className={`w-6 h-6 rounded-full border-2 ${activeFigure?.color == null ? "border-zinc-900 ring-2 ring-zinc-300" : "border-zinc-200"}`}
                 style={{ background: "repeating-conic-gradient(#e5e7eb 0% 25%, #ffffff 0% 50%) 50% / 8px 8px" }}
                 title={tr("Авто")}
@@ -2896,7 +2952,7 @@ export default function DatasheetConstructor() {
                 <button
                   key={c}
                   type="button"
-                  onClick={() => updateFigureColor(activeIndex, c)}
+                  onClick={() => colorSelectedFigures(c)}
                   className={`w-6 h-6 rounded-full border-2 ${activeFigure?.color === c ? "border-zinc-900 ring-2 ring-zinc-300" : "border-white"}`}
                   style={{ background: c }}
                   title={c}
@@ -2905,7 +2961,7 @@ export default function DatasheetConstructor() {
               <input
                 type="color"
                 value={activeFigure?.color || DEFAULT_FIGURE_COLOR}
-                onChange={(e) => updateFigureColor(activeIndex, e.target.value)}
+                onChange={(e) => colorSelectedFigures(e.target.value)}
                 className="w-7 h-7 rounded border border-zinc-300 cursor-pointer p-0 bg-white"
                 title={tr("Свой цвет")}
               />
@@ -2921,7 +2977,8 @@ export default function DatasheetConstructor() {
             onChange={setData}
             figures={figures}
             activeIndex={activeIndex}
-            onSelectFigure={setActiveIndex}
+            onSelectFigure={(i, e) => pickFigure(i, e && (e.ctrlKey || e.metaKey) ? "toggle" : "single")}
+            selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
             onAddFigure={addFigure}
             onAddShape={addShapeFigure}
             onDeleteFigure={deleteFigure}
@@ -2952,6 +3009,9 @@ export default function DatasheetConstructor() {
               figures={figures}
               activeIndex={activeIndex}
               onSelectFigure={setActiveIndex}
+              selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
+              onPickFigure={pickFigure}
+              onPickFigures={pickFigures}
               onUpdateTransform={updateTransform}
               onUpdateWorkPlane={updateWorkPlane}
               holes={vizData.holes}
@@ -3089,7 +3149,7 @@ export default function DatasheetConstructor() {
           <div className="absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-zinc-500 pointer-events-none">
             {drawMode
               ? tr("Вид сверху · ЛКМ — выделить или изменить · нажатое колесо — сдвиг листа")
-              : (hideModel || data.view_angle === "top") ? tr("ЛКМ — перетащить фигуру · линии/детали · ПКМ — вращение вида · нажатое колесо — сдвиг") : tr("Перетащите мышью для вращения модели · нажатое колесо — сдвиг")}
+              : (hideModel || data.view_angle === "top") ? tr("ЛКМ — перетащить фигуру · линии/детали · ПКМ — вращение вида · нажатое колесо — сдвиг · Ctrl или рамка — несколько фигур") : tr("Перетащите мышью для вращения модели · нажатое колесо — сдвиг")}
           </div>
         </main>
 

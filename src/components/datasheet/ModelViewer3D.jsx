@@ -3,6 +3,7 @@ import { Ruler, StickyNote } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
 import { generateHoles, getContours, roundedContourPoints } from "@/lib/dxfHoles";
+import { figureBounds } from "@/lib/placement";
 import { computeFigurePieces } from "@/lib/figurePieces";
 import { transformPiece } from "@/lib/pieceTransform";
 import { pointInPolygon } from "@/lib/dxfSplit";
@@ -256,6 +257,9 @@ export default function ModelViewer3D({
   orthoMode = false,
   interactionRef = null,
   onSelectFigure = () => {},
+  selectedFigureIds = [],
+  onPickFigure = null,
+  onPickFigures = null,
   onUpdateTransform = () => {},
   onUpdateWorkPlane = () => {},
   workPlane = { width: 1222, height: 2444 },
@@ -316,9 +320,15 @@ export default function ModelViewer3D({
   const rebuildBg = () => {
     const st = stateRef.current;
     const scene = st.scene;
-    if (!scene) return;
+    const back = st.backScene;
+    if (!scene || !back) return;
+    if (st.bgFrameGroup) {
+      scene.remove(st.bgFrameGroup);
+      st.bgFrameGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+      st.bgFrameGroup = null;
+    }
     if (st.bgGroup) {
-      scene.remove(st.bgGroup);
+      back.remove(st.bgGroup);
       st.bgGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
       st.bgGroup = null;
     }
@@ -353,20 +363,24 @@ export default function ModelViewer3D({
       group.add(mesh);
     });
     const bg = list.find((b) => b.id === st.bgSelectedId);
+    // Рамка и углы выделенной картинки — поверх всего (в основной сцене).
+    const frameGroup = new THREE.Group();
     if (bg) {
       const pts = bgCorners(bg).map((c) => new THREE.Vector3(c.x * cs, y + 0.5, c.y * cs));
       const frame = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false, depthWrite: false }));
       frame.renderOrder = 13;
-      group.add(frame);
+      frameGroup.add(frame);
       if (!bg.locked) {
         const handles = new THREE.Points(new THREE.BufferGeometry().setFromPoints(pts), new THREE.PointsMaterial({ color: 0x2563eb, size: 9, sizeAttenuation: false, depthTest: false, depthWrite: false }));
         handles.renderOrder = 14;
-        group.add(handles);
+        frameGroup.add(handles);
       }
     }
     group.renderOrder = -0.8;
-    scene.add(group);
+    back.add(group);
     st.bgGroup = group;
+    scene.add(frameGroup);
+    st.bgFrameGroup = frameGroup;
   };
   useEffect(() => {
     rebuildBg();
@@ -713,6 +727,12 @@ export default function ModelViewer3D({
 
     stateRef.current.renderer = renderer;
     stateRef.current.scene = scene;
+    // Задний слой: рабочая плоскость и картинки-подложки. Рисуется первым, а
+    // всё остальное (фигуры, линии DXF, рисунок) — поверх него.
+    stateRef.current.backScene = new THREE.Scene();
+    // Фон — у заднего слоя: основная сцена рисуется поверх без очистки.
+    stateRef.current.backScene.background = scene.background;
+    scene.background = null;
     stateRef.current.camera = camera;
 
     const basePos = va.pos;
@@ -796,6 +816,12 @@ export default function ModelViewer3D({
         );
         ug.minor.visible = px >= 4;
         ug.major.visible = px * 10 >= 4;
+      }
+      renderer.autoClear = false;
+      renderer.clear();
+      if (stateRef.current.backScene) {
+        renderer.render(stateRef.current.backScene, camera);
+        renderer.clearDepth();
       }
       renderer.render(scene, camera);
       updateRulers(camera, rect);
@@ -1125,6 +1151,23 @@ export default function ModelViewer3D({
         if (hit) inside++;
       }
       return inside % 2 === 1;
+    };
+    // Щелчок по фигуре: Ctrl — добавить/убрать из выделения; по одной из
+    // выделенных — тянутся все выделенные; иначе — только она.
+    const startFigurePick = (fi, e, startScene) => {
+      const st = stateRef.current;
+      const figs = st.figures || figures;
+      const ids = st.selectedFigureIds || [];
+      if ((e.ctrlKey || e.metaKey) && st.onPickFigure) { st.onPickFigure(fi, "toggle"); return; }
+      const inGroup = ids.length > 1 && ids.includes(figs[fi]?.id);
+      if (st.onPickFigure) st.onPickFigure(fi, inGroup ? "keep" : "single");
+      else onSelectFigure(fi);
+      const group = inGroup ? figs.map((f, i) => (ids.includes(f.id) ? i : -1)).filter((i) => i >= 0) : [fi];
+      st.draggingFigure = {
+        index: fi,
+        startScene,
+        starts: group.map((i) => ({ i, x: Number(figs[i]?.transform?.offsetX) || 0, y: Number(figs[i]?.transform?.offsetY) || 0 })),
+      };
     };
     // Фигура макета под точкой плана (мм): верхняя — последняя в списке.
     const figureIndexAt = (pm) => {
@@ -1618,20 +1661,16 @@ export default function ModelViewer3D({
           const mmY = -sxx * sin + syy * cos;
           if (onFigureMaterial(fig.data, { x: mmX, y: mmY })) {
             deselectBg();
-            onSelectFigure(fi);
-            stateRef.current.draggingFigure = {
-              index: fi,
-              startScene: { x: s.x, z: s.z },
-              startOffset: { offsetX: ox, offsetY: oy },
-            };
+            startFigurePick(fi, e, { x: s.x, z: s.z });
             return;
           }
         }
-        // Пустое место: картинка-подложка выделяется щелчком, выделенная — тянется.
+        // Пустое место: выделенная картинка-подложка тянется; иначе — рамка
+        // выделения фигур (щелчок без протяжки выделяет картинку или снимает выделение).
         if (startBgMove(pm)) return;
         const hitBg = bgUnder(pm);
-        if (hitBg) stateRef.current.onBgSelect?.(hitBg.id);
-        else deselectBg();
+        if (!hitBg) deselectBg();
+        stateRef.current.figBox = { startClient: { x: e.clientX, y: e.clientY }, startPm: pm, additive: !!(e.ctrlKey || e.metaKey), bgClick: hitBg?.id || null, active: false };
         return;
       }
       // 3D iso/front/side: try figure pick first, then orbit on empty space
@@ -1646,14 +1685,7 @@ export default function ModelViewer3D({
             obj = obj.parent;
           }
           if (fi != null) {
-            onSelectFigure(fi);
-            const f = (stateRef.current.figures || figures)[fi] || {};
-            const t = f.transform || {};
-            stateRef.current.draggingFigure = {
-              index: fi,
-              startScene: { x: s3.x, z: s3.z },
-              startOffset: { offsetX: Number(t.offsetX) || 0, offsetY: Number(t.offsetY) || 0 },
-            };
+            startFigurePick(fi, e, { x: s3.x, z: s3.z });
             return;
           }
         }
@@ -1692,6 +1724,26 @@ export default function ModelViewer3D({
       }
       // Рамка выделения: слева направо — сплошная (объекты целиком внутри),
       // справа налево — пунктир (всё, что рамка задевает), как в CAD.
+      const fb = stateRef.current.figBox;
+      if (fb) {
+        const dx = e.clientX - fb.startClient.x, dy = e.clientY - fb.startClient.y;
+        if (!fb.active && Math.hypot(dx, dy) < 4) return;
+        fb.active = true;
+        const box = selectBoxRef.current;
+        if (box) {
+          const r = renderer.domElement.getBoundingClientRect();
+          const crossing = dx < 0;
+          box.style.display = "block";
+          box.style.left = `${Math.min(e.clientX, fb.startClient.x) - r.left}px`;
+          box.style.top = `${Math.min(e.clientY, fb.startClient.y) - r.top}px`;
+          box.style.width = `${Math.abs(dx)}px`;
+          box.style.height = `${Math.abs(dy)}px`;
+          box.style.borderStyle = crossing ? "dashed" : "solid";
+          box.style.borderColor = crossing ? "#16a34a" : "#2563eb";
+          box.style.background = crossing ? "rgba(22,163,74,0.08)" : "rgba(37,99,235,0.08)";
+        }
+        return;
+      }
       const bs = stateRef.current.boxSelect;
       if (bs) {
         const dx = e.clientX - bs.startClient.x, dy = e.clientY - bs.startClient.y;
@@ -1790,7 +1842,7 @@ export default function ModelViewer3D({
       }
       if (stateRef.current.drawMode) {
         const st = stateRef.current;
-        const busy = st.dragging || st.draggingFigure || st.draggingVertex != null || st.draggingObject != null || st.groupDrag || st.measureStart || st.offsetDrag || st.pan || st.moveAll;
+        const busy = st.dragging || st.draggingFigure || st.draggingVertex != null || st.draggingObject != null || st.groupDrag || st.figBox || st.measureStart || st.offsetDrag || st.pan || st.moveAll;
         if (!busy) {
           const dom = renderer.domElement;
           const rect = dom.getBoundingClientRect();
@@ -2047,28 +2099,41 @@ export default function ModelViewer3D({
         if (!s) return;
         const df = stateRef.current.draggingFigure;
         const cs = stateRef.current.commonScale || 1;
-        const dx = (s.x - df.startScene.x) / cs;
-        const dz = (s.z - df.startScene.z) / cs;
-        let nx = df.startOffset.offsetX + dx;
-        let ny = df.startOffset.offsetY + dz;
+        let dx = (s.x - df.startScene.x) / cs;
+        let dz = (s.z - df.startScene.z) / cs;
         const wp = stateRef.current.workPlane || {};
         const wpW = Number(wp.width) || 0;
         const wpH = Number(wp.height) || 0;
+        const figs = stateRef.current.figures || figures;
+        // Один сдвиг для всей группы: никто не выходит за лист, взаимное
+        // расположение не меняется.
+        const lim = (so) => {
+          const b = getMmBounds(figs[so.i]?.data);
+          const lo = (stateRef.current.layoutOffsets || [])[so.i] || { x: 0, y: 0 };
+          return {
+            x: Math.max(wpW / 2 - (b.maxX - b.minX) / 2 - Math.abs(lo.x), 0),
+            y: Math.max(wpH / 2 - (b.maxY - b.minY) / 2 - Math.abs(lo.y), 0),
+          };
+        };
         if (wpW > 0 && wpH > 0) {
-          const fig = (stateRef.current.figures || figures)[df.index];
-          const b = getMmBounds(fig?.data);
-          const hw = (b.maxX - b.minX) / 2;
-          const hh = (b.maxY - b.minY) / 2;
-          const lo = (stateRef.current.layoutOffsets || [])[df.index] || { x: 0, y: 0 };
-          const limX = Math.max(wpW / 2 - hw - Math.abs(lo.x), 0);
-          const limY = Math.max(wpH / 2 - hh - Math.abs(lo.y), 0);
-          nx = Math.max(-limX, Math.min(limX, nx));
-          ny = Math.max(-limY, Math.min(limY, ny));
+          let x0 = -Infinity, x1 = Infinity, y0 = -Infinity, y1 = Infinity;
+          for (const so of df.starts) {
+            const l = lim(so);
+            x0 = Math.max(x0, -l.x - so.x); x1 = Math.min(x1, l.x - so.x);
+            y0 = Math.max(y0, -l.y - so.y); y1 = Math.min(y1, l.y - so.y);
+          }
+          if (x0 <= x1) dx = Math.max(x0, Math.min(x1, dx));
+          if (y0 <= y1) dz = Math.max(y0, Math.min(y1, dz));
         }
-        onUpdateTransform(df.index, {
-          offsetX: Math.round(nx * 100) / 100,
-          offsetY: Math.round(ny * 100) / 100,
-        });
+        for (const so of df.starts) {
+          let nx = so.x + dx, ny = so.y + dz;
+          if (wpW > 0 && wpH > 0 && df.starts.length === 1) {
+            const l = lim(so);
+            nx = Math.max(-l.x, Math.min(l.x, nx));
+            ny = Math.max(-l.y, Math.min(l.y, ny));
+          }
+          onUpdateTransform(so.i, { offsetX: Math.round(nx * 100) / 100, offsetY: Math.round(ny * 100) / 100 });
+        }
         return;
       }
       if (stateRef.current.dragMode === "line" || stateRef.current.dragMode === "piece") {
@@ -2116,6 +2181,32 @@ export default function ModelViewer3D({
         const live = st.bgLive;
         st.bgLive = null;
         if (live) st.onBgChange?.(live);
+        return;
+      }
+      const fb = stateRef.current.figBox;
+      if (fb) {
+        const st = stateRef.current;
+        st.figBox = null;
+        if (selectBoxRef.current) selectBoxRef.current.style.display = "none";
+        const end = fb.active ? planMm(e) : null;
+        if (end && fb.startPm) {
+          // Слева направо — фигуры целиком внутри, справа налево — все задетые.
+          const crossing = e.clientX < fb.startClient.x;
+          const r0 = { x0: Math.min(fb.startPm.x, end.x), x1: Math.max(fb.startPm.x, end.x), y0: Math.min(fb.startPm.y, end.y), y1: Math.max(fb.startPm.y, end.y) };
+          const picked = [];
+          (st.figures || figures).forEach((f, i) => {
+            const b = figureBounds(f);
+            if (!b) return;
+            const inside = b.minX >= r0.x0 && b.maxX <= r0.x1 && b.minY >= r0.y0 && b.maxY <= r0.y1;
+            const touch = b.maxX >= r0.x0 && b.minX <= r0.x1 && b.maxY >= r0.y0 && b.minY <= r0.y1;
+            if (crossing ? touch : inside) picked.push(i);
+          });
+          st.onPickFigures?.(picked, fb.additive);
+        } else if (fb.bgClick) {
+          st.onBgSelect?.(fb.bgClick);
+        } else if (!fb.additive) {
+          st.onPickFigure?.(null, "clear");
+        }
         return;
       }
       const bs = stateRef.current.boxSelect;
@@ -2417,7 +2508,7 @@ export default function ModelViewer3D({
 
     // work plane boundary (material sheet)
     if (stateRef.current.workPlaneGroup) {
-      scene.remove(stateRef.current.workPlaneGroup);
+      (stateRef.current.backScene || scene).remove(stateRef.current.workPlaneGroup);
       stateRef.current.workPlaneGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
     }
     const wpGroup = new THREE.Group();
@@ -2448,7 +2539,7 @@ export default function ModelViewer3D({
     fill.material.depthTest = false; fill.material.depthWrite = false;
     border.material.depthTest = false; border.material.depthWrite = false;
     wpGroup.renderOrder = -1;
-    scene.add(wpGroup);
+    (stateRef.current.backScene || scene).add(wpGroup);
     stateRef.current.workPlaneGroup = wpGroup;
 
     // Угол рабочей плоскости, который на экране левый верхний: от него идут сетка
@@ -2540,7 +2631,7 @@ export default function ModelViewer3D({
       parent.rotation.y = -a;
       parent.position.set((Number(t.offsetX) || 0) * commonScale, 0, (Number(t.offsetY) || 0) * commonScale);
       parent.visible = !hideModel;
-      if (!hideModel && fi !== activeIndex) {
+      if (!hideModel && fi !== activeIndex && !selectedFigureIds.includes(f.id)) {
         parent.traverse((o) => {
           if (o.material) {
             const mats = Array.isArray(o.material) ? o.material : [o.material];
@@ -2552,12 +2643,6 @@ export default function ModelViewer3D({
           }
         });
       }
-      // Фигуры рисуются в прозрачной очереди после плоскости и подложек
-      // (у тех renderOrder меньше), поэтому подложка не ложится поверх фигуры.
-      parent.traverse((o) => {
-        if (!o.material) return;
-        (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { m.transparent = true; });
-      });
       scene.add(parent);
       stateRef.current.figGroups.push(parent);
       overallBox.union(new THREE.Box3().setFromObject(parent));
@@ -2925,7 +3010,7 @@ export default function ModelViewer3D({
         for (let fi = 0; fi < figures.length; fi++) {
           const fig = figures[fi];
           const fc = fig.color ? parseInt(fig.color.slice(1), 16) : null;
-          const isActive = fi === activeIndex;
+          const isActive = fi === activeIndex || selectedFigureIds.includes(fig.id);
           // В режиме рисования контуры всех фигур рисуем одинаково ярко: смена
           // активной фигуры (например, после смещения) не гасит оригинал.
           const sameTone = drawMode && fc == null;
@@ -3179,12 +3264,15 @@ export default function ModelViewer3D({
     rebuildBg();
     if (fitCamera) fitCamera(overallBox);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool, JSON.stringify(selectedFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
     stateRef.current.onEditObject = onEditObject;
     stateRef.current.onContextMenu = onContextMenu;
+    stateRef.current.selectedFigureIds = selectedFigureIds;
+    stateRef.current.onPickFigure = onPickFigure;
+    stateRef.current.onPickFigures = onPickFigures;
     stateRef.current.onMoveObjects = onMoveObjects;
     stateRef.current.onCopyObjects = onCopyObjects;
     stateRef.current.onSelectVertex = onSelectVertex;

@@ -11,22 +11,23 @@ const TYPE_SHORT = {
   triangle: tr("Треуг"), square: tr("Квад"), custom: tr("Негатив"),
 };
 
-export default function FigureList({ figures = [], activeIndex = 0, onSelect, onAdd, onAddShape, onDelete, onDuplicate }) {
+export default function FigureList({ figures = [], activeIndex = 0, selectedIds = [], onSelect, onAdd, onAddShape, onDelete, onDuplicate }) {
   // «+ Фигура» открывает то же меню фигур, что и «С чего начать» на новом листе.
   const [addOpen, setAddOpen] = useState(false);
   return (
     <div className="flex items-center gap-1.5 flex-wrap">
       {figures.map((f, i) => {
         const isActive = i === activeIndex;
+        const isSelected = !isActive && selectedIds.includes(f.id);
         const label = f.data?.construction_type === 'custom' ? (f.data.model || tr("Контур")) : (TYPE_SHORT[f.data?.construction_type] || tr("Фиг"));
         return (
           <div
             key={f.id}
             className={`group flex items-center gap-1 pl-2 pr-1 py-1 rounded-md border text-xs cursor-pointer transition-colors ${
-              isActive ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300"
+              isActive ? "bg-zinc-900 text-white border-zinc-900" : isSelected ? "bg-blue-50 text-blue-800 border-blue-400 ring-1 ring-blue-300" : "bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300"
             }`}
-            onClick={() => onSelect(i)}
-            title={tr("Фигура {0} · {1}", i + 1, f.data?.construction_type || "")}
+            onClick={(e) => onSelect(i, e)}
+            title={tr("Фигура {0} · {1} · Ctrl — выделить несколько", i + 1, f.data?.construction_type || "")}
           >
             <span className="font-medium">{i + 1}</span>
             <span

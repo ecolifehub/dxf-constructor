@@ -218,7 +218,7 @@ export const AZ = {
   "Копировать": "Surət çıxar",
   "Копировать фигуру": "Fiqurun surətini çıxar",
   "Копия дет.": "Detal surəti",
-  "ЛКМ — перетащить фигуру · линии/детали · ПКМ — вращение вида · нажатое колесо — сдвиг": "Sol düymə: fiquru, xətt və detalları sürüşdür · sağ düymə: görünüşü fırlat · basılı təkər: sürüşdür",
+  "ЛКМ — перетащить фигуру · линии/детали · ПКМ — вращение вида · нажатое колесо — сдвиг · Ctrl или рамка — несколько фигур": "Sol düymə: fiquru, xətt və detalları sürüşdür · sağ düymə: görünüşü fırlat · basılı təkər: sürüşdür · Ctrl və ya çərçivə — bir neçə fiqur",
   "Лин": "Xət",
   "Линейный": "Xətti",
   "Линейный (1 сторона)": "Xətti (1 tərəf)",
@@ -1018,4 +1018,5 @@ export const AZ = {
   "Не сохранено": "Saxlanmayıb",
   "Сохранено": "Saxlanıldı",
   "Автосохранение": "Avtomatik saxlama",
+  "Фигура {0} · {1} · Ctrl — выделить несколько": "Fiqur {0} · {1} · Ctrl — bir neçəsini seç",
 };
