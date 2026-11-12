@@ -33,6 +33,11 @@ export const confirmDialog = ({ title, description = "", confirmText, cancelText
 export const promptDialog = ({ title, description = "", defaultValue = "", confirmText, placeholder = "" }) =>
   open({ kind: "prompt", title, description, defaultValue, confirmText, placeholder });
 
+// Выбор из нескольких действий: choices — [{ value, label, primary?, destructive? }];
+// → value выбранного или null (Отмена / Esc).
+export const choiceDialog = ({ title, description = "", choices = [], cancelText }) =>
+  open({ kind: "choice", title, description, choices, cancelText });
+
 // variant: "success" | "error" | "info"
 export function notify(message, variant = "info", title) {
   toast({
@@ -66,7 +71,7 @@ export function DialogHost() {
   };
 
   const confirm = () => close(item.kind === "prompt" ? (value.trim() ? value.trim() : null) : true);
-  const cancel = () => close(item?.kind === "prompt" ? null : false);
+  const cancel = () => close(item?.kind === "prompt" || item?.kind === "choice" ? null : false);
 
   return (
     <AlertDialog open={!!item} onOpenChange={(isOpen) => { if (!isOpen && item) cancel(); }}>
@@ -84,6 +89,25 @@ export function DialogHost() {
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); confirm(); } }}
           />
         )}
+        {item?.kind === "choice" ? (
+          <div className="flex flex-col gap-2">
+            {item.choices.map((c) => (
+              <button
+                key={c.value}
+                type="button"
+                onClick={() => close(c.value)}
+                className={`rounded-md border px-3 py-2 text-left text-sm transition-colors ${
+                  c.primary ? "border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800"
+                    : c.destructive ? "border-red-200 text-red-700 hover:bg-red-50"
+                      : "border-zinc-300 text-zinc-800 hover:bg-zinc-50"
+                }`}
+              >
+                {c.label}
+              </button>
+            ))}
+            <AlertDialogCancel className="mt-1" onClick={(e) => { e.preventDefault(); close(null); }}>{item.cancelText || tr("Отмена")}</AlertDialogCancel>
+          </div>
+        ) : (
         <AlertDialogFooter>
           <AlertDialogCancel onClick={(e) => { e.preventDefault(); cancel(); }}>{item?.cancelText || tr("Отмена")}</AlertDialogCancel>
           <AlertDialogAction
@@ -94,6 +118,7 @@ export function DialogHost() {
             {item?.confirmText || "OK"}
           </AlertDialogAction>
         </AlertDialogFooter>
+        )}
       </AlertDialogContent>
     </AlertDialog>
   );

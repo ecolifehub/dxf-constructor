@@ -161,3 +161,31 @@ export function straightenObjects(objects, ids, maxDeg = 3) {
   });
   return { objects: out, count };
 }
+
+// Габарит группы объектов (для масштаба: размеры и опорная точка).
+export function groupBox(objects, ids) {
+  const sel = objects.filter((o) => ids.includes(o.id) && (o.points || []).length);
+  if (!sel.length) return null;
+  const boxes = sel.map((o) => objectBox(o));
+  return pointsCenter(boxes.flatMap((b) => [{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY }]));
+}
+
+// Масштаб: все точки выбранных объектов — от опорной точки в k раз (одинаково по
+// осям, поэтому дуги остаются дугами с тем же bulge, эллипс — эллипсом).
+// base: "center" — центр общего габарита, "corner" — его левый нижний угол.
+export function scaleObjects(objects, ids, k, base = "center") {
+  const box = groupBox(objects, ids);
+  if (!box || !(k > 0) || k === 1) return objects;
+  const o0 = base === "corner" ? { x: box.minX, y: box.minY } : { x: box.x, y: box.y };
+  return objects.map((o) => {
+    if (!ids.includes(o.id)) return o;
+    return {
+      ...o,
+      points: (o.points || []).map((p) => ({
+        ...copyContourPoint(p),
+        x: round(o0.x + (p.x - o0.x) * k),
+        y: round(o0.y + (p.y - o0.y) * k),
+      })),
+    };
+  });
+}

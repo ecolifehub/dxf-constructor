@@ -70,6 +70,10 @@ test('saxlama: köçürmədə id saxlanılır, naməlum entity və pis id rədd 
   const api = createStorage(fakeD1());
   const kept = (await call(api, 'POST', '/api/entities/Layout', { id: 'layout_1_abc', name: 'Maket' })).body;
   assert.equal(kept.id, 'layout_1_abc');
+  // Hazır şablonun adı / silinməsi: id hazır şablonun id-sidir.
+  const preset = (await call(api, 'POST', '/api/entities/Preset', { id: 'l-profile', name: 'Künc' })).body;
+  assert.equal(preset.id, 'l-profile');
+  assert.equal((await call(api, 'PUT', '/api/entities/Preset/l-profile', { deleted: true })).body.name, 'Künc');
   assert.equal((await call(api, 'GET', '/api/entities/Secrets')).status, 404);
   assert.equal((await call(api, 'GET', '/api/entities/Layout/..%2F..')).status, 400);
   assert.equal((await call(api, 'PUT', '/api/entities/Layout/yoxdur', { a: 1 })).status, 404);

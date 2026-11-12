@@ -81,7 +81,7 @@ const SIDE_LABELS = {
   top: tr("Сверху"), bottom: tr("Снизу"),
 };
 
-export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange }) {
+export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState }) {
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
   const set = useCallback((patch) => onChange?.(patch), [onChange]);
 
@@ -121,7 +121,10 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   const autoSrcIdxRef = useRef(null);
   const batchIdRef = useRef(0);
 
+  // Какая история менялась последней: Ctrl+Z в режимах DXF отменяет её первой.
+  const lastKindRef = useRef("pieces");
   const snapshotPieceTransforms = useCallback(() => {
+    lastKindRef.current = "pieces";
     setPieceTransformsPast((prev) => [...prev, pieceTransformsRef.current]);
     setPieceTransformsFuture([]);
   }, []);
@@ -147,6 +150,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   }, [pieceTransformsFuture, set]);
 
   const snapshotCutLines = useCallback(() => {
+    lastKindRef.current = "lines";
     set({ cutLinesPast: [...(es.cutLinesPast || []), es.cutLines || []], cutLinesFuture: [] });
   }, [es.cutLines, es.cutLinesPast, set]);
   const setCutLinesLive = useCallback((updater) => {
@@ -159,6 +163,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     const present = es.cutLines || [];
     const next = typeof updater === "function" ? updater(present) : updater;
     if (next === present) return;
+    lastKindRef.current = "lines";
     set({ cutLines: next, cutLinesPast: [...(es.cutLinesPast || []), present], cutLinesFuture: [] });
   }, [es.cutLines, es.cutLinesPast, set]);
   const undoCutLines = useCallback(() => {
@@ -696,7 +701,28 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     onExportReady?.(exportHoles, exportSplitOpts);
   }, [exportHoles, exportSplitOpts, onExportReady]);
 
+  // Общие Ctrl+Z / кнопки в шапке: детали (перенос, копии) и линии деления.
+  const canUndoPieces = pieceTransformsPast.length > 0, canRedoPieces = pieceTransformsFuture.length > 0;
+  const canUndoLines = (es.cutLinesPast || []).length > 0, canRedoLines = (es.cutLinesFuture || []).length > 0;
+  useEffect(() => {
+    onHistoryState?.({ canUndo: canUndoPieces || canUndoLines, canRedo: canRedoPieces || canRedoLines });
+  }, [onHistoryState, canUndoPieces, canUndoLines, canRedoPieces, canRedoLines]);
+  useEffect(() => () => onHistoryState?.({ canUndo: false, canRedo: false }), [onHistoryState]);
   if (interactionRef) {
+    interactionRef.current.undo = () => {
+      if (lastKindRef.current === "lines" && canUndoLines) undoCutLines();
+      else if (canUndoPieces) undoPieceTransforms();
+      else if (canUndoLines) undoCutLines();
+      else return false;
+      return true;
+    };
+    interactionRef.current.redo = () => {
+      if (lastKindRef.current === "lines" && canRedoLines) redoCutLines();
+      else if (canRedoPieces) redoPieceTransforms();
+      else if (canRedoLines) redoCutLines();
+      else return false;
+      return true;
+    };
     interactionRef.current.setDir = (axis, sign) => setDir?.(axis, sign);
     interactionRef.current.addLine = (axis, side) => addLine?.(axis, side);
     interactionRef.current.applySymmetric = () => applySymmetric?.();

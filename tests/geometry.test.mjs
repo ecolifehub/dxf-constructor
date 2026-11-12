@@ -16,12 +16,12 @@ await build({
       export { makeDrawObject, isCircleObject } from '@/lib/drawObjects';
       export { circleContour } from '@/lib/contourArcs';
       export { symmetricCuts, splitObjectsWithLines } from '@/lib/drawDividers';
-      export { objectPolyline, figuresToObjects } from '@/lib/drawObjects';
+      export { objectPolyline, figuresToObjects, offsetObjectPoints } from '@/lib/drawObjects';
       export { drawingToFigures, drawRegions } from '@/lib/drawToModel';
       export { dimensionLabels, vertexAngles } from '@/lib/measureLabels';
       export * as shapes from '@/lib/drawShapes';
       export * as align from '@/lib/drawAlign';
-      export { arcFromBulge } from '@/lib/contourArcs';
+      export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
     `,
     resolveDir: root,
   },
@@ -362,4 +362,83 @@ test('düzəlt: əyilmiş ellips oxları üzrə düzəlir', () => {
   assert.equal(res.count, 1);
   const p = res.objects[0].points;
   assert.ok(Math.abs(p[0].x - 300) < 0.02 && Math.abs(p[0].y) < 0.02 && Math.abs(p[1].y - 100) < 0.02);
+});
+
+test('figuresToObjects: скруглённые углы макета переходят в рисование дугами', () => {
+  const data = { construction_type: 'polygon', faces: 4, side_lengths: [800, 400, 800, 400], angles: [90, 90, 90, 90], rounded_corners: true, corner_radius_mm: 50, filled: false, width_mm: 50 };
+  const [outer, inner] = g.figuresToObjects([{ data }]);
+  assert.equal(outer.points.length, 8);
+  assert.equal(outer.points.filter((p) => Number(p.bulge)).length, 4);
+  const xs = outer.points.map((p) => p.x);
+  assert.ok(Math.abs(Math.max(...xs) - 400) < 0.01);
+  // Внутренний контур: R − W = 0 — острые углы.
+  assert.equal(inner.points.length, 4);
+  const filled = g.figuresToObjects([{ data: { ...data, filled: true } }]);
+  assert.equal(filled.length, 1);
+  assert.equal(filled[0].points.filter((p) => Number(p.bulge)).length, 4);
+});
+
+test('offsetObjectPoints: yumru künclü düzbucaqlının surəti eyni mərkəzli qövslərlə (radius R+Δ)', () => {
+  // 200×100, R=20, saat əqrəbinin əksinə; künclər qövsdür.
+  const R = 20, b = Math.tan(Math.PI / 8);
+  const pts = [
+    { x: 20, y: 0 }, { x: 180, y: 0, bulge: b }, { x: 200, y: 20 }, { x: 200, y: 80, bulge: b },
+    { x: 180, y: 100 }, { x: 20, y: 100, bulge: b }, { x: 0, y: 80 }, { x: 0, y: 20, bulge: b },
+  ];
+  const obj = { points: pts, closed: true };
+  const out = g.offsetObjectPoints(obj, 10, 'contour');
+  assert.deepEqual(round(out), [[20, -10], [180, -10], [210, 20], [210, 80], [180, 110], [20, 110], [-10, 80], [-10, 20]]);
+  assert.equal(out.filter((p) => p.bulge).length, 4, 'qövslər qalır');
+  // İçəriyə: radius R−Δ.
+  const inner = g.offsetObjectPoints(obj, -10, 'contour');
+  assert.deepEqual(round(inner).slice(0, 3), [[20, 10], [180, 10], [190, 20]]);
+  // Radiusdan böyük içəri sürüşmə qövsü tərsinə çevirir — rədd edilir.
+  assert.equal(g.offsetObjectPoints(obj, -R - 5, 'contour'), null);
+});
+
+test('offsetObjectPoints: «Отрезок» qapalı fiqurda yalnız bir tərəfi, o cümlədən bağlayan tərəfi köçürür', () => {
+  const sq = { points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }], closed: true };
+  assert.deepEqual(round(g.offsetObjectPoints(sq, 10, 'edge', 0)), [[0, -10], [100, -10]]);
+  // Bağlayan tərəf (0,100)→(0,0).
+  assert.deepEqual(round(g.offsetObjectPoints(sq, 10, 'edge', 3)), [[-10, 100], [-10, 0]]);
+});
+
+test('offsetObjectPoints: açıq sınıq xətt «Контур» rejimində bütöv paralel köçürülür', () => {
+  const pl = { points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], closed: false };
+  // Müsbət — hərəkət istiqamətinin sağı.
+  assert.deepEqual(round(g.offsetObjectPoints(pl, 10, 'contour')), [[0, -10], [110, -10], [110, 100]]);
+  assert.deepEqual(round(g.offsetObjectPoints(pl, 10, 'edge', 1)), [[110, 0], [110, 100]]);
+});
+
+test('scaleObjects: mərkəzdən və küncdən miqyas, qövslər qalır, seçilməyənlər dəyişmir', () => {
+  const sq = g.makeDrawObject([{ x: 0, y: 0 }, { x: 100, y: 0, bulge: 0.4 }, { x: 100, y: 100 }, { x: 0, y: 100 }], { closed: true });
+  const other = line(500, 0, 600, 0);
+  const objs = [sq, other];
+  // Qabarit qövsü də nəzərə alır, ona görə mərkəz yoxlaması qövssüz kvadratla.
+  const plain = g.makeDrawObject([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }], { closed: true });
+  const c = g.align.scaleObjects([plain, other], [plain.id], 2, 'center');
+  assert.deepEqual(round(c[0].points), [[-50, -50], [150, -50], [150, 150], [-50, 150]]);
+  assert.equal(c[1], other);
+  const k = g.align.scaleObjects(objs, [sq.id], 0.5, 'corner');
+  assert.deepEqual(round(k[0].points), [[0, 0], [50, 0], [50, 50], [0, 50]]);
+  assert.equal(k[0].points[1].bulge, 0.4, 'qövs qövs qalır');
+  const box = g.align.groupBox(objs, [sq.id, other.id]);
+  assert.equal(box.maxX - box.minX, 600);
+});
+
+test('pologi qövs sınıq xətt kimi görünmür: ən azı 16 parça, sapma 0,05 mm-dən az', () => {
+  // Vətər 1785 mm, cəmi ~4° qövs (radius ~25 m).
+  const a = { x: 0, y: 0 }, b = { x: 0, y: 1785 };
+  const bulge = Math.tan((4 * Math.PI) / 180 / 4);
+  const pts = g.arcPoints(a, b, bulge);
+  assert.ok(pts.length >= 17, `parça sayı: ${pts.length - 1}`);
+  const arc = g.arcFromBulge(a, b, bulge);
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const m = { x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2 };
+    const dev = arc.r - Math.hypot(m.x - arc.cx, m.y - arc.cy);
+    assert.ok(dev < 0.05, `sapma ${dev}`);
+  }
+  // Böyük radiuslu yarımdairə də dəqiq, amma parça sayı məhduddur.
+  const big = g.arcPoints({ x: -5000, y: 0 }, { x: 5000, y: 0 }, 1);
+  assert.ok(big.length <= 513);
 });

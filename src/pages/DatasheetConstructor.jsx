@@ -6,7 +6,7 @@ import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings } from "lucide-react";
+import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2 } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -29,7 +29,9 @@ import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle } from '@/lib/contourArcs';
 import { figuresToObjects, makeDrawObject, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
 import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
-import { alignObjects, distributeObjects, straightenObjects } from '@/lib/drawAlign';
+import { bgAiInfo, bgCalibrate, fitBackground } from "@/lib/bgImage";
+import BackgroundImagePanel from "@/components/datasheet/BackgroundImagePanel";
+import { alignObjects, distributeObjects, groupBox, scaleObjects, straightenObjects } from '@/lib/drawAlign';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
 import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { trimAt } from '@/lib/drawTrim';
@@ -43,7 +45,10 @@ import { useStoredState } from '@/hooks/use-stored-state';
 import ContourDrawToolbar from '@/components/datasheet/ContourDrawToolbar';
 import MeasurePanel from '@/components/datasheet/MeasurePanel';
 import GroupHeading from "@/components/datasheet/GroupHeading";
+import LibrarySection from "@/components/datasheet/library/LibrarySection";
+import { BUILTIN_TEMPLATES } from "@/lib/builtinTemplates";
 import AiAssistant from "@/components/datasheet/AiAssistant";
+import SheetTabs from "@/components/datasheet/SheetTabs";
 import StartShapes from "@/components/datasheet/StartShapes";
 import ToolHint from "@/components/datasheet/ToolHint";
 import BuiltinTemplateList from "@/components/datasheet/BuiltinTemplateList";
@@ -51,7 +56,7 @@ import { applyActions, buildAiContext } from "@/lib/aiActions";
 import SettingsDialog from "@/components/datasheet/SettingsDialog";
 import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
-import { confirmDialog, notify, promptDialog } from "@/lib/dialogs";
+import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside } from "@/lib/placement";
 import { Pencil, Square as SquareIcon, Box } from 'lucide-react';
 
@@ -87,14 +92,17 @@ function makeFigure(data) {
 const LEFT_MIN = 260;
 const LEFT_MAX = 760;
 
-// Ширина левой панели меняется перетаскиванием её правой границы.
-function startPanelResize(e, panel, setWidth) {
+// Ширина боковых панелей меняется перетаскиванием их внутренней границы
+// (dir = 1 — левая панель, граница справа; dir = -1 — правая, граница слева).
+function startPanelResize(e, panel, setWidth, dir = 1) {
   if (e.button !== 0 || !panel) return;
   e.preventDefault();
   const startX = e.clientX;
   const startWidth = panel.getBoundingClientRect().width;
-  const max = Math.min(LEFT_MAX, window.innerWidth - 420);
-  const move = (ev) => setWidth(Math.round(Math.min(Math.max(startWidth + ev.clientX - startX, LEFT_MIN), Math.max(LEFT_MIN, max))));
+  // Центру (холсту) остаётся не меньше 360 px.
+  const others = [...document.querySelectorAll("aside.ui-panel")].filter((x) => x !== panel).reduce((a, x) => a + x.getBoundingClientRect().width, 0);
+  const max = Math.min(LEFT_MAX, window.innerWidth - others - 360);
+  const move = (ev) => setWidth(Math.round(Math.min(Math.max(startWidth + dir * (ev.clientX - startX), LEFT_MIN), Math.max(LEFT_MIN, max))));
   const up = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
@@ -176,11 +184,75 @@ function takeLanguageCarry() {
       drawObjects: Array.isArray(carry.drawObjects) ? carry.drawObjects : [],
       drawSynced: carry.drawSynced === true,
       projectTemplateId: carry.projectTemplateId ?? null,
+      sheets: Array.isArray(carry.sheets) ? carry.sheets : null,
+      books: Array.isArray(carry.books) ? carry.books : null,
+      activeSheetId: carry.activeSheetId ?? null,
+      bgImage: validBg(carry.bgImage),
     };
   } catch {
     return null;
   }
 }
+
+// Картинка-подложка из сохранённого проекта (или null).
+function validBg(b) {
+  return b && typeof b.src === "string" && b.src.startsWith("data:image/") && b.w > 0 && b.h > 0
+    ? { opacity: 0.6, hidden: false, locked: false, calibrated: false, ...b, x: Number(b.x) || 0, y: Number(b.y) || 0 }
+    : null;
+}
+// В шаблоны и книги картинка уходит, пока она не слишком большая (лимит записи).
+const BG_SAVE_LIMIT = 350 * 1024;
+
+// Вкладки: каждая — отдельный проект. Неактивная вкладка хранит снимок
+// состояния (snap); активная живёт в обычных состояниях страницы.
+const BOOK_GROUP = "Книги";
+let sheetSeq = 0;
+const makeSheetId = () => `s${Date.now().toString(36)}_${++sheetSeq}`;
+const VIEW_MODES = ["model", "all", "active", "pieces", "draw"];
+
+function restoreFigures(list = []) {
+  return list.map((f) => {
+    const fig = makeFigure(f.data);
+    fig.transform = { offsetX: 0, offsetY: 0, angle: 0, ...(f.transform || {}) };
+    fig.color = f.color ?? null;
+    fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
+    fig.isReverse = f.isReverse === true;
+    return fig;
+  });
+}
+
+const serializeFigures = (figures = []) => figures.map((f) => ({
+  data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true,
+}));
+
+const isEmptyFigures = (figures = []) => figures.every((f) => f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length);
+
+// Сохранённый проект вкладки (книга, шаблон, смена языка) → снимок вкладки.
+function snapFromProject(p, fallbackPlane) {
+  const figures = Array.isArray(p?.figures) && p.figures.length ? restoreFigures(p.figures) : [makeFigure(EMPTY_DATA)];
+  const drawObjects = Array.isArray(p?.drawObjects) ? p.drawObjects : [];
+  const viewMode = VIEW_MODES.includes(p?.viewMode) ? p.viewMode : "model";
+  return {
+    figures,
+    activeIndex: Math.min(Math.max(Number(p?.activeIndex) || 0, 0), figures.length - 1),
+    workPlane: p?.workPlane?.width > 0 && p?.workPlane?.height > 0 ? p.workPlane : fallbackPlane,
+    viewMode: viewMode === "draw" && !drawObjects.length ? "model" : viewMode,
+    drawObjects,
+    drawSource: { figures: null, objects: null },
+    projectTemplateId: p?.projectTemplateId ?? null,
+    measurements: [],
+    bgImage: validBg(p?.bgImage),
+  };
+}
+
+const projectFromSnap = (snap) => ({
+  figures: serializeFigures(snap.figures),
+  activeIndex: snap.activeIndex,
+  workPlane: snap.workPlane,
+  viewMode: snap.viewMode,
+  ...(snap.drawObjects?.length ? { drawObjects: snap.drawObjects } : {}),
+  ...(snap.bgImage && snap.bgImage.src.length <= BG_SAVE_LIMIT ? { bgImage: snap.bgImage } : {}),
+});
 
 function putLanguageCarry(project) {
   try {
@@ -245,6 +317,8 @@ export default function DatasheetConstructor() {
   const [figures, setFigures] = useState(() => carry?.figures || [makeFigure(EMPTY_DATA)]);
   const [activeIndex, setActiveIndex] = useState(() => carry?.activeIndex || 0);
   const [templates, setTemplates] = useState([]);
+  // В правой панели — только книги; прежние одиночные шаблоны остаются в базе.
+  const bookTemplates = useMemo(() => templates.filter((t) => t.book), [templates]);
   // Bir neçə fiqurlu layihə bütöv şablon kimi saxlanılır; yüklənmiş layihənin id-si.
   const [projectTemplateId, setProjectTemplateId] = useState(() => carry?.projectTemplateId ?? null);
   const [loading, setLoading] = useState(true);
@@ -264,6 +338,29 @@ export default function DatasheetConstructor() {
   const [copyDirY, setCopyDirY] = useState(null);
   const [activeTool, setActiveTool] = useState(null);
   const [drawObjects, setDrawObjects] = useState(() => carry?.drawObjects || []);
+  // Вкладки внизу экрана в два уровня: книги, под ними — вкладки выбранной книги.
+  // «Новый» открывает новую вкладку в текущей книге, старая остаётся.
+  const [books, setBooks] = useState(() => {
+    const list = (carry?.books || []).filter((x) => x && x.id).map((x) => ({ id: x.id, name: x.name || tr("Книга {0}", 1), auto: x.auto === true, templateId: x.templateId ?? null }));
+    return list.length ? list : [{ id: makeSheetId(), name: tr("Книга {0}", 1), auto: true, templateId: null }];
+  });
+  const [sheets, setSheets] = useState(() => {
+    const bookIds = new Set(books.map((x) => x.id));
+    const list = (carry?.sheets || []).filter((x) => x && x.id && bookIds.has(x.bookId)).map((x) => ({
+      id: x.id, bookId: x.bookId, name: x.name || tr("Лист {0}", 1), auto: x.auto === true,
+      snap: x.project ? snapFromProject(x.project, { width: 1222, height: 2444 }) : null,
+    }));
+    return list.length ? list : [{ id: makeSheetId(), bookId: books[0].id, name: tr("Лист {0}", 1), auto: true, snap: null }];
+  });
+  const [activeSheetId, setActiveSheetId] = useState(() => carry?.activeSheetId ?? null);
+  const currentSheetId = sheets.some((x) => x.id === activeSheetId) ? activeSheetId : sheets[0].id;
+  const currentBookId = sheets.find((x) => x.id === currentSheetId)?.bookId || books[0].id;
+  const [selectedSheetIds, setSelectedSheetIds] = useState([]);
+  const sheetNumberRef = useRef(sheets.length);
+  const bookNumberRef = useRef(books.length);
+  // Последняя открытая вкладка каждой книги: к ней возвращает щелчок по книге.
+  const bookLastSheetRef = useRef({});
+  bookLastSheetRef.current[currentBookId] = currentSheetId;
   // Rəsm hansı macetlərdən qurulub: macetlər dəyişməyibsə rəsm yenidən qurulmur.
   const drawSourceRef = useRef(carry?.drawSynced ? { figures, objects: drawObjects } : { figures: null, objects: null });
   const [drawSelectedIds, setDrawSelectedIds] = useState([]);
@@ -286,10 +383,18 @@ export default function DatasheetConstructor() {
   // Измерения и включённые размеры — вспомогательные пометки режима рисования.
   const [measurements, setMeasurements] = useState([]);
   const [showDims, setShowDims] = useState(false);
+  // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
+  const [bgImage, setBgImage] = useState(() => carry?.bgImage || null);
+  const [bgSelected, setBgSelected] = useState(false);
+  const [bgCalibrating, setBgCalibrating] = useState(false);
+  const aiRequestRef = useRef(null);
   const [layouts, setLayouts] = useState([]);
   const [layoutsLoading, setLayoutsLoading] = useState(true);
   const isMobile = useIsMobile();
   const leftPanelRef = useRef(null);
+  const rightPanelRef = useRef(null);
+  const [rightWidth, setRightWidth] = useStoredState("dxf.rightPanelWidth", null,
+    (v) => v === null || (Number.isFinite(v) && v >= LEFT_MIN && v <= LEFT_MAX));
   const exportReadyRef = useRef({ holes: [], splitOpts: null });
   const handleExportReady = useCallback((holes, splitOpts) => {
     exportReadyRef.current = { holes, splitOpts };
@@ -439,6 +544,46 @@ export default function DatasheetConstructor() {
 
   useEffect(() => { loadLayouts(); }, [loadLayouts]);
 
+  // Готовые шаблоны: новые названия и удаление — общие для всех (сущность Preset,
+  // id = id готового шаблона).
+  const [presets, setPresets] = useState({});
+  const loadPresets = useCallback(async () => {
+    try {
+      const list = await base44.entities.Preset.list();
+      setPresets(Object.fromEntries((list || []).filter((x) => x && x.id).map((x) => [x.id, x])));
+    } catch (e) {
+      console.error(e);
+    }
+  }, []);
+  useEffect(() => { loadPresets(); }, [loadPresets]);
+  const savePreset = async (id, patch) => {
+    const next = { ...(presets[id] || {}), ...patch, id };
+    setPresets((prev) => ({ ...prev, [id]: next }));
+    try {
+      if (presets[id]) await base44.entities.Preset.update(id, next);
+      else await base44.entities.Preset.create(next);
+    } catch (e) {
+      notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
+      loadPresets();
+    }
+  };
+  // Стандартное название не храним — тогда оно переводится вместе с языком.
+  const renamePreset = (template, name) => savePreset(template.id, { name: name === tr(template.label) ? null : name });
+  const deletePreset = async (template, name) => {
+    if (!await confirmDialog({
+      title: tr("Удалить готовый шаблон «{0}»?", name),
+      description: tr("Он пропадёт у всех пользователей. Вернуть можно ссылкой «восстановить» под списком."),
+      confirmText: tr("Удалить"),
+      destructive: true,
+    })) return;
+    savePreset(template.id, { deleted: true });
+  };
+  const restorePresets = async () => {
+    const ids = Object.values(presets).filter((x) => x.deleted).map((x) => x.id);
+    for (const id of ids) await savePreset(id, { deleted: false });
+  };
+  const builtinProps = { presets, onRename: renamePreset, onDelete: deletePreset, onRestoreDeleted: restorePresets };
+
   // Сохранение в режиме рисования: рисунок уходит одним шаблоном в группу
   // «Рисование» — потом его можно загрузить как обычный макет.
   const handleSaveDrawing = async () => {
@@ -474,6 +619,14 @@ export default function DatasheetConstructor() {
   };
 
   const handleSave = async () => {
+    // «Сохранить» сохраняет текущую книгу целиком (все вкладки): в шаблонах
+    // остаются только книги.
+    const curBook = books.find((x) => x.id === currentBookId);
+    const own = sheets.filter((x) => x.bookId === currentBookId);
+    if (curBook) {
+      await saveSheetsToBook(curBook.id, own.map((x) => x.id), { ask: !curBook.templateId });
+      return;
+    }
     if (drawMode) {
       await handleSaveDrawing();
       return;
@@ -626,7 +779,12 @@ export default function DatasheetConstructor() {
       setActiveIndex(Math.min(Number(t.project.activeIndex) || 0, restored.length - 1));
       if (t.project.workPlane) setWorkPlane(t.project.workPlane);
       setProjectTemplateId(t.id);
-      if (drawMode) setDrawObjects(figuresToObjects(restored));
+      // Вкладка, сохранённая в рисовании, открывается своим рисунком.
+      if (t.project.viewMode === "draw" && t.project.drawObjects?.length) {
+        drawSourceRef.current = { figures: null, objects: null };
+        setDrawObjects(t.project.drawObjects);
+        setViewMode("draw");
+      } else if (drawMode) setDrawObjects(figuresToObjects(restored));
       setViewResetVersion((v) => v + 1);
       setCustomView(false);
       notify(tr("Проект «{0}» загружен", t.model || t.name), "success");
@@ -668,7 +826,73 @@ export default function DatasheetConstructor() {
     setReverseError('');
   };
 
+  // Картинка из «Импорта» ложится подложкой по центру листа (заменяет прежнюю).
+  const handleImportImage = async (pic) => {
+    if (bgImage && !(await confirmDialog({
+      title: tr("Заменить картинку?"),
+      description: tr("На листе уже есть картинка «{0}». Новая заменит её.", bgImage.name || ""),
+      confirmText: tr("Заменить"),
+    }))) return;
+    setBgImage({ src: pic.src, name: pic.name, ...fitBackground(pic.pxW, pic.pxH, workPlane), opacity: 0.6, hidden: false, locked: false, calibrated: false });
+    setBgSelected(true);
+    setViewResetVersion((v) => v + 1);
+    notify(tr("Картинка «{0}» добавлена подложкой. Задайте масштаб «По двум точкам», чтобы размеры были точными.", pic.name), "success");
+  };
+  const changeBg = (patch) => setBgImage((prev) => (prev ? { ...prev, ...patch } : prev));
+  const deleteBg = async () => {
+    if (!(await confirmDialog({ title: tr("Удалить картинку?"), description: tr("Картинка «{0}» будет убрана с листа.", bgImage?.name || ""), confirmText: tr("Удалить") }))) return;
+    setBgImage(null);
+    setBgSelected(false);
+    setBgCalibrating(false);
+  };
+  const handleBgCalibrate = async (a, b) => {
+    setBgCalibrating(false);
+    const measured = Math.hypot(b.x - a.x, b.y - a.y);
+    if (!(measured > 0.5)) {
+      notify(tr("Точки слишком близко — выберите две разные точки."), "info");
+      return;
+    }
+    const text = await promptDialog({
+      title: tr("Масштаб по двум точкам"),
+      description: tr("Сейчас между точками {0} мм. Сколько это на самом деле, мм?", Math.round(measured * 10) / 10),
+      defaultValue: String(Math.round(measured)),
+      confirmText: tr("Применить"),
+    });
+    if (!text) return;
+    const real = Number(String(text).replace(",", "."));
+    const next = bgImage && bgCalibrate(bgImage, a, b, real);
+    if (!next) {
+      notify(tr("Введите расстояние числом больше нуля."), "error");
+      return;
+    }
+    setBgImage(next);
+    setBgSelected(true);
+    notify(tr("Масштаб картинки задан: ширина {0} мм.", Math.round(next.w)), "success");
+  };
+  // Выделенная картинка уходит в AI-помощник вложением; AI знает, где она лежит.
+  const askAiAboutBg = () => {
+    if (!bgImage) return;
+    const data = bgImage.src.slice(bgImage.src.indexOf(",") + 1);
+    const media = bgImage.src.slice(5, bgImage.src.indexOf(";"));
+    aiRequestRef.current?.({
+      attachment: { kind: "image", name: bgImage.name || tr("Картинка"), images: [{ media, data, preview: bgImage.src }], background: bgAiInfo(bgImage) },
+      text: tr("Создай объекты по картинке-подложке (обведи контуры поверх неё). Сначала спроси размеры, которые непонятны."),
+    });
+  };
+
+  useEffect(() => {
+    if (!bgCalibrating) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setBgCalibrating(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [bgCalibrating]);
+
+  // «Новый» открывает новую вкладку; старая остаётся внизу. На телефоне вкладок нет.
   const handleNew = () => {
+    if (!isMobile) {
+      addSheet();
+      return;
+    }
     setFigures([makeFigure(EMPTY_DATA)]);
     setActiveIndex(0);
     setProjectTemplateId(null);
@@ -676,6 +900,7 @@ export default function DatasheetConstructor() {
 
   const handleLoadBuiltin = (template) => {
     const name = tr(template.label);
+    nameCurrentSheet(name);
     handleLoadTemplate({ ...DEFAULT_DATA, ...template.data, name, model: name });
   };
 
@@ -687,6 +912,13 @@ export default function DatasheetConstructor() {
       figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse })),
       activeIndex, workPlane, viewMode, drawObjects, projectTemplateId,
       drawSynced: drawObjects.length > 0 && drawObjects === drawSourceRef.current.objects,
+      books,
+      sheets: sheets.map((x) => ({
+        id: x.id, bookId: x.bookId, name: x.name, auto: x.auto,
+        project: x.id === currentSheetId ? null : projectFromSnap(x.snap || emptySnap()),
+      })),
+      activeSheetId: currentSheetId,
+      bgImage,
     });
     if (saved) {
       setLanguage(value);
@@ -740,6 +972,7 @@ export default function DatasheetConstructor() {
       info = {
         kind: attachment.kind,
         name: attachment.name,
+        background: attachment.background,
         objects: attachment.actions?.length ? [afterDraft + 1, state.drawObjects.length] : undefined,
         size: attachment.width ? { width: attachment.width, height: attachment.height } : undefined,
       };
@@ -826,6 +1059,8 @@ export default function DatasheetConstructor() {
     try {
       await base44.entities.Datasheet.update(t.id, { model: newModel });
       if (data.id === t.id) setData({ ...data, model: newModel });
+      // Открытая книга этого шаблона получает то же имя во вкладке.
+      if (t.book) setBooks((prev) => prev.map((x) => (x.templateId === t.id ? { ...x, name: newModel, auto: false } : x)));
       await loadTemplates();
     } catch (e) {
       notify(tr("Не удалось изменить модель: ") + (e.message || e), "error");
@@ -985,6 +1220,15 @@ export default function DatasheetConstructor() {
     setViewResetVersion((v) => v + 1);
     setCustomView(false);
   }, [data, setData, drawMode, openAsDrawing]);
+
+  const handleRenameLayout = useCallback(async (layout, name) => {
+    try {
+      await base44.entities.Layout.update(layout.id, { name });
+      await loadLayouts();
+    } catch (e) {
+      notify(tr("Не удалось переименовать: ") + (e.message || e), "error");
+    }
+  }, [loadLayouts]);
 
   const handleDeleteLayout = useCallback(async (layout) => {
     if (!await confirmDialog({ title: tr("Удалить макет «{0}»?", layout.name), confirmText: tr("Удалить"), destructive: true })) return;
@@ -1178,19 +1422,384 @@ export default function DatasheetConstructor() {
   }, [drawObjects]);
   const canUndoDraw = drawHistoryVersion >= 0 && drawHistoryRef.current.past.length > 0;
   const canRedoDraw = drawHistoryVersion >= 0 && drawHistoryRef.current.future.length > 0;
+  // Modeldə geri al / irəli al: макеты, активный макет и рабочая плоскость.
+  // Быстрые подряд изменения (ввод числа, перетаскивание) — один шаг.
+  const modelHistoryRef = useRef({ past: [], future: [], last: null, skip: false, at: 0 });
+  const [modelHistoryVersion, setModelHistoryVersion] = useState(0);
   useEffect(() => {
-    if (!drawMode) return;
+    const h = modelHistoryRef.current;
+    const now = Date.now();
+    // exportState (настройки экспорта, обновляются сами) — не шаг истории.
+    const sameFigures = (a, b) => a === b || (a.length === b.length && a.every((f, i) => {
+      const g = b[i];
+      return f === g || (f.data === g.data && f.transform === g.transform && f.color === g.color && f.isReverse === g.isReverse && f.id === g.id);
+    }));
+    const changed = h.last && (!sameFigures(h.last.figures, figures) || h.last.workPlane !== workPlane);
+    if (h.skip) {
+      h.skip = false;
+    } else if (changed) {
+      if (now - h.at > 700) {
+        h.past.push(h.last);
+        if (h.past.length > 100) h.past.shift();
+      }
+      h.future = [];
+      h.at = now;
+    }
+    h.last = { figures, activeIndex, workPlane };
+    if (changed) setModelHistoryVersion((v) => v + 1);
+  }, [figures, activeIndex, workPlane]);
+  const restoreModel = useCallback((snap) => {
+    const h = modelHistoryRef.current;
+    h.skip = snap.figures !== figures || snap.workPlane !== workPlane;
+    h.at = 0;
+    // Детали и линии деления (exportState) у них своя история — остаются текущими.
+    const current = new Map(figures.map((f) => [f.id, f]));
+    setFigures(snap.figures.map((f) => {
+      const cur = current.get(f.id);
+      return cur && cur.exportState !== f.exportState ? { ...f, exportState: cur.exportState } : f;
+    }));
+    setActiveIndex(Math.min(snap.activeIndex, Math.max(snap.figures.length - 1, 0)));
+    setWorkPlane(snap.workPlane);
+    setModelHistoryVersion((v) => v + 1);
+  }, [figures, workPlane]);
+  const undoModel = useCallback(() => {
+    const h = modelHistoryRef.current;
+    if (!h.past.length) return;
+    h.future.push({ figures, activeIndex, workPlane });
+    restoreModel(h.past.pop());
+  }, [figures, activeIndex, workPlane, restoreModel]);
+  const redoModel = useCallback(() => {
+    const h = modelHistoryRef.current;
+    if (!h.future.length) return;
+    h.past.push({ figures, activeIndex, workPlane });
+    restoreModel(h.future.pop());
+  }, [figures, activeIndex, workPlane, restoreModel]);
+  const canUndoModel = modelHistoryVersion >= 0 && modelHistoryRef.current.past.length > 0;
+  const canRedoModel = modelHistoryVersion >= 0 && modelHistoryRef.current.future.length > 0;
+
+  // Режимы DXF: сначала отменяются правки деталей и линий деления (панель справа),
+  // затем — изменения макетов.
+  const [dxfHistory, setDxfHistory] = useState({ canUndo: false, canRedo: false });
+  const dxfMode = !drawMode && viewMode !== "model";
+  const undoAny = drawMode ? undoDraw : () => { if (!(dxfMode && interactionRef.current.undo?.())) undoModel(); };
+  const redoAny = drawMode ? redoDraw : () => { if (!(dxfMode && interactionRef.current.redo?.())) redoModel(); };
+  const canUndoAny = drawMode ? canUndoDraw : canUndoModel || (dxfMode && dxfHistory.canUndo);
+  const canRedoAny = drawMode ? canRedoDraw : canRedoModel || (dxfMode && dxfHistory.canRedo);
+
+  // ---- Вкладки и книги ----
+  const captureSheet = () => ({
+    figures, activeIndex, workPlane, viewMode, drawObjects,
+    drawSource: drawSourceRef.current, projectTemplateId, measurements, bgImage,
+    modelHistory: modelHistoryRef.current, drawHistory: drawHistoryRef.current,
+  });
+  const emptySnap = () => ({
+    figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane, viewMode: "model", drawObjects: [],
+    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImage: null,
+  });
+  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !snap.bgImage);
+  const sheetSnap = (sheet) => (sheet.id === currentSheetId ? captureSheet() : sheet.snap || emptySnap());
+  const applySheetSnap = (snap) => {
+    const x = snap || emptySnap();
+    // У каждой вкладки своя история отмены.
+    modelHistoryRef.current = x.modelHistory || { past: [], future: [], last: null, skip: false, at: 0 };
+    drawHistoryRef.current = x.drawHistory || { past: [], future: [], last: null, skip: false };
+    drawSourceRef.current = x.drawSource || { figures: null, objects: null };
+    setFigures(x.figures);
+    setActiveIndex(x.activeIndex);
+    setWorkPlane(x.workPlane);
+    setViewMode(x.viewMode);
+    setDrawObjects(x.drawObjects);
+    setProjectTemplateId(x.projectTemplateId ?? null);
+    setMeasurements(x.measurements || []);
+    setBgImage(x.bgImage || null);
+    setBgSelected(false);
+    setBgCalibrating(false);
+    setDrawSelectedIds([]);
+    setDrawSelectedVertex(null);
+    setDrawTool(null);
+    setInteractionMode("select");
+    setReverseError("");
+    setCustomView(false);
+    setViewResetVersion((v) => v + 1);
+    setModelHistoryVersion((v) => v + 1);
+    setDrawHistoryVersion((v) => v + 1);
+  };
+  const nextSheetName = () => tr("Лист {0}", ++sheetNumberRef.current);
+  const nextBookName = () => tr("Книга {0}", ++bookNumberRef.current);
+  const newSheet = (bookId, extra = {}) => ({ id: makeSheetId(), bookId, name: nextSheetName(), auto: true, snap: null, ...extra });
+
+  // Переход на другую вкладку: текущая запоминает своё состояние (snap).
+  // nextSheets — уже изменённый список вкладок (закрытие, добавление).
+  const goToSheet = (id, nextSheets = sheets, keepCurrent = true) => {
+    const target = nextSheets.find((x) => x.id === id);
+    if (!target) return;
+    const snap = keepCurrent ? captureSheet() : null;
+    setSheets(nextSheets.map((x) => (keepCurrent && x.id === currentSheetId ? { ...x, snap } : x)));
+    setSelectedSheetIds([]);
+    if (id !== currentSheetId) applySheetSnap(target.snap);
+    setActiveSheetId(id);
+  };
+  const activateSheet = (id) => { if (id !== currentSheetId) goToSheet(id); };
+  const activateBook = (bookId) => {
+    if (bookId === currentBookId) return;
+    const own = sheets.filter((x) => x.bookId === bookId);
+    const last = own.find((x) => x.id === bookLastSheetRef.current[bookId]) || own[0];
+    if (last) goToSheet(last.id);
+  };
+  const addSheet = () => {
+    const sheet = newSheet(currentBookId);
+    goToSheet(sheet.id, [...sheets, sheet]);
+  };
+  const addBook = () => {
+    const book = { id: makeSheetId(), name: nextBookName(), auto: true, templateId: null };
+    const sheet = newSheet(book.id);
+    setBooks((prev) => [...prev, book]);
+    goToSheet(sheet.id, [...sheets, sheet]);
+  };
+  const renameSheet = (id, name) => setSheets((prev) => prev.map((x) => (x.id === id ? { ...x, name, auto: false } : x)));
+  // Сохранённая книга переименовывается и в шаблонах.
+  const renameBook = async (id, name) => {
+    const book = books.find((x) => x.id === id);
+    setBooks((prev) => prev.map((x) => (x.id === id ? { ...x, name, auto: false } : x)));
+    const linked = book?.templateId ? templates.find((t) => t.id === book.templateId && t.book) : null;
+    if (!linked || (linked.model || "") === name) return;
+    try {
+      await base44.entities.Datasheet.update(linked.id, { model: name });
+      await loadTemplates();
+    } catch (e) {
+      notify(tr("Не удалось изменить модель: ") + (e.message || e), "error");
+    }
+  };
+  // Шаблон, открытый во вкладке с именем по умолчанию, даёт ей своё имя.
+  const nameCurrentSheet = (name) => {
+    if (!name) return;
+    setSheets((prev) => prev.map((x) => (x.id === currentSheetId && x.auto ? { ...x, name } : x)));
+  };
+
+  // Вкладки книги → одна запись в шаблонах (группа «Книги»). Сохранённая книга
+  // обновляется; если сохраняются все её вкладки — состав книги заменяется,
+  // иначе листы с теми же названиями заменяются, остальные добавляются.
+  const saveSheetsToBook = async (bookId, ids, { ask = true } = {}) => {
+    const book = books.find((x) => x.id === bookId);
+    const own = sheets.filter((x) => x.bookId === bookId);
+    const chosen = own.filter((x) => ids.includes(x.id) && !snapIsEmpty(sheetSnap(x)));
+    if (!book || !chosen.length) {
+      notify(tr("Во вкладках нечего сохранять."), "info");
+      return false;
+    }
+    const linked = book.templateId ? templates.find((t) => t.id === book.templateId && t.book) : null;
+    let name = book.name;
+    if (ask || !linked) {
+      name = (await promptDialog({
+        title: tr("Сохранить книгу"),
+        description: chosen.length === own.length
+          ? tr("Все вкладки книги ({0}) сохранятся одной книгой в шаблонах.", chosen.length)
+          : tr("Вкладок: {0}. Листы с теми же названиями в книге заменятся, остальные добавятся.", chosen.length),
+        defaultValue: book.name,
+        confirmText: tr("Сохранить"),
+      }))?.trim();
+      if (!name) return false;
+    }
+    setSaving(true);
+    try {
+      const pages = chosen.map((x) => ({ name: x.name, project: projectFromSnap(sheetSnap(x)) }));
+      const existing = linked || templates.find((t) => t.book && (t.model || "").trim() === name);
+      let saved;
+      if (existing) {
+        const names = new Set(pages.map((pg) => pg.name));
+        const whole = existing === linked && chosen.length === own.length;
+        const merged = whole ? pages : [...(existing.book.sheets || []).filter((pg) => !names.has(pg.name)), ...pages];
+        saved = await base44.entities.Datasheet.update(existing.id, { model: name, book: { sheets: merged } });
+      } else {
+        saved = await base44.entities.Datasheet.create({
+          ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [] }, side_lengths: [], angles: [],
+          name: BOOK_GROUP, model: name, is_template: true, book: { sheets: pages },
+        });
+      }
+      setBooks((prev) => prev.map((x) => (x.id === bookId ? { ...x, name, auto: false, templateId: saved?.id ?? existing?.id ?? null } : x)));
+      await loadTemplates();
+      notify(tr("Книга «{0}»: сохранено вкладок — {1}", name, chosen.length), "success");
+      return true;
+    } catch (e) {
+      const msg = String(e?.message || e);
+      notify(tr("Не удалось сохранить: ") + (msg.includes("413") || msg.includes("too_large") ? tr("книга слишком большая, сохраните меньше вкладок") : msg), "error");
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Убрать вкладки из списка. Если среди них текущая — открыть соседнюю в той же
+  // книге, иначе соседнюю книгу; если ничего не осталось — пустую книгу.
+  const removeSheets = (ids, { dropBook = null } = {}) => {
+    let rest = sheets.filter((x) => !ids.includes(x.id));
+    let restBooks = dropBook ? books.filter((x) => x.id !== dropBook) : books;
+    if (!rest.some((x) => x.bookId === currentBookId) && currentBookId !== dropBook && ids.includes(currentSheetId)) {
+      // Закрыта последняя вкладка книги: книга остаётся с новой пустой вкладкой.
+      rest = [...rest, newSheet(currentBookId)];
+    }
+    if (!restBooks.length || !rest.length) {
+      const book = { id: makeSheetId(), name: nextBookName(), auto: true, templateId: null };
+      restBooks = [book];
+      rest = [newSheet(book.id)];
+    }
+    setBooks(restBooks);
+    setSelectedSheetIds((prev) => prev.filter((x) => !ids.includes(x)));
+    if (!ids.includes(currentSheetId)) {
+      setSheets(rest);
+      return;
+    }
+    const order = sheets.map((x) => x.id);
+    const i = order.indexOf(currentSheetId);
+    const sameBook = rest.filter((x) => x.bookId === currentBookId);
+    const pick = sameBook.find((x) => order.indexOf(x.id) > i) || [...sameBook].reverse().find((x) => order.indexOf(x.id) < i) || sameBook[0]
+      || rest.find((x) => x.id === bookLastSheetRef.current[restBooks[0].id]) || rest.find((x) => x.bookId === restBooks[0].id) || rest[0];
+    goToSheet(pick.id, rest, false);
+  };
+
+  // Перетаскивание вкладок в другую книгу (или на «+ Книга» — в новую).
+  // Вкладки встают последними в книге; можно переместить или скопировать —
+  // тогда они остаются и в исходной книге. Открытая вкладка остаётся открытой.
+  const moveSheetsToBook = async (ids, targetBookId) => {
+    const moving = sheets.filter((x) => ids.includes(x.id) && x.bookId !== targetBookId);
+    if (!moving.length) return;
+    const source = books.find((x) => x.id === moving[0].bookId);
+    const target = books.find((x) => x.id === targetBookId);
+    const targetName = target ? target.name : tr("новую книгу");
+    const choice = await choiceDialog({
+      title: moving.length > 1
+        ? tr("Перенести вкладки ({0}) в «{1}»?", moving.length, targetName)
+        : tr("Перенести вкладку «{0}» в «{1}»?", moving[0].name, targetName),
+      description: tr("Вкладка встанет последней в книге."),
+      choices: [
+        { value: "move", label: tr("Переместить"), primary: true },
+        { value: "copy", label: tr("Копировать — оставить и в «{0}»", source?.name || "") },
+      ],
+    });
+    if (!choice) return;
+    let bookId = targetBookId;
+    let nextBooks = books;
+    if (!target) {
+      const book = { id: makeSheetId(), name: nextBookName(), auto: true, templateId: null };
+      nextBooks = [...books, book];
+      bookId = book.id;
+    }
+    // Состояние открытой вкладки — в её snap, чтобы его можно было скопировать.
+    const live = sheets.map((x) => (x.id === currentSheetId ? { ...x, snap: captureSheet() } : x));
+    const movingIds = moving.map((x) => x.id);
+    let next;
+    if (choice === "copy") {
+      const copies = live.filter((x) => movingIds.includes(x.id)).map((x) => {
+        // У копии своя (пустая) история отмены.
+        const snap = x.snap ? { ...x.snap, modelHistory: null, drawHistory: null } : null;
+        return { ...x, id: makeSheetId(), bookId, snap };
+      });
+      next = [...live, ...copies];
+    } else {
+      next = [
+        ...live.filter((x) => !movingIds.includes(x.id)),
+        ...live.filter((x) => movingIds.includes(x.id)).map((x) => ({ ...x, bookId })),
+      ];
+      // Опустевшая книга остаётся с новой пустой вкладкой.
+      for (const b of nextBooks) {
+        if (!next.some((x) => x.bookId === b.id)) next.push(newSheet(b.id));
+      }
+    }
+    setBooks(nextBooks);
+    setSelectedSheetIds([]);
+    setSheets(next);
+    const where = target ? target.name : nextBooks[nextBooks.length - 1].name;
+    notify(choice === "copy" ? tr("Скопировано в «{0}»: {1}", where, moving.length) : tr("Перемещено в «{0}»: {1}", where, moving.length), "success");
+  };
+
+  // Закрытие вкладки: пустая закрывается сразу, иначе — что с ней сделать.
+  const closeSheet = async (id) => {
+    const sheet = sheets.find((x) => x.id === id);
+    if (!sheet) return;
+    if (!snapIsEmpty(sheetSnap(sheet))) {
+      const book = books.find((x) => x.id === sheet.bookId);
+      const choice = await choiceDialog({
+        title: tr("Закрыть вкладку «{0}»?", sheet.name),
+        description: tr("Что сделать с вкладкой перед закрытием?"),
+        choices: [
+          { value: "book", label: tr("Сохранить в книгу «{0}» и закрыть", book?.name || ""), primary: true },
+          { value: "drop", label: tr("Закрыть без сохранения"), destructive: true },
+        ],
+      });
+      if (!choice) return;
+      if (choice === "book" && !(await saveSheetsToBook(sheet.bookId, [id], { ask: false }))) return;
+    }
+    removeSheets([id]);
+  };
+
+  // Закрытие книги вместе со всеми её вкладками.
+  const closeBook = async (bookId) => {
+    const book = books.find((x) => x.id === bookId);
+    const own = sheets.filter((x) => x.bookId === bookId);
+    if (!book) return;
+    if (own.some((x) => !snapIsEmpty(sheetSnap(x)))) {
+      const choice = await choiceDialog({
+        title: tr("Закрыть книгу «{0}»?", book.name),
+        description: tr("Вкладок в книге: {0}. Что сделать перед закрытием?", own.length),
+        choices: [
+          { value: "save", label: tr("Сохранить книгу и закрыть"), primary: true },
+          { value: "drop", label: tr("Закрыть без сохранения"), destructive: true },
+        ],
+      });
+      if (!choice) return;
+      if (choice === "save" && !(await saveSheetsToBook(bookId, own.map((x) => x.id), { ask: !book.templateId }))) return;
+    }
+    removeSheets(own.map((x) => x.id), { dropBook: bookId });
+  };
+
+  // Книга из шаблонов открывается отдельной книгой со своими вкладками.
+  // Уже открытая — просто становится текущей; пустая текущая книга заменяется.
+  const openBook = (t) => {
+    const pages = t.book?.sheets || [];
+    if (!pages.length) {
+      notify(tr("Книга пуста."), "info");
+      return;
+    }
+    const open = books.find((x) => x.templateId === t.id);
+    if (open) {
+      activateBook(open.id);
+      return;
+    }
+    const book = { id: makeSheetId(), name: t.model || tr("Книга"), auto: false, templateId: t.id };
+    const added = pages.map((pg) => ({ id: makeSheetId(), bookId: book.id, name: pg.name || nextSheetName(), auto: false, snap: snapFromProject(pg.project, workPlane) }));
+    const own = sheets.filter((x) => x.bookId === currentBookId);
+    const curBook = books.find((x) => x.id === currentBookId);
+    const replace = curBook?.auto && !curBook.templateId && own.every((x) => snapIsEmpty(sheetSnap(x)));
+    const rest = replace ? sheets.filter((x) => x.bookId !== currentBookId) : sheets;
+    setBooks((prev) => [...(replace ? prev.filter((x) => x.id !== currentBookId) : prev), book]);
+    goToSheet(added[0].id, [...rest, ...added], !replace);
+    notify(tr("Книга «{0}» открыта: вкладок — {1}", book.name, pages.length), "success");
+  };
+  const handleLoadAnyTemplate = (t) => {
+    if (t?.book) {
+      openBook(t);
+      return;
+    }
+    nameCurrentSheet(t?.model || t?.name);
+    handleLoadTemplate(t);
+  };
+  useEffect(() => {
     const handler = (e) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      // В полях ввода Ctrl+Z отменяет набранный текст (как обычно в браузере).
       const tag = (e.target?.tagName || "").toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+      if (document.querySelector('[role="dialog"]')) return;
       const key = e.key.toLowerCase();
-      if (key === "z" && !e.shiftKey) { e.preventDefault(); undoDraw(); }
-      else if ((key === "z" && e.shiftKey) || key === "y") { e.preventDefault(); redoDraw(); }
+      const code = e.code;
+      const isZ = key === "z" || key === "я" || code === "KeyZ";
+      const isY = key === "y" || key === "н" || code === "KeyY";
+      if (isZ && !e.shiftKey) { e.preventDefault(); undoAny(); }
+      else if ((isZ && e.shiftKey) || isY) { e.preventDefault(); redoAny(); }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [drawMode, undoDraw, redoDraw]);
+  }, [undoAny, redoAny]);
 
   // Повторное нажатие на ту же пиктограмму выключает инструмент.
   // Активен всегда один инструмент: выбор нового выключает предыдущий
@@ -1331,6 +1940,25 @@ export default function DatasheetConstructor() {
     notify(tr("Выпрямлено объектов: {0}", res.count), "success");
   }, [drawObjects, drawSelectedIds]);
 
+  // Масштаб: выделенные объекты, без выделения — весь видимый рисунок.
+  const scaleIds = useMemo(
+    () => (drawSelectedIds.length ? drawSelectedIds : drawObjects.filter((o) => !o.hidden).map((o) => o.id)),
+    [drawSelectedIds, drawObjects]
+  );
+  const scaleBox = useMemo(() => {
+    const b = groupBox(drawObjects, scaleIds);
+    return b ? { w: b.maxX - b.minX, h: b.maxY - b.minY } : null;
+  }, [drawObjects, scaleIds]);
+  const handleScale = useCallback((k, base) => {
+    if (!scaleIds.length) {
+      notify(tr("В рисунке нет объектов."), "error");
+      return;
+    }
+    setDrawObjects((prev) => scaleObjects(prev, scaleIds, k, base));
+    setDrawSelectedVertex(null);
+    notify(tr("Масштаб ×{0}: объектов {1}", Math.round(k * 10000) / 10000, scaleIds.length), "success");
+  }, [scaleIds]);
+
   // Поворот выделенных объектов на угол (против часовой) вокруг общего центра.
   const rotateSelectedObjects = useCallback((deg) => {
     if (!deg || !drawSelectedIds.length) return;
@@ -1375,6 +2003,12 @@ export default function DatasheetConstructor() {
             <ModelViewer3D
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
+              bgImage={bgImage}
+              bgSelected={bgSelected}
+              onBgChange={(next) => setBgImage(next)}
+              onBgSelect={setBgSelected}
+              bgCalibrating={bgCalibrating}
+              onBgCalibrate={handleBgCalibrate}
               viewResetVersion={viewResetVersion}
               figures={figures}
               activeIndex={activeIndex}
@@ -1517,6 +2151,7 @@ export default function DatasheetConstructor() {
                     loading={layoutsLoading}
                     onLoad={handleLoadLayout}
                     onDelete={handleDeleteLayout}
+                    onRename={handleRenameLayout}
                   />
                 </div>
               </>
@@ -1544,7 +2179,7 @@ export default function DatasheetConstructor() {
                 {tr("Реверс (негатив)")}
               </Button>
               <div className="grid grid-cols-2 gap-2 mt-2">
-                <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} />
+                <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} />
                 <AutoNestDialog figures={figures} activeIndex={activeIndex} onApply={handleAutoNest} />
               </div>
             </div>
@@ -1583,6 +2218,7 @@ export default function DatasheetConstructor() {
                 figureId={activeFigure?.id}
                 workPlane={workPlane}
                 figureTransform={activeFigure?.transform}
+                onHistoryState={setDxfHistory}
               />
             </div>
               </>
@@ -1600,13 +2236,13 @@ export default function DatasheetConstructor() {
               <LogOut className="w-3.5 h-3.5" /> {tr("Выход")}
             </Button>
           </div>
-          <div className="mb-4"><BuiltinTemplateList onLoad={(template) => { handleLoadBuiltin(template); setActiveTab(null); }} /></div>
+          <div className="mb-4"><BuiltinTemplateList {...builtinProps} onLoad={(template) => { handleLoadBuiltin(template); setActiveTab(null); }} /></div>
           <TemplateList
-            templates={templates}
+            templates={bookTemplates}
             loading={loading}
-            isAdmin={true}
+            isAdmin={false}
             can={can}
-            onLoad={handleLoadTemplate}
+            onLoad={handleLoadAnyTemplate}
             onDelete={handleDelete}
             onDuplicate={handleDuplicate}
             onRename={handleRename}
@@ -1618,6 +2254,7 @@ export default function DatasheetConstructor() {
               loading={layoutsLoading}
               onLoad={handleLoadLayout}
               onDelete={handleDeleteLayout}
+              onRename={handleRenameLayout}
             />
           </div>
         </MobileBottomSheet>
@@ -1633,6 +2270,14 @@ export default function DatasheetConstructor() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <div className="flex items-center">
+            <Button variant="ghost" size="icon" className="h-9 w-9" onClick={undoAny} disabled={!canUndoAny} title={tr("Отменить (Ctrl+Z)")} aria-label={tr("Отменить (Ctrl+Z)")}>
+              <Undo2 className="w-4 h-4" />
+            </Button>
+            <Button variant="ghost" size="icon" className="h-9 w-9" onClick={redoAny} disabled={!canRedoAny} title={tr("Вернуть (Ctrl+Shift+Z)")} aria-label={tr("Вернуть (Ctrl+Shift+Z)")}>
+              <Redo2 className="w-4 h-4" />
+            </Button>
+          </div>
           <DropdownMenu open={viewMenuOpen} onOpenChange={setViewMenuOpen}>
             <DropdownMenuTrigger asChild>
               <Button
@@ -1664,8 +2309,8 @@ export default function DatasheetConstructor() {
             </DropdownMenuContent>
           </DropdownMenu>
           <AutoNestDialog figures={figures} activeIndex={activeIndex} onApply={handleAutoNest} />
-          <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} />
-          <Button onClick={handleNew} variant="outline" className="gap-1.5">
+          <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} />
+          <Button onClick={handleNew} variant="outline" className="gap-1.5" title={tr("Новая вкладка — текущая остаётся внизу")}>
             <Plus className="w-4 h-4" />
             {tr("Новый")}
           </Button>
@@ -1834,7 +2479,7 @@ export default function DatasheetConstructor() {
           />
           </div>
           )}
-          {!isMobile && <AiAssistant docked getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
+          {!isMobile && <AiAssistant docked requestRef={aiRequestRef} getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
         </aside>
 
         <main className="flex-1 min-w-0 relative bg-zinc-100">
@@ -1843,6 +2488,12 @@ export default function DatasheetConstructor() {
             <ModelViewer3D
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
+              bgImage={bgImage}
+              bgSelected={bgSelected}
+              onBgChange={(next) => setBgImage(next)}
+              onBgSelect={setBgSelected}
+              bgCalibrating={bgCalibrating}
+              onBgCalibrate={handleBgCalibrate}
               viewResetVersion={viewResetVersion}
               figures={figures}
               activeIndex={activeIndex}
@@ -1887,20 +2538,31 @@ export default function DatasheetConstructor() {
               onEditDimension={handleEditDimensionLabel}
             />
           )}
-          {!drawMode && isEmptyProject && (
+          {!drawMode && isEmptyProject && !bgImage && (
             <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
               <div className="pointer-events-auto w-[380px] max-w-[calc(100%-32px)] rounded-xl border border-zinc-200 bg-white/95 p-5 shadow-lg backdrop-blur">
                 <h2 className="text-base font-semibold text-zinc-900">{tr("С чего начать")}</h2>
                 <p className="mt-1 text-xs leading-relaxed text-zinc-500">
                   {tr("Выберите фигуру и задайте её размеры, нарисуйте контур или попросите AI-помощника слева. Импорт DXF/PLT — кнопка вверху.")}
                 </p>
-                <StartShapes onCreate={(data, name) => handleLoadTemplate({ ...DEFAULT_DATA, ...data, name, model: name })} />
+                <StartShapes onCreate={(data, name) => { nameCurrentSheet(name); handleLoadTemplate({ ...DEFAULT_DATA, ...data, name, model: name }); }} />
                 <Button className="mt-2 w-full gap-1.5" size="sm" onClick={() => handleViewMode("draw")}>
                   <Pencil className="h-3.5 w-3.5" /> {tr("Нарисовать контур")}
                 </Button>
               </div>
             </div>
           )}
+          <BackgroundImagePanel
+            bg={bgImage}
+            selected={bgSelected}
+            calibrating={bgCalibrating}
+            onChange={changeBg}
+            onSelect={setBgSelected}
+            onDelete={deleteBg}
+            onCalibrateStart={() => setBgCalibrating(true)}
+            onCalibrateCancel={() => setBgCalibrating(false)}
+            onAskAi={askAiAboutBg}
+          />
           {drawMode && (
             <>
               <ToolHint tool={drawTool} />
@@ -1920,6 +2582,9 @@ export default function DatasheetConstructor() {
                 onAlign={handleAlign}
                 onDistribute={handleDistribute}
                 onStraighten={handleStraighten}
+                onScale={handleScale}
+                scaleBox={scaleBox}
+                scaleCount={drawSelectedIds.length}
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
                 onUnion={handleUnionObjects}
@@ -1957,7 +2622,20 @@ export default function DatasheetConstructor() {
           </div>
         </main>
 
-        <aside className="ui-panel shrink-0 border-l border-zinc-200 bg-white overflow-y-auto">
+        <div className="relative flex shrink-0">
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          title={tr("Потяните, чтобы изменить ширину панели. Двойной клик — исходная ширина")}
+          onPointerDown={(e) => startPanelResize(e, rightPanelRef.current, setRightWidth, -1)}
+          onDoubleClick={() => setRightWidth(null)}
+          className="absolute inset-y-0 -left-1 z-40 w-2 cursor-col-resize hover:bg-blue-400/40 active:bg-blue-500/50"
+        />
+        <aside
+          ref={rightPanelRef}
+          style={rightWidth ? { width: rightWidth } : undefined}
+          className="ui-panel shrink-0 border-l border-zinc-200 bg-white overflow-y-auto"
+        >
           <div className="ui-card p-3 border-b border-zinc-200">
             {drawMode ? (
               <div className="space-y-2">
@@ -2017,37 +2695,56 @@ export default function DatasheetConstructor() {
               figureId={activeFigure?.id}
               workPlane={workPlane}
               figureTransform={activeFigure?.transform}
+              onHistoryState={setDxfHistory}
             />
             )}
           </div>
-          <div className="ui-card p-3 border-t border-zinc-200">
-            <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
+          <LibrarySection id="layouts" title={tr("Автосохранённые")} count={layouts.length} className="border-t border-zinc-200">
             <LayoutList
               layouts={layouts}
               loading={layoutsLoading}
               onLoad={handleLoadLayout}
               onDelete={handleDeleteLayout}
+              onRename={handleRenameLayout}
             />
-          </div>
-          <div className="ui-card p-3">
-            <GroupHeading className="mb-2">{tr("Готовые шаблоны")}</GroupHeading>
-            <BuiltinTemplateList onLoad={handleLoadBuiltin} />
-          </div>
-          <div className="ui-card p-3">
-            <GroupHeading count={templates.length} className="mb-2">{tr("Шаблоны")}</GroupHeading>
+          </LibrarySection>
+          <LibrarySection id="builtin" title={tr("Готовые шаблоны")} count={BUILTIN_TEMPLATES.filter((t) => !presets[t.id]?.deleted).length}>
+            <BuiltinTemplateList {...builtinProps} onLoad={handleLoadBuiltin} />
+          </LibrarySection>
+          <LibrarySection id="templates" title={tr("Книги")} count={bookTemplates.length}>
             <TemplateList
-              templates={templates}
+              templates={bookTemplates}
               loading={loading}
-              isAdmin={true}
+              isAdmin={false}
               can={can}
-              onLoad={handleLoadTemplate}
+              onLoad={handleLoadAnyTemplate}
               onDelete={handleDelete}
               onDuplicate={handleDuplicate}
               onRename={handleRename}
             />
-          </div>
+          </LibrarySection>
         </aside>
+        </div>
       </div>
+      <SheetTabs
+        books={books}
+        sheets={sheets}
+        activeBookId={currentBookId}
+        activeId={currentSheetId}
+        selectedIds={selectedSheetIds}
+        onActivate={activateSheet}
+        onActivateBook={activateBook}
+        onSelect={setSelectedSheetIds}
+        onAdd={addSheet}
+        onAddBook={addBook}
+        onClose={closeSheet}
+        onCloseBook={closeBook}
+        onRename={renameSheet}
+        onRenameBook={renameBook}
+        onSaveBook={(ids) => saveSheetsToBook(currentBookId, ids)}
+        onMoveSheets={moveSheetsToBook}
+        saving={saving}
+      />
     </div>
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} />
     {isMobile && <AiAssistant getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}

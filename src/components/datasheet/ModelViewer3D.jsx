@@ -18,6 +18,7 @@ import {
 import ViewerChips from "./ViewerChips";
 import { makeTextSprite, drawLabel, measureText, measureInfo, dimensionLabels, pickLabelSprite, fmtMm } from "@/lib/measureLabels";
 import { tr } from "@/lib/i18n";
+import { bgContains, bgCornerAt, bgCorners, bgResize } from "@/lib/bgImage";
 import { useStoredState } from "@/hooks/use-stored-state";
 
 function makeNumberSprite(num, color) {
@@ -281,6 +282,12 @@ export default function ModelViewer3D({
   onFilletAt = () => {},
   onEditDimension = null,
   onShapeDrawn = null,
+  bgImage = null,
+  bgSelected = false,
+  onBgChange = () => {},
+  onBgSelect = () => {},
+  bgCalibrating = false,
+  onBgCalibrate = () => {},
 }) {
   const mountRef = useRef(null);
   const overlayRef = useRef(null);
@@ -298,6 +305,71 @@ export default function ModelViewer3D({
   const [gridUnit, setGridUnit] = useStoredState("dxf.gridUnit.v2", "cm", (v) => v === null || v === "mm" || v === "cm");
   // Линейки вдоль верхнего и левого края рабочей плоскости (в см) — только в виде сверху.
   const [showRuler, setShowRuler] = useStoredState("dxf.showRuler.v2", true, (v) => typeof v === "boolean");
+
+  // Картинка-подложка: плоскость с текстурой между рабочей плоскостью и сеткой,
+  // поэтому она всегда под рисунком и моделью. Выделенная — с рамкой и углами.
+  const rebuildBg = () => {
+    const st = stateRef.current;
+    const scene = st.scene;
+    if (!scene) return;
+    if (st.bgGroup) {
+      scene.remove(st.bgGroup);
+      st.bgGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+      st.bgGroup = null;
+    }
+    const bg = st.bgLive || st.bgImage;
+    const pc = st.planeCorner;
+    const cs = st.commonScale;
+    if (!bg || bg.hidden || !bg.src || !pc || !cs) return;
+    if (st.bgTex?.src !== bg.src) {
+      st.bgTex?.tex.dispose();
+      const tex = new THREE.TextureLoader().load(bg.src);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      st.bgTex = { src: bg.src, tex };
+    }
+    const y = -60 + 0.15;
+    const group = new THREE.Group();
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: st.bgTex.tex, transparent: true, opacity: Number.isFinite(bg.opacity) ? bg.opacity : 0.6, side: THREE.DoubleSide, depthTest: false, depthWrite: false })
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    // Верх картинки — к верху экрана, правый край — вправо (как у сетки и линеек).
+    mesh.scale.set(bg.w * cs * pc.dirX, bg.h * cs * pc.dirZ, 1);
+    mesh.position.set(bg.x * cs, y, bg.y * cs);
+    mesh.renderOrder = -0.8;
+    group.add(mesh);
+    if (st.bgSelected) {
+      const pts = bgCorners(bg).map((c) => new THREE.Vector3(c.x * cs, y + 0.5, c.y * cs));
+      const frame = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false, depthWrite: false }));
+      frame.renderOrder = 13;
+      group.add(frame);
+      if (!bg.locked) {
+        const handles = new THREE.Points(new THREE.BufferGeometry().setFromPoints(pts), new THREE.PointsMaterial({ color: 0x2563eb, size: 9, sizeAttenuation: false, depthTest: false, depthWrite: false }));
+        handles.renderOrder = 14;
+        group.add(handles);
+      }
+    }
+    group.renderOrder = -0.8;
+    scene.add(group);
+    st.bgGroup = group;
+  };
+  useEffect(() => {
+    rebuildBg();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bgImage, bgSelected]);
+  // Масштаб по двум точкам: отмена убирает начатую линию.
+  useEffect(() => {
+    if (bgCalibrating) return;
+    const st = stateRef.current;
+    st.calibA = null;
+    if (st.calibLine) {
+      st.scene?.remove(st.calibLine);
+      st.calibLine.geometry.dispose();
+      st.calibLine.material.dispose();
+      st.calibLine = null;
+    }
+  }, [bgCalibrating]);
   const stateRef = useRef({ renderer: null, scene: null, camera: null, figGroups: [], raf: null, azimuth: 0, polar: 0, dragging: false, lastX: 0, lastY: 0, dragMode: null, sceneToMm: null, mmToScene: null, topY: 0, handlePos: null, commonScale: 1, orbitCenter: null, orbitRadius: 600, orthoHalfH: 200, fitCamera: null, applyCamera: null, draggingFigure: null });
 
   const activeData = figures[activeIndex]?.data || figures[0]?.data || null;
@@ -322,6 +394,12 @@ export default function ModelViewer3D({
   stateRef.current.onFilletAt = onFilletAt;
   stateRef.current.onEditDimension = onEditDimension;
   stateRef.current.onShapeDrawn = onShapeDrawn;
+  stateRef.current.bgImage = bgImage;
+  stateRef.current.bgSelected = bgSelected;
+  stateRef.current.onBgChange = onBgChange;
+  stateRef.current.onBgSelect = onBgSelect;
+  stateRef.current.bgCalibrating = bgCalibrating;
+  stateRef.current.onBgCalibrate = onBgCalibrate;
   stateRef.current.setLabelEdit = setLabelEdit;
   stateRef.current.setShapePrompt = setShapePrompt;
   // Смещения надписей и сами надписи: смещения живут до конца сеанса рисования.
@@ -389,26 +467,27 @@ export default function ModelViewer3D({
     if (!base || !preview || !st.mmToScene) return;
     const cand = offsetObjectPoints(base.object, value, base.scope, base.edgeIndex);
     if (!cand) return;
-    // У эллипса копия — тоже гладкая кривая, а не четыре опорные точки.
+    // Дуги и эллипс в превью — гладкие кривые, а не хорды между опорными точками.
     const isEllipse = !!base.object.ellipse;
-    const denseCand = isEllipse ? ellipsePolyline(cand) : cand;
+    const denseCand = isEllipse ? ellipsePolyline(cand) : objectPolyline({ points: cand, closed: base.closed });
+    const from = base.from;
     const topY = st.topY || 0;
     const toScene = (p) => {
       const s = st.mmToScene(p.x, p.y);
       return new THREE.Vector3(s.x, topY + 0.6, s.z);
     };
-    const from = isEllipse ? ellipsePolyline(base.object.points) : (base.object.points || []);
     const arrows = [];
-    if (!base.closed) {
-      arrows.push({
-        from: toScene({ x: (from[0].x + from[1].x) / 2, y: (from[0].y + from[1].y) / 2 }),
-        to: toScene({ x: (denseCand[0].x + denseCand[1].x) / 2, y: (denseCand[0].y + denseCand[1].y) / 2 }),
-      });
+    const n = preview.arrows.length;
+    const mid = (list) => (list.length === 2
+      ? { x: (list[0].x + list[1].x) / 2, y: (list[0].y + list[1].y) / 2 }
+      : list[Math.floor(list.length / 2)]);
+    if (n === 1) {
+      arrows.push({ from: toScene(mid(from)), to: toScene(mid(denseCand)) });
     } else {
-      // Стрелки по контуру показывают, куда добавляется новая копия.
-      const n = preview.arrows.length;
+      // Стрелки по контуру показывают, куда ставится копия.
+      const last = base.closed ? from.length : from.length - 1;
       for (let i = 0; i < n; i++) {
-        const k = Math.min(from.length - 1, Math.floor((i * from.length) / n));
+        const k = Math.min(from.length - 1, Math.round((i * last) / (base.closed ? n : n - 1)));
         arrows.push({ from: toScene(from[k]), to: toScene(denseCand[k] || denseCand[denseCand.length - 1]) });
       }
     }
@@ -419,7 +498,7 @@ export default function ModelViewer3D({
     });
     const anchor = base.closed
       ? { x: from.reduce((s, p) => s + p.x, 0) / from.length, y: from.reduce((s, p) => s + p.y, 0) / from.length }
-      : { x: (cand[0].x + cand[cand.length - 1].x) / 2, y: (cand[0].y + cand[cand.length - 1].y) / 2 };
+      : mid(denseCand);
     const a = st.mmToScene(anchor.x, anchor.y);
     st.offsetAnchorScene = new THREE.Vector3(a.x, topY + 1, a.z);
     st.offsetValue = value;
@@ -446,6 +525,10 @@ export default function ModelViewer3D({
 
   // Смена инструмента или объекта не должна тянуть за собой начатую копию.
   useEffect(() => {
+    // Объект, выделенный самим смещением (клик по невыделенному), копию не сбрасывает.
+    const keep = stateRef.current.offsetKeepId;
+    stateRef.current.offsetKeepId = null;
+    if (keep && keep === drawSelectedId && drawTool === "edge") return;
     clearDrawOffset();
     clearMeasurePreview();
      
@@ -964,6 +1047,40 @@ export default function ModelViewer3D({
       return Math.min(Math.max(pxMm * 7, 0.4), base);
     };
 
+    // Подложка: точки в мм плана (без переноса активной фигуры).
+    const planMm = (e) => {
+      const s = screenToScene(e);
+      const cs = stateRef.current.commonScale || 1;
+      return s ? { x: s.x / cs, y: s.z / cs } : null;
+    };
+    const bgVisible = () => {
+      const b = stateRef.current.bgImage;
+      return b && !b.hidden ? b : null;
+    };
+    // Угол выделенной подложки — масштаб (пропорции сохраняются).
+    const startBgCorner = (e, p) => {
+      const st = stateRef.current;
+      const bg = bgVisible();
+      if (!bg || !p || !st.bgSelected || bg.locked) return false;
+      const q = planMm({ clientX: e.clientX + 10, clientY: e.clientY });
+      const tol = q ? Math.hypot(q.x - p.x, q.y - p.y) : 10;
+      const corner = bgCornerAt(bg, p, tol);
+      if (!corner) return false;
+      st.bgDrag = { kind: "resize", corner, base: bg };
+      return true;
+    };
+    // Выделенная подложка переносится протягиванием.
+    const startBgMove = (p) => {
+      const st = stateRef.current;
+      const bg = bgVisible();
+      if (!bg || !p || !st.bgSelected || bg.locked || !bgContains(bg, p)) return false;
+      st.bgDrag = { kind: "move", start: p, base: bg };
+      return true;
+    };
+    const deselectBg = () => {
+      if (stateRef.current.bgSelected) stateRef.current.onBgSelect?.(false);
+    };
+
     // Длина объекта — его «вес» при выборе: короткий отрезок важнее длинной детали.
     const objectLength = (o) => {
       const poly = (o.ellipse || (o.points || []).some((p) => Number(p.bulge))) ? objectPolyline(o) : (o.points || []);
@@ -1016,6 +1133,26 @@ export default function ModelViewer3D({
 
 
     const onDown = (e) => {
+      // Масштаб подложки по двум точкам: два щелчка, затем размер числом.
+      if (e.button === 0 && stateRef.current.bgCalibrating) {
+        const st = stateRef.current;
+        const p = planMm(e);
+        if (!p) return;
+        if (!st.calibA) {
+          st.calibA = p;
+        } else {
+          const a = st.calibA;
+          st.calibA = null;
+          if (st.calibLine) {
+            st.scene?.remove(st.calibLine);
+            st.calibLine.geometry.dispose();
+            st.calibLine.material.dispose();
+            st.calibLine = null;
+          }
+          st.onBgCalibrate?.(a, p);
+        }
+        return;
+      }
       if (e.button === 1 && stateRef.current.hideModel && stateRef.current.dxfScope === "all") {
         e.preventDefault();
         const s = screenToScene(e);
@@ -1084,15 +1221,17 @@ export default function ModelViewer3D({
           return;
         }
 
-        // Дуга по трём точкам: протянуть (или щёлкнуть) начало и конец, затем
-        // мышью задать изгиб и щёлкнуть. Esc — отмена.
+        // Дуга по трём точкам, как в CAD: начало → точка на дуге → конец.
+        // Первые две точки можно протянуть или щёлкнуть. Esc — отмена.
         if (tool === "arc") {
           const st = stateRef.current;
           if (!st.arcDraft) st.pointTargets = null;
           const p = snapDrawPoint(mm, e);
           const d = st.arcDraft;
-          if (d && d.phase === "bend") {
-            const pts = arcThrough(d.start, d.end, p);
+          const near = (q) => Math.hypot(p.x - q.x, p.y - q.y) < 0.5;
+          if (d && d.phase === "end") {
+            if (near(d.start) || near(d.mid)) return;
+            const pts = arcThrough(d.start, p, d.mid);
             st.arcDraft = null;
             clearShapePreview();
             // Иначе браузер после нажатия заберёт фокус у полей размеров.
@@ -1101,9 +1240,9 @@ export default function ModelViewer3D({
             if (id) openArcPrompt(id, pts, e);
             return;
           }
-          if (d && d.phase === "awaitEnd") {
-            if (Math.hypot(p.x - d.start.x, p.y - d.start.y) < 0.5) return;
-            st.arcDraft = { ...d, end: p, phase: "bend", fromClick: true };
+          if (d && d.phase === "awaitMid") {
+            if (near(d.start)) return;
+            st.arcDraft = { ...d, mid: p, phase: "end" };
             return;
           }
           st.arcDraft = { start: p, startClient: { x: e.clientX, y: e.clientY }, phase: "drag" };
@@ -1149,28 +1288,44 @@ export default function ModelViewer3D({
         // Смещение с копированием: 1 клик — отрезок, 2 клика — весь контур.
         // Оригинал остаётся на месте, рядом строится копия (превью + стрелки).
         if (tool === "edge") {
-          const sel = stateRef.current.drawSelected;
+          // Объект под курсором выделяется сразу — отдельно выделять не нужно.
+          let sel = stateRef.current.drawSelected;
+          const hit = pickObjectAtMm(mm, pickTolMm(e, mm));
+          if (hit && hit.id !== sel?.id) {
+            sel = (stateRef.current.drawObjects || []).find((o) => o.id === hit.id) || null;
+            if (sel) {
+              stateRef.current.offsetKeepId = sel.id;
+              stateRef.current.onSelectObject?.(sel.id);
+              stateRef.current.onSelectVertex?.(null);
+            }
+          }
           if (!sel || (sel.points || []).length < 2) {
             clearDrawOffset();
             return;
           }
-          // Копия ставится рядом: контур смещается параллельно сам себе,
-          // отрезок копируется параллельно. Оригинал не меняется.
+          // «Контур» — копия всего объекта параллельно ему (замкнутого или
+          // открытого), «Отрезок» — копия ближайшего участка. Оригинал не меняется.
           const scope = stateRef.current.drawOffsetScope || "contour";
-          const asContour = !!sel.closed && scope !== "edge";
+          const asContour = !!sel.ellipse || scope !== "edge";
+          const closed = asContour && (!!sel.closed || !!sel.ellipse);
           const pts = sel.points;
+          const n = pts.length;
           let nx = 0, ny = 0, edgeIdx = 0;
-          if (asContour) {
-            const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
-            const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+          if (closed) {
+            const cx = pts.reduce((s, p) => s + p.x, 0) / n;
+            const cy = pts.reduce((s, p) => s + p.y, 0) / n;
             nx = mm.x - cx;
             ny = mm.y - cy;
           } else {
-            const n = pts.length;
+            // Ближайший участок; у замкнутого объекта — и замыкающий.
+            const segs = sel.closed ? n : n - 1;
             let at = 0, nd = Infinity;
-            for (let i = 0; i < n - 1; i++) {
-              const d = distToSeg(mm, pts[i], pts[i + 1]);
-              if (d < nd) { nd = d; at = i; }
+            for (let i = 0; i < segs; i++) {
+              const path = edgePathPoints(pts[i], pts[(i + 1) % n]);
+              for (let k = 0; k < path.length - 1; k++) {
+                const d = distToSeg(mm, path[k], path[k + 1]);
+                if (d < nd) { nd = d; at = i; }
+              }
             }
             const a = pts[at], b = pts[(at + 1) % n];
             const ex = b.x - a.x, ey = b.y - a.y;
@@ -1182,17 +1337,21 @@ export default function ModelViewer3D({
           const dl = Math.hypot(nx, ny) || 1;
           const st1 = stateRef.current;
           clearDrawOffset();
+          const from = asContour
+            ? objectPolyline({ ...sel, closed })
+            : edgePathPoints(pts[edgeIdx], pts[(edgeIdx + 1) % n]);
           st1.offsetBase = {
             object: sel,
-            closed: asContour,
+            closed,
             scope: asContour ? "contour" : "edge",
             edgeIndex: edgeIdx,
+            from,
           };
           st1.offsetDrag = { startMm: mm, dir: { x: nx / dl, y: ny / dl } };
           st1.offsetPreview = createOffsetPreview(st1.overlayGroup, {
-            count: asContour ? (sel.ellipse ? 180 : pts.length) : 2,
-            closed: asContour,
-            arrows: asContour ? 8 : 1,
+            count: from.length,
+            closed,
+            arrows: asContour && from.length > 2 ? 8 : 1,
           });
           renderOffsetCopy(0);
           return;
@@ -1221,16 +1380,23 @@ export default function ModelViewer3D({
             }
           }
           const additive = !!(e.ctrlKey || e.metaKey);
+          const pm = planMm(e);
+          if (startBgCorner(e, pm)) return;
           const hit = pickObjectAtMm(mm, pickTolMm(e, mm));
           if (!hit) {
+            if (startBgMove(pm)) return;
             if (!additive) {
               stateRef.current.onSelectObject?.(null);
               stateRef.current.onSelectVertex?.(null);
             }
+            // Щелчок по картинке-подложке выделяет её; вне её — снимает выделение.
+            const onBg = bgContains(bgVisible(), pm);
+            if (!onBg) deselectBg();
             // Протягивание с пустого места — выделение рамкой.
-            stateRef.current.boxSelect = { startClient: { x: e.clientX, y: e.clientY }, startMm: mm, additive, active: false };
+            stateRef.current.boxSelect = { startClient: { x: e.clientX, y: e.clientY }, startMm: mm, additive, active: false, bgClick: onBg };
             return;
           }
+          deselectBg();
           // Клик выделяет объект и не меняет геометрию: перенос включается только
           // после заметного протягивания, поэтому дрожание мыши ничего не сдвигает.
           const wasSelected = !additive && hit.id === stateRef.current.drawSelectedId;
@@ -1325,6 +1491,8 @@ export default function ModelViewer3D({
         const s = screenToScene(e);
         if (!s) return;
         const cs = stateRef.current.commonScale || 1;
+        const pm = { x: s.x / cs, y: s.z / cs };
+        if (startBgCorner(e, pm)) return;
         const figs = stateRef.current.figures || figures;
         for (let fi = figs.length - 1; fi >= 0; fi--) {
           const fig = figs[fi];
@@ -1350,6 +1518,7 @@ export default function ModelViewer3D({
             if (pts && pts.length >= 3 && pointInPolygon({ x: mmX, y: mmY }, pts)) { hit = true; break; }
           }
           if (hit) {
+            deselectBg();
             onSelectFigure(fi);
             stateRef.current.draggingFigure = {
               index: fi,
@@ -1359,6 +1528,10 @@ export default function ModelViewer3D({
             return;
           }
         }
+        // Пустое место: картинка-подложка выделяется щелчком, выделенная — тянется.
+        if (startBgMove(pm)) return;
+        if (bgContains(bgVisible(), pm)) stateRef.current.onBgSelect?.(true);
+        else deselectBg();
         return;
       }
       // 3D iso/front/side: try figure pick first, then orbit on empty space
@@ -1390,6 +1563,33 @@ export default function ModelViewer3D({
       stateRef.current.lastY = e.clientY;
     };
     const onMove = (e) => {
+      const bd = stateRef.current.bgDrag;
+      if (bd) {
+        const p = planMm(e);
+        if (!p) return;
+        const r2 = (v) => Math.round(v * 100) / 100;
+        stateRef.current.bgLive = bd.kind === "move"
+          ? { ...bd.base, x: r2(bd.base.x + p.x - bd.start.x), y: r2(bd.base.y + p.y - bd.start.y) }
+          : bgResize(bd.base, bd.corner, p);
+        rebuildBg();
+        return;
+      }
+      if (stateRef.current.bgCalibrating && stateRef.current.calibA) {
+        const st = stateRef.current;
+        const p = planMm(e);
+        const cs = st.commonScale || 1;
+        if (p && st.scene) {
+          const pts = [new THREE.Vector3(st.calibA.x * cs, 1, st.calibA.y * cs), new THREE.Vector3(p.x * cs, 1, p.y * cs)];
+          if (!st.calibLine) {
+            st.calibLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xdc2626, depthTest: false, depthWrite: false }));
+            st.calibLine.renderOrder = 15;
+            st.scene.add(st.calibLine);
+          } else {
+            st.calibLine.geometry.setFromPoints(pts);
+          }
+        }
+        return;
+      }
       // Рамка выделения: слева направо — сплошная (объекты целиком внутри),
       // справа налево — пунктир (всё, что рамка задевает), как в CAD.
       const bs = stateRef.current.boxSelect;
@@ -1445,8 +1645,8 @@ export default function ModelViewer3D({
         const mm = screenToMm(e);
         if (!mm) return;
         const p = snapDrawPoint(mm, e);
-        if (d.phase === "bend") {
-          const pts = arcThrough(d.start, d.end, p);
+        if (d.phase === "end") {
+          const pts = arcThrough(d.start, p, d.mid);
           renderShapePreview({ points: pts, closed: false, label: arcLabel(pts) }, p);
         } else {
           const pts = [d.start, p];
@@ -1753,10 +1953,19 @@ export default function ModelViewer3D({
       applyCamera();
     };
     const onUp = (e) => {
+      if (stateRef.current.bgDrag) {
+        const st = stateRef.current;
+        st.bgDrag = null;
+        const live = st.bgLive;
+        st.bgLive = null;
+        if (live) st.onBgChange?.(live);
+        return;
+      }
       const bs = stateRef.current.boxSelect;
       if (bs) {
         stateRef.current.boxSelect = null;
         if (selectBoxRef.current) selectBoxRef.current.style.display = "none";
+        if (!bs.active && bs.bgClick) stateRef.current.onBgSelect?.(true);
         const end = bs.active ? screenToMm(e) : null;
         if (end) {
           const rect = {
@@ -1794,8 +2003,8 @@ export default function ModelViewer3D({
       if (ad && ad.phase === "drag") {
         const mm = screenToMm(e);
         const moved = Math.hypot(e.clientX - ad.startClient.x, e.clientY - ad.startClient.y) >= 4;
-        if (moved && mm) stateRef.current.arcDraft = { ...ad, end: snapDrawPoint(mm, e), phase: "bend" };
-        else stateRef.current.arcDraft = { ...ad, phase: "awaitEnd" };
+        if (moved && mm) stateRef.current.arcDraft = { ...ad, mid: snapDrawPoint(mm, e), phase: "end" };
+        else stateRef.current.arcDraft = { ...ad, phase: "awaitMid" };
         clearGuides();
         return;
       }
@@ -1857,6 +2066,8 @@ export default function ModelViewer3D({
       if (wasOffsetCopy) {
         stateRef.current.offsetDrag = null;
         if (Math.abs(stateRef.current.offsetValue || 0) >= 0.5) commitOffsetCopy();
+        // Простой клик — превью на месте, значение вводится числом.
+        else setTimeout(() => offsetOverlayRef.current?.querySelector("input")?.focus(), 0);
       }
       stateRef.current.draggingVertex = null;
       stateRef.current.draggingObject = null;
@@ -2759,6 +2970,7 @@ export default function ModelViewer3D({
       overlayGroup.renderOrder = 10;
     }
 
+    rebuildBg();
     if (fitCamera) fitCamera(overallBox);
      
   }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool]);
@@ -2882,8 +3094,14 @@ export default function ModelViewer3D({
         drawSeg={drawSeg}
         setDrawSeg={setDrawSeg}
         offsetChip={offsetChip}
-        onOffsetValue={(v) => { setOffsetChip({ value: v }); renderOffsetCopy(v); }}
+        onOffsetValue={(text) => {
+          // Значение можно набирать с минусом (внутрь) и запятой.
+          const v = parseFloat(String(text).replace(",", "."));
+          if (Number.isFinite(v)) renderOffsetCopy(v);
+          setOffsetChip({ value: Number.isFinite(v) ? v : 0, text });
+        }}
         onOffsetCommit={commitOffsetCopy}
+        onOffsetCancel={clearDrawOffset}
       />
     </div>
   );

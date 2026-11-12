@@ -1,20 +1,29 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling } from "lucide-react";
+import { useStoredState } from "@/hooks/use-stored-state";
 import { tr } from "@/lib/i18n";
 
-function ToolButton({ icon: Icon, label, onClick, disabled, active }) {
+// Кнопка инструмента: значок и (если включено) короткое название рядом.
+// Полное описание — во всплывающей подсказке.
+const ToolNamesContext = React.createContext(false);
+
+function ToolButton({ icon: Icon, name, label, onClick, disabled, active }) {
+  const showName = React.useContext(ToolNamesContext) && !!name;
   return (
-    <div className="group relative">
+    <div className={`group relative ${showName ? "w-full" : ""}`}>
       <Button
-        size="icon"
+        size={showName ? "sm" : "icon"}
         variant={active ? "default" : "outline"}
         onClick={onClick}
         disabled={disabled}
-        className="h-9 w-9"
+        className={showName ? "h-9 w-full justify-start gap-2 px-2.5 text-xs font-normal" : "h-9 w-9"}
         title={label}
+        aria-label={name || label}
+        aria-pressed={active}
       >
-        <Icon className="w-4 h-4" />
+        <Icon className="w-4 h-4 shrink-0" />
+        {showName && <span className="truncate">{name}</span>}
       </Button>
       <span className="pointer-events-none absolute left-full ml-2 top-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-zinc-900 px-2 py-1 text-[11px] text-white opacity-0 group-hover:opacity-100 transition-opacity z-50 shadow-md">
         {label}
@@ -151,6 +160,68 @@ function AlignPanel({ onAlign, onDistribute, onStraighten, onClose }) {
   );
 }
 
+// Масштаб выделенных объектов (без выделения — всего рисунка): коэффициент или
+// новый размер по ширине / высоте; пропорции сохраняются, дуги остаются дугами.
+function ScalePanel({ box, count, onScale, onClose }) {
+  const [k, setK] = useState("1");
+  const [base, setBase] = useState("center");
+  const num = (v) => Number(String(v).replace(",", "."));
+  const kv = num(k);
+  const valid = Number.isFinite(kv) && kv > 0 && kv !== 1;
+  const fmt = (v) => String(Math.round(v * 10) / 10);
+  const w = box ? box.w : 0, h = box ? box.h : 0;
+  const fromSize = (v, size) => {
+    const n = num(v);
+    if (size > 0 && Number.isFinite(n) && n > 0) setK(String(Math.round((n / size) * 1e6) / 1e6));
+  };
+  const field = "w-16 rounded border border-zinc-300 px-1 py-0.5 text-right text-[11px] text-zinc-800";
+  // После применения поля показывают новый размер (коэффициент снова 1).
+  const apply = (value) => { if (value > 0 && value !== 1) { onScale?.(value, base); setK("1"); } };
+  return (
+    <div className="relative h-0 w-full">
+      <div className="absolute left-full bottom-[-40px] ml-3 z-40 w-60 space-y-2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-md">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold">{tr("Масштаб")}</span>
+          <button type="button" onClick={onClose} className="px-1 text-zinc-400 hover:text-zinc-700" aria-label={tr("Закрыть")}>✕</button>
+        </div>
+        <p className="text-[10px] leading-snug text-zinc-500">
+          {count ? tr("Выделено объектов: {0}", count) : tr("Ничего не выделено — масштабируется весь рисунок.")}
+          {box ? ` · ${fmt(w)}×${fmt(h)} ${tr("мм")}` : ""}
+        </p>
+        <label className="flex items-center justify-between gap-1">
+          <span className="text-zinc-500">{tr("Коэффициент")}</span>
+          <input aria-label={tr("Коэффициент масштаба")} value={k} inputMode="decimal" onChange={(e) => setK(e.target.value)}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && valid) apply(kv); }} className={field} />
+        </label>
+        <label className="flex items-center justify-between gap-1">
+          <span className="text-zinc-500">{tr("Новая ширина, мм")}</span>
+          <input aria-label={tr("Новая ширина, мм")} value={valid || kv === 1 ? fmt(w * kv) : ""} inputMode="decimal" disabled={!w}
+            onChange={(e) => fromSize(e.target.value, w)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && valid) apply(kv); }} className={field} />
+        </label>
+        <label className="flex items-center justify-between gap-1">
+          <span className="text-zinc-500">{tr("Новая высота, мм")}</span>
+          <input aria-label={tr("Новая высота, мм")} value={valid || kv === 1 ? fmt(h * kv) : ""} inputMode="decimal" disabled={!h}
+            onChange={(e) => fromSize(e.target.value, h)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && valid) apply(kv); }} className={field} />
+        </label>
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="text-zinc-500">{tr("Опорная точка")}:</span>
+          <SubToggle active={base === "center"} onClick={() => setBase("center")} title={tr("Масштаб от центра габарита")}>{tr("центр")}</SubToggle>
+          <SubToggle active={base === "corner"} onClick={() => setBase("corner")} title={tr("Масштаб от левого нижнего угла габарита")}>{tr("левый нижний угол")}</SubToggle>
+        </div>
+        <div className="flex items-center gap-1 border-t border-zinc-100 pt-2">
+          {[0.5, 2, 0.1, 10].map((q) => (
+            <SubToggle key={q} active={false} onClick={() => apply(q)} title={tr("Сразу применить ×{0}", q)}>×{q}</SubToggle>
+          ))}
+          <button type="button" disabled={!valid || !box} onClick={() => apply(kv)}
+            className="ml-auto rounded bg-zinc-900 px-2 py-1 text-[11px] text-white hover:bg-zinc-800 disabled:opacity-40">
+            {tr("Применить")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function IconMini({ icon: Icon, label, onClick, disabled }) {
   return (
     <button
@@ -182,6 +253,9 @@ export default function ContourDrawToolbar({
   onAlign,
   onDistribute,
   onStraighten,
+  onScale,
+  scaleBox = null,
+  scaleCount = 0,
   drawOffsetScope = "contour",
   onOffsetScopeChange,
   onUnion,
@@ -195,6 +269,9 @@ export default function ContourDrawToolbar({
   canRedo = false,
 }) {
   const [alignOpen, setAlignOpen] = useState(false);
+  const [scaleOpen, setScaleOpen] = useState(false);
+  // Названия инструментов можно скрыть — остаются одни значки (выбор запоминается).
+  const [showNames, setShowNames] = useStoredState("dxf.toolNames", true, (v) => typeof v === "boolean");
   const boxRef = useRef(null);
 
   // Панель перетаскивается за ручку сверху и не выходит за пределы рабочей области.
@@ -222,10 +299,11 @@ export default function ContourDrawToolbar({
   };
 
   return (
+    <ToolNamesContext.Provider value={showNames}>
     <div
       ref={boxRef}
       style={{ left: position.x, top: position.y }}
-      className="absolute z-30 flex flex-col items-center gap-1.5 bg-white border border-zinc-300 rounded-lg shadow-lg p-2"
+      className={`absolute z-30 flex flex-col items-center gap-1.5 bg-white border border-zinc-300 rounded-lg shadow-lg p-2 ${showNames ? "w-[150px]" : ""}`}
     >
       <div
         onPointerDown={startDrag}
@@ -235,24 +313,37 @@ export default function ContourDrawToolbar({
         <Pencil className="w-3.5 h-3.5 text-blue-600" />
         <GripHorizontal className="w-3.5 h-3.5 text-zinc-400" />
       </div>
-      <div className="flex gap-1">
+      <div className={`flex gap-1 ${showNames ? "w-full items-center" : ""}`}>
         <IconMini icon={Undo2} label={tr("Отменить (Ctrl+Z)")} onClick={onUndo} disabled={!canUndo} />
         <IconMini icon={Redo2} label={tr("Вернуть (Ctrl+Shift+Z)")} onClick={onRedo} disabled={!canRedo} />
+        <button
+          type="button"
+          onClick={() => setShowNames(!showNames)}
+          title={showNames ? tr("Скрыть названия инструментов") : tr("Показать названия инструментов")}
+          aria-label={showNames ? tr("Скрыть названия инструментов") : tr("Показать названия инструментов")}
+          aria-pressed={showNames}
+          className={`flex h-7 items-center justify-center gap-0.5 rounded text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 ${showNames ? "ml-auto px-1.5 text-[10px]" : "w-[17px]"}`}
+        >
+          {showNames ? <><ChevronsLeft className="h-3.5 w-3.5" />{tr("Значки")}</> : <ChevronsRight className="h-3.5 w-3.5" />}
+        </button>
       </div>
       <ToolButton
         icon={PenLine}
+        name={tr("Выделить")}
         label={tr("Выделить: клик по объекту или рамка мышью (слева направо — целиком внутри, справа налево — всё задетое; Ctrl — добавить)")}
         active={drawTool === "select"}
         onClick={() => onToolChange?.("select")}
       />
       <ToolButton
         icon={Disc}
+        name={tr("Вершины")}
         label={tr("Вершины: переместить, добавить, удалить (Del)")}
         active={drawTool === "vertex"}
         onClick={() => onToolChange?.("vertex")}
       />
       <ToolButton
         icon={Move}
+        name={tr("Смещение")}
         label={tr("Смещение с копированием: копия рядом с оригиналом (Δ мм)")}
         active={drawTool === "edge"}
         onClick={() => onToolChange?.("edge")}
@@ -279,24 +370,28 @@ export default function ContourDrawToolbar({
       )}
       <ToolButton
         icon={Scissors}
+        name={tr("Обрезать")}
         label={tr("Обрезать: клик по линии между пересечениями")}
         active={drawTool === "cut"}
         onClick={() => onToolChange?.("cut")}
       />
       <ToolButton
         icon={Divide}
+        name={tr("Разделить")}
         label={tr("Разделить на части: линии деления и симметричное деление")}
         active={drawTool === "split"}
         onClick={() => onToolChange?.("split")}
       />
       <ToolButton
         icon={MoveHorizontal}
+        name={tr("Измерить")}
         label={tr("Измерить расстояние: первый клик — начало, второй — конец")}
         active={drawTool === "measure"}
         onClick={() => onToolChange?.("measure")}
       />
       <ToolButton
         icon={Ruler}
+        name={tr("Размеры")}
         label={tr("Показать размеры: длины рёбер, углы, радиусы дуг, полуоси, диаметр")}
         active={showDims}
         onClick={onToggleDims}
@@ -304,24 +399,28 @@ export default function ContourDrawToolbar({
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
       <ToolButton
         icon={Square}
+        name={tr("Прямоугольник")}
         label={tr("Прямоугольник: протяните мышью (Alt — от угла/от центра, Shift — квадрат)")}
         active={drawTool === "rect"}
         onClick={() => onToolChange?.("rect")}
       />
       <ToolButton
         icon={Circle}
+        name={tr("Окружность")}
         label={tr("Окружность: протяните мышью (Alt — от угла/от центра)")}
         active={drawTool === "circle"}
         onClick={() => onToolChange?.("circle")}
       />
       <ToolButton
         icon={EllipseIcon}
+        name={tr("Эллипс")}
         label={tr("Эллипс: протяните мышью (Alt — от угла/от центра, Shift — равные оси)")}
         active={drawTool === "ellipse"}
         onClick={() => onToolChange?.("ellipse")}
       />
       <ToolButton
         icon={Hexagon}
+        name={tr("Многоугольник")}
         label={tr("Многоугольник: протяните мышью; число сторон — справа (из центра — вершина смотрит на курсор)")}
         active={drawTool === "polygon"}
         onClick={() => onToolChange?.("polygon")}
@@ -341,12 +440,14 @@ export default function ContourDrawToolbar({
       )}
       <ToolButton
         icon={Spline}
-        label={tr("Дуга по трём точкам: протяните от начала к концу, затем мышью задайте изгиб и щёлкните (Esc — отмена)")}
+        name={tr("Дуга")}
+        label={tr("Дуга по трём точкам: начало, точка на дуге, конец (Esc — отмена)")}
         active={drawTool === "arc"}
         onClick={() => onToolChange?.("arc")}
       />
       <ToolButton
         icon={FilletIcon}
+        name={tr("Скругление")}
         label={tr("Скругление углов: щёлкните по углу контура")}
         active={drawTool === "fillet"}
         onClick={() => onToolChange?.("fillet")}
@@ -361,15 +462,25 @@ export default function ContourDrawToolbar({
       )}
       <ToolButton
         icon={LayoutGrid}
+        name={tr("Выравнивание")}
         label={tr("Выравнивание: выровнять и распределить выделенные, выпрямить перекошенные")}
         active={alignOpen}
-        onClick={() => setAlignOpen((v) => !v)}
+        onClick={() => { setAlignOpen((v) => !v); setScaleOpen(false); }}
       />
       {alignOpen && <AlignPanel onAlign={onAlign} onDistribute={onDistribute} onStraighten={onStraighten} onClose={() => setAlignOpen(false)} />}
-      <ToolButton icon={Combine} label={tr("Объединить: замкнутые контуры в один, внутренние линии удаляются")} onClick={onUnion} />
+      <ToolButton
+        icon={Scaling}
+        name={tr("Масштаб")}
+        label={tr("Масштаб: увеличить или уменьшить выделенные объекты (без выделения — весь рисунок) в заданное число раз или до нужного размера")}
+        active={scaleOpen}
+        onClick={() => { setScaleOpen((v) => !v); setAlignOpen(false); }}
+      />
+      {scaleOpen && <ScalePanel box={scaleBox} count={scaleCount} onScale={onScale} onClose={() => setScaleOpen(false)} />}
+      <ToolButton icon={Combine} name={tr("Объединить")} label={tr("Объединить: замкнутые контуры в один, внутренние линии удаляются")} onClick={onUnion} />
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
-      <ToolButton icon={Trash2} label={tr("Удалить выбранный объект")} onClick={onDeleteObject} disabled={!hasSelection} />
-      <ToolButton icon={Eraser} label={tr("Очистить всё")} onClick={onClear} />
+      <ToolButton icon={Trash2} name={tr("Удалить")} label={tr("Удалить выбранный объект")} onClick={onDeleteObject} disabled={!hasSelection} />
+      <ToolButton icon={Eraser} name={tr("Очистить всё")} label={tr("Очистить всё")} onClick={onClear} />
     </div>
+    </ToolNamesContext.Provider>
   );
 }

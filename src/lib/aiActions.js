@@ -201,9 +201,18 @@ export function historyContent(message) {
   if (message.role !== "assistant") return message.content;
   const { content: reply = "", steps = [], actions = [], options = [] } = message;
   if (!reply && !actions.length) return "";
-  const full = JSON.stringify({ reply, steps, actions, options });
+  // Что стало с действиями ответа: модель не должна ссылаться на объекты
+  // отменённого или не применённого ответа — их нет в рисунке.
+  const status = actions.length ? historyStatus(message) : undefined;
+  const extra = status ? { status } : {};
+  const full = JSON.stringify({ reply, steps, actions, options, ...extra });
   if (full.length <= MAX_HISTORY_CHARS) return full;
-  return JSON.stringify({ reply: reply.slice(0, 2000), steps: [], actions: actions.map(({ type }) => ({ type })), options });
+  return JSON.stringify({ reply: reply.slice(0, 2000), steps: [], actions: actions.map(({ type }) => ({ type })), options, ...extra });
+}
+
+function historyStatus(message) {
+  if (message.error && message.state === "ready") return "failed";
+  return { applied: "applied", undone: "undone", merged: "merged", stale: "failed", ready: "not_applied" }[message.state];
 }
 
 export function describeAction(action) {

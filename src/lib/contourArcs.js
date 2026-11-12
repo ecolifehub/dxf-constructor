@@ -18,11 +18,24 @@ export function arcFromBulge(a, b, bulge) {
   return { cx, cy, r, start: Math.atan2(a.y - cy, a.x - cx), sweep: theta };
 }
 
+// Сколько отрезков нужно дуге: не больше maxStepDeg на отрезок, не меньше
+// ARC_MIN_STEPS (пологая дуга большого радиуса иначе видна ломаной) и прогиб
+// каждого отрезка от настоящей дуги не больше ARC_TOL_MM.
+const ARC_MIN_STEPS = 16;
+const ARC_MAX_STEPS = 512;
+const ARC_TOL_MM = 0.05;
+export function arcSteps(r, sweep, maxStepDeg = 5) {
+  const s = Math.abs(sweep);
+  const byAngle = Math.ceil(s / ((maxStepDeg * Math.PI) / 180));
+  const byTol = r > ARC_TOL_MM ? Math.ceil(s / (2 * Math.acos(1 - ARC_TOL_MM / r))) : 1;
+  return Math.min(ARC_MAX_STEPS, Math.max(ARC_MIN_STEPS, byAngle, byTol));
+}
+
 // Точки вдоль дуги — только для отображения и расчётов.
 export function arcPoints(a, b, bulge, maxStepDeg = 5) {
   const arc = arcFromBulge(a, b, bulge);
   if (!arc) return [{ x: a.x, y: a.y }, { x: b.x, y: b.y }];
-  const steps = Math.max(2, Math.ceil(Math.abs(arc.sweep) / ((maxStepDeg * Math.PI) / 180)));
+  const steps = arcSteps(arc.r, arc.sweep, maxStepDeg);
   const out = [];
   for (let i = 0; i <= steps; i++) {
     const ang = arc.start + arc.sweep * (i / steps);

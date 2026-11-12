@@ -56,6 +56,12 @@ async function view(page, re) {
   await page.locator('header button[aria-haspopup=menu]').first().click();
   await page.getByRole('menuitem', { name: re }).click();
   await page.waitForTimeout(700);
+  // Rəsmdən çıxanda «modelə tətbiq edilsin?» — model dəyişmir.
+  const keep = page.getByRole('button', { name: /Modeli dəyişmə|Не менять модель/ });
+  if (await keep.count()) {
+    await keep.first().click();
+    await page.waitForTimeout(500);
+  }
 }
 
 async function ui() {
@@ -68,7 +74,7 @@ async function ui() {
 
   await shot(page, 'ui-1-bos');
   check('ilk açılış kartı', await page.getByText(/Haradan başlamaq|С чего начать/).count() === 1);
-  await main.getByRole('button').filter({ hasText: /500×500/ }).click();
+  await right.getByRole('button').filter({ hasText: /500×500/ }).first().click();
   await page.waitForTimeout(500);
   await left.getByRole('button').filter({ hasText: /Fiqur|Фигура/ }).last().click();
   await page.waitForTimeout(400);
@@ -82,7 +88,8 @@ async function ui() {
   await page.locator('[role=alertdialog] input').fill(name);
   await page.locator('[role=alertdialog]').getByRole('button').last().click();
   await page.waitForTimeout(1200);
-  await page.locator('header').getByRole('button').filter({ hasText: /Yeni|Новый/ }).click();
+  // «Saxla» cari kitabı saxlayır; yeni kitab açılır, saxlanan kitab siyahıdan qayıdır.
+  await page.getByRole('button', { name: /Yeni kitab|Новая книга/ }).click();
   await page.waitForTimeout(400);
   await right.locator('span.font-medium', { hasText: name }).first().click();
   await page.waitForTimeout(800);
@@ -90,7 +97,15 @@ async function ui() {
 
   await view(page, /Rəsm|Рисование/);
   const n0 = Number(await count());
-  await main.locator('button[title*="Dairə" i], button[title*="окружност" i]').first().click();
+  // Dairə aləti dartmaqla çəkir: mərkəzdən kənara.
+  await main.getByRole('button', { name: /^(Dairə|Окружность)$/ }).first().click();
+  const box = await main.locator('canvas').first().boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Escape');
   await view(page, /3D/);
   await view(page, /Rəsm|Рисование/);
   check('rəsm başqa görünüşdən qayıdanda qalır', Number(await count()) === n0 + 1);
@@ -108,6 +123,19 @@ async function ui() {
     const list = await (await fetch('/dxf/api/entities/Datasheet')).json().catch(() => []);
     for (const t of Array.isArray(list) ? list : []) if (t.model === n) await fetch(`/dxf/api/entities/Datasheet/${t.id}`, { method: 'DELETE' });
   }, name);
+  // Şəkil altlıq kimi idxal olunur: panel görünür, gizlətmək işləyir.
+  const pic = path.join(SHOTS, 'altliq.png');
+  fs.writeFileSync(pic, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGP4z8AARwzIHABvqgf5gNwAKAAAAABJRU5ErkJggg==', 'base64'));
+  await page.locator('header').getByRole('button', { name: /^(İdxal|Импорт)$/ }).click();
+  await page.setInputFiles('#import-file', pic);
+  await page.getByRole('button', { name: /Şəkli əlavə et|Добавить картинку/ }).click();
+  await page.waitForTimeout(800);
+  const width = Number(await page.getByLabel(/^(En, mm|Ширина, мм)$/).last().inputValue());
+  await page.getByRole('button', { name: /Şəkli gizlət|Скрыть картинку/ }).click();
+  const shown = page.getByRole('button', { name: /Şəkli göstər|Показать картинку/ });
+  check('şəkil altlıq kimi idxal olunur', width > 0 && await shown.count() === 1, `en ${width} mm`);
+  await shot(page, 'ui-4-altliq');
+
   check('brauzer xətaları yoxdur', !log.errors.length, log.errors.join(' | '));
   await browser.close();
 }

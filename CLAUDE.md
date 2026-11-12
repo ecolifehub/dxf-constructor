@@ -14,7 +14,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-11):** `main` canlıdadır (PR #3, #4, #5, #7, #8). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-11-12):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -32,7 +32,7 @@
 - Secret-lər: `DXF_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
 - GitHub repo secret-i: `CLOUDFLARE_API_TOKEN` (workflow deploy üçün).
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
-- Testlər `tests/` qovluğundadır: `npm test` (88 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
+- Testlər `tests/` qovluğundadır: `npm test` (98 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
 - Lokal işə salma: `npm run dev` → `http://localhost:5173/dxf/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
 - Ofis Windows serveri (`deploy/windows`) silinib, sayt yalnız Cloudflare-dədir.
 - Ortaq saxlama: `server/storage.mjs` (D1, binding `DB`: canlı `ecolife-dxf`, sınaq `ecolife-dxf-test`, `wrangler.jsonc`-da). Binding yoxdursa brauzer `localStorage`-dan istifadə edir (`src/api/localClient.js`). E-poçt: `server/email.mjs` (Resend).
@@ -46,6 +46,16 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #10** (2026-11-12, canlıdadır):
+  - Vərəqlər iki səviyyədə: yuxarıda kitablar, altında kitabın vərəqləri; «Новый» aktiv kitabda yeni vərəq açır; vərəqləri kitablar arasında sürükləmək. «Сохранить» cari kitabı bütün vərəqləri ilə saxlayır (ad təklif edir); kitabın adı ilə şablonun adı əlaqəlidir.
+  - Kitabxana bloku yalnız kitablardır; sağ panel blokları yığılır, adları dəyişir, gizlədilir, silinir (hazır şablonlar üçün `Preset` entity-si, `src/components/datasheet/library/`, `use-hidden-items`). Radix ScrollArea `display: table` daşması düzəldildi (`scroll-area.jsx`).
+  - Sağ panelin eni də dartmaqla dəyişir (`dxf.rightPanelWidth`, iki klik — əvvəlki en).
+  - Geri al / irəli al bütün rejimlərdə (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y). Maketin yumrulanmış küncləri rəsmə qövs kimi keçir.
+  - Rəsm: «Miqyas» aləti, alətlərin adları, «Смещение» düzəlişləri (qövslər, açıq sınıq xətt, rəqəmlə daxiletmə).
+  - Qövs aləti CAD qaydası ilə: başlanğıc → qövs üzərində nöqtə → son. Qövslər ən azı 16 parçaya, sapma ≤ 0,05 mm olacaq qədər bölünür (`arcSteps`, `src/lib/contourArcs.js`).
+  - Şəkil altlıq kimi idxal («Импорт»): miqyas, gizlətmə, şəffaflıq, iki nöqtə ilə miqyas, bərkitmə, şəkil üzrə AI sualı (`src/lib/bgImage.js`, `BackgroundImagePanel.jsx`; vərəqdə 350 KB-dək saxlanır).
+  - AI: tətbiq olunmayan cavabdan sonra çat ilişmir; tarixçədə cavabın taleyi (`status`: applied/undone/failed/not_applied) modelə gedir; obyekt nömrələri yalnız cari rəsmdən.
+  - `scripts/sinaq-yoxlama.cjs` yeni axına uyğunlaşdırıldı (şəkil idxalı addımı da var).
 - **PR #8** (2026-11-11, canlıdadır):
   - «Haradan başlamaq» bloku: köhnə şablonlar əvəzinə 9 fiqur (`src/components/datasheet/StartShapes.jsx`) — üçbucaq, kvadrat, düzbucaqlı, yumru künclü, dairə, halqa, ellips, çoxbucaqlı, çərçivə. Seçəndə ölçülər soruşulur (Enter — növbəti sahə). «Konturun eni (W)» > 0 — içəriyə kant (`filled:false, width_mm`), W = 0 — bütöv fiqur.
   - Rəsm alətləri seçiləndə yuxarıda ipucu və qısa video (`src/components/datasheet/ToolHint.jsx`, `public/hints/*.webm`). Videolar `scripts/hint-videos.cjs` ilə yazılır (lokal sayt + ffmpeg).

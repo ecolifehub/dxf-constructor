@@ -77,8 +77,9 @@ const SCENES = {
   polygon: { run: async (p) => { await tool(p, "Многоугольник"); await wait(p, 300); await drag(p, [600, 300], [720, 420]); await wait(p, 300); await p.keyboard.press("Enter"); await wait(p, 200); await p.keyboard.press("Enter"); await wait(p, 700); } },
   arc: { run: async (p) => {
     await tool(p, "Дуга"); await wait(p, 300);
-    await drag(p, [580, 470], [760, 470]);
-    await p.mouse.move(670, 390, { steps: 25 }); await wait(p, 300);
+    await click(p, 580, 470);
+    await click(p, 670, 390);
+    await p.mouse.move(760, 470, { steps: 25 }); await wait(p, 300);
     await p.mouse.down(); await p.mouse.up(); await wait(p, 400);
     await type(p, "600"); await type(p, "400"); await wait(p, 700);
   } },

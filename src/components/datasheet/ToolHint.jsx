@@ -19,7 +19,7 @@ export const TOOL_HINTS = {
   },
   edge: {
     title: "Смещение с копированием",
-    text: "Выделите объект и потяните от него: рядом появится параллельная копия. Расстояние можно ввести числом.",
+    text: "Потяните от объекта: рядом появится параллельная копия, скругления остаются скруглениями. «Контур» — весь объект, «Отрезок» — одна сторона. Щелчок без протяжки — ввести расстояние числом (минус — внутрь), Enter.",
     video: "edge",
   },
   cut: {
@@ -59,7 +59,7 @@ export const TOOL_HINTS = {
   },
   arc: {
     title: "Дуга по трём точкам",
-    text: "Протяните от начала к концу (или щёлкните две точки), затем ведите мышь — изгиб — и щёлкните. Введите хорду, Enter, радиус, Enter. Esc — отмена.",
+    text: "Щёлкните начало, затем точку, через которую идёт дуга, затем конец. Введите хорду, Enter, радиус, Enter. Esc — отмена.",
     video: "arc",
   },
   fillet: {
@@ -87,7 +87,7 @@ export default function ToolHint({ tool }) {
     );
   }
   return (
-    <div className="absolute left-1/2 top-9 z-20 w-[min(600px,calc(100%-140px))] -translate-x-1/2 flex gap-3 rounded-xl border border-zinc-200 bg-white/95 p-2.5 shadow-md backdrop-blur">
+    <div className="absolute left-1/2 top-9 z-20 w-[min(600px,calc(100%-340px))] -translate-x-1/2 flex gap-3 rounded-xl border border-zinc-200 bg-white/95 p-2.5 shadow-md backdrop-blur">
       {hint.video && (
         <button type="button" onClick={() => setBig(true)} title={tr("Увеличить видео")} className="group relative shrink-0">
           <video
