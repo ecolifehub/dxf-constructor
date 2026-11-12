@@ -1529,6 +1529,61 @@ export default function DatasheetConstructor() {
     goToSheet(pick.id, rest, false);
   };
 
+  // Перетаскивание вкладок в другую книгу (или на «+ Книга» — в новую).
+  // Вкладки встают последними в книге; можно переместить или скопировать —
+  // тогда они остаются и в исходной книге. Открытая вкладка остаётся открытой.
+  const moveSheetsToBook = async (ids, targetBookId) => {
+    const moving = sheets.filter((x) => ids.includes(x.id) && x.bookId !== targetBookId);
+    if (!moving.length) return;
+    const source = books.find((x) => x.id === moving[0].bookId);
+    const target = books.find((x) => x.id === targetBookId);
+    const targetName = target ? target.name : tr("новую книгу");
+    const choice = await choiceDialog({
+      title: moving.length > 1
+        ? tr("Перенести вкладки ({0}) в «{1}»?", moving.length, targetName)
+        : tr("Перенести вкладку «{0}» в «{1}»?", moving[0].name, targetName),
+      description: tr("Вкладка встанет последней в книге."),
+      choices: [
+        { value: "move", label: tr("Переместить"), primary: true },
+        { value: "copy", label: tr("Копировать — оставить и в «{0}»", source?.name || "") },
+      ],
+    });
+    if (!choice) return;
+    let bookId = targetBookId;
+    let nextBooks = books;
+    if (!target) {
+      const book = { id: makeSheetId(), name: nextBookName(), auto: true, templateId: null };
+      nextBooks = [...books, book];
+      bookId = book.id;
+    }
+    // Состояние открытой вкладки — в её snap, чтобы его можно было скопировать.
+    const live = sheets.map((x) => (x.id === currentSheetId ? { ...x, snap: captureSheet() } : x));
+    const movingIds = moving.map((x) => x.id);
+    let next;
+    if (choice === "copy") {
+      const copies = live.filter((x) => movingIds.includes(x.id)).map((x) => {
+        // У копии своя (пустая) история отмены.
+        const snap = x.snap ? { ...x.snap, modelHistory: null, drawHistory: null } : null;
+        return { ...x, id: makeSheetId(), bookId, snap };
+      });
+      next = [...live, ...copies];
+    } else {
+      next = [
+        ...live.filter((x) => !movingIds.includes(x.id)),
+        ...live.filter((x) => movingIds.includes(x.id)).map((x) => ({ ...x, bookId })),
+      ];
+      // Опустевшая книга остаётся с новой пустой вкладкой.
+      for (const b of nextBooks) {
+        if (!next.some((x) => x.bookId === b.id)) next.push(newSheet(b.id));
+      }
+    }
+    setBooks(nextBooks);
+    setSelectedSheetIds([]);
+    setSheets(next);
+    const where = target ? target.name : nextBooks[nextBooks.length - 1].name;
+    notify(choice === "copy" ? tr("Скопировано в «{0}»: {1}", where, moving.length) : tr("Перемещено в «{0}»: {1}", where, moving.length), "success");
+  };
+
   // Закрытие вкладки: пустая закрывается сразу, иначе — что с ней сделать.
   const closeSheet = async (id) => {
     const sheet = sheets.find((x) => x.id === id);
@@ -2503,6 +2558,7 @@ export default function DatasheetConstructor() {
         onRenameBook={renameBook}
         onSaveBook={(ids) => saveSheetsToBook(currentBookId, ids)}
         onSaveTemplate={saveSheetsToTemplates}
+        onMoveSheets={moveSheetsToBook}
         saving={saving}
       />
     </div>

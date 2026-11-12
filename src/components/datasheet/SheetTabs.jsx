@@ -6,7 +6,11 @@ import { tr } from "@/lib/i18n";
 // книги (каждая — отдельный проект: макеты, рисунок, плоскость).
 // Щелчок — открыть; Ctrl — добавить к выбору; Shift — выбрать подряд.
 // Книга сохраняется целиком или выбранными вкладками; вкладки — и в шаблоны.
-function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = false, count = 0, title }) {
+const DRAG_TYPE = "application/x-dxf-sheet";
+// Перетаскивается ли сейчас вкладка (в dragover данные недоступны, только тип).
+const isSheetDrag = (e) => Array.from(e.dataTransfer?.types || []).includes(DRAG_TYPE);
+
+function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = false, count = 0, title, onDragStart, dropTarget = false, onDropSheets }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(sheet.name);
   const inputRef = useRef(null);
@@ -16,6 +20,7 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = 
       inputRef.current?.select();
     }
   }, [editing]);
+  const [over, setOver] = useState(false);
   const commit = () => {
     const name = value.trim();
     if (name && name !== sheet.name) onRename(name);
@@ -27,18 +32,27 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = 
       aria-selected={active}
       onClick={(e) => { if (!editing) onClick(e); }}
       onDoubleClick={() => { setValue(sheet.name); setEditing(true); }}
-      title={title || tr("Двойной щелчок — переименовать")}
-      className={book
+      title={title || tr("Двойной щелчок — переименовать · перетащите на другую книгу")}
+      draggable={!book && !editing}
+      onDragStart={onDragStart}
+      onDragOver={dropTarget ? (e) => { if (isSheetDrag(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; setOver(true); } } : undefined}
+      onDragLeave={dropTarget ? () => setOver(false) : undefined}
+      onDrop={dropTarget ? (e) => {
+        setOver(false);
+        const ids = (e.dataTransfer.getData(DRAG_TYPE) || "").split(",").filter(Boolean);
+        if (ids.length) { e.preventDefault(); onDropSheets?.(ids); }
+      } : undefined}
+      className={`${over ? "ring-2 ring-blue-400 ring-inset " : ""}${book
         ? `group relative flex h-7 max-w-[240px] shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-t-md border border-b-0 pl-2.5 pr-1 text-xs transition-colors ${
           active ? "border-zinc-300 bg-zinc-100 font-semibold text-zinc-900" : "border-transparent text-zinc-300 hover:bg-zinc-700 hover:text-white"
         }`
-        : `group relative flex h-8 max-w-[220px] shrink-0 cursor-pointer select-none items-center gap-1 rounded-b-md border border-t-0 pl-3 pr-1 text-xs transition-colors ${
+        : `active:cursor-grabbing group relative flex h-8 max-w-[220px] shrink-0 cursor-pointer select-none items-center gap-1 rounded-b-md border border-t-0 pl-3 pr-1 text-xs transition-colors ${
           active
             ? "z-10 -mt-px border-zinc-300 bg-white font-medium text-zinc-900 shadow-sm"
             : selected
               ? "border-blue-200 bg-blue-50 text-blue-800"
               : "border-transparent text-zinc-600 hover:bg-zinc-200/60"
-        }`}
+        }`}`}
     >
       {book && <BookOpen className={`h-3.5 w-3.5 shrink-0 ${active ? "text-blue-600" : ""}`} />}
       {active && !book && <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-b bg-blue-600" />}
@@ -76,8 +90,9 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = 
 export default function SheetTabs({
   books, sheets, activeBookId, activeId, selectedIds,
   onActivate, onActivateBook, onSelect, onAdd, onAddBook, onClose, onCloseBook, onRename, onRenameBook,
-  onSaveBook, onSaveTemplate, saving,
+  onSaveBook, onSaveTemplate, onMoveSheets, saving,
 }) {
+  const [newBookOver, setNewBookOver] = useState(false);
   // Видны только вкладки выбранной книги.
   const own = sheets.filter((s) => s.bookId === activeBookId);
   const book = books.find((b) => b.id === activeBookId);
@@ -114,14 +129,23 @@ export default function SheetTabs({
             onClick={() => onActivateBook(b.id)}
             onClose={() => onCloseBook(b.id)}
             onRename={(name) => onRenameBook(b.id, name)}
+            dropTarget={b.id !== activeBookId}
+            onDropSheets={(ids) => onMoveSheets?.(ids, b.id)}
           />
         ))}
         <button
           type="button"
           onClick={onAddBook}
-          title={tr("Новая книга")}
+          title={tr("Новая книга · перетащите сюда вкладку — она перейдёт в новую книгу")}
           aria-label={tr("Новая книга")}
-          className="mb-1 flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-zinc-400 hover:bg-zinc-700 hover:text-white"
+          onDragOver={(e) => { if (isSheetDrag(e)) { e.preventDefault(); setNewBookOver(true); } }}
+          onDragLeave={() => setNewBookOver(false)}
+          onDrop={(e) => {
+            setNewBookOver(false);
+            const ids = (e.dataTransfer.getData(DRAG_TYPE) || "").split(",").filter(Boolean);
+            if (ids.length) { e.preventDefault(); onMoveSheets?.(ids, null); }
+          }}
+          className={`${newBookOver ? "ring-2 ring-blue-400 " : ""}mb-1 flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-zinc-400 hover:bg-zinc-700 hover:text-white`}
         >
           <Plus className="h-3.5 w-3.5" /> {tr("Книга")}
         </button>
@@ -137,6 +161,12 @@ export default function SheetTabs({
               onClick={(e) => click(s, e)}
               onClose={() => onClose(s.id)}
               onRename={(name) => onRename(s.id, name)}
+              onDragStart={(e) => {
+                // Выбранные вкладки переносятся вместе, иначе — одна.
+                const ids = chosen.length > 1 && chosen.includes(s.id) ? chosen : [s.id];
+                e.dataTransfer.setData(DRAG_TYPE, ids.join(","));
+                e.dataTransfer.effectAllowed = "copyMove";
+              }}
             />
           ))}
           <button
