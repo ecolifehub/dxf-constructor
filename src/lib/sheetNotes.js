@@ -6,6 +6,11 @@
 export const NOTE_MIN_W = 160;
 export const NOTE_MIN_H = 70;
 export const NOTE_HTML_LIMIT = 100 * 1024;
+// Размер шрифта примечания, px на экране (в PDF — пропорционально, 12 px ≈ 7 pt).
+export const NOTE_FONT_DEFAULT = 12;
+export const NOTE_FONT_MIN = 8;
+export const NOTE_FONT_MAX = 48;
+export const clampNoteFont = (v) => Math.min(NOTE_FONT_MAX, Math.max(NOTE_FONT_MIN, Math.round(Number(v) || NOTE_FONT_DEFAULT)));
 
 const ALLOWED = new Set(["P", "DIV", "BR", "B", "STRONG", "I", "EM", "U", "TABLE", "THEAD", "TBODY", "TR", "TD", "TH", "UL", "OL", "LI"]);
 const BLOCK = new Set(["P", "DIV", "LI", "TR"]);
@@ -26,6 +31,7 @@ export function validNotes(list) {
       h: Math.max(NOTE_MIN_H, Number(n.h) || 140),
       cw: Number(n.cw) > 0 ? Number(n.cw) : 0,
       ch: Number(n.ch) > 0 ? Number(n.ch) : 0,
+      fontSize: clampNoteFont(n.fontSize),
     }));
 }
 

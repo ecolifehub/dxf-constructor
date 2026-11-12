@@ -631,3 +631,10 @@ test('«+ Fiqur» menyusu: bütün fiqurlar (yumurta, ziqzaq, ilan daxil) bir d�
   }
   assert.equal(g.hasFrameField(g.START_SHAPES.find((s) => s.id === 'zigzag')), false, 'ziqzaqda W — zolağın eni, çərçivə deyil');
 });
+
+test('qeyd: şriftin ölçüsü saxlanır və 8–48 aralığına salınır', () => {
+  const [a, b, c] = g.notes.validNotes([{ id: 'a', html: 'x' }, { id: 'b', html: 'x', fontSize: 20 }, { id: 'c', html: 'x', fontSize: 500 }]);
+  assert.equal(a.fontSize, 12, 'susmaya görə 12');
+  assert.equal(b.fontSize, 20);
+  assert.equal(c.fontSize, 48);
+});
