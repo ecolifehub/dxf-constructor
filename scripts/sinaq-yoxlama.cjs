@@ -137,7 +137,7 @@ async function ui() {
 
   // Vərəqə qeyd əlavə olunur, Excel-dən cədvəl yapışdırılır.
   await main.getByRole('button', { name: /^(Qeyd|Примечание)$/ }).click();
-  const note = page.getByRole('textbox', { name: /Qeydin mətni|Текст примечания/ });
+  const note = page.getByRole('textbox', { name: /Qeydin mətni|Текст примечания/ }).last();
   await page.keyboard.type('Yoxlama qeydi');
   await note.evaluate((el) => {
     const dt = new DataTransfer();
