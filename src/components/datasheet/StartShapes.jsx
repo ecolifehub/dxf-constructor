@@ -3,6 +3,7 @@ import { ArrowLeft, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
 import { DEFAULT_SHAPE_OPTIONS, START_SHAPE_SPECS, buildShape } from "@/lib/startShapes";
+import { evalNumber } from "@/lib/calc";
 
 // «С чего начать»: фигуры вместо готовых шаблонов. Выбрали фигуру — задаёте
 // размеры (Enter — следующее поле, на последнем — создать).
@@ -44,9 +45,9 @@ function SizeForm({ shape, onCreate, onBack }) {
   useEffect(() => {
     refs.current[rows[0].k]?.focus();
     refs.current[rows[0].k]?.select();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+   
   }, []);
-  const num = (v) => Number(String(v).replace(",", "."));
+  const num = evalNumber;
   const submit = () => {
     const nums = {};
     for (const r of rows) {

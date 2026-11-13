@@ -3,7 +3,11 @@
 // db — D1 bazası (prepare().bind().run()/all()/first()); testlərdə eyni API-li yaddaş bazası.
 
 export const ENTITIES = ['Datasheet', 'Layout', 'EmailRecipient', 'Preset', 'DxfTemplate'];
-const MAX_ITEM_BYTES = 450 * 1024;
+// D1-də bir sətir ≤ 2 MB ola bilər: böyük obyekt (məs. şəkilli kitab) hissələrə
+// bölünüb entity_chunks cədvəlində saxlanır. Yuxarı hədd — Worker sorğusunun
+// həddindən bir az az (Cloudflare: 100 MB).
+const MAX_ITEM_BYTES = 90 * 1024 * 1024;
+const CHUNK_CHARS = 500 * 1000;
 const MAX_ITEMS = 2000;
 const ID = /^[A-Za-z0-9_.:-]{1,80}$/;
 
@@ -19,28 +23,59 @@ export function createStorage(db) {
   const init = () => {
     ready ||= db.prepare(
       'CREATE TABLE IF NOT EXISTS entities (entity TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY (entity, id))',
-    ).run().catch((error) => {
+    ).run().then(() => db.prepare(
+      'CREATE TABLE IF NOT EXISTS entity_chunks (entity TEXT NOT NULL, id TEXT NOT NULL, n INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (entity, id, n))',
+    ).run()).catch((error) => {
       ready = null;
       throw error;
     });
     return ready;
   };
 
+  // Bir neçə yazı birlikdə (D1 batch — ya hamısı, ya heç biri).
+  const runAll = async (stmts) => {
+    if (typeof db.batch === 'function') return db.batch(stmts);
+    for (const st of stmts) await st.run();
+    return null;
+  };
+  const CHUNKED = '{"__chunks":';
+
+  // Sətirdəki mətn: adi JSON və ya hissələrə bölünmüş obyektin göstəricisi.
+  async function parseRow(entity, data) {
+    if (!data.startsWith(CHUNKED)) return JSON.parse(data);
+    const { __chunks: n, id } = JSON.parse(data);
+    const { results } = await db.prepare('SELECT n, data FROM entity_chunks WHERE entity = ? AND id = ? ORDER BY n').bind(entity, id).all();
+    if (results.length !== n) throw new Error(`chunks_missing ${entity}/${id}`);
+    return JSON.parse(results.map((row) => row.data).join(''));
+  }
+
   async function list(entity) {
     const { results } = await db.prepare('SELECT data FROM entities WHERE entity = ? ORDER BY updated DESC LIMIT ?').bind(entity, MAX_ITEMS).all();
-    return results.map((row) => JSON.parse(row.data));
+    const items = await Promise.all(results.map((row) => parseRow(entity, row.data).catch(() => null)));
+    return items.filter(Boolean);
   }
 
   async function get(entity, id) {
     const row = await db.prepare('SELECT data FROM entities WHERE entity = ? AND id = ?').bind(entity, id).first();
-    return row ? JSON.parse(row.data) : null;
+    return row ? parseRow(entity, row.data) : null;
   }
 
   async function put(entity, item) {
     const data = JSON.stringify(item);
     if (data.length > MAX_ITEM_BYTES) return json(413, { error: 'too_large' });
-    await db.prepare('INSERT OR REPLACE INTO entities (entity, id, data, updated) VALUES (?, ?, ?, ?)')
-      .bind(entity, item.id, data, item.updated_date).run();
+    const stmts = [db.prepare('DELETE FROM entity_chunks WHERE entity = ? AND id = ?').bind(entity, item.id)];
+    let row = data;
+    if (data.length > CHUNK_CHARS) {
+      const n = Math.ceil(data.length / CHUNK_CHARS);
+      for (let i = 0; i < n; i++) {
+        stmts.push(db.prepare('INSERT INTO entity_chunks (entity, id, n, data) VALUES (?, ?, ?, ?)')
+          .bind(entity, item.id, i, data.slice(i * CHUNK_CHARS, (i + 1) * CHUNK_CHARS)));
+      }
+      row = JSON.stringify({ __chunks: n, id: item.id });
+    }
+    stmts.push(db.prepare('INSERT OR REPLACE INTO entities (entity, id, data, updated) VALUES (?, ?, ?, ?)')
+      .bind(entity, item.id, row, item.updated_date));
+    await runAll(stmts);
     return json(200, item);
   }
 
@@ -72,6 +107,7 @@ export function createStorage(db) {
       return put(entity, { created_date: now, created_by: user.username, ...input, id: itemId, updated_date: now });
     }
     if (!id && method === 'DELETE') {
+      await db.prepare('DELETE FROM entity_chunks WHERE entity = ?').bind(entity).run();
       const { meta } = await db.prepare('DELETE FROM entities WHERE entity = ?').bind(entity).run();
       return json(200, { success: true, deleted: meta?.changes ?? 0 });
     }
@@ -85,7 +121,10 @@ export function createStorage(db) {
       return put(entity, { ...current, ...input, id, created_date: current.created_date, updated_date: now });
     }
     if (id && method === 'DELETE') {
-      await db.prepare('DELETE FROM entities WHERE entity = ? AND id = ?').bind(entity, id).run();
+      await runAll([
+        db.prepare('DELETE FROM entity_chunks WHERE entity = ? AND id = ?').bind(entity, id),
+        db.prepare('DELETE FROM entities WHERE entity = ? AND id = ?').bind(entity, id),
+      ]);
       return json(200, { success: true, id });
     }
     return json(405, { error: 'method_not_allowed' });

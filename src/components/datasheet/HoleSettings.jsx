@@ -1,8 +1,8 @@
 import React from "react";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { tr } from "@/lib/i18n";
+import { CalcInput } from "@/components/ui/calc-input";
 
 // Один блок «Отверстия»: вдоль контура и у линий реза (бывшая «оптимизация»).
 // Диаметр общий для обоих видов.
@@ -10,7 +10,7 @@ function Field({ label, title, value, onChange, small }) {
   return (
     <div className="min-w-0 space-y-0.5" title={title}>
       <Label className="block truncate text-[11px] text-muted-foreground">{label}</Label>
-      <Input type="number" min={0} className={small ? "h-7 px-2 text-xs" : "h-8 px-2"} value={value} onChange={(e) => onChange(e.target.value)} />
+      <CalcInput min={0} className={small ? "h-7 px-2 text-xs" : "h-8 px-2"} value={value} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
 }

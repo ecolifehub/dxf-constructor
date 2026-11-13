@@ -32,6 +32,7 @@ await build({
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { getPreviewData } from '@/lib/dxfHoles';
+      export * as calc from '@/lib/calc';
     `,
     resolveDir: root,
   },
@@ -561,6 +562,10 @@ test('qeyd: Excel-dən kopyalanan mətn cədvələ çevrilir, HTML bloklara böl
     { type: 'text', text: '• bir\n• iki' },
   ]);
   assert.ok(g.notes.noteIsEmpty({ html: '<p><br></p>' }));
+  // Dartılmış ölçülər (style) cədvəlin oxunmasına mane olmur.
+  assert.deepEqual(g.notes.noteBlocks('<table style="width:300px"><tbody><tr style="height:40px"><td style="width:200px">A</td><td style="width:100px">B</td></tr></tbody></table>'), [
+    { type: 'table', rows: [['A', 'B']] },
+  ]);
   assert.ok(g.notes.tableHtml([['<b>', 'x']]).includes('&lt;b&gt;'), 'xanadakı mətn HTML kimi icra olunmur');
   const valid = g.notes.validNotes([{ id: 'n1', html: 'x', w: 10, h: 5 }, { html: 'id yoxdur' }, null]);
   assert.equal(valid.length, 1);
@@ -659,4 +664,22 @@ test('kitab faylı: yazılır və geri oxunur, yad fayl rədd edilir', () => {
   assert.throws(() => g.bookFile.parseBookFile(JSON.stringify({ format: 'dxf-constructor/book', version: 1, sheets: [] })));
   assert.ok(g.bookFile.isBookFileName('polarus.dxfbook.json'));
   assert.ok(!g.bookFile.isBookFileName('plan.dxf'));
+});
+
+test('kalkulyator: ölçü sahələrində hesablama', () => {
+  const e = g.calc.evalNumber;
+  assert.equal(e('2450+2450'), 4900);
+  assert.equal(e('(600-20)*2'), 1160);
+  assert.equal(e('12,5*4'), 50);
+  assert.equal(e('-5+10'), 5);
+  assert.equal(e('2 450 / 2'), 1225);
+  assert.equal(e('100×3÷4'), 75);
+  assert.equal(e('-(2+3)*-2'), 10);
+  assert.equal(g.calc.formatCalc(e('1000/3')), '333.3333');
+  assert.equal(g.calc.formatCalc(e('0,1+0,2')), '0.3');
+  for (const bad of ['', '2+', '(1+2', '1/0', 'abc', '2..5', 'alert(1)', '1,2,3']) assert.ok(Number.isNaN(e(bad)), bad);
+  assert.ok(g.calc.hasExpr('2450+2450'));
+  assert.ok(!g.calc.hasExpr('-12,5'));
+  assert.ok(g.calc.isPlainNumber('12,'));
+  assert.ok(!g.calc.isPlainNumber('12+'));
 });

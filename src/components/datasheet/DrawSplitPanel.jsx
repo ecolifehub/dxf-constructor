@@ -1,10 +1,10 @@
 import React, { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Scissors, X } from "lucide-react";
 import SplitLineButtons from "./SplitLineButtons";
 import { tr } from "@/lib/i18n";
+import { CalcInput } from "@/components/ui/calc-input";
 
 // Выплывающая панель режима рисования: деление объекта на части.
 // Линии деления становятся обычными отрезками рисунка.
@@ -61,8 +61,7 @@ export default function DrawSplitPanel({ vertexCount = 4, onAddLine, onApplySymm
         </button>
         <div className="flex items-center gap-1.5">
           <Label className="text-[10px] text-muted-foreground whitespace-nowrap">{tr("Сегментов:")}</Label>
-          <Input
-            type="number"
+          <CalcInput
             min={2}
             max={20}
             className="w-14 h-7 text-xs"

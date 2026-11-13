@@ -1,5 +1,6 @@
 import React from "react";
 import { tr } from "@/lib/i18n";
+import { CalcInput } from "@/components/ui/calc-input";
 
 // Показатели в окне просмотра: у выбранной линии реза в 3D-модели и у выбранного
 // отрезка в режиме рисования — угол и длина, рядом с деталью — угол поворота,
@@ -26,8 +27,8 @@ export default function ViewerChips({
         {selectedPieceAngle != null && (
           <div className="flex items-center gap-0.5 bg-white border border-amber-400 rounded shadow-md px-1 py-0.5">
             <span className="text-[10px] text-amber-600 font-medium">∠</span>
-            <input
-              type="number"
+            <CalcInput
+              as="input"
               value={selectedPieceAngle}
               onFocus={() => interactionRef?.current?.snapshotPieceTransforms?.()}
               onChange={(e) => interactionRef?.current?.updatePieceAngle?.(Number(e.target.value) || 0)}
@@ -49,8 +50,8 @@ export default function ViewerChips({
         {selectedLineAngle != null && selectedPieceAngle == null && (
           <div className="flex items-center gap-0.5 bg-white border border-amber-400 rounded shadow-md px-1 py-0.5">
             <span className="text-[10px] text-amber-600 font-medium">∠</span>
-            <input
-              type="number"
+            <CalcInput
+              as="input"
               value={selectedLineAngle}
               onChange={(e) => interactionRef?.current?.updateAngle?.(Number(e.target.value) || 0)}
               onWheel={(e) => {
@@ -63,8 +64,8 @@ export default function ViewerChips({
             {selectedLineLength != null && (
               <>
                 <span className="text-[10px] text-amber-600 font-medium pl-1 ml-0.5 border-l border-zinc-200">L</span>
-                <input
-                  type="number"
+                <CalcInput
+                  as="input"
                   value={selectedLineLength}
                   onChange={(e) => interactionRef?.current?.updateLineLength?.(Number(e.target.value) || 0)}
                   onWheel={(e) => {
@@ -82,8 +83,8 @@ export default function ViewerChips({
         {drawSeg && (
           <div className="flex items-center gap-0.5 bg-white border border-amber-400 rounded shadow-md px-1 py-0.5">
             <span className="text-[10px] text-amber-600 font-medium">∠</span>
-            <input
-              type="number"
+            <CalcInput
+              as="input"
               value={drawSeg.ang}
               onChange={(e) => setDrawSeg({ ang: Number(e.target.value) || 0 })}
               onWheel={(e) => {
@@ -94,8 +95,8 @@ export default function ViewerChips({
             />
             <span className="text-[10px] text-zinc-400">°</span>
             <span className="text-[10px] text-amber-600 font-medium pl-1 ml-0.5 border-l border-zinc-200">L</span>
-            <input
-              type="number"
+            <CalcInput
+              as="input"
               value={drawSeg.len}
               onChange={(e) => setDrawSeg({ len: Number(e.target.value) || 0 })}
               onWheel={(e) => {

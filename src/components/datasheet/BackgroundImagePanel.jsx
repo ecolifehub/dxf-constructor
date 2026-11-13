@@ -3,9 +3,10 @@ import { Eye, EyeOff, Image as ImageIcon, Lock, LockOpen, Ruler, Sparkles, Trash
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
 import { bgScale } from "@/lib/bgImage";
+import { evalNumber } from "@/lib/calc";
 
 const fmt = (v) => String(Math.round(v * 10) / 10);
-const parse = (text) => Number(String(text).replace(",", ".").trim());
+const parse = evalNumber;
 
 // Размер числом: Enter или уход с поля применяет, пропорции сохраняются.
 function SizeField({ label, value, onCommit }) {

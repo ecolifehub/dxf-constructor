@@ -3,8 +3,40 @@ import { GripHorizontal, Table2, Trash2 } from "lucide-react";
 import { confirmDialog } from "@/lib/dialogs";
 import { tr } from "@/lib/i18n";
 import { NOTE_MIN_H, NOTE_MIN_W, clampNoteFont, emptyTableHtml, noteIsEmpty, sanitizeNoteHtml, tableHtml, tsvToTable } from "@/lib/sheetNotes";
+import { evalNumber } from "@/lib/calc";
 
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+const EDGE = 5; // px у границы ячейки, где можно тянуть
+const MIN_COL = 24;
+const MIN_ROW = 18;
+
+// Граница ячейки под курсором: { cell, kind: "col" | "row" } или null.
+function edgeAt(e, root) {
+  const cell = e.target?.closest?.("td,th");
+  if (!cell || !root.contains(cell)) return null;
+  const r = cell.getBoundingClientRect();
+  if (r.right - e.clientX <= EDGE) return { cell, kind: "col" };
+  if (r.bottom - e.clientY <= EDGE) return { cell, kind: "row" };
+  return null;
+}
+
+const rowsOf = (table) => [...table.rows];
+
+// Ширины столбцов фиксируются в px, чтобы таблицу можно было тянуть.
+function freezeWidths(table) {
+  if (table.style.width) return;
+  const first = table.rows[0];
+  if (!first) return;
+  const widths = [...first.cells].map((c) => c.getBoundingClientRect().width);
+  rowsOf(table).forEach((tr) => [...tr.cells].forEach((c, i) => { c.style.width = `${Math.round(widths[i] ?? MIN_COL * 2)}px`; }));
+  table.style.width = `${Math.round(widths.reduce((a, b) => a + b, 0))}px`;
+}
+
+const emptyCell = (like) => {
+  const td = document.createElement(like?.tagName === "TH" ? "th" : "td");
+  td.innerHTML = "<br>";
+  return td;
+};
 
 // Одно примечание: тянется за полосу сверху, размер — за левый верхний угол
 // (поле привязано к правому нижнему углу). Текст правится прямо в поле; Ctrl+V
@@ -13,13 +45,26 @@ function NoteBox({ note, area, onChange, onDelete }) {
   const boxRef = useRef(null);
   const editRef = useRef(null);
   const [live, setLive] = useState(null);
+  // Ячейка таблицы, в которой стоит курсор: для кнопок «столбец / строка».
+  const [cell, setCell] = useState(null);
+  useEffect(() => {
+    const onSel = () => {
+      const node = window.getSelection()?.anchorNode;
+      const el = node && (node.nodeType === 1 ? node : node.parentElement);
+      const c = el?.closest?.("td,th");
+      if (c && editRef.current?.contains(c)) setCell(c);
+      else if (document.activeElement === editRef.current) setCell(null);
+    };
+    document.addEventListener("selectionchange", onSel);
+    return () => document.removeEventListener("selectionchange", onSel);
+  }, []);
   const n = live ? { ...note, ...live } : note;
   // Размер шрифта всего примечания (px): A− / A+ или число.
   const font = clampNoteFont(note.fontSize);
   const [fontText, setFontText] = useState(String(font));
   useEffect(() => setFontText(String(font)), [font]);
   const setFont = (v) => {
-    const next = clampNoteFont(v);
+    const next = clampNoteFont(evalNumber(v));
     setFontText(String(next));
     if (next !== note.fontSize) onChange({ fontSize: next });
   };
@@ -87,6 +132,106 @@ function NoteBox({ note, area, onChange, onDelete }) {
     commitHtml();
   };
 
+  // Столбцы и строки: добавить после текущей ячейки / удалить текущую.
+  const tableOp = (op) => {
+    const c = cell;
+    const table = c?.closest("table");
+    if (!c || !table || !editRef.current?.contains(table)) return;
+    const col = c.cellIndex;
+    const tr = c.parentElement;
+    const fixed = !!table.style.width;
+    let focus = null;
+    if (op === "addCol") {
+      const w = fixed ? Math.max(MIN_COL * 2, Math.round(c.getBoundingClientRect().width)) : 0;
+      rowsOf(table).forEach((row) => {
+        const ref = row.cells[col];
+        const td = emptyCell(ref);
+        if (w) td.style.width = `${w}px`;
+        row.insertBefore(td, ref ? ref.nextSibling : null);
+        if (row === tr) focus = td;
+      });
+      if (w) table.style.width = `${Math.round(parseFloat(table.style.width) + w)}px`;
+    } else if (op === "delCol") {
+      const w = fixed ? parseFloat(c.style.width) || c.getBoundingClientRect().width : 0;
+      rowsOf(table).forEach((row) => row.cells[col]?.remove());
+      if (!table.rows[0]?.cells.length) table.remove();
+      else {
+        if (w) table.style.width = `${Math.round(Math.max(MIN_COL, parseFloat(table.style.width) - w))}px`;
+        focus = tr.cells[Math.min(col, tr.cells.length - 1)];
+      }
+    } else if (op === "addRow") {
+      const row = document.createElement("tr");
+      [...tr.cells].forEach((ref) => {
+        const td = emptyCell(ref);
+        if (ref.style.width) td.style.width = ref.style.width;
+        row.appendChild(td);
+      });
+      tr.after(row);
+      focus = row.cells[col];
+    } else if (op === "delRow") {
+      const rows = rowsOf(table);
+      const i = rows.indexOf(tr);
+      tr.remove();
+      if (!table.rows.length) table.remove();
+      else focus = (rows[i + 1] || rows[i - 1])?.cells[Math.min(col, (rows[i + 1] || rows[i - 1]).cells.length - 1)];
+    }
+    if (focus) {
+      const range = document.createRange();
+      range.selectNodeContents(focus);
+      range.collapse(true);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      setCell(focus);
+    } else setCell(null);
+    commitHtml();
+  };
+
+  // Ширина столбца и высота строки — перетаскиванием границы ячейки.
+  const onEditPointerMove = (e) => {
+    const root = editRef.current;
+    if (!root || e.buttons) return;
+    const hit = edgeAt(e, root);
+    root.style.cursor = hit ? (hit.kind === "col" ? "col-resize" : "row-resize") : "";
+  };
+  const onEditPointerDown = (e) => {
+    const root = editRef.current;
+    if (!root || e.button !== 0) return;
+    const hit = edgeAt(e, root);
+    if (!hit) return;
+    e.preventDefault();
+    const table = hit.cell.closest("table");
+    const sx = e.clientX, sy = e.clientY;
+    let move;
+    if (hit.kind === "col") {
+      freezeWidths(table);
+      const col = hit.cell.cellIndex;
+      const w0 = parseFloat(hit.cell.style.width) || hit.cell.getBoundingClientRect().width;
+      const t0 = parseFloat(table.style.width);
+      move = (ev) => {
+        const w = Math.round(Math.max(MIN_COL, w0 + ev.clientX - sx));
+        rowsOf(table).forEach((tr) => { if (tr.cells[col]) tr.cells[col].style.width = `${w}px`; });
+        table.style.width = `${Math.round(t0 + w - w0)}px`;
+      };
+    } else {
+      const tr = hit.cell.parentElement;
+      const h0 = tr.getBoundingClientRect().height;
+      move = (ev) => { tr.style.height = `${Math.round(Math.max(MIN_ROW, h0 + ev.clientY - sy))}px`; };
+    }
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      root.style.cursor = "";
+      commitHtml();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  const opBtn = (op, label, hint) => (
+    <button type="button" className="rounded border border-amber-300 bg-white px-1 leading-4 hover:bg-amber-100" onMouseDown={(e) => e.preventDefault()} onClick={() => tableOp(op)} title={hint}>{label}</button>
+  );
+
   return (
     <div
       ref={boxRef}
@@ -142,6 +287,17 @@ function NoteBox({ note, area, onChange, onDelete }) {
           <Trash2 className="h-3.5 w-3.5" />
         </button>
       </div>
+      {cell && editRef.current?.contains(cell) && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-amber-200 bg-amber-50 px-1 py-0.5 text-[10px] text-amber-900" onPointerDown={(e) => e.stopPropagation()}>
+          <span>{tr("Столбец")}</span>
+          {opBtn("addCol", "+", tr("Добавить столбец справа"))}
+          {opBtn("delCol", "−", tr("Удалить столбец"))}
+          <span className="ml-1">{tr("Строка")}</span>
+          {opBtn("addRow", "+", tr("Добавить строку ниже"))}
+          {opBtn("delRow", "−", tr("Удалить строку"))}
+          <span className="ml-auto hidden text-amber-700/70 sm:inline">{tr("Границы ячеек тянутся мышью")}</span>
+        </div>
+      )}
       <div
         ref={editRef}
         contentEditable
@@ -153,8 +309,10 @@ function NoteBox({ note, area, onChange, onDelete }) {
         className="sheet-note min-h-0 flex-1 overflow-auto px-2 py-1.5 leading-snug text-zinc-900 outline-none"
         style={{ fontSize: font }}
         onInput={commitHtml}
-        onBlur={commitHtml}
+        onBlur={() => { commitHtml(); setCell(null); }}
         onPaste={onPaste}
+        onPointerMove={onEditPointerMove}
+        onPointerDown={onEditPointerDown}
       />
     </div>
   );

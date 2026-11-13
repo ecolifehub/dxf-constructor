@@ -1,5 +1,4 @@
 import React from "react";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Plus, Minus, RotateCcw } from "lucide-react";
@@ -9,6 +8,7 @@ import ConstructionType3D from "./ConstructionType3D";
 import CollapsibleRows from "./CollapsibleRows";
 import { CONSTRUCTION_CONFIG, computeLinearMeters } from "@/lib/construction";
 import { tr } from "@/lib/i18n";
+import { CalcInput } from "@/components/ui/calc-input";
 
 const LIGHT_DIR_OPTIONS = [
   { value: "down", label: tr("Вниз") },
@@ -107,16 +107,16 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">{tr("Общая ширина, мм")}</Label>
-            <Input type="number" value={data.egg_width_mm ?? ""} onChange={(e) => set("egg_width_mm", num(e.target.value))} />
+            <CalcInput value={data.egg_width_mm ?? ""} onChange={(e) => set("egg_width_mm", num(e.target.value))} />
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">{tr("Общая высота, мм")}</Label>
-            <Input type="number" value={data.egg_height_mm ?? ""} onChange={(e) => set("egg_height_mm", num(e.target.value))} />
+            <CalcInput value={data.egg_height_mm ?? ""} onChange={(e) => set("egg_height_mm", num(e.target.value))} />
           </div>
         </div>
         <div className="space-y-1.5">
           <Label className="text-xs text-muted-foreground">{tr("Заострённость (K)")}</Label>
-          <Input type="number" step="0.01" min="-0.5" max="0.5" value={data.egg_sharpness_k ?? ""} onChange={(e) => set("egg_sharpness_k", num(e.target.value))} />
+          <CalcInput step="0.01" min="-0.5" max="0.5" value={data.egg_sharpness_k ?? ""} onChange={(e) => set("egg_sharpness_k", num(e.target.value))} />
           <p className="text-[10px] text-muted-foreground">{tr("Искажает эллипс, делая один конец острым. K=0 — эллипс.")}</p>
         </div>
         <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
@@ -142,11 +142,11 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">{tr("Радиус X, мм")}</Label>
-            <Input type="number" value={data.ellipse_rx_mm ?? ""} onChange={(e) => set("ellipse_rx_mm", num(e.target.value))} />
+            <CalcInput value={data.ellipse_rx_mm ?? ""} onChange={(e) => set("ellipse_rx_mm", num(e.target.value))} />
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">{tr("Радиус Y, мм")}</Label>
-            <Input type="number" value={data.ellipse_ry_mm ?? ""} onChange={(e) => set("ellipse_ry_mm", num(e.target.value))} />
+            <CalcInput value={data.ellipse_ry_mm ?? ""} onChange={(e) => set("ellipse_ry_mm", num(e.target.value))} />
           </div>
         </div>
         <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
@@ -172,7 +172,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">{tr("Радиус, мм")}</Label>
-            <Input type="number" value={data.ring_radius_mm ?? ""} onChange={(e) => set("ring_radius_mm", num(e.target.value))} />
+            <CalcInput value={data.ring_radius_mm ?? ""} onChange={(e) => set("ring_radius_mm", num(e.target.value))} />
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">{tr("Погонные метры")}</Label>
@@ -211,7 +211,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">{tr("Внешний радиус, мм")}</Label>
-            <Input type="number" value={data.ring_radius_mm ?? ""} onChange={(e) => set("ring_radius_mm", num(e.target.value))} />
+            <CalcInput value={data.ring_radius_mm ?? ""} onChange={(e) => set("ring_radius_mm", num(e.target.value))} />
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">{tr("Погонные метры")}</Label>
@@ -240,8 +240,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs text-muted-foreground">{truncLabel} {tr("(внеш. периметр)")}</Label>
-                <Input
-                  type="number"
+                <CalcInput
                   value={data[truncField] ?? ""}
                   onChange={(e) => set(truncField, num(e.target.value))}
                 />
@@ -317,7 +316,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
           <Label className="text-xs text-muted-foreground">{tr("Линия 1, мм")}</Label>
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-muted-foreground w-8">L1</span>
-            <Input type="number" value={sides[0] ?? ""} onChange={(e) => onSideZ(0, num(e.target.value))} />
+            <CalcInput value={sides[0] ?? ""} onChange={(e) => onSideZ(0, num(e.target.value))} />
           </div>
         </div>
 
@@ -327,14 +326,14 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
               <Label className="text-xs text-muted-foreground">{tr("Угол поворота")} {idx + 1}, °</Label>
               <div className="flex items-center gap-2">
                 <span className="text-[11px] text-muted-foreground w-8">∠{idx + 1}</span>
-                <Input type="number" value={angles[idx] ?? ""} onChange={(e) => onAngleZ(idx, num(e.target.value))} />
+                <CalcInput value={angles[idx] ?? ""} onChange={(e) => onAngleZ(idx, num(e.target.value))} />
               </div>
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">{tr("Линия")} {idx + 2}{tr(", мм")}</Label>
               <div className="flex items-center gap-2">
                 <span className="text-[11px] text-muted-foreground w-8">L{idx + 2}</span>
-                <Input type="number" value={s ?? ""} onChange={(e) => onSideZ(idx + 1, num(e.target.value))} />
+                <CalcInput value={s ?? ""} onChange={(e) => onSideZ(idx + 1, num(e.target.value))} />
               </div>
             </div>
           </React.Fragment>
@@ -434,11 +433,11 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
                   <Label className="text-[10px] text-muted-foreground">{tr("Радиус, мм")}</Label>
-                  <Input type="number" value={s ?? ""} onChange={(e) => setRadius(i, num(e.target.value))} />
+                  <CalcInput value={s ?? ""} onChange={(e) => setRadius(i, num(e.target.value))} />
                 </div>
                 <div className="space-y-1">
                   <Label className="text-[10px] text-muted-foreground">{modeLabel}</Label>
-                  <Input type="number" value={Math.round(getDisplayValue(i) * 100) / 100} onChange={(e) => setDisplayValue(i, num(e.target.value))} />
+                  <CalcInput value={Math.round(getDisplayValue(i) * 100) / 100} onChange={(e) => setDisplayValue(i, num(e.target.value))} />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2 text-[10px]">
@@ -514,7 +513,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
         renderItem={(s, i) => (
           <div key={i} className="flex items-center gap-2">
             <span className="text-[11px] text-muted-foreground w-8">{tr("С")}{i + 1}</span>
-            <Input type="number" value={s ?? ""} onChange={(e) => onSide(i, num(e.target.value))} />
+            <CalcInput value={s ?? ""} onChange={(e) => onSide(i, num(e.target.value))} />
           </div>
         )}
       />
@@ -526,7 +525,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
           renderItem={(a, i) => (
             <div key={i} className="flex items-center gap-2">
               <span className="text-[11px] text-muted-foreground w-8">∠{i + 1}</span>
-              <Input type="number" value={a ?? ""} onChange={(e) => onAngle(i, num(e.target.value))} />
+              <CalcInput value={a ?? ""} onChange={(e) => onAngle(i, num(e.target.value))} />
             </div>
           )}
         />

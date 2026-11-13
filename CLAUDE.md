@@ -14,7 +14,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-13, PR #14-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-11-13, PR #15-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -32,11 +32,13 @@
 - Secret-lər: `DXF_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
 - GitHub repo secret-i: `CLOUDFLARE_API_TOKEN` (workflow deploy üçün).
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
-- Testlər `tests/` qovluğundadır: `npm test` (114 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
+- Testlər `tests/` qovluğundadır: `npm test` (116 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
 - Lokal işə salma: `npm run dev` → `http://localhost:5173/dxf/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
 - Ofis Windows serveri (`deploy/windows`) silinib, sayt yalnız Cloudflare-dədir.
 - Ortaq saxlama: `server/storage.mjs` (D1, binding `DB`: canlı `ecolife-dxf`, sınaq `ecolife-dxf-test`, `wrangler.jsonc`-da). Binding yoxdursa brauzer `localStorage`-dan istifadə edir (`src/api/localClient.js`). E-poçt: `server/email.mjs` (Resend).
+- Saxlama həddi: bir obyekt ~90 MB-dək (`MAX_ITEM_BYTES`); 500 min simvoldan böyük obyekt `entity_chunks` cədvəlində hissələrlə saxlanır (D1 sətri ≤ 2 MB). Worker sorğusu ≤ 95 MB. İş yerinin böyük şəkilləri brauzerin IndexedDB-sindədir (`src/lib/imageStash.js`), localStorage-da yalnız işarə; şəkillər qayıdana qədər avtomatik saxlama gözləyir.
 - Dialoqlar və bildirişlər: `src/lib/dialogs.jsx` (`confirmDialog`, `promptDialog`, `notify`). Brauzerin `alert/confirm/prompt`-u işlədilmir.
+- Ölçü sahələri hesablamanı qəbul edir (`2450+2450`, `(600-20)*2`, `12,5*4`): rəqəm sahəsi üçün `<Input type="number">` yox, `CalcInput` (`src/components/ui/calc-input.jsx`); öz təhlili olan sahələr `evalNumber` (`src/lib/calc.js`, eval-siz) və `inputMode="decimal"` işlədir — Enter/çıxışda nəticə `src/lib/calcFields.js` ilə yazılır.
 - Yeni mətnlər `tr("...")` ilə yazılır və tərcüməsi `src/lib/i18nAz.js`-ə əlavə olunur. Susmaya görə dil Azərbaycan dilidir.
 
 ## AI köməkçi
@@ -46,6 +48,11 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #15** (2026-11-13, canlıdadır):
+  - Ölçü sahələrində hesablama (`2450+2450`, `(600-20)*2`): `src/lib/calc.js`, `CalcInput`, `calcFields.js`.
+  - Vərəqələr: kitab daxilində sürükləməklə sıra, aktiv olmayanlar çərçivəli, rəngli bayraqcıq (`src/lib/sheetColors.js`, kitabda və faylda saxlanır). «Книги» siyahısında açıq kitab seçilir. Kitab silinəndə təsdiq və aşağıdakı vərəqələri bağlanır.
+  - Qeyd cədvəli: sütun eni / sətir hündürlüyü dartmaqla, sütun/sətir əlavə və silmə (ölçülər `style` ilə saxlanır).
+  - Saxlama həddi 450 KB → ~90 MB (`entity_chunks`), şəkillər vərəqdə 30 MB-dək, iş yerinin şəkilləri IndexedDB-də (`imageStash.js`).
 - **PR #14** (2026-11-13, canlıdadır): «Экспорт» menyusunda başqa rejimin formatı klik olunur — «Файл книги» özü «Вся книга»-ya, DXF/PLT «Текущий лист»-ə keçirir (`ExportMenu.jsx`).
 - **PR #13** (2026-11-13, canlıdadır): kitab faylı — «Экспорт» → «Вся книга» → «Файл книги» (`Ad.dxfbook.json`, `src/lib/bookFile.js`); «Импорт» onu ayrıca kitab kimi açır, avtomatik saxlama «Книги»-yə yazır. Sınaq → canlı kitab köçürmək üçün (məs. «polarus»).
 - **PR #12** (2026-11-12, canlıdadır):
