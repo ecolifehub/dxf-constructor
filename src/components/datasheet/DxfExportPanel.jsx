@@ -977,7 +977,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   return (
     <div className="space-y-2">
       <ExportMenu
-        formats={["dxf", "plt", "pdf", "xlsx"]}
+        formats={["dxf", "plt", "pdf", "xlsx", "book"]}
         bookSheets={bookSheets}
         pltPens={es.pltPens}
         onPltPensChange={(v) => set({ pltPens: v })}
