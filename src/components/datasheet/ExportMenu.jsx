@@ -60,10 +60,18 @@ export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheet
             return (
               <label
                 key={f}
-                className={`flex items-center gap-2 text-sm ${ok ? "cursor-pointer" : "cursor-not-allowed text-zinc-400"}`}
-                title={ok ? (f === "book" ? tr("Вся книга одним файлом: перенос на другой сайт, резервная копия. Открыть — «Импорт».") : "") : f === "book" ? tr("Файл книги — только для всей книги") : tr("Для книги — только PDF, Excel и файл книги")}
+                className={`flex cursor-pointer items-center gap-2 text-sm ${ok ? "" : "text-zinc-400"}`}
+                title={ok ? (f === "book" ? tr("Вся книга одним файлом: перенос на другой сайт, резервная копия. Открыть — «Импорт».") : "") : f === "book" ? tr("Файл книги — для всей книги: щелчок переключит на «Вся книга»") : tr("Для одного листа: щелчок переключит на «Текущий лист»")}
               >
-                <Checkbox checked={ok && !!choice[f]} disabled={!ok} onCheckedChange={(v) => toggle(f, v === true)} aria-label={LABELS[f]} />
+                {/* Формат другого режима не мёртвый: щелчок сам переключает
+                    «Текущий лист» / «Вся книга» и отмечает формат. */}
+                <Checkbox
+                  checked={ok && !!choice[f]}
+                  onCheckedChange={(v) => (ok
+                    ? toggle(f, v === true)
+                    : setChoice((c) => ({ ...c, scope: BOOK_ONLY.includes(f) ? "book" : "sheet", [f]: true })))}
+                  aria-label={LABELS[f]}
+                />
                 {LABELS[f]}
               </label>
             );

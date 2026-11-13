@@ -1032,4 +1032,6 @@ export const AZ = {
   "Файл книги слишком большой.": "Kitab faylı çox böyükdür.",
   "Файл книги (.dxfbook.json): откроется отдельной книгой со всеми листами и сам сохранится в «Книги».": "Kitab faylı (.dxfbook.json): bütün vərəqləri ilə ayrıca kitab kimi açılacaq və özü «Kitablar»-a saxlanacaq.",
   "Открыть книгу": "Kitabı aç",
+  "Файл книги — для всей книги: щелчок переключит на «Вся книга»": "Kitab faylı — bütün kitab üçün: klik «Bütün kitab»-a keçirəcək",
+  "Для одного листа: щелчок переключит на «Текущий лист»": "Bir vərəq üçün: klik «Cari vərəq»-ə keçirəcək",
 };
