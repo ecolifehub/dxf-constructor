@@ -72,7 +72,7 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = 
             ? "z-10 -mt-px border-zinc-300 bg-white font-medium text-zinc-900 shadow-sm"
             : selected
               ? "border-blue-200 bg-blue-50 text-blue-800"
-              : "border-transparent text-zinc-600 hover:bg-zinc-200/60"
+              : "border-zinc-300 bg-zinc-200/70 text-zinc-600 hover:bg-zinc-200"
         }`}`}
     >
       {side && <span className={`pointer-events-none absolute inset-y-0.5 w-0.5 rounded bg-blue-500 ${side === "before" ? "-left-0.5" : "-right-0.5"}`} />}
