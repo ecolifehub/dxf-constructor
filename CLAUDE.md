@@ -14,7 +14,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-13, PR #14-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-11-13, PR #15-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -48,6 +48,11 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #15** (2026-11-13, canlıdadır):
+  - Ölçü sahələrində hesablama (`2450+2450`, `(600-20)*2`): `src/lib/calc.js`, `CalcInput`, `calcFields.js`.
+  - Vərəqələr: kitab daxilində sürükləməklə sıra, aktiv olmayanlar çərçivəli, rəngli bayraqcıq (`src/lib/sheetColors.js`, kitabda və faylda saxlanır). «Книги» siyahısında açıq kitab seçilir. Kitab silinəndə təsdiq və aşağıdakı vərəqələri bağlanır.
+  - Qeyd cədvəli: sütun eni / sətir hündürlüyü dartmaqla, sütun/sətir əlavə və silmə (ölçülər `style` ilə saxlanır).
+  - Saxlama həddi 450 KB → ~90 MB (`entity_chunks`), şəkillər vərəqdə 30 MB-dək, iş yerinin şəkilləri IndexedDB-də (`imageStash.js`).
 - **PR #14** (2026-11-13, canlıdadır): «Экспорт» menyusunda başqa rejimin formatı klik olunur — «Файл книги» özü «Вся книга»-ya, DXF/PLT «Текущий лист»-ə keçirir (`ExportMenu.jsx`).
 - **PR #13** (2026-11-13, canlıdadır): kitab faylı — «Экспорт» → «Вся книга» → «Файл книги» (`Ad.dxfbook.json`, `src/lib/bookFile.js`); «Импорт» onu ayrıca kitab kimi açır, avtomatik saxlama «Книги»-yə yazır. Sınaq → canlı kitab köçürmək üçün (məs. «polarus»).
 - **PR #12** (2026-11-12, canlıdadır):
