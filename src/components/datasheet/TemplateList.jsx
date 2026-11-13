@@ -19,12 +19,17 @@ const TYPE_LABELS = LUMINAIRE_TYPES.reduce((acc, t) => {
   return acc;
 }, {});
 
-function TemplateItem({ t, editingId, editName, setEditName, startEdit, commitEdit, cancelEdit, onLoad, onDelete, onDuplicate, can, selected, onToggleSelect, hidden, onToggleHidden }) {
+function TemplateItem({ t, editingId, editName, setEditName, startEdit, commitEdit, cancelEdit, onLoad, onDelete, onDuplicate, can, selected, onToggleSelect, hidden, onToggleHidden, active = false, open = false }) {
   return (
     <div
-      className={`group rounded-lg border bg-card p-3 hover:border-zinc-400 transition-colors cursor-pointer ${selected ? "border-blue-400 ring-1 ring-blue-200" : hidden ? "border-dashed border-zinc-300 opacity-60" : "border-border"}`}
+      className={`group relative rounded-lg border p-3 transition-colors cursor-pointer ${active
+        ? "border-blue-500 bg-blue-50 ring-1 ring-blue-300"
+        : selected ? "border-blue-400 bg-card ring-1 ring-blue-200" : hidden ? "border-dashed border-zinc-300 bg-card opacity-60" : "border-border bg-card hover:border-zinc-400"}`}
       onClick={() => onLoad(t)}
+      aria-current={active ? "true" : undefined}
+      title={active ? tr("Эта книга сейчас открыта") : open ? tr("Книга открыта во вкладках внизу") : undefined}
     >
+      {active && <span className="absolute inset-y-1.5 left-0 w-1 rounded-r bg-blue-600" />}
       <div className="flex items-center gap-2">
         {can?.batchExport && (
           <Checkbox
@@ -56,7 +61,10 @@ function TemplateItem({ t, editingId, editName, setEditName, startEdit, commitEd
         ) : (
           <>
             <div className="text-[11px] text-muted-foreground truncate min-w-0 flex-1">
-              <span className="text-zinc-700 font-medium">{t.model || t.name || "—"}</span>
+              {(active || open) && (
+                <span className={`mr-1 inline-block h-2 w-2 rounded-full align-middle ${active ? "bg-blue-600" : "border border-blue-500"}`} />
+              )}
+              <span className={active ? "font-semibold text-blue-800" : "text-zinc-700 font-medium"}>{t.model || t.name || "—"}</span>
               {" · "}
               {t.book
                 ? tr("листов: {0}", (t.book.sheets || []).length)
@@ -120,7 +128,7 @@ function TemplateGroup({ name, count, children }) {
   );
 }
 
-export default function TemplateList({ templates: all, onLoad, onDelete, onDuplicate, onRename, loading, isAdmin, can, selectedIds = [], onToggleSelect }) {
+export default function TemplateList({ templates: all, onLoad, onDelete, onDuplicate, onRename, loading, isAdmin, can, selectedIds = [], onToggleSelect, activeId = null, openIds = [] }) {
   const [editingId, setEditingId] = useState(null);
   const [editName, setEditName] = useState("");
   const hid = useHiddenItems("templates");
@@ -184,6 +192,7 @@ export default function TemplateList({ templates: all, onLoad, onDelete, onDupli
                   setEditName={setEditName} startEdit={startEdit} commitEdit={commitEdit} cancelEdit={cancelEdit}
                   onLoad={onLoad} onDelete={onDelete} onDuplicate={onDuplicate} can={can}
                   selected={selectedIds.includes(t.id)} onToggleSelect={onToggleSelect}
+                  active={activeId != null && t.id === activeId} open={openIds.includes(t.id)}
                   hidden={hid.isHidden(t.id)} onToggleHidden={() => (hid.isHidden(t.id) ? hid.unhide(t.id) : hid.hide(t.id))}
                 />
               ))}
@@ -199,6 +208,7 @@ export default function TemplateList({ templates: all, onLoad, onDelete, onDupli
                 setEditName={setEditName} startEdit={startEdit} commitEdit={commitEdit} cancelEdit={cancelEdit}
                 onLoad={onLoad} onDelete={onDelete} onDuplicate={onDuplicate} can={can}
                 selected={selectedIds.includes(t.id)} onToggleSelect={onToggleSelect}
+                  active={activeId != null && t.id === activeId} open={openIds.includes(t.id)}
                 hidden={hid.isHidden(t.id)} onToggleHidden={() => (hid.isHidden(t.id) ? hid.unhide(t.id) : hid.hide(t.id))}
               />
             ))}

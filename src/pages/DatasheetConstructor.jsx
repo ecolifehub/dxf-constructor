@@ -12,6 +12,7 @@ import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
 import DxfExportPanel from "@/components/datasheet/DxfExportPanel";
 import TemplateList from "@/components/datasheet/TemplateList";
 import { buildDxf, exportDxf, exportDxfMulti, exportDrawObjects, exportsAllFigures } from "@/lib/exportDxf";
+import { validSheetColor } from "@/lib/sheetColors";
 import { insertAt, loadStashed, stashImages, takeStashed } from "@/lib/imageStash";
 import { DXF_TEMPLATE_LIMIT, builtinDxfTemplates, readTemplateDxf, templateFigureData } from "@/lib/dxfTemplates";
 import { exportPlt, exportPltMulti } from "@/lib/exportPlt";
@@ -399,7 +400,7 @@ export default function DatasheetConstructor() {
   const [sheets, setSheets] = useState(() => {
     const bookIds = new Set(books.map((x) => x.id));
     const list = (carry?.sheets || []).filter((x) => x && x.id && bookIds.has(x.bookId)).map((x) => ({
-      id: x.id, bookId: x.bookId, name: x.name || tr("Лист {0}", 1), auto: x.auto === true,
+      id: x.id, bookId: x.bookId, name: x.name || tr("Лист {0}", 1), auto: x.auto === true, color: validSheetColor(x.color),
       snap: x.project ? snapFromProject(x.project, readDefaultPlane()) : null,
     }));
     return list.length ? list : [{ id: makeSheetId(), bookId: books[0].id, name: tr("Лист {0}", 1), auto: true, snap: null }];
@@ -438,6 +439,12 @@ export default function DatasheetConstructor() {
   // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
   // Несколько картинок на листе; выделена одна — её правит панель справа внизу.
   const [bgImages, setBgImages] = useState(() => carry?.bgImages || []);
+  // Свежие книги/вкладки для обработчиков, которые ждут диалог (удаление книги).
+  const booksRef = useRef(null);
+  const sheetsRef = useRef(null);
+  booksRef.current = books;
+  sheetsRef.current = sheets;
+  const removeSheetsRef = useRef(() => {});
   // Большие картинки рабочего места возвращаются из IndexedDB после загрузки.
   const imagesPendingRef = useRef((carry?.pendingImages || []).length > 0);
   useEffect(() => {
@@ -1299,7 +1306,7 @@ export default function DatasheetConstructor() {
     drawSynced: drawObjects.length > 0 && drawObjects === drawSourceRef.current.objects,
     books,
     sheets: sheets.map((x) => ({
-      id: x.id, bookId: x.bookId, name: x.name, auto: x.auto,
+      id: x.id, bookId: x.bookId, name: x.name, auto: x.auto, ...(x.color ? { color: x.color } : {}),
       project: x.id === currentSheetId ? null : projectFromSnap(x.snap || emptySnap()),
     })),
     activeSheetId: currentSheetId,
@@ -1435,10 +1442,29 @@ export default function DatasheetConstructor() {
   };
 
   const handleDelete = async (t) => {
-    if (!await confirmDialog({ title: tr("Удалить шаблон «{0}»?", t.model || t.name), confirmText: tr("Удалить"), destructive: true })) return;
+    // Книга, открытая внизу, удаляется вместе со своими вкладками — иначе
+    // автосохранение записало бы её снова.
+    const openBookTab = t.book ? books.find((x) => x.templateId === t.id) : null;
+    const ok = await confirmDialog(t.book
+      ? {
+        title: tr("Удалить книгу «{0}»?", t.model || t.name),
+        description: [
+          tr("Листов в книге: {0}. Книга удалится для всех пользователей, вернуть её будет нельзя.", (t.book.sheets || []).length),
+          openBookTab ? tr("Книга открыта внизу — её вкладки тоже закроются.") : "",
+        ].filter(Boolean).join(" "),
+        confirmText: tr("Удалить книгу"),
+        destructive: true,
+      }
+      : { title: tr("Удалить шаблон «{0}»?", t.model || t.name), confirmText: tr("Удалить"), destructive: true });
+    if (!ok) return;
     try {
       await base44.entities.Datasheet.delete(t.id);
       if (data.id === t.id) handleNew();
+      const tab = t.book ? booksRef.current.find((x) => x.templateId === t.id) : null;
+      if (tab) {
+        dirtyBooksRef.current.delete(tab.id);
+        removeSheetsRef.current(sheetsRef.current.filter((x) => x.bookId === tab.id).map((x) => x.id), { dropBook: tab.id });
+      }
       await loadTemplates();
     } catch (e) {
       notify(tr("Не удалось удалить: ") + (e.message || e), "error");
@@ -1673,7 +1699,7 @@ export default function DatasheetConstructor() {
       if (formats.book) {
         const own = sheets.filter((x) => x.bookId === currentBookId && !snapIsEmpty(sheetSnap(x)));
         if (!own.length) { notify(tr("Во вкладках нечего сохранять."), "info"); return; }
-        downloadText(bookToFile(bookName, own.map((x) => ({ name: x.name, project: projectFromSnap(sheetSnap(x)) }))), `${fileSafe(bookName)}${BOOK_FILE_EXT}`);
+        downloadText(bookToFile(bookName, own.map((x) => ({ name: x.name, ...(x.color ? { color: x.color } : {}), project: projectFromSnap(sheetSnap(x)) }))), `${fileSafe(bookName)}${BOOK_FILE_EXT}`);
       }
     } catch (e) {
       notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
@@ -2009,6 +2035,8 @@ export default function DatasheetConstructor() {
     goToSheet(sheet.id, [...sheets, sheet]);
   };
   const renameSheet = (id, name) => setSheets((prev) => prev.map((x) => (x.id === id ? { ...x, name, auto: false } : x)));
+  // Цветной флажок вкладки (null — без цвета); для выбранных вкладок — всем сразу.
+  const colorSheets = (ids, color) => setSheets((prev) => prev.map((x) => (ids.includes(x.id) ? { ...x, color: validSheetColor(color) } : x)));
   // Сохранённая книга переименовывается и в шаблонах.
   const renameBook = async (id, name) => {
     const book = books.find((x) => x.id === id);
@@ -2054,7 +2082,7 @@ export default function DatasheetConstructor() {
     }
     setSaving(true);
     try {
-      const pages = chosen.map((x) => ({ name: x.name, project: projectFromSnap(sheetSnap(x)) }));
+      const pages = chosen.map((x) => ({ name: x.name, ...(x.color ? { color: x.color } : {}), project: projectFromSnap(sheetSnap(x)) }));
       const existing = linked || templates.find((t) => t.book && (t.model || "").trim() === name);
       let saved;
       if (existing) {
@@ -2096,7 +2124,7 @@ export default function DatasheetConstructor() {
     if (!book) return true;
     const chosen = sheets.filter((x) => x.bookId === bookId && !snapIsEmpty(sheetSnap(x)));
     if (!chosen.length) return true;
-    const pages = chosen.map((x) => ({ name: x.name, project: projectFromSnap(sheetSnap(x)) }));
+    const pages = chosen.map((x) => ({ name: x.name, ...(x.color ? { color: x.color } : {}), project: projectFromSnap(sheetSnap(x)) }));
     let id = book.templateId;
     let name = book.name;
     if (id) {
@@ -2159,6 +2187,7 @@ export default function DatasheetConstructor() {
 
   // Убрать вкладки из списка. Если среди них текущая — открыть соседнюю в той же
   // книге, иначе соседнюю книгу; если ничего не осталось — пустую книгу.
+  removeSheetsRef.current = (...args) => removeSheets(...args);
   const removeSheets = (ids, { dropBook = null } = {}) => {
     let rest = sheets.filter((x) => !ids.includes(x.id));
     let restBooks = dropBook ? books.filter((x) => x.id !== dropBook) : books;
@@ -2309,7 +2338,7 @@ export default function DatasheetConstructor() {
       return;
     }
     const book = { id: makeSheetId(), name: t.model || tr("Книга"), auto: false, templateId: t.id ?? null };
-    const added = pages.map((pg) => ({ id: makeSheetId(), bookId: book.id, name: pg.name || nextSheetName(), auto: false, snap: snapFromProject(pg.project, workPlane) }));
+    const added = pages.map((pg) => ({ id: makeSheetId(), bookId: book.id, name: pg.name || nextSheetName(), auto: false, color: validSheetColor(pg.color), snap: snapFromProject(pg.project, workPlane) }));
     const own = sheets.filter((x) => x.bookId === currentBookId);
     const curBook = books.find((x) => x.id === currentBookId);
     const replace = curBook?.auto && !curBook.templateId && own.every((x) => snapIsEmpty(sheetSnap(x)));
@@ -3303,6 +3332,8 @@ export default function DatasheetConstructor() {
               onDelete={handleDelete}
               onDuplicate={handleDuplicate}
               onRename={handleRename}
+              activeId={books.find((x) => x.id === currentBookId)?.templateId ?? null}
+              openIds={books.map((x) => x.templateId).filter(Boolean)}
             />
           </LibrarySection>
         </aside>
@@ -3322,6 +3353,7 @@ export default function DatasheetConstructor() {
         onClose={closeSheet}
         onCloseBook={closeBook}
         onRename={renameSheet}
+        onColor={colorSheets}
         onRenameBook={renameBook}
         onSaveBook={(ids) => saveSheetsToBook(currentBookId, ids)}
         onMoveSheets={moveSheetsToBook}

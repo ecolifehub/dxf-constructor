@@ -12,7 +12,7 @@ export function bookToFile(name, pages) {
     version: 1,
     name: String(name || ""),
     exportedAt: new Date().toISOString(),
-    sheets: (pages || []).map((p) => ({ name: String(p.name || ""), project: p.project })),
+    sheets: (pages || []).map((p) => ({ name: String(p.name || ""), ...(p.color ? { color: p.color } : {}), project: p.project })),
   });
 }
 
@@ -31,7 +31,7 @@ export function parseBookFile(text) {
   if (Number(data.version) > 1) throw new Error(tr("Файл книги из более новой версии программы. Обновите страницу (Ctrl+F5)."));
   const sheets = (Array.isArray(data.sheets) ? data.sheets : [])
     .filter((s) => s && s.project && typeof s.project === "object")
-    .map((s, i) => ({ name: String(s.name || "").trim() || tr("Лист {0}", i + 1), project: s.project }));
+    .map((s, i) => ({ name: String(s.name || "").trim() || tr("Лист {0}", i + 1), ...(typeof s.color === "string" ? { color: s.color } : {}), project: s.project }));
   if (!sheets.length) throw new Error(tr("В файле книги нет листов."));
   return { name: String(data.name || "").trim() || tr("Книга"), sheets };
 }

@@ -1,6 +1,56 @@
 import React, { useEffect, useRef, useState } from "react";
-import { BookOpen, BookPlus, Pencil, Plus, X } from "lucide-react";
+import { BookOpen, BookPlus, Flag, Pencil, Plus, X } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { tr } from "@/lib/i18n";
+import { SHEET_COLORS, sheetColor } from "@/lib/sheetColors";
+
+// Выбор цветного флажка вкладки.
+function ColorFlag({ color, onColor, count = 1 }) {
+  const [open, setOpen] = useState(false);
+  const c = sheetColor(color);
+  const pick = (id) => { onColor(id); setOpen(false); };
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          title={count > 1 ? tr("Цвет флажка для выбранных вкладок ({0})", count) : tr("Цвет флажка")}
+          aria-label={tr("Цвет флажка")}
+          className={`rounded p-0.5 hover:bg-zinc-200 ${c || open ? "" : "text-zinc-400 opacity-0 group-hover:opacity-100"}`}
+        >
+          <Flag className="h-3 w-3" style={c ? { color: c.hex, fill: c.hex } : undefined} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="start" className="w-auto p-2" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-1.5 text-[11px] font-medium text-zinc-600">{count > 1 ? tr("Цвет флажка для выбранных вкладок ({0})", count) : tr("Цвет флажка")}</div>
+        <div className="grid grid-cols-5 gap-1.5">
+          {SHEET_COLORS.map((x) => (
+            <button
+              key={x.id}
+              type="button"
+              onClick={() => pick(x.id)}
+              title={tr(x.label)}
+              aria-label={tr(x.label)}
+              className={`h-6 w-6 rounded-full border-2 ${color === x.id ? "border-zinc-900" : "border-white shadow-[0_0_0_1px_#d4d4d8]"}`}
+              style={{ background: x.hex }}
+            />
+          ))}
+          <button
+            type="button"
+            onClick={() => pick(null)}
+            title={tr("Без цвета")}
+            aria-label={tr("Без цвета")}
+            className={`flex h-6 w-6 items-center justify-center rounded-full border-2 bg-white text-zinc-400 ${color ? "border-white shadow-[0_0_0_1px_#d4d4d8]" : "border-zinc-900"}`}
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 // Вкладки внизу экрана в два уровня: сверху книги, под ними — вкладки выбранной
 // книги (каждая — отдельный проект: макеты, рисунок, плоскость).
@@ -10,7 +60,7 @@ const DRAG_TYPE = "application/x-dxf-sheet";
 // Перетаскивается ли сейчас вкладка (в dragover данные недоступны, только тип).
 const isSheetDrag = (e) => Array.from(e.dataTransfer?.types || []).includes(DRAG_TYPE);
 
-function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = false, count = 0, title, onDragStart, onDragEnd, dropTarget = false, onDropSheets, onReorder }) {
+function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = false, count = 0, title, onDragStart, onDragEnd, dropTarget = false, onDropSheets, onReorder, onColor, colorCount = 1 }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(sheet.name);
   const inputRef = useRef(null);
@@ -67,7 +117,7 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = 
         ? `group relative flex h-7 max-w-[240px] shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-t-md border border-b-0 pl-2.5 pr-1 text-xs transition-colors ${
           active ? "border-zinc-300 bg-zinc-100 font-semibold text-zinc-900" : "border-transparent text-zinc-300 hover:bg-zinc-700 hover:text-white"
         }`
-        : `active:cursor-grabbing group relative flex h-8 max-w-[220px] shrink-0 cursor-pointer select-none items-center gap-1 rounded-b-md border border-t-0 pl-3 pr-1 text-xs transition-colors ${
+        : `active:cursor-grabbing group relative flex h-8 max-w-[220px] shrink-0 cursor-pointer select-none items-center gap-1 rounded-b-md border border-t-0 pl-1.5 pr-1 text-xs transition-colors ${
           active
             ? "z-10 -mt-px border-zinc-300 bg-white font-medium text-zinc-900 shadow-sm"
             : selected
@@ -78,6 +128,8 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = 
       {side && <span className={`pointer-events-none absolute inset-y-0.5 w-0.5 rounded bg-blue-500 ${side === "before" ? "-left-0.5" : "-right-0.5"}`} />}
       {book && <BookOpen className={`h-3.5 w-3.5 shrink-0 ${active ? "text-blue-600" : ""}`} />}
       {active && !book && <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-b bg-blue-600" />}
+      {!book && sheetColor(sheet.color) && <span className="pointer-events-none absolute inset-x-0 top-0 h-[3px]" style={{ background: sheetColor(sheet.color).hex }} />}
+      {!book && onColor && <ColorFlag color={sheet.color} onColor={onColor} count={colorCount} />}
       {selected && !active && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" />}
       {editing ? (
         <input
@@ -123,7 +175,7 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = 
 export default function SheetTabs({
   books, sheets, activeBookId, activeId, selectedIds,
   onActivate, onActivateBook, onSelect, onAdd, onAddBook, onClose, onCloseBook, onRename, onRenameBook,
-  onSaveBook, onMoveSheets, onReorderSheets, saving,
+  onSaveBook, onMoveSheets, onReorderSheets, onColor, saving,
 }) {
   const [newBookOver, setNewBookOver] = useState(false);
   // Видны только вкладки выбранной книги.
@@ -201,6 +253,8 @@ export default function SheetTabs({
                 e.dataTransfer.effectAllowed = "copyMove";
               }}
               onReorder={(ids, where) => onReorderSheets?.(ids, s.id, where)}
+              colorCount={chosen.length > 1 && chosen.includes(s.id) ? chosen.length : 1}
+              onColor={onColor ? (color) => onColor(chosen.length > 1 && chosen.includes(s.id) ? chosen : [s.id], color) : undefined}
             />
           ))}
           <button
