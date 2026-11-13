@@ -6,9 +6,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useStoredState } from "@/hooks/use-stored-state";
 import { tr } from "@/lib/i18n";
 
-const LABELS = { dxf: "DXF", plt: "PLT", pdf: "PDF", xlsx: "Excel" };
-// Книгу можно выгрузить только в PDF и Excel: DXF/PLT — чертёж одного листа.
-const BOOK_FORMATS = ["pdf", "xlsx"];
+const LABELS = { dxf: "DXF", plt: "PLT", pdf: "PDF", xlsx: "Excel", book: tr("Файл книги") };
+// Книгу можно выгрузить в PDF, Excel и файлом книги (перенос на другой сайт,
+// резервная копия); DXF/PLT — чертёж одного листа.
+const BOOK_FORMATS = ["pdf", "xlsx", "book"];
+const BOOK_ONLY = ["book"];
 const DEFAULT_CHOICE = { scope: "sheet", dxf: true, plt: false, pdf: true, xlsx: false };
 const validChoice = (v) => v && typeof v === "object" && (v.scope === "sheet" || v.scope === "book");
 
@@ -18,7 +20,7 @@ export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheet
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useStoredState("dxf.exportChoice", DEFAULT_CHOICE, validChoice);
   const scope = bookSheets > 0 ? choice.scope : "sheet";
-  const allowed = (f) => formats.includes(f) && (scope === "sheet" || BOOK_FORMATS.includes(f));
+  const allowed = (f) => formats.includes(f) && (scope === "sheet" ? !BOOK_ONLY.includes(f) : BOOK_FORMATS.includes(f));
   const picked = formats.filter((f) => allowed(f) && choice[f]);
   const toggle = (f, on) => setChoice((c) => ({ ...c, [f]: on }));
   const run = () => {
@@ -59,7 +61,7 @@ export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheet
               <label
                 key={f}
                 className={`flex items-center gap-2 text-sm ${ok ? "cursor-pointer" : "cursor-not-allowed text-zinc-400"}`}
-                title={ok ? "" : tr("Для книги — только PDF и Excel")}
+                title={ok ? (f === "book" ? tr("Вся книга одним файлом: перенос на другой сайт, резервная копия. Открыть — «Импорт».") : "") : f === "book" ? tr("Файл книги — только для всей книги") : tr("Для книги — только PDF, Excel и файл книги")}
               >
                 <Checkbox checked={ok && !!choice[f]} disabled={!ok} onCheckedChange={(v) => toggle(f, v === true)} aria-label={LABELS[f]} />
                 {LABELS[f]}
@@ -79,7 +81,7 @@ export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheet
         )}
         <p className="text-[11px] leading-snug text-muted-foreground">
           {scope === "book"
-            ? tr("PDF — страница на каждый лист книги. Excel — сводка и отдельный лист на каждый лист книги.")
+            ? tr("PDF — страница на каждый лист книги. Excel — сводка и отдельный лист на каждый лист книги. Файл книги — вся книга для «Импорта» на другом сайте.")
             : tr("Каждый формат скачивается отдельным файлом.")}
         </p>
         <Button className="w-full gap-1.5" onClick={run} disabled={!picked.length}>

@@ -14,7 +14,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-12, PR #12-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-11-13, PR #13-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -32,7 +32,7 @@
 - Secret-lər: `DXF_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
 - GitHub repo secret-i: `CLOUDFLARE_API_TOKEN` (workflow deploy üçün).
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
-- Testlər `tests/` qovluğundadır: `npm test` (113 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
+- Testlər `tests/` qovluğundadır: `npm test` (114 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
 - Lokal işə salma: `npm run dev` → `http://localhost:5173/dxf/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
 - Ofis Windows serveri (`deploy/windows`) silinib, sayt yalnız Cloudflare-dədir.
 - Ortaq saxlama: `server/storage.mjs` (D1, binding `DB`: canlı `ecolife-dxf`, sınaq `ecolife-dxf-test`, `wrangler.jsonc`-da). Binding yoxdursa brauzer `localStorage`-dan istifadə edir (`src/api/localClient.js`). E-poçt: `server/email.mjs` (Resend).
@@ -46,6 +46,7 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #13** (2026-11-13, canlıdadır): kitab faylı — «Экспорт» → «Вся книга» → «Файл книги» (`Ad.dxfbook.json`, `src/lib/bookFile.js`); «Импорт» onu ayrıca kitab kimi açır, avtomatik saxlama «Книги»-yə yazır. Sınaq → canlı kitab köçürmək üçün (məs. «polarus»).
 - **PR #12** (2026-11-12, canlıdadır):
   - Hazır şablonlar yalnız DXF kimi (`src/lib/dxfTemplates.js`; istifadəçi şablonları `DxfTemplate` entity-si); klik şablonu vərəqə boş yerə qoyur. İdxal → «Сохранить в шаблоны» (yalnız bir obyektli DXF; DWG — DXF-ə çevirmək tövsiyəsi, GPL kitabxanası qoşulmayıb). «Змейка» şablonu düzəldi.
   - Düzəliş: brauzer .dxf/.dwg-ni `image/vnd.*` verirdi, idxal onları şəkil sayırdı.

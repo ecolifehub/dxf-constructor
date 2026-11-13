@@ -36,6 +36,7 @@ import SheetNotes from "@/components/datasheet/SheetNotes";
 import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
 import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
 import { readDefaultPlane } from "@/lib/planeSizes";
+import { BOOK_FILE_EXT, bookToFile, downloadText } from "@/lib/bookFile";
 import MoveCopyPanel from "@/components/datasheet/MoveCopyPanel";
 import BackgroundImagePanel from "@/components/datasheet/BackgroundImagePanel";
 import { alignObjects, distributeObjects, groupBox, scaleObjects, straightenObjects } from '@/lib/drawAlign';
@@ -1641,6 +1642,11 @@ export default function DatasheetConstructor() {
         await exportBookPdf(bookEntries(true), { bookName, filename: `${fileSafe(bookName)}.pdf` });
       }
       if (formats.xlsx) await exportSheetsXlsx(true);
+      if (formats.book) {
+        const own = sheets.filter((x) => x.bookId === currentBookId && !snapIsEmpty(sheetSnap(x)));
+        if (!own.length) { notify(tr("Во вкладках нечего сохранять."), "info"); return; }
+        downloadText(bookToFile(bookName, own.map((x) => ({ name: x.name, project: projectFromSnap(sheetSnap(x)) }))), `${fileSafe(bookName)}${BOOK_FILE_EXT}`);
+      }
     } catch (e) {
       notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
     }
@@ -2251,12 +2257,12 @@ export default function DatasheetConstructor() {
       notify(tr("Книга пуста."), "info");
       return;
     }
-    const open = books.find((x) => x.templateId === t.id);
+    const open = t.id ? books.find((x) => x.templateId === t.id) : null;
     if (open) {
       activateBook(open.id);
       return;
     }
-    const book = { id: makeSheetId(), name: t.model || tr("Книга"), auto: false, templateId: t.id };
+    const book = { id: makeSheetId(), name: t.model || tr("Книга"), auto: false, templateId: t.id ?? null };
     const added = pages.map((pg) => ({ id: makeSheetId(), bookId: book.id, name: pg.name || nextSheetName(), auto: false, snap: snapFromProject(pg.project, workPlane) }));
     const own = sheets.filter((x) => x.bookId === currentBookId);
     const curBook = books.find((x) => x.id === currentBookId);
@@ -2644,7 +2650,7 @@ export default function DatasheetConstructor() {
                       ? tr("Замкнутых областей в рисунке: {0} — столько фигур будет в модели.", drawRegionCount)
                       : tr("В рисунке нет замкнутых областей.")}
                   </p>
-                  <ExportMenu formats={["dxf", "pdf", "xlsx"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
+                  <ExportMenu formats={["dxf", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
                 </div>
                 <div className="border-t border-zinc-200 pt-3">
                   <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
@@ -2672,7 +2678,7 @@ export default function DatasheetConstructor() {
                 {tr("Реверс (негатив)")}
               </Button>
               <div className="grid grid-cols-2 gap-2 mt-2">
-                <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} />
+                <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
                 <AutoNestDialog figures={figures} activeIndex={activeIndex} onApply={handleAutoNest} />
               </div>
             </div>
@@ -2806,7 +2812,7 @@ export default function DatasheetConstructor() {
             </DropdownMenuContent>
           </DropdownMenu>
           <AutoNestDialog figures={figures} activeIndex={activeIndex} onApply={handleAutoNest} />
-          <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} />
+          <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
           <Button onClick={handleNew} variant="outline" className="gap-1.5" title={tr("Новая вкладка — текущая остаётся внизу")}>
             <Plus className="w-4 h-4" />
             {tr("Новый")}
@@ -3196,7 +3202,7 @@ export default function DatasheetConstructor() {
                     : tr("В рисунке нет замкнутых областей.")}
                 </p>
                 <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground pt-1">{tr("Экспорт всего видимого")}</div>
-                <ExportMenu formats={["dxf", "pdf", "xlsx"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
+                <ExportMenu formats={["dxf", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
                 <p className="text-[11px] leading-tight text-zinc-500">
                   {tr("В файл уходят все видимые контуры и отрезки как независимые объекты.")}
                 </p>

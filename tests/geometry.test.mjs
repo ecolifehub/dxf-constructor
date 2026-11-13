@@ -26,6 +26,7 @@ await build({
       export { generateHoles } from '@/lib/dxfHoles';
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
+      export * as bookFile from '@/lib/bookFile';
       export * as dxft from '@/lib/dxfTemplates';
       export { START_SHAPE_SPECS as START_SHAPES, buildShape } from '@/lib/startShapes';
       export { buildDxf } from '@/lib/exportDxf';
@@ -642,4 +643,20 @@ test('fiqur menyusu: hər fiqur və variantları («Doldur», «Künclər yumru�
   assert.equal(sq.data.filled, false);
   const ring = g.buildShape(g.START_SHAPES.find((s) => s.id === 'circle'), { d: 1000 }, { fill: false, w: 50 });
   assert.equal(ring.data.width_mm, 50, 'halqa — doldurulmamış dairə');
+});
+
+test('kitab faylı: yazılır və geri oxunur, yad fayl rədd edilir', () => {
+  const pages = [{ name: 'Zal', project: { figures: [{ data: { construction_type: 'circle', ring_radius_mm: 300 } }], workPlane: { width: 1222, height: 2444 } } }, { name: '', project: { figures: [] } }];
+  const text = g.bookFile.bookToFile('polarus', pages);
+  const back = g.bookFile.parseBookFile(text);
+  assert.equal(back.name, 'polarus');
+  assert.equal(back.sheets.length, 2);
+  assert.equal(back.sheets[0].name, 'Zal');
+  assert.ok(back.sheets[1].name.length > 0, 'adsız vərəqə ad verilir');
+  assert.deepEqual(back.sheets[0].project, pages[0].project);
+  assert.throws(() => g.bookFile.parseBookFile('{"a":1}'));
+  assert.throws(() => g.bookFile.parseBookFile('pozuq'));
+  assert.throws(() => g.bookFile.parseBookFile(JSON.stringify({ format: 'dxf-constructor/book', version: 1, sheets: [] })));
+  assert.ok(g.bookFile.isBookFileName('polarus.dxfbook.json'));
+  assert.ok(!g.bookFile.isBookFileName('plan.dxf'));
 });
