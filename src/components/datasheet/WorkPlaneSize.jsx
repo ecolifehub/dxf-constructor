@@ -1,11 +1,11 @@
 import React, { useState } from "react";
 import { Check, ChevronDown, Plus, X } from "lucide-react";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { PLANE_CUSTOM_KEY, PLANE_DEFAULT_KEY, FALLBACK_PLANE, planeKey, planeList, samePlane, validPlane } from "@/lib/planeSizes";
 import { tr } from "@/lib/i18n";
+import { CalcInput } from "@/components/ui/calc-input";
 
 const fmt = (p) => `${p.width} × ${p.height}`;
 
@@ -27,11 +27,11 @@ export default function WorkPlaneSize({ plane, onChange }) {
       <div className="flex items-end gap-2">
         <div className="min-w-0 flex-1 space-y-1">
           <Label className="text-[11px] text-muted-foreground">{tr("Ширина")}</Label>
-          <Input type="number" value={plane.width} onChange={(e) => onChange({ ...plane, width: Number(e.target.value) || 0 })} />
+          <CalcInput value={plane.width} onChange={(e) => onChange({ ...plane, width: Number(e.target.value) || 0 })} />
         </div>
         <div className="min-w-0 flex-1 space-y-1">
           <Label className="text-[11px] text-muted-foreground">{tr("Высота")}</Label>
-          <Input type="number" value={plane.height} onChange={(e) => onChange({ ...plane, height: Number(e.target.value) || 0 })} />
+          <CalcInput value={plane.height} onChange={(e) => onChange({ ...plane, height: Number(e.target.value) || 0 })} />
         </div>
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>

@@ -3,8 +3,9 @@ import { Copy, Move } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { tr } from "@/lib/i18n";
+import { evalNumber } from "@/lib/calc";
 
-const num = (v) => Number(String(v ?? "").replace(",", ".").trim());
+const num = (v) => (String(v ?? "").trim() === "" ? 0 : evalNumber(v));
 
 // Выделенные объекты рисунка: перенос на ΔX/ΔY, копия (с переносом) и копии
 // с интервалом — копия k встаёт на k·(ΔX, ΔY). Мышью: тянуть выделенные,

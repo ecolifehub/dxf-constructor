@@ -5,6 +5,8 @@ import { objectMetrics } from "@/lib/drawObjects";
 import { arcFromBulge } from "@/lib/contourArcs";
 import { vertexAngles } from "@/lib/measureLabels";
 import { tr } from "@/lib/i18n";
+import { CalcInput } from "@/components/ui/calc-input";
+import { evalNumber } from "@/lib/calc";
 
 const n1 = (v) => (Math.round((Number(v) || 0) * 10) / 10).toFixed(1);
 
@@ -26,7 +28,7 @@ function EditableChip({ label, value, suffix = "", onCommit, title }) {
         className="relative inline-flex"
         onSubmit={(e) => {
           e.preventDefault();
-          const err = onCommit(Number(String(edit).replace(",", ".")));
+          const err = onCommit(evalNumber(edit));
           if (err) setError(err);
           else { setEdit(null); setError(""); }
         }}
@@ -73,8 +75,8 @@ function RotateRow({ onRotate }) {
       <button type="button" title={tr("Повернуть на 90° против часовой")} onClick={() => onRotate(90)} className="rounded border border-zinc-300 p-1 hover:bg-zinc-50">
         <RotateCcw className="h-3 w-3" />
       </button>
-      <input
-        type="number"
+      <CalcInput
+        as="input"
         value={deg}
         step={1}
         onChange={(e) => setDeg(Number(e.target.value))}

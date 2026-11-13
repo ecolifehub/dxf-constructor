@@ -3,6 +3,7 @@ import { GripHorizontal, Table2, Trash2 } from "lucide-react";
 import { confirmDialog } from "@/lib/dialogs";
 import { tr } from "@/lib/i18n";
 import { NOTE_MIN_H, NOTE_MIN_W, clampNoteFont, emptyTableHtml, noteIsEmpty, sanitizeNoteHtml, tableHtml, tsvToTable } from "@/lib/sheetNotes";
+import { evalNumber } from "@/lib/calc";
 
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
 
@@ -19,7 +20,7 @@ function NoteBox({ note, area, onChange, onDelete }) {
   const [fontText, setFontText] = useState(String(font));
   useEffect(() => setFontText(String(font)), [font]);
   const setFont = (v) => {
-    const next = clampNoteFont(v);
+    const next = clampNoteFont(evalNumber(v));
     setFontText(String(next));
     if (next !== note.fontSize) onChange({ fontSize: next });
   };

@@ -22,6 +22,7 @@ import { makeTextSprite, drawLabel, measureText, measureInfo, dimensionLabels, p
 import { tr } from "@/lib/i18n";
 import { bgAt, bgContains, bgCornerAt, bgCorners, bgResize } from "@/lib/bgImage";
 import { useStoredState } from "@/hooks/use-stored-state";
+import { evalNumber } from "@/lib/calc";
 
 function makeNumberSprite(num, color) {
   const canvas = document.createElement("canvas");
@@ -191,7 +192,7 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
   // новая хорда сначала сохраняет изгиб, радиус задают следующим шагом.
   const numbers = (upTo) => Object.fromEntries(prompt.fields
     .filter((f, i) => !(f.later && i > upTo))
-    .map((f) => [f.key, Number(String(values[f.key]).replace(",", "."))]));
+    .map((f) => [f.key, evalNumber(values[f.key])]));
   const apply = (upTo = prompt.fields.length - 1) => {
     const nums = numbers(upTo);
     const bad = prompt.fields.some((f) => f.key in nums && (f.signed ? !Number.isFinite(nums[f.key]) : !(nums[f.key] > 0)));
@@ -222,7 +223,7 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
               if (!apply(i)) return;
               // У дуги новая хорда при том же изгибе меняет и радиус — показываем его.
               if (prompt.meta?.tool === "arc" && f.key === "c" && prompt.meta.bulge && values.r !== undefined) {
-                const c = Number(String(values.c).replace(",", "."));
+                const c = evalNumber(values.c);
                 const r = c / (2 * Math.sin(2 * Math.atan(Math.abs(prompt.meta.bulge))));
                 setValues((v) => ({ ...v, r: String(Math.round(r * 10) / 10) }));
               }
@@ -384,7 +385,7 @@ export default function ModelViewer3D({
   };
   useEffect(() => {
     rebuildBg();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [bgImages, bgSelectedId]);
   // Масштаб по двум точкам: отмена убирает начатую линию.
   useEffect(() => {
@@ -3337,7 +3338,7 @@ export default function ModelViewer3D({
           style={{ left: labelEdit.x, top: labelEdit.y }}
           onSubmit={(e) => {
             e.preventDefault();
-            const value = Number(String(labelEdit.value).replace(",", "."));
+            const value = evalNumber(labelEdit.value);
             const error = onEditDimension?.(labelEdit.key, value);
             if (error) setLabelEdit({ ...labelEdit, error });
             else setLabelEdit(null);
@@ -3403,7 +3404,7 @@ export default function ModelViewer3D({
         offsetChip={offsetChip}
         onOffsetValue={(text) => {
           // Значение можно набирать с минусом (внутрь) и запятой.
-          const v = parseFloat(String(text).replace(",", "."));
+          const v = evalNumber(text);
           if (Number.isFinite(v)) renderOffsetCopy(v);
           setOffsetChip({ value: Number.isFinite(v) ? v : 0, text });
         }}

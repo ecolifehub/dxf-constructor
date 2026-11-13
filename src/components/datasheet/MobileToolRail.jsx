@@ -1,5 +1,4 @@
 import React from "react";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
@@ -7,6 +6,7 @@ import { MousePointer, Move, Copy, LayoutGrid, CircleDot, Scissors, MoreHorizont
 import SplitLineButtons from "./SplitLineButtons";
 import HoleSettings from "./HoleSettings";
 import { tr } from "@/lib/i18n";
+import { CalcInput } from "@/components/ui/calc-input";
 
 const TOOLS = [
   { id: "select", label: tr("Выделить"), icon: MousePointer },
@@ -120,11 +120,11 @@ export function MobileToolPanel({
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-0.5">
                 <Label className="text-[10px] text-muted-foreground">{tr("Кол-во копий")}</Label>
-                <Input type="number" min={1} className="h-7 text-xs" value={copyCount} onChange={(e) => setCopyCount(Number(e.target.value) || 1)} />
+                <CalcInput min={1} className="h-7 text-xs" value={copyCount} onChange={(e) => setCopyCount(Number(e.target.value) || 1)} />
               </div>
               <div className="space-y-0.5">
                 <Label className="text-[10px] text-muted-foreground">{tr("Шаг, мм")}</Label>
-                <Input type="number" className="h-7 text-xs" value={copyStep} onChange={(e) => setCopyStep(Number(e.target.value) || 100)} />
+                <CalcInput className="h-7 text-xs" value={copyStep} onChange={(e) => setCopyStep(Number(e.target.value) || 100)} />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -159,7 +159,7 @@ export function MobileToolPanel({
                 <SplitLineButtons onAdd={(axis, side) => interactionRef?.current?.addLine?.(axis, side)} />
                 <div className="flex items-center gap-2">
                   <Label className="text-[10px] text-muted-foreground whitespace-nowrap">{tr("Зазор, мм")}</Label>
-                  <Input type="number" className="w-20 h-7 text-xs" value={es.gap} onChange={(e) => set({ gap: e.target.value })} />
+                  <CalcInput className="w-20 h-7 text-xs" value={es.gap} onChange={(e) => set({ gap: e.target.value })} />
                   <Button type="button" size="sm" variant="outline" className="h-7 text-xs ml-auto" onClick={() => interactionRef?.current?.applySymmetric?.()}>{tr("Симметрия")}</Button>
                   <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => interactionRef?.current?.clearCutLines?.()}>{tr("Очистить")}</Button>
                 </div>
@@ -177,15 +177,15 @@ export function MobileToolPanel({
               <div className="grid grid-cols-3 gap-2">
                 <div className="space-y-0.5">
                   <Label className="text-[10px] text-muted-foreground">{tr("Размер, мм")}</Label>
-                  <Input type="number" className="h-7 text-xs" value={es.jointSize} onChange={(e) => set({ jointSize: e.target.value })} />
+                  <CalcInput className="h-7 text-xs" value={es.jointSize} onChange={(e) => set({ jointSize: e.target.value })} />
                 </div>
                 <div className="space-y-0.5">
                   <Label className="text-[10px] text-muted-foreground">{tr("Доля")}</Label>
-                  <Input type="number" min={0} max={1} step={0.1} className="h-7 text-xs" value={es.jointRatio ?? 0.5} onChange={(e) => set({ jointRatio: Number(e.target.value) })} />
+                  <CalcInput min={0} max={1} step={0.1} className="h-7 text-xs" value={es.jointRatio ?? 0.5} onChange={(e) => set({ jointRatio: Number(e.target.value) })} />
                 </div>
                 <div className="space-y-0.5">
                   <Label className="text-[10px] text-muted-foreground">{tr("Кол-во")}</Label>
-                  <Input type="number" min={1} max={10} className="h-7 text-xs" value={es.jointCount ?? 1} onChange={(e) => set({ jointCount: Number(e.target.value) || 1 })} />
+                  <CalcInput min={1} max={10} className="h-7 text-xs" value={es.jointCount ?? 1} onChange={(e) => set({ jointCount: Number(e.target.value) || 1 })} />
                 </div>
               </div>
             )}

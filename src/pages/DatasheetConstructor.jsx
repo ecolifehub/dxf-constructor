@@ -66,6 +66,7 @@ import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox } from "@/lib/placement";
 import { Pencil, Square as SquareIcon, Box, Copy, Scissors, ClipboardPaste, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { evalNumber } from "@/lib/calc";
 
 const DEFAULT_DATA = {
   luminaire_type: "linear",
@@ -1169,7 +1170,7 @@ export default function DatasheetConstructor() {
       confirmText: tr("Применить"),
     });
     if (!text) return;
-    const real = Number(String(text).replace(",", "."));
+    const real = evalNumber(text);
     const next = bgImage && bgCalibrate(bgImage, a, b, real);
     if (!next) {
       notify(tr("Введите расстояние числом больше нуля."), "error");

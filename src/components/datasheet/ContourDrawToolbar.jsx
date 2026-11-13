@@ -3,6 +3,8 @@ import { Button } from "@/components/ui/button";
 import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling } from "lucide-react";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { tr } from "@/lib/i18n";
+import { CalcInput } from "@/components/ui/calc-input";
+import { evalNumber } from "@/lib/calc";
 
 // Кнопка инструмента: значок и (если включено) короткое название рядом.
 // Полное описание — во всплывающей подсказке.
@@ -80,8 +82,8 @@ function NumberMini({ value, onChange, min, max, step = 1, title, prefix }) {
   return (
     <label className="flex items-center gap-1 text-[11px] text-zinc-500" title={title}>
       {prefix}
-      <input
-        type="number"
+      <CalcInput
+        as="input"
         value={value}
         min={min}
         max={max}
@@ -111,7 +113,7 @@ function AlignPanel({ onAlign, onDistribute, onStraighten, onClose }) {
     ["vcenter", AlignCenterHorizontal, tr("По середине по вертикали")],
     ["bottom", AlignEndHorizontal, tr("По низу")],
   ];
-  const gapValue = gap === "" ? null : Number(String(gap).replace(",", "."));
+  const gapValue = gap === "" ? null : evalNumber(gap);
   return (
     <div className="relative h-0 w-full">
       <div className="absolute left-full top-[-10px] ml-3 z-40 w-64 space-y-2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-md">
@@ -151,7 +153,7 @@ function AlignPanel({ onAlign, onDistribute, onStraighten, onClose }) {
           </SubToggle>
           <label className="flex items-center gap-1 text-zinc-500" title={tr("Только объекты с перекосом не больше этого угла")}>
             {tr("до")}
-            <input type="number" min={0.1} max={45} step={0.5} value={maxDeg} onChange={(e) => setMaxDeg(e.target.value)} className="w-12 rounded border border-zinc-300 px-1 py-0.5 text-right" />°
+            <CalcInput as="input" min={0.1} max={45} step={0.5} value={maxDeg} onChange={(e) => setMaxDeg(e.target.value)} className="w-12 rounded border border-zinc-300 px-1 py-0.5 text-right" />°
           </label>
         </div>
         <p className="text-[10px] leading-snug text-zinc-400">{tr("Выделите объекты (рамкой или с Ctrl). Без выделения «Выпрямить» работает для всего рисунка. При переносе объекты сами прилипают к краям и центрам других; Ctrl — без прилипания.")}</p>
@@ -165,7 +167,7 @@ function AlignPanel({ onAlign, onDistribute, onStraighten, onClose }) {
 function ScalePanel({ box, count, onScale, onClose }) {
   const [k, setK] = useState("1");
   const [base, setBase] = useState("center");
-  const num = (v) => Number(String(v).replace(",", "."));
+  const num = evalNumber;
   const kv = num(k);
   const valid = Number.isFinite(kv) && kv > 0 && kv !== 1;
   const fmt = (v) => String(Math.round(v * 10) / 10);
@@ -195,12 +197,12 @@ function ScalePanel({ box, count, onScale, onClose }) {
         </label>
         <label className="flex items-center justify-between gap-1">
           <span className="text-zinc-500">{tr("Новая ширина, мм")}</span>
-          <input aria-label={tr("Новая ширина, мм")} value={valid || kv === 1 ? fmt(w * kv) : ""} inputMode="decimal" disabled={!w}
+          <CalcInput as="input" aria-label={tr("Новая ширина, мм")} value={valid || kv === 1 ? fmt(w * kv) : ""} disabled={!w}
             onChange={(e) => fromSize(e.target.value, w)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && valid) apply(kv); }} className={field} />
         </label>
         <label className="flex items-center justify-between gap-1">
           <span className="text-zinc-500">{tr("Новая высота, мм")}</span>
-          <input aria-label={tr("Новая высота, мм")} value={valid || kv === 1 ? fmt(h * kv) : ""} inputMode="decimal" disabled={!h}
+          <CalcInput as="input" aria-label={tr("Новая высота, мм")} value={valid || kv === 1 ? fmt(h * kv) : ""} disabled={!h}
             onChange={(e) => fromSize(e.target.value, h)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && valid) apply(kv); }} className={field} />
         </label>
         <div className="flex flex-wrap items-center gap-1">

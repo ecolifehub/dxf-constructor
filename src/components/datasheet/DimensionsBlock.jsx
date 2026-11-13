@@ -1,5 +1,4 @@
 import React from "react";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -7,6 +6,7 @@ import { Plus, Minus, RotateCcw } from "lucide-react";
 import CollapsibleRows from "./CollapsibleRows";
 import { computeLinearMeters, regularPolygon } from "@/lib/construction";
 import { tr } from "@/lib/i18n";
+import { CalcInput } from "@/components/ui/calc-input";
 
 const MIN_SIDES = 1;
 const MAX_SIDES = 10;
@@ -137,7 +137,7 @@ function UnifiedSides({ data, set }) {
           <Label className="text-xs text-muted-foreground">{tr("Сторона 1 (С1)")}</Label>
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-muted-foreground w-8">{tr("С1")}</span>
-            <Input type="number" value={sides[0] ?? data.length_mm ?? ""} onChange={(e) => onSide(0, num(e.target.value))} />
+            <CalcInput value={sides[0] ?? data.length_mm ?? ""} onChange={(e) => onSide(0, num(e.target.value))} />
           </div>
         </div>
       ) : (
@@ -148,7 +148,7 @@ function UnifiedSides({ data, set }) {
             renderItem={(s, i) => (
               <div key={i} className="flex items-center gap-2">
                 <span className="text-[11px] text-muted-foreground w-8">{tr("С")}{i + 1}</span>
-                <Input type="number" value={s ?? ""} onChange={(e) => onSide(i, num(e.target.value))} />
+                <CalcInput value={s ?? ""} onChange={(e) => onSide(i, num(e.target.value))} />
               </div>
             )}
           />
@@ -160,7 +160,7 @@ function UnifiedSides({ data, set }) {
               renderItem={(a, i) => (
                 <div key={i} className="flex items-center gap-2">
                   <span className="text-[11px] text-muted-foreground w-8">∠{i + 1}</span>
-                  <Input type="number" value={a ?? ""} onChange={(e) => onAngle(i, num(e.target.value))} />
+                  <CalcInput value={a ?? ""} onChange={(e) => onAngle(i, num(e.target.value))} />
                 </div>
               )}
             />
@@ -179,7 +179,7 @@ function UnifiedSides({ data, set }) {
           {data.rounded_corners && (
             <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">{tr("Радиус скругления, мм")}</Label>
-              <Input type="number" min={0} value={data.corner_radius_mm ?? ""} onChange={(e) => set("corner_radius_mm", num(e.target.value))} />
+              <CalcInput min={0} value={data.corner_radius_mm ?? ""} onChange={(e) => set("corner_radius_mm", num(e.target.value))} />
             </div>
           )}
         </>
@@ -205,11 +205,11 @@ export default function DimensionsBlock({ data, set }) {
         <div className={`grid ${data.filled ? "grid-cols-1" : "grid-cols-2"} gap-3`}>
           {!data.filled && (
             <Field label={tr("Толщина стенки (W)")}>
-              <Input type="number" value={data.width_mm ?? ""} onChange={(e) => set("width_mm", num(e.target.value))} />
+              <CalcInput value={data.width_mm ?? ""} onChange={(e) => set("width_mm", num(e.target.value))} />
             </Field>
           )}
           <Field label={tr("Высота (H)")}>
-            <Input type="number" value={data.height_mm ?? ""} onChange={(e) => set("height_mm", num(e.target.value))} />
+            <CalcInput value={data.height_mm ?? ""} onChange={(e) => set("height_mm", num(e.target.value))} />
           </Field>
         </div>
       </div>
@@ -223,13 +223,13 @@ export default function DimensionsBlock({ data, set }) {
         <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-3">{tr("Габариты, мм")}</div>
         <div className="grid grid-cols-3 gap-3">
           <Field label={tr("Ширина (W)")}>
-            <Input type="number" value={data.width_mm ?? ""} onChange={(e) => set("width_mm", num(e.target.value))} />
+            <CalcInput value={data.width_mm ?? ""} onChange={(e) => set("width_mm", num(e.target.value))} />
           </Field>
           <Field label={tr("Высота (H)")}>
-            <Input type="number" value={data.height_mm ?? ""} onChange={(e) => set("height_mm", num(e.target.value))} />
+            <CalcInput value={data.height_mm ?? ""} onChange={(e) => set("height_mm", num(e.target.value))} />
           </Field>
           <Field label={tr("Длина (L)")}>
-            <Input type="number" value={data.length_mm ?? ""} onChange={(e) => set("length_mm", num(e.target.value))} />
+            <CalcInput value={data.length_mm ?? ""} onChange={(e) => set("length_mm", num(e.target.value))} />
           </Field>
         </div>
       </div>
@@ -241,10 +241,10 @@ export default function DimensionsBlock({ data, set }) {
       <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-3">{tr("Габариты, мм")}</div>
       <div className="grid grid-cols-2 gap-3">
         <Field label={tr("Ширина (W)")}>
-          <Input type="number" value={data.width_mm ?? ""} onChange={(e) => set("width_mm", num(e.target.value))} />
+          <CalcInput value={data.width_mm ?? ""} onChange={(e) => set("width_mm", num(e.target.value))} />
         </Field>
         <Field label={tr("Высота (H)")}>
-          <Input type="number" value={data.height_mm ?? ""} onChange={(e) => set("height_mm", num(e.target.value))} />
+          <CalcInput value={data.height_mm ?? ""} onChange={(e) => set("height_mm", num(e.target.value))} />
         </Field>
       </div>
       <div className="mt-3">

@@ -12,6 +12,8 @@ import EmailSendPanel from "./EmailSendPanel";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
 import { tr } from "@/lib/i18n";
+import { CalcInput } from "@/components/ui/calc-input";
+import { evalNumber } from "@/lib/calc";
 
 let lineSeq = 0;
 
@@ -50,19 +52,10 @@ function distToSeg(p, a, b) {
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
+// Поле сдвига и концов линии реза: число или выражение («600/2-20»).
 function evalExpr(s) {
-  const str = String(s ?? "").trim();
-  if (!str) return 0;
-  if (!/^[-+/*().\d\s]+$/.test(str)) {
-    const n = Number(str);
-    return isFinite(n) ? n : 0;
-  }
-  try {
-    const v = Function('"use strict"; return (' + str + ')')();
-    return isFinite(v) ? v : 0;
-  } catch {
-    return 0;
-  }
+  const v = evalNumber(s);
+  return Number.isFinite(v) ? v : 0;
 }
 
 function bboxOf(pts) {
@@ -1120,8 +1113,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
               {(["circle", "ring", "ellipse", "ovoid"].includes(data.construction_type) || (splittable?.outer || []).length >= 24) && (
                 <div className="flex items-center gap-1.5">
                   <Label className="text-[10px] text-muted-foreground whitespace-nowrap">{tr("Сегментов:")}</Label>
-                  <Input
-                    type="number"
+                  <CalcInput
                     min={2}
                     max={20}
                     className="w-14 h-7 text-xs"
@@ -1138,7 +1130,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
             <div className="flex items-center gap-3 pt-1">
               <div className="flex items-center gap-1.5">
                 <Label className="text-xs text-muted-foreground whitespace-nowrap">{tr("Зазор, мм")}</Label>
-                <Input type="number" className="w-20 h-8" value={gap} onChange={(e) => set({ gap: e.target.value })} />
+                <CalcInput className="w-20 h-8" value={gap} onChange={(e) => set({ gap: e.target.value })} />
               </div>
               {cutLines.length > 0 && (
                 <div className="flex gap-1 ml-auto">
@@ -1166,15 +1158,15 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
                     <Label className="text-[11px] text-muted-foreground">{tr("Размер (диаметр), мм")}</Label>
-                    <Input type="number" className="h-8" value={jointSize} onChange={(e) => set({ jointSize: e.target.value })} />
+                    <CalcInput className="h-8" value={jointSize} onChange={(e) => set({ jointSize: e.target.value })} />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-[11px] text-muted-foreground">{tr("Доля площади")}</Label>
-                    <Input type="number" min={0} max={1} step={0.1} className="h-8" value={es.jointRatio ?? 0.5} onChange={(e) => set({ jointRatio: Number(e.target.value) })} />
+                    <CalcInput min={0} max={1} step={0.1} className="h-8" value={es.jointRatio ?? 0.5} onChange={(e) => set({ jointRatio: Number(e.target.value) })} />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-[11px] text-muted-foreground">{tr("Кол-во шипов")}</Label>
-                    <Input type="number" min={1} max={10} className="h-8" value={es.jointCount ?? 1} onChange={(e) => set({ jointCount: Number(e.target.value) || 1 })} />
+                    <CalcInput min={1} max={10} className="h-8" value={es.jointCount ?? 1} onChange={(e) => set({ jointCount: Number(e.target.value) || 1 })} />
                   </div>
                 </div>
               )}
@@ -1254,8 +1246,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
             {interactionMode !== "select" && selectedPieceIndex != null && (
               <div className="flex items-center gap-1 pt-1">
                 <Label className="text-xs text-muted-foreground whitespace-nowrap">{tr("Угол, °")}</Label>
-                <Input
-                  type="number"
+                <CalcInput
                   className="w-16 h-7"
                   value={pieceTransforms[selectedPieceIndex]?.angle || 0}
                   onFocus={() => snapshotPieceTransforms()}
@@ -1289,11 +1280,11 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 <div className="grid grid-cols-3 gap-1.5">
                   <div className="space-y-0.5">
                     <Label className="text-[10px] text-muted-foreground">{tr("Кол-во копий")}</Label>
-                    <Input type="number" min={1} className="h-7 text-xs" value={copyCount} onChange={(e) => setCopyCount(Number(e.target.value) || 1)} />
+                    <CalcInput min={1} className="h-7 text-xs" value={copyCount} onChange={(e) => setCopyCount(Number(e.target.value) || 1)} />
                   </div>
                   <div className="space-y-0.5">
                     <Label className="text-[10px] text-muted-foreground">{tr("Шаг, мм")}</Label>
-                    <Input type="number" className="h-7 text-xs" value={copyStep} onChange={(e) => setCopyStep(Number(e.target.value) || 100)} />
+                    <CalcInput className="h-7 text-xs" value={copyStep} onChange={(e) => setCopyStep(Number(e.target.value) || 100)} />
                   </div>
                   <div className="space-y-0.5">
                     <Label className="text-[10px] text-muted-foreground">{tr("Горизонталь")}</Label>
@@ -1399,8 +1390,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs text-muted-foreground">{tr("Угол, °")}</Label>
-                  <Input
-                    type="number"
+                  <CalcInput
                     className="h-8"
                     value={selectedLine.angle}
                     onChange={(e) => updateLine(selectedLine.id, { angle: Number(e.target.value) || 0 })}
@@ -1409,8 +1399,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 </div>
                 <div className="space-y-1 col-span-2">
                   <Label className="text-xs text-muted-foreground">{tr("Длина, мм")}</Label>
-                  <Input
-                    type="number"
+                  <CalcInput
                     className="h-8"
                     value={Math.round(Math.abs(evalExpr(selectedLine.end2) - evalExpr(selectedLine.end1)) * 100) / 100}
                     onChange={(e) => {

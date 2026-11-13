@@ -1,9 +1,9 @@
 import React from "react";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { computeLinearMeters } from "@/lib/construction";
 import { tr } from "@/lib/i18n";
+import { CalcInput } from "@/components/ui/calc-input";
 
 const CORNER_JOINT_OPTIONS = [
   { value: "welded", label: tr("Сварной") },
@@ -64,10 +64,10 @@ export default function NonLinearParamsForm({ data, onChange }) {
           </Select>
         </Field>
         <Field label={tr("Доп. мощность на стыки, Вт")}>
-          <Input type="number" value={data.joint_power_w ?? ""} onChange={(e) => set("joint_power_w", num(e.target.value))} />
+          <CalcInput value={data.joint_power_w ?? ""} onChange={(e) => set("joint_power_w", num(e.target.value))} />
         </Field>
         <Field label={tr("Кол-во драйверов")}>
-          <Input type="number" value={data.driver_count ?? ""} onChange={(e) => set("driver_count", num(e.target.value))} />
+          <CalcInput value={data.driver_count ?? ""} onChange={(e) => set("driver_count", num(e.target.value))} />
         </Field>
       </div>
     </div>
