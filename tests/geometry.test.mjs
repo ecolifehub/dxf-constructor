@@ -562,6 +562,10 @@ test('qeyd: Excel-dən kopyalanan mətn cədvələ çevrilir, HTML bloklara böl
     { type: 'text', text: '• bir\n• iki' },
   ]);
   assert.ok(g.notes.noteIsEmpty({ html: '<p><br></p>' }));
+  // Dartılmış ölçülər (style) cədvəlin oxunmasına mane olmur.
+  assert.deepEqual(g.notes.noteBlocks('<table style="width:300px"><tbody><tr style="height:40px"><td style="width:200px">A</td><td style="width:100px">B</td></tr></tbody></table>'), [
+    { type: 'table', rows: [['A', 'B']] },
+  ]);
   assert.ok(g.notes.tableHtml([['<b>', 'x']]).includes('&lt;b&gt;'), 'xanadakı mətn HTML kimi icra olunmur');
   const valid = g.notes.validNotes([{ id: 'n1', html: 'x', w: 10, h: 5 }, { html: 'id yoxdur' }, null]);
   assert.equal(valid.length, 1);

@@ -52,7 +52,28 @@ export function tableHtml(rows) {
 
 export const emptyTableHtml = (rows = 3, cols = 3) => tableHtml(Array.from({ length: rows }, () => Array(cols).fill("")));
 
-// Очистка HTML (браузер): только разрешённые теги, без атрибутов, стилей и скриптов.
+// Размеры таблицы, которые сохраняются: ширина таблицы и ячеек, высота строк
+// (только числа в px — их задаёт перетаскивание границ).
+const px = (v, lo, hi) => {
+  const n = parseFloat(v);
+  return Number.isFinite(n) && n > 0 ? Math.round(Math.min(hi, Math.max(lo, n))) : 0;
+};
+function sizeStyle(el) {
+  const st = el.style || {};
+  const parts = [];
+  if (el.tagName === "TABLE" || el.tagName === "TD" || el.tagName === "TH") {
+    const w = px(st.width, 16, 4000);
+    if (w) parts.push(`width:${w}px`);
+  }
+  if (el.tagName === "TR") {
+    const h = px(st.height, 12, 2000);
+    if (h) parts.push(`height:${h}px`);
+  }
+  return parts.length ? ` style="${parts.join(";")}"` : "";
+}
+
+// Очистка HTML (браузер): только разрешённые теги, без атрибутов, стилей и скриптов
+// (кроме размеров таблицы).
 export function sanitizeNoteHtml(html) {
   if (typeof DOMParser === "undefined") return escapeHtml(String(html || ""));
   const doc = new DOMParser().parseFromString(`<body>${html || ""}</body>`, "text/html");
@@ -65,7 +86,7 @@ export function sanitizeNoteHtml(html) {
       if (tag === "SCRIPT" || tag === "STYLE" || tag === "HEAD" || tag === "TITLE" || tag === "META") continue;
       const inner = walk(ch);
       if (tag === "BR") out += "<br>";
-      else if (ALLOWED.has(tag)) out += `<${tag.toLowerCase()}>${inner}</${tag.toLowerCase()}>`;
+      else if (ALLOWED.has(tag)) out += `<${tag.toLowerCase()}${sizeStyle(ch)}>${inner}</${tag.toLowerCase()}>`;
       else out += inner;
     }
     return out;
@@ -86,7 +107,7 @@ export function noteBlocks(html) {
     if (t) blocks.push({ type: "text", text: t });
     text = "";
   };
-  const re = /<(\/?)([a-z0-9]+)>|([^<]+)/gi;
+  const re = /<(\/?)([a-z0-9]+)(?:\s[^>]*)?>|([^<]+)/gi;
   let m;
   while ((m = re.exec(String(html || "")))) {
     if (m[3] != null) {
