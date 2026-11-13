@@ -753,7 +753,7 @@ export const AZ = {
   "Значки": "Nişanlar",
   "Скрыть названия инструментов": "Alətlərin adlarını gizlət",
   "Показать названия инструментов": "Alətlərin adlarını göstər",
-  "Двойной щелчок — переименовать · перетащите на другую книгу": "İki dəfə klik — adını dəyiş · başqa kitaba sürükləyin",
+  "Двойной щелчок — переименовать · перетащите, чтобы поменять порядок или перенести в другую книгу": "İki dəfə klik — adını dəyiş · sırasını dəyişmək və ya başqa kitaba keçirmək üçün sürükləyin",
   "Новая книга · перетащите сюда вкладку — она перейдёт в новую книгу": "Yeni kitab · vərəqi bura sürükləyin — yeni kitaba keçəcək",
   "новую книгу": "yeni kitab",
   "Перенести вкладки ({0}) в «{1}»?": "Vərəqlər ({0}) «{1}»-ə köçürülsün?",

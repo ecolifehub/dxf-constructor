@@ -2210,6 +2210,21 @@ export default function DatasheetConstructor() {
     notify(choice === "copy" ? tr("Скопировано в «{0}»: {1}", where, moving.length) : tr("Перемещено в «{0}»: {1}", where, moving.length), "success");
   };
 
+  // Перестановка вкладок внутри книги: перетащенные встают перед или после
+  // вкладки, на которую их бросили. Порядок сохраняется в книге.
+  const reorderSheets = (ids, targetId, where) => {
+    const target = sheets.find((x) => x.id === targetId);
+    if (!target) return;
+    const moving = sheets.filter((x) => ids.includes(x.id) && x.bookId === target.bookId && x.id !== targetId);
+    if (!moving.length) return;
+    const movingIds = moving.map((x) => x.id);
+    const rest = sheets.filter((x) => !movingIds.includes(x.id));
+    const at = rest.findIndex((x) => x.id === targetId) + (where === "after" ? 1 : 0);
+    const next = [...rest.slice(0, at), ...moving, ...rest.slice(at)];
+    if (next.every((x, i) => x.id === sheets[i].id)) return;
+    setSheets(next);
+  };
+
   // Закрытие вкладки: пустая закрывается сразу, иначе — что с ней сделать.
   const closeSheet = async (id) => {
     const sheet = sheets.find((x) => x.id === id);
@@ -3280,6 +3295,7 @@ export default function DatasheetConstructor() {
         onRenameBook={renameBook}
         onSaveBook={(ids) => saveSheetsToBook(currentBookId, ids)}
         onMoveSheets={moveSheetsToBook}
+        onReorderSheets={reorderSheets}
         saving={saving}
       />
     </div>
