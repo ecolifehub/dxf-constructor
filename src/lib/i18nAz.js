@@ -1041,4 +1041,5 @@ export const AZ = {
   "Добавить строку ниже": "Aşağıya sətir əlavə et",
   "Удалить строку": "Sətri sil",
   "Границы ячеек тянутся мышью": "Xanaların sərhədlərini siçanla dartın",
+  "Часть картинок не восстановилась. Откройте книгу заново из «Книги».": "Şəkillərin bir hissəsi bərpa olunmadı. Kitabı «Kitablar»-dan yenidən açın.",
 };

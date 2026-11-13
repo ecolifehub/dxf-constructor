@@ -5,7 +5,8 @@ import { Readable } from 'node:stream';
 import { appPath } from '../server/auth.mjs';
 
 // E-poçt qoşmaları (PDF + DXF, base64) üçün yer; digər API-lərin öz limitləri var.
-const MAX_BODY_BYTES = 8 * 1024 * 1024;
+// Böyük kitablar (şəkillərlə) saxlanır; Cloudflare-in öz həddi 100 MB-dır.
+const MAX_BODY_BYTES = 95 * 1024 * 1024;
 const BASE_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' };
 
 const text = (status, body, headers = {}) => new Response(body, {

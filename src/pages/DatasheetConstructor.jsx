@@ -12,6 +12,7 @@ import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
 import DxfExportPanel from "@/components/datasheet/DxfExportPanel";
 import TemplateList from "@/components/datasheet/TemplateList";
 import { buildDxf, exportDxf, exportDxfMulti, exportDrawObjects, exportsAllFigures } from "@/lib/exportDxf";
+import { insertAt, loadStashed, stashImages, takeStashed } from "@/lib/imageStash";
 import { DXF_TEMPLATE_LIMIT, builtinDxfTemplates, readTemplateDxf, templateFigureData } from "@/lib/dxfTemplates";
 import { exportPlt, exportPltMulti } from "@/lib/exportPlt";
 import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } from "@/lib/exportDimensionsPdf";
@@ -30,7 +31,7 @@ import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle } from '@/lib/contourArcs';
 import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
 import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
-import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBgList } from "@/lib/bgImage";
+import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
 import SheetNotes from "@/components/datasheet/SheetNotes";
 import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
@@ -191,7 +192,8 @@ function takeWorkspace() {
 }
 
 // Запись рабочего места; не влезло (картинки) — без картинок, чтобы остальное сохранилось.
-function putWorkspace(ws) {
+function putWorkspace(full) {
+  const ws = stashImages(full).ws || full;
   try {
     localStorage.setItem(WORKSPACE_KEY, JSON.stringify(ws));
     return true;
@@ -209,7 +211,8 @@ function putWorkspace(ws) {
 function parseCarry(raw) {
   try {
     if (!raw) return null;
-    const carry = JSON.parse(raw);
+    // Большие картинки лежат в IndexedDB: метки вынимаются, картинки вернутся после загрузки.
+    const { ws: carry, wanted } = takeStashed(JSON.parse(raw) || {});
     if (!Array.isArray(carry?.figures) || !carry.figures.length) return null;
     const figures = carry.figures.map((f) => {
       const fig = makeFigure(f.data);
@@ -232,14 +235,16 @@ function parseCarry(raw) {
       activeSheetId: carry.activeSheetId ?? null,
       bgImages: validBgList(carry.bgImages, carry.bgImage),
       notes: validNotes(carry.notes),
+      pendingImages: wanted,
     };
   } catch {
     return null;
   }
 }
 
-// В шаблоны и книги картинки уходят, пока их общий размер в лимите записи.
-const BG_SAVE_LIMIT = 350 * 1024;
+// В шаблоны и книги картинки уходят, пока их общий размер на листе в этом лимите
+// (книга целиком — до ~90 МБ на сервере).
+const BG_SAVE_LIMIT = 30 * 1024 * 1024;
 // Метка в системном буфере: Ctrl+V вставляет скопированные здесь фигуры, а не картинку.
 const CLIP_MARK = "dxf-constructor:clipboard";
 
@@ -299,12 +304,14 @@ const projectFromSnap = (snap) => ({
   ...(snap.notes?.length ? { notes: snap.notes } : {}),
 });
 
+// → промис: true — проект (и большие картинки в IndexedDB) сохранён.
 function putLanguageCarry(project) {
+  const st = stashImages(project);
   try {
-    sessionStorage.setItem(LANGUAGE_CARRY_KEY, JSON.stringify(project));
-    return true;
+    sessionStorage.setItem(LANGUAGE_CARRY_KEY, JSON.stringify(st.ws || project));
+    return st.ready.then((ok) => ok || !st.ws);
   } catch {
-    return false;
+    return Promise.resolve(false);
   }
 }
 // Bir neçə fiqurlu layihələr şablon siyahısında ayrıca qrupdadır.
@@ -431,6 +438,28 @@ export default function DatasheetConstructor() {
   // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
   // Несколько картинок на листе; выделена одна — её правит панель справа внизу.
   const [bgImages, setBgImages] = useState(() => carry?.bgImages || []);
+  // Большие картинки рабочего места возвращаются из IndexedDB после загрузки.
+  const imagesPendingRef = useRef((carry?.pendingImages || []).length > 0);
+  useEffect(() => {
+    const wanted = carry?.pendingImages || [];
+    if (!wanted.length) return;
+    loadStashed([...new Set(wanted.map((w) => w.bg.stash))]).then((found) => {
+      const back = wanted
+        .map((w) => ({ ...w, bg: validBg({ ...w.bg, src: found[w.bg.stash], stash: undefined }) }))
+        .filter((w) => w.bg);
+      const current = back.filter((w) => w.sheetId == null);
+      if (current.length) setBgImages((list) => insertAt(list, current));
+      const bySheet = new Map();
+      back.filter((w) => w.sheetId != null).forEach((w) => bySheet.set(w.sheetId, [...(bySheet.get(w.sheetId) || []), w]));
+      if (bySheet.size) {
+        setSheets((list) => list.map((x) => (bySheet.has(x.id) && x.snap ? { ...x, snap: { ...x.snap, bgImages: insertAt(x.snap.bgImages, bySheet.get(x.id)) } } : x)));
+      }
+      if (back.length < wanted.length) notify(tr("Часть картинок не восстановилась. Откройте книгу заново из «Книги»."), "error");
+    }).catch(() => {
+      notify(tr("Часть картинок не восстановилась. Откройте книгу заново из «Книги»."), "error");
+    }).finally(() => { imagesPendingRef.current = false; });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [bgSelectedId, setBgSelectedId] = useState(null);
   const bgImage = bgImages.find((b) => b.id === bgSelectedId) || null;
   // Примечания листа: текстовые поля поверх чертежа (src/lib/sheetNotes.js).
@@ -1282,16 +1311,14 @@ export default function DatasheetConstructor() {
     if (value === getLanguage()) return;
     // Проект переживает перезагрузку через sessionStorage; если он туда не влез —
     // предупреждаем, что несохранённое пропадёт.
-    const saved = putLanguageCarry(workspaceSnapshot());
-    if (saved) {
-      setLanguage(value);
-      return;
-    }
-    confirmDialog({
+    putLanguageCarry(workspaceSnapshot()).then((saved) => {
+      if (saved) { setLanguage(value); return; }
+      confirmDialog({
       title: tr("Сменить язык?"),
       description: tr("Страница перезагрузится, несохранённые фигуры будут потеряны. Продолжить?"),
-      confirmText: tr("Продолжить"),
-    }).then((ok) => { if (ok) setLanguage(value); });
+        confirmText: tr("Продолжить"),
+      }).then((ok) => { if (ok) setLanguage(value); });
+    });
   };
 
   // Переключатель языка AZ / RU — виден в шапке, а не только в настройках.
@@ -2092,6 +2119,9 @@ export default function DatasheetConstructor() {
     return true;
   };
   const flushAutoSave = async () => {
+    // Пока картинки рабочего места не вернулись из IndexedDB, книгу не пишем —
+    // иначе она сохранилась бы без них.
+    if (imagesPendingRef.current) { autoTimerRef.current = setTimeout(flushAutoSave, 1000); return; }
     if (autoBusyRef.current) { autoTimerRef.current = setTimeout(flushAutoSave, 1000); return; }
     const ids = [...dirtyBooksRef.current];
     if (!ids.length) return;

@@ -7,20 +7,36 @@ import { createEmail } from '../server/email.mjs';
 // storage.mjs-in işlətdiyi SQL əmrləri üçün kiçik D1 imitasiyası.
 function fakeD1() {
   const rows = new Map();
-  const k = (entity, id) => `${entity}\u0000${id}`;
+  const chunks = new Map();
+  const k = (...a) => a.join('\u0000');
+  const dropChunks = (entity, id) => {
+    let n = 0;
+    for (const [key, c] of chunks) if (c.entity === entity && (id === undefined || c.id === id)) { chunks.delete(key); n++; }
+    return n;
+  };
   return {
     rows,
+    chunks,
     prepare(sql) {
       let args = [];
       const stmt = {
         bind(...a) { args = a; return stmt; },
         async run() {
           if (sql.startsWith('CREATE')) return { meta: {} };
-          if (sql.startsWith('INSERT OR REPLACE')) {
+          if (sql.startsWith('INSERT OR REPLACE INTO entities')) {
             const [entity, id, data, updated] = args;
+            if (data.length > 2000000) throw new Error('D1: row too big');
             rows.set(k(entity, id), { entity, id, data, updated });
             return { meta: { changes: 1 } };
           }
+          if (sql.startsWith('INSERT INTO entity_chunks')) {
+            const [entity, id, n, data] = args;
+            if (data.length > 2000000) throw new Error('D1: row too big');
+            chunks.set(k(entity, id, n), { entity, id, n, data });
+            return { meta: { changes: 1 } };
+          }
+          if (sql.startsWith('DELETE FROM entity_chunks WHERE entity = ? AND id = ?')) return { meta: { changes: dropChunks(args[0], args[1]) } };
+          if (sql.startsWith('DELETE FROM entity_chunks WHERE entity = ?')) return { meta: { changes: dropChunks(args[0]) } };
           if (sql.startsWith('DELETE FROM entities WHERE entity = ? AND id = ?')) {
             return { meta: { changes: rows.delete(k(args[0], args[1])) ? 1 : 0 } };
           }
@@ -32,6 +48,10 @@ function fakeD1() {
           throw new Error(`unexpected: ${sql}`);
         },
         async all() {
+          if (sql.includes('FROM entity_chunks')) {
+            const list = [...chunks.values()].filter((c) => c.entity === args[0] && c.id === args[1]).sort((a, b) => a.n - b.n);
+            return { results: list.map((c) => ({ n: c.n, data: c.data })) };
+          }
           const list = [...rows.values()].filter((r) => r.entity === args[0]).sort((a, b) => (a.updated < b.updated ? 1 : -1));
           return { results: list.slice(0, args[1]).map((r) => ({ data: r.data })) };
         },
@@ -80,9 +100,28 @@ test('saxlama: köçürmədə id saxlanılır, naməlum entity və pis id rədd 
   assert.equal(await api.handle({ method: 'GET', pathname: '/api/ai/status', body: Buffer.alloc(0), user }), null);
 });
 
-test('saxlama: çox böyük obyekt və pozuq JSON qəbul edilmir, hamısını silmək işləyir', async () => {
+test('saxlama: böyük kitab hissələrlə saxlanır və bütöv qayıdır, silinəndə hissələr də silinir', async () => {
+  const db = fakeD1();
+  const api = createStorage(db);
+  const blob = 'şəkil'.repeat(1300 * 1000);
+  const created = (await call(api, 'POST', '/api/entities/Datasheet', { name: 'polarus', blob })).body;
+  assert.equal(created.blob.length, blob.length);
+  assert.ok(db.chunks.size >= 13, 'hissələr yaradılıb');
+  const got = (await call(api, 'GET', `/api/entities/Datasheet/${created.id}`)).body;
+  assert.equal(got.blob, blob);
+  assert.equal((await call(api, 'GET', '/api/entities/Datasheet')).body[0].blob, blob);
+  // Kiçilən kitab adi sətirə qayıdır, köhnə hissələr qalmır.
+  await call(api, 'PUT', `/api/entities/Datasheet/${created.id}`, { blob: 'kiçik' });
+  assert.equal(db.chunks.size, 0);
+  assert.equal((await call(api, 'GET', `/api/entities/Datasheet/${created.id}`)).body.blob, 'kiçik');
+  await call(api, 'PUT', `/api/entities/Datasheet/${created.id}`, { blob });
+  await call(api, 'DELETE', `/api/entities/Datasheet/${created.id}`);
+  assert.equal(db.chunks.size, 0);
+  assert.equal(db.rows.size, 0);
+});
+
+test('saxlama: pozuq JSON qəbul edilmir, hamısını silmək işləyir', async () => {
   const api = createStorage(fakeD1());
-  assert.equal((await call(api, 'POST', '/api/entities/Datasheet', { blob: 'x'.repeat(500 * 1024) })).status, 413);
   const bad = await api.handle({ method: 'POST', pathname: '/api/entities/Datasheet', body: Buffer.from('{pozuq'), user });
   assert.equal(bad.status, 400);
   await call(api, 'POST', '/api/entities/EmailRecipient', { email: 'a@b.az' });
