@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Layers } from "lucide-react";
+import { Layers, Maximize2, Minimize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
@@ -11,10 +11,21 @@ import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
 // 3D-сборка: рёбра по очереди вдоль оси Z, тянется мышью (поворот), колесо — масштаб.
 function RibPreview({ ribs, W, L }) {
   const ref = useRef(null);
+  const viewRef = useRef(null);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const onChange = () => setFull(document.fullscreenElement === ref.current);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+  const toggleFull = () => {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else ref.current?.requestFullscreen?.();
+  };
   useEffect(() => {
     const mount = ref.current;
     if (!mount) return undefined;
-    const w = mount.clientWidth || 480, h = 300;
+    const w = mount.clientWidth || 480, h = mount.clientHeight || 300;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xf1f4f9);
     const camera = new THREE.PerspectiveCamera(34, w / h, 1, 100000);
@@ -55,37 +66,74 @@ function RibPreview({ ribs, W, L }) {
     scene.add(group);
     const size = Math.max(W, L, ...ribs.map((r) => r.height), 1);
     const cy = Math.max(...ribs.map((r) => r.height), 1) / 2;
-    let yaw = -0.7, pitch = 0.45, dist = size * 2.8;
+    // Вид (поворот, приближение, сдвиг) запоминается: при смене размеров камера не прыгает.
+    const view = (viewRef.current ||= { yaw: -0.7, pitch: 0.45, dist: size * 2.8, tx: 0, ty: cy });
     const place = () => {
-      camera.position.set(dist * Math.sin(yaw) * Math.cos(pitch), dist * Math.sin(pitch) + cy, dist * Math.cos(yaw) * Math.cos(pitch));
-      camera.lookAt(0, cy, 0);
+      const { yaw, pitch, dist, tx, ty } = view;
+      camera.position.set(tx + dist * Math.sin(yaw) * Math.cos(pitch), ty + dist * Math.sin(pitch), dist * Math.cos(yaw) * Math.cos(pitch));
+      camera.lookAt(tx, ty, 0);
       renderer.render(scene, camera);
     };
     place();
+    // Размер холста следует за контейнером (в том числе при «На весь экран»).
+    const resize = () => {
+      const cw = mount.clientWidth, ch = mount.clientHeight;
+      if (!cw || !ch) return;
+      renderer.setSize(cw, ch);
+      camera.aspect = cw / ch;
+      camera.updateProjectionMatrix();
+      place();
+    };
+    const ro = new ResizeObserver(resize);
+    ro.observe(mount);
     let drag = null;
     const el = renderer.domElement;
-    const down = (e) => { drag = [e.clientX, e.clientY]; el.setPointerCapture(e.pointerId); };
+    const down = (e) => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; el.setPointerCapture(e.pointerId); };
     const move = (e) => {
       if (!drag) return;
-      yaw -= (e.clientX - drag[0]) * 0.01;
-      pitch = Math.min(1.4, Math.max(-0.2, pitch + (e.clientY - drag[1]) * 0.01));
-      drag = [e.clientX, e.clientY];
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (drag.pan) {
+        // Сдвиг: правая кнопка или Shift. Шаг пропорционален расстоянию до модели.
+        const k = (view.dist * 0.0011);
+        view.tx -= (dx * Math.cos(view.yaw)) * k;
+        view.ty += dy * k;
+      } else {
+        view.yaw -= dx * 0.01;
+        // Наклон без ограничений, кроме «через макушку».
+        view.pitch = Math.min(1.55, Math.max(-1.55, view.pitch + dy * 0.01));
+      }
+      drag.x = e.clientX; drag.y = e.clientY;
       place();
     };
     const up = () => { drag = null; };
-    const wheel = (e) => { e.preventDefault(); dist = Math.min(size * 8, Math.max(size * 0.8, dist * (e.deltaY > 0 ? 1.1 : 0.9))); place(); };
+    // Приближение без предела: от детали вплотную до далёкого плана.
+    const wheel = (e) => { e.preventDefault(); view.dist = Math.min(size * 200, Math.max(size * 0.01, view.dist * (e.deltaY > 0 ? 1.12 : 0.89))); place(); };
+    const menu = (e) => e.preventDefault();
+    const reset = () => { Object.assign(view, { yaw: -0.7, pitch: 0.45, dist: size * 2.8, tx: 0, ty: cy }); place(); };
+    el.addEventListener("dblclick", reset);
     el.addEventListener("pointerdown", down);
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
     el.addEventListener("wheel", wheel, { passive: false });
+    el.addEventListener("contextmenu", menu);
     return () => {
+      ro.disconnect();
       renderer.dispose();
       group.traverse((o) => o.geometry?.dispose());
       mats.forEach((m) => m.dispose());
       mount.removeChild(el);
     };
   }, [ribs, W, L]);
-  return <div ref={ref} className="h-[300px] w-full cursor-grab overflow-hidden rounded-md border border-zinc-200 bg-[#f1f4f9]" />;
+  return (
+    <div ref={ref} className="relative h-[300px] w-full cursor-grab overflow-hidden rounded-md border border-zinc-200 bg-[#f1f4f9] [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:rounded-none">
+      {document.fullscreenEnabled !== false && (
+        <button type="button" onClick={toggleFull} title={full ? tr("Выйти из полного экрана (Esc)") : tr("На весь экран")} className="absolute right-2 top-2 z-10 rounded-md border border-zinc-200 bg-white/90 p-1.5 text-zinc-600 hover:text-zinc-900">
+          {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+        </button>
+      )}
+      <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-white/80 px-2 py-0.5 text-[10px] text-zinc-500">{tr("Мышь — вращать · правая кнопка/Shift — сдвиг · колесо — масштаб · двойной клик — сбросить")}</div>
+    </div>
+  );
 }
 
 // Окно «Форма из панелей»: выбрали форму — задали размеры — «Создать».

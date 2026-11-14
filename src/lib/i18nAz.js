@@ -1,5 +1,8 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Мышь — вращать · правая кнопка/Shift — сдвиг · колесо — масштаб": "Siçan — fırlat · sağ düymə/Shift — sürüşdür · çarx — miqyas",
+  "Выйти из полного экрана (Esc)": "Tam ekrandan çıx (Esc)",
+  "На весь экран": "Tam ekran",
   "Дополнительно": "Əlavə",
   "Скрыть дополнительные": "Əlavələri gizlət",
   "Материал, мм": "Material, mm",
