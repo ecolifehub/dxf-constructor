@@ -1,6 +1,8 @@
-// E-poçt göndərişi: Resend API (https://resend.com). Secret-lər: RESEND_API_KEY və
-// EMAIL_FROM (məs. "Ecolife DXF <dxf@ecolife.az>", domen Resend-də təsdiqlənməlidir).
+// E-poçt göndərişi. Əsas yol — SMTP (Zoho): secret-lər SMTP_HOST, SMTP_PORT (465/587),
+// SMTP_USER, SMTP_PASS, istəyə görə EMAIL_FROM (susmaya görə "DXF Konstruktor <SMTP_USER>").
+// Ehtiyat yol — Resend API: RESEND_API_KEY və EMAIL_FROM (domen Resend-də təsdiqlənməlidir).
 // Qurulmayıbsa status "configured: false" qaytarır və interfeys göndərişi bağlayır.
+import { buildMessage, sendSmtp } from './smtp.mjs';
 
 const MAX_RECIPIENTS = 10;
 const MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024;
@@ -14,8 +16,35 @@ const json = (status, body) => new Response(JSON.stringify(body), {
 
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-export function createEmail(env = {}, fetchImpl = fetch) {
-  const configured = Boolean(env.RESEND_API_KEY && env.EMAIL_FROM);
+export function createEmail(env = {}, { fetch: fetchImpl = globalThis.fetch, connect } = {}) {
+  const smtp = Boolean(env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS && connect);
+  const via = smtp ? 'smtp' : env.RESEND_API_KEY && env.EMAIL_FROM ? 'resend' : null;
+  const configured = Boolean(via);
+  const from = env.EMAIL_FROM || (smtp ? `DXF Konstruktor <${env.SMTP_USER}>` : '');
+
+  async function viaSmtp({ to, subject, html, files }) {
+    const messages = to.map((address) => ({ to: address, data: buildMessage({ from, to: address, subject, html, attachments: files }) }));
+    try {
+      return await sendSmtp({ connect, host: env.SMTP_HOST, port: env.SMTP_PORT || 465, user: env.SMTP_USER, pass: env.SMTP_PASS, from, messages });
+    } catch (error) {
+      console.error(`E-poçt: SMTP xətası: ${error.message}`);
+      return to.map((address) => ({ to: address, ok: false }));
+    }
+  }
+
+  async function viaResend({ to, subject, html, files }) {
+    const results = [];
+    for (const address of to) {
+      const res = await fetchImpl('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: env.EMAIL_FROM, to: [address], subject, html, attachments: files.map((f) => ({ filename: f.filename, content: f.content })) }),
+      });
+      if (!res.ok) console.error(`E-poçt göndərilmədi: ${res.status}`);
+      results.push({ to: address, ok: res.ok });
+    }
+    return results;
+  }
 
   async function send(input, user) {
     const to = Array.isArray(input?.to) ? [...new Set(input.to.map((e) => String(e).trim()))] : [];
@@ -32,23 +61,14 @@ export function createEmail(env = {}, fetchImpl = fetch) {
     const note = String(input.text || '').slice(0, 2000);
     const html = `<p>${escapeHtml(note || subject)}</p><p style="color:#666">DXF Konstruktor · ${escapeHtml(user.username)}</p>`;
 
-    const results = [];
     // Hər ünvana ayrıca məktub: alıcılar bir-birinin ünvanını görmür.
-    for (const address of to) {
-      const res = await fetchImpl('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: env.EMAIL_FROM, to: [address], subject, html, attachments: files.map((f) => ({ filename: f.filename, content: f.content })) }),
-      });
-      if (!res.ok) console.error(`E-poçt göndərilmədi: ${res.status}`);
-      results.push({ to: address, ok: res.ok });
-    }
+    const results = await (via === 'smtp' ? viaSmtp : viaResend)({ to, subject, html, files });
     const sent = results.filter((r) => r.ok).length;
     return json(sent ? 200 : 502, { sent, total: to.length, failed: results.filter((r) => !r.ok).map((r) => r.to) });
   }
 
   async function handle({ method, pathname, body, user }) {
-    if (pathname === '/api/email/status' && method === 'GET') return json(200, { configured });
+    if (pathname === '/api/email/status' && method === 'GET') return json(200, configured ? { configured, via } : { configured });
     if (pathname !== '/api/email/send') return null;
     if (method !== 'POST') return json(405, { error: 'method_not_allowed' });
     if (!configured) return json(503, { error: 'not_configured' });
@@ -61,5 +81,5 @@ export function createEmail(env = {}, fetchImpl = fetch) {
     return send(input, user);
   }
 
-  return { handle, configured };
+  return { handle, configured, via };
 }

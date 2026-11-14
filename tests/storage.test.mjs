@@ -144,7 +144,7 @@ test('e-poçt: Resend-ə hər ünvana ayrıca, qoşmalarla göndərilir', async 
     sent.push({ url, auth: init.headers.Authorization, body });
     return { ok: body.to[0] !== 'pis@ecolife.az', status: body.to[0] === 'pis@ecolife.az' ? 422 : 200 };
   };
-  const api = createEmail({ RESEND_API_KEY: 're_test', EMAIL_FROM: 'DXF <dxf@ecolife.az>' }, fakeFetch);
+  const api = createEmail({ RESEND_API_KEY: 're_test', EMAIL_FROM: 'DXF <dxf@ecolife.az>' }, { fetch: fakeFetch });
   assert.equal((await call(api, 'GET', '/api/email/status')).body.configured, true);
   const res = await call(api, 'POST', '/api/email/send', {
     to: ['a@ecolife.az', 'pis@ecolife.az'],
@@ -164,7 +164,7 @@ test('e-poçt: Resend-ə hər ünvana ayrıca, qoşmalarla göndərilir', async 
 });
 
 test('e-poçt: pis ünvan, çox alıcı və qadağan fayl adı rədd edilir', async () => {
-  const api = createEmail({ RESEND_API_KEY: 'k', EMAIL_FROM: 'a@b.az' }, async () => ({ ok: true }));
+  const api = createEmail({ RESEND_API_KEY: 'k', EMAIL_FROM: 'a@b.az' }, { fetch: async () => ({ ok: true }) });
   assert.equal((await call(api, 'POST', '/api/email/send', { to: ['yox'], subject: 's' })).status, 400);
   assert.equal((await call(api, 'POST', '/api/email/send', { to: Array.from({ length: 11 }, (_, i) => `u${i}@b.az`), subject: 's' })).status, 400);
   assert.equal((await call(api, 'POST', '/api/email/send', { to: ['a@b.az'], subject: 's', attachments: [{ filename: 'virus.exe', content: 'AA==' }] })).status, 400);
