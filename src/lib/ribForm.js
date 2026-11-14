@@ -13,7 +13,26 @@ export const RIB_FORMS = [
   { id: "sphere", label: "Люстра-шар", fields: [["W", "Диаметр (длина набора)", 600], ["L", "Диаметр ребра", 600], ["H", "Высота", 600], ["p", "Форма (2 — шар, 1 — ромб, 4 — куб)", 2, { min: 0.5, max: 8 }]] },
   { id: "ceiling", label: "Подвесной потолок", fields: [["W", "Длина набора", 2400], ["L", "Ширина потолка", 1800], ["h0", "Мин. высота панели", 100], ["A", "Размах волны", 250], ["k", "Число волн", 1.5, { min: 0.5, max: 12 }]] },
   { id: "dome", label: "Купол", fields: [["W", "Длина набора", 1200], ["L", "Ширина ребра", 800], ["H", "Высота", 400]] },
+  // Ярусы-кольца: стопка плоских колец (или овалов) разного размера по профилю тела вращения.
+  { id: "rings", family: "rings", label: "Кольца: шар/диск", fields: [["D", "Диаметр", 500], ["H", "Высота", 500], ["p", "Форма (2 — шар, 1 — ромб, 4 — цилиндр)", 2, { min: 0.5, max: 8 }], ...RING_SHAPE_FIELDS()] },
+  { id: "drop", family: "rings", label: "Кольца: капля", fields: [["D", "Диаметр", 400], ["H", "Высота", 700], ...RING_SHAPE_FIELDS()] },
+  { id: "bowl", family: "rings", label: "Кольца: купол", fields: [["D", "Диаметр", 600], ["H", "Высота", 350], ...RING_SHAPE_FIELDS()] },
+  { id: "barrel", family: "rings", label: "Кольца: бочка", fields: [["D", "Диаметр", 450], ["H", "Высота", 600], ["k", "Выпуклость (0 — цилиндр)", 0.45, { min: 0, max: 0.9 }], ...RING_SHAPE_FIELDS()] },
 ];
+// Группы для выбора в окне и значения по умолчанию, при которых форма работает сразу.
+const FORM_META = {
+  rings: { group: "Светильники" }, drop: { group: "Светильники" }, bowl: { group: "Светильники" }, barrel: { group: "Светильники" },
+  sphere: { group: "Светильники", defaults: { nCross: 5, gap: 40, t: 6 } },
+  ceiling: { group: "Потолки", defaults: { t: 12 } },
+  wave: { group: "Мебель и декор" }, bench: { group: "Мебель и декор" }, dome: { group: "Мебель и декор" },
+};
+for (const f of RIB_FORMS) Object.assign(f, FORM_META[f.id]);
+export const RIB_GROUPS = ["Светильники", "Потолки", "Мебель и декор"];
+export const MATERIAL_THICKNESS = [3, 6, 12, 18];
+
+function RING_SHAPE_FIELDS() { return [["e", "Овальность (1 — круг)", 1, { min: 0.2, max: 1 }], ["tw", "Закрутка, ° (всего)", 0, { min: -720, max: 720, allowNegative: true }]]; }
+export const RING_COMMON_FIELDS = [["t", "Толщина кольца", 6], ["gap", "Зазор между кольцами", 14], ["band", "Ширина кольца", 40], ["holes", "Отверстий под стяжки (шт)", 3, { min: 0, max: 12, integer: true }], ["holeD", "Диаметр отверстия", 6]];
+export const ribFields = (spec) => [...spec.fields, ...(spec.family === "rings" ? RING_COMMON_FIELDS : RIB_COMMON_FIELDS)];
 export const RIB_COMMON_FIELDS = [["t", "Толщина панели", 18], ["gap", "Зазор между панелями", 12], ["band", "Ширина полосы (0 — сплошное)", 0, { min: 0 }], ["nCross", "Поперечных панелей (0 — нет)", 0, { min: 0, max: 30, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
 
 // Поверхность: top(x, u) и bottom(x, u). Без своей нижней кривой — сплошное ребро
@@ -52,9 +71,22 @@ const SURFACES = {
   },
 };
 
+export const ringCount = (v) => Math.floor((v.H + v.gap) / (v.t + v.gap));
 export const ribCount = (v) => Math.floor((v.W + v.gap) / (v.t + v.gap));
 
 export function validateRibs(form, v) {
+  const spec = RIB_FORMS.find((f) => f.id === form);
+  if (spec?.family === "rings") {
+    if (![v.D, v.H, v.t, v.band, v.holeD].every((n) => n > 0) || !(v.gap >= 0) || !(v.e >= 0.2 && v.e <= 1) || !Number.isFinite(v.tw)) return tr("Введите положительное число");
+    if (form === "rings" && !(v.p >= 0.5 && v.p <= 8)) return tr("Введите положительное число");
+    if (form === "barrel" && !(v.k >= 0 && v.k <= 0.9)) return tr("Введите положительное число");
+    if (!Number.isInteger(v.holes) || v.holes < 0 || v.holes > 12) return tr("Целое число от {0} до {1}", 0, 12);
+    if (v.holes > 0 && v.band < v.holeD + 6) return tr("Кольцо слишком узкое для отверстия под стяжку");
+    const n = ringCount(v);
+    if (n < 2) return tr("Высота слишком мала для такой толщины кольца");
+    if (n > 200) return tr("Слишком много колец (больше 200): увеличьте толщину или зазор");
+    return "";
+  }
   const need = [v.W, v.L, v.t];
   if (need.some((n) => !(n > 0)) || !(v.gap >= 0) || !(v.band >= 0)) return tr("Введите положительное число");
   if (form === "dome" && !(v.H > 0)) return tr("Введите положительное число");
@@ -108,7 +140,49 @@ function ribOutline(top, bottom, S, slots = [], from = "top") {
 
 // Продольные рёбра (kind "A", вдоль x) и поперечные (kind "B", вдоль u, nCross штук).
 // В каждом пересечении оба ребра получают паз до общей высоты y — рёбра сцепляются.
+// Ярусы-кольца: профиль r(s), s = высота/H (0 — низ). Каждое кольцо — овал a×b,
+// внутренний овал на band меньше; отверстия под стяжки на середине ширины кольца,
+// повёрнутые на -закрутку яруса, чтобы после поворота при сборке встать вертикально.
+const RING_PROFILES = {
+  rings: (v) => (s) => (v.D / 2) * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(2 * s - 1), v.p)), 1 / v.p),
+  drop: (v) => (s) => (v.D / 2) * Math.pow(Math.sin(Math.PI * Math.pow(s, 0.6)), 0.85),
+  bowl: (v) => (s) => (v.D / 2) * Math.sqrt(Math.max(0, 1 - s * s)),
+  barrel: (v) => (s) => (v.D / 2) * (1 - v.k * (2 * s - 1) * (2 * s - 1)),
+};
+const ellipsePoints = (a, b, n, phase = 0) => Array.from({ length: n }, (_, i) => {
+  const th = phase + (2 * Math.PI * i) / n;
+  return { x: r2(a * Math.cos(th)), y: r2(b * Math.sin(th)) };
+});
+
+function buildRingStack(form, v) {
+  const radius = RING_PROFILES[form](v);
+  const n = ringCount(v);
+  const ribs = [];
+  for (let i = 0; i < n; i++) {
+    const y = i * (v.t + v.gap);
+    const s = (y + v.t / 2) / v.H;
+    const R = radius(s);
+    if (R < v.band * 0.4 || R < 5) continue;
+    const a = R, b = R * v.e;
+    const tw = (v.tw * s * Math.PI) / 180;
+    const holes = [];
+    const ia = a - v.band, ib = b - v.band;
+    if (ia > 3 && ib > 3) holes.push(ellipsePoints(ia, ib, 96));
+    if (v.holes > 0) {
+      const ma = a - v.band / 2, mb = b - v.band / 2;
+      for (let k = 0; k < v.holes; k++) {
+        const th = (2 * Math.PI * k) / v.holes - tw;
+        const cx = ma * Math.cos(th), cy = mb * Math.sin(th);
+        holes.push(ellipsePoints(v.holeD / 2, v.holeD / 2, 20).map((p) => ({ x: r2(p.x + cx), y: r2(p.y + cy) })));
+      }
+    }
+    ribs.push({ kind: "R", index: ribs.length + 1, y, twist: tw, outline: ellipsePoints(a, b, 96), holes, height: v.H });
+  }
+  return { ribs, total: ribs.length, totalCross: 0 };
+}
+
 export function buildRibs(form, v) {
+  if (RIB_FORMS.find((f) => f.id === form)?.family === "rings") return buildRingStack(form, v);
   const { top, bottom } = SURFACES[form](v);
   const n = ribCount(v);
   const nCross = Math.max(0, Math.floor(v.nCross || 0));
@@ -139,9 +213,9 @@ export function buildRibs(form, v) {
 export function ribContour(rib) {
   const xs = rib.outline.map((p) => p.x), ys = rib.outline.map((p) => p.y);
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-  return { outer: rib.outline.map((p) => ({ x: r2(p.x - cx), y: r2(p.y - cy) })), holes: [] };
+  return { outer: rib.outline.map((p) => ({ x: r2(p.x - cx), y: r2(p.y - cy) })), holes: (rib.holes || []).map((h) => h.map((p) => ({ x: r2(p.x - cx), y: r2(p.y - cy) }))) };
 }
-export const ribName = (rib, total, totalCross = 0) => (rib.kind === "B" ? `${tr("Поперечная")} ${rib.index}/${totalCross}` : `${tr("Панель")} ${rib.index}/${total}`);
+export const ribName = (rib, total, totalCross = 0) => (rib.kind === "R" ? `${tr("Кольцо")} ${rib.index}/${total}` : rib.kind === "B" ? `${tr("Поперечная")} ${rib.index}/${totalCross}` : `${tr("Панель")} ${rib.index}/${total}`);
 
 // Раскладка панелей рядами по листам (как нестинг в Grasshopper/Fusion):
 // слева направо, сверху вниз; не влезло — следующий лист правее с зазором.
@@ -169,11 +243,11 @@ export function packRibs(contours, plane = { width: 1222, height: 2444 }, gap = 
 
 // Спецификация (как в SolidWorks): число деталей, площадь материала, листы.
 export function ribSummary(contours, plane) {
-  const area = contours.reduce((sum, c) => {
-    const o = c.outer;
+  const ringArea = (o) => {
     let a = 0;
     for (let i = 0; i < o.length; i++) { const p = o[i], q = o[(i + 1) % o.length]; a += p.x * q.y - q.x * p.y; }
-    return sum + Math.abs(a) / 2;
-  }, 0);
+    return Math.abs(a) / 2;
+  };
+  const area = contours.reduce((sum, c) => sum + ringArea(c.outer) - (c.holes || []).reduce((h, r) => h + ringArea(r), 0), 0);
   return { count: contours.length, areaM2: Math.round(area / 1e4) / 100, sheets: packRibs(contours, plane).sheets };
 }

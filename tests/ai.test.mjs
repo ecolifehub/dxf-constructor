@@ -601,3 +601,13 @@ test('rib_form: parametrlər yoxlanır, təsir pəncərəni açır', () => {
   const { actions } = validateActions([{ type: 'rib_form', form: 'dome', params: { W: 600, evil: 1 } }]);
   assert.deepEqual(actions[0].params, { W: 600 });
 });
+
+test('rib_form: halqa formaları, mənfi burulma, sahə hüdudları', () => {
+  const { actions, rejected } = validateActions([{ type: 'rib_form', form: 'drop', params: { D: 400, H: 700, e: 0.6, tw: -90, holes: 3 } }]);
+  assert.equal(rejected, 0);
+  assert.equal(actions[0].params.tw, -90);
+  assert.equal(validateActions([{ type: 'rib_form', form: 'rings', params: { tw: 5000 } }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'rib_form', form: 'rings', params: { holes: 2.5 } }]).rejected, 1);
+  // halqa formasında köndələn panel sahəsi yoxdur
+  assert.deepEqual(validateActions([{ type: 'rib_form', form: 'rings', params: { nCross: 3, D: 300 } }]).actions[0].params, { D: 300 });
+});

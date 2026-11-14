@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
 import { evalNumber } from "@/lib/calc";
-import { RIB_FORMS, RIB_COMMON_FIELDS, buildRibs, validateRibs, ribContour, ribName, ribSummary } from "@/lib/ribForm";
+import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary } from "@/lib/ribForm";
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
 
 // 3D-сборка: рёбра по очереди вдоль оси Z, тянется мышью (поворот), колесо — масштаб.
@@ -32,8 +32,19 @@ function RibPreview({ ribs, W, L }) {
       const shape = new THREE.Shape();
       rib.outline.forEach((p, i) => (i ? shape.lineTo(p.x, p.y) : shape.moveTo(p.x, p.y)));
       shape.closePath();
+      (rib.holes || []).forEach((h) => { const path = new THREE.Path(); h.forEach((p, i) => (i ? path.lineTo(p.x, p.y) : path.moveTo(p.x, p.y))); path.closePath(); shape.holes.push(path); });
       const geo = new THREE.ExtrudeGeometry(shape, { depth: rib.t, bevelEnabled: false });
       const mesh = new THREE.Mesh(geo, mats[(rib.index + (rib.kind === "B" ? 1 : 0)) % 2]);
+      if (rib.kind === "R") {
+        // Кольцо: контур в плоскости XZ, толщина вверх, закрутка вокруг вертикали.
+        const holder = new THREE.Group();
+        mesh.rotation.x = -Math.PI / 2;
+        holder.add(mesh);
+        holder.position.set(0, rib.y, 0);
+        holder.rotation.y = rib.twist;
+        group.add(holder);
+        continue;
+      }
       if (rib.kind === "B") {
         // Поперечное ребро: контур в плоскости (u, y), толщина вдоль x.
         mesh.rotation.y = -Math.PI / 2;
@@ -77,11 +88,13 @@ function RibPreview({ ribs, W, L }) {
   return <div ref={ref} className="h-[300px] w-full cursor-grab overflow-hidden rounded-md border border-zinc-200 bg-[#f1f4f9]" />;
 }
 
-// Окно «Форма из панелей»: параметры, 3D-превью, число панелей. «Создать»
-// кладёт каждую панель отдельной фигурой на лист (дальше — раскладка и экспорт).
+// Окно «Форма из панелей»: выбрали форму — задали размеры — «Создать».
+// Толщина, зазор, отверстия и допуск — в «Дополнительно» с готовыми значениями.
+// Каждая панель ляжет на лист отдельной фигурой (дальше — раскладка и экспорт).
 export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane }) {
-  const [form, setForm] = useState("bench");
+  const [form, setForm] = useState("drop");
   const [vals, setVals] = useState({});
+  const [more, setMore] = useState(false);
   // Параметры от AI: форма и размеры подставляются при открытии.
   useEffect(() => {
     if (!open || !initial) return;
@@ -89,11 +102,14 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     setVals(Object.fromEntries(Object.entries(initial.params || {}).map(([k, v]) => [`${initial.form}.${k}`, String(v)])));
   }, [open, initial]);
   const spec = RIB_FORMS.find((f) => f.id === form);
-  const rows = [...spec.fields, ...RIB_COMMON_FIELDS];
-  const get = (k, def) => (vals[`${form}.${k}`] ?? String(def));
+  const all = ribFields(spec);
+  const main = spec.fields;
+  const extra = all.filter(([k]) => !main.some(([m]) => m === k));
+  const get = (k, def) => vals[`${form}.${k}`] ?? String(spec.defaults?.[k] ?? def);
+  const set = (k, value) => setVals((v) => ({ ...v, [`${form}.${k}`]: value }));
   const parsed = useMemo(() => {
     const v = {};
-    for (const [k, , def, o] of rows) {
+    for (const [k, , def, o] of all) {
       const n = evalNumber(get(k, def));
       v[k] = Number.isFinite(n) ? n : NaN;
       if (o?.integer && !Number.isInteger(v[k])) v[k] = NaN;
@@ -107,40 +123,65 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     const b = buildRibs(form, parsed);
     return { ...b, ribs: b.ribs.map((r) => ({ ...r, t: parsed.t })) };
   }, [error, form, parsed]);
-
   const summary = useMemo(() => (built ? ribSummary(built.ribs.map(ribContour), workPlane) : null), [built, workPlane]);
+
   const create = () => {
     if (!built) return;
-    const name = `${tr(spec.label)} ${parsed.W}×${parsed.L}`;
+    const name = `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
     onCreate(built.ribs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r) })), name);
     onOpenChange(false);
   };
+  const unit = (k) => (["k", "p", "e", "nCross", "holes"].includes(k) ? "" : k === "tw" ? "°" : tr("мм"));
+  const Field = ({ f }) => (
+    <label className="flex items-center justify-between gap-3 text-xs text-zinc-600">
+      {tr(f[1])}
+      <span className="flex items-center gap-1">
+        <input value={get(f[0], f[2])} inputMode="decimal" onChange={(e) => set(f[0], e.target.value)}
+          className="w-20 rounded-md border border-zinc-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600" />
+        <span className="w-5 text-zinc-400">{unit(f[0])}</span>
+      </span>
+    </label>
+  );
+  const thickness = all.find(([k]) => k === "t");
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-3xl">
         <DialogHeader><DialogTitle>{tr("Форма из панелей")}</DialogTitle></DialogHeader>
-        <p className="text-xs text-zinc-500">{tr("Набор параллельных панелей: контур каждой следует поверхности формы. Каждая панель ляжет на лист отдельной фигурой для резки.")}</p>
-        <div className="flex flex-wrap gap-1.5">
-          {RIB_FORMS.map((f) => (
-            <button key={f.id} type="button" onClick={() => setForm(f.id)} className={`rounded-md border px-2.5 py-1 text-xs ${form === f.id ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 text-zinc-600 hover:border-zinc-300"}`}>{tr(f.label)}</button>
-          ))}
-        </div>
-        <div className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
-          {rows.map(([k, label, def]) => (
-            <label key={k} className="flex items-center justify-between gap-3 text-xs text-zinc-600">
-              {tr(label)}
-              <span className="flex items-center gap-1">
-                <input value={get(k, def)} inputMode="decimal" onChange={(e) => setVals({ ...vals, [`${form}.${k}`]: e.target.value })}
-                  className="w-24 rounded-md border border-zinc-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600" />
-                <span className="w-6 text-zinc-400">{k === "k" || k === "nCross" ? "" : tr("мм")}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-        {built ? <RibPreview ribs={built.ribs} W={parsed.W} L={parsed.L} /> : <div className="flex h-[300px] items-center justify-center rounded-md border border-dashed border-zinc-300 text-xs text-destructive">{error}</div>}
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-xs text-zinc-500">{summary ? tr("Панелей: {0} · материал {1} м² · листов: {2}", summary.count, summary.areaM2, summary.sheets) : ""}</span>
-          <Button size="sm" className="gap-1.5" disabled={!built} onClick={create}><Layers className="h-3.5 w-3.5" />{tr("Создать панели на листе")}</Button>
+        <div className="grid gap-4 md:grid-cols-[260px_1fr]">
+          <div className="space-y-3">
+            {RIB_GROUPS.map((g) => (
+              <div key={g}>
+                <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-400">{tr(g)}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {RIB_FORMS.filter((f) => f.group === g).map((f) => (
+                    <button key={f.id} type="button" onClick={() => setForm(f.id)} className={`rounded-md border px-2 py-1 text-xs ${form === f.id ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 text-zinc-600 hover:border-zinc-300"}`}>{tr(f.label)}</button>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <div className="space-y-1.5 border-t border-zinc-100 pt-3">
+              {main.map((f) => <Field key={f[0]} f={f} />)}
+            </div>
+            {thickness && (
+              <div className="flex items-center justify-between gap-2 text-xs text-zinc-600">
+                {tr("Материал, мм")}
+                <span className="flex gap-1">
+                  {MATERIAL_THICKNESS.map((m) => (
+                    <button key={m} type="button" onClick={() => set("t", String(m))} className={`rounded border px-2 py-0.5 ${parsed.t === m ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 hover:border-zinc-300"}`}>{m}</button>
+                  ))}
+                </span>
+              </div>
+            )}
+            <button type="button" onClick={() => setMore(!more)} className="text-xs text-blue-700 hover:underline">{more ? tr("Скрыть дополнительные") : tr("Дополнительно")}</button>
+            {more && <div className="space-y-1.5">{extra.map((f) => <Field key={f[0]} f={f} />)}</div>}
+          </div>
+          <div className="space-y-2">
+            {built ? <RibPreview ribs={built.ribs} W={parsed.W ?? parsed.D} L={parsed.L ?? parsed.D} /> : <div className="flex h-[300px] items-center justify-center rounded-md border border-dashed border-zinc-300 px-4 text-center text-xs text-destructive">{error}</div>}
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-zinc-500">{summary ? tr("Панелей: {0} · материал {1} м² · листов: {2}", summary.count, summary.areaM2, summary.sheets) : ""}</span>
+              <Button size="sm" className="gap-1.5" disabled={!built} onClick={create}><Layers className="h-3.5 w-3.5" />{tr("Создать панели на листе")}</Button>
+            </div>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

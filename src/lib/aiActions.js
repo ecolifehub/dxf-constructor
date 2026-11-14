@@ -7,7 +7,7 @@ import { findDxfTemplate, readTemplateDxf, templateFigureData } from "@/lib/dxfT
 import { cutHolesInFigure, figureLocalBox, unionFigures } from "@/lib/shapeUnion";
 import { figuresToObjects, objectBounds } from "@/lib/drawObjects";
 import { tr } from "@/lib/i18n";
-import { RIB_FORMS, RIB_COMMON_FIELDS } from "@/lib/ribForm";
+import { RIB_FORMS, ribFields } from "@/lib/ribForm";
 import { applyDrawAction, buildDrawContext, cleanDrawAction, describeDrawAction } from "@/lib/aiDraw";
 
 const MAX_MM = 100000;
@@ -173,7 +173,7 @@ function cleanAction(raw) {
       const spec = RIB_FORMS.find((f) => f.id === raw.form);
       if (!spec || !raw.params || typeof raw.params !== "object") return null;
       const params = {};
-      for (const [key, , , o] of [...spec.fields, ...RIB_COMMON_FIELDS]) {
+      for (const [key, , , o] of ribFields(spec)) {
         const v = raw.params[key];
         if (v === undefined) continue;
         if (!isNumber(v, o?.min ?? 0, o?.max ?? MAX_MM) || (o?.integer && !Number.isInteger(v))) return null;

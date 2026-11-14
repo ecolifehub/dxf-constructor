@@ -118,3 +118,37 @@ test('подвесной потолок: верх плоский, низ вол�
   const hs = ribs.map((r) => r.outline.reduce((m, p) => Math.min(m, p.y), 300));
   assert.ok(Math.max(...hs) - Math.min(...hs) > 150);
 });
+
+test('кольца-капля: узкий верх, широкий низ, отверстия внутри ширины кольца', () => {
+  const v = { t: 6, gap: 14, band: 40, holes: 3, holeD: 6, D: 400, H: 700, e: 1, tw: 0 };
+  assert.equal(validateRibs('drop', v), '');
+  const { ribs, total } = buildRibs('drop', v);
+  assert.equal(total, ribs.length);
+  assert.ok(ribs.length > 20);
+  const w = (r) => Math.max(...r.outline.map((p) => p.x)) - Math.min(...r.outline.map((p) => p.x));
+  const widest = Math.max(...ribs.map(w));
+  assert.ok(widest <= 400.01 && widest > 380);
+  assert.ok(w(ribs[ribs.length - 1]) < w(ribs[Math.floor(ribs.length / 3)]));
+  const c = ribContour(ribs[5]);
+  assert.equal(c.holes.length, 1 + 3);   // внутренний овал + 3 отверстия
+});
+
+test('овальные кольца с закруткой: отверстия смещаются, форма овальная', () => {
+  const v = { t: 6, gap: 14, band: 40, holes: 3, holeD: 6, D: 500, H: 400, p: 2, e: 0.5, tw: 180 };
+  const { ribs } = buildRibs('rings', v);
+  const mid = ribs[Math.floor(ribs.length / 2)];
+  const wx = Math.max(...mid.outline.map((p) => p.x)), wy = Math.max(...mid.outline.map((p) => p.y));
+  assert.ok(Math.abs(wy / wx - 0.5) < 0.02);
+  const first = ribs[0], last = ribs[ribs.length - 1];
+  assert.notEqual(first.twist, last.twist);
+  assert.ok(Math.abs(Math.abs(last.twist) - Math.PI) < 0.3);
+});
+
+test('кольца: проверка параметров', () => {
+  const v = { t: 6, gap: 14, band: 40, holes: 3, holeD: 6, D: 500, H: 400, p: 2, e: 1, tw: 0 };
+  assert.equal(validateRibs('rings', v), '');
+  assert.ok(validateRibs('rings', { ...v, band: 10 }));         // узко под отверстие
+  assert.ok(validateRibs('rings', { ...v, e: 0.1 }));
+  assert.ok(validateRibs('rings', { ...v, holes: 2.5 }));
+  assert.ok(validateRibs('rings', { ...v, H: 10 }));
+});
