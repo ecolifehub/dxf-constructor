@@ -22,7 +22,7 @@
   - Cloudflare API token `api.cloudflare.com` üçün network credential kimi: `request_credential` ilə istə (dəyər çatda yox, formada daxil edilir). İcazələri: Workers Edit + **D1 Edit**; GitHub-dakı `CLOUDFLARE_API_TOKEN` ilə eyni tokendir. Wrangler-i `CLOUDFLARE_API_TOKEN=proxy-injected npx wrangler ...` ilə işlət (proksi əsl tokeni qoyur). Bu token diaqnostika üçündür: `wrangler tail ecolife-dxf-test --format json`, `wrangler versions list [--env test]`, `wrangler deployments list`, D1. Deploy yalnız GitHub Actions ilədir.
 - **Secret-lər:** Claude secret yazmır. İstifadəçiyə Cloudflare panelində dəqiq Name/Value cədvəli ver, "Deploy" (Save version yox) basmağı xatırlat, sonra yoxla: girişli `GET /dxf/api/ai/status` (`model`, `style`, `host`) və `wrangler versions list`.
 - **Açıq qalan işlər:**
-  1. E-poçt: Zoho SMTP ilə (PR #16). İstifadəçi `SMTP_HOST=smtppro.zoho.eu`, `SMTP_PORT=465`, `SMTP_USER`, `SMTP_PASS` (Zoho tətbiq parolu), istəyə görə `EMAIL_FROM` secret-lərini yazmalıdır; əvvəl sınaq Worker-i. Resend ehtiyat yol kimi qalır.
+  1. E-poçt: Zoho SMTP ilə (PR #18). İstifadəçi `SMTP_HOST=smtppro.zoho.eu`, `SMTP_PORT=465`, `SMTP_USER`, `SMTP_PASS` (Zoho tətbiq parolu), istəyə görə `EMAIL_FROM` secret-lərini yazmalıdır; əvvəl sınaq Worker-i. Resend ehtiyat yol kimi qalır.
   2. İxrac fayl adları (kirill hərfli) real Windows-da yoxlanmayıb; headless Chromium-da "download" kimi düşür.
   3. `typecheck` xətaları və köhnə Supabase kodu (~130 KB: `src/lib/supabase.js`, `src/api/supabaseClient.js`, Login/Register/UserManagement səhifələri) — istifadəçi qərar verməyib.
 
