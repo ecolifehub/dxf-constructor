@@ -9,12 +9,20 @@ import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, valida
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
 
 // 3D-сборка: рёбра по очереди вдоль оси Z, тянется мышью (поворот), колесо — масштаб.
+// Esc выходит из полного экрана и не должен заодно закрывать окно.
+let fsExitAt = 0;
+const escapeIsForFullscreen = () => !!document.fullscreenElement || Date.now() - fsExitAt < 500;
+
 function RibPreview({ ribs, W, L }) {
   const ref = useRef(null);
   const viewRef = useRef(null);
   const [full, setFull] = useState(false);
   useEffect(() => {
-    const onChange = () => setFull(document.fullscreenElement === ref.current);
+    const onChange = () => {
+      const on = document.fullscreenElement === ref.current;
+      if (!on) fsExitAt = Date.now();
+      setFull(on);
+    };
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
@@ -30,8 +38,10 @@ function RibPreview({ ribs, W, L }) {
     scene.background = new THREE.Color(0xf1f4f9);
     const camera = new THREE.PerspectiveCamera(34, w / h, 1, 100000);
     const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setSize(w, h);
+    renderer.setSize(w, h, false);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // Холст не влияет на раскладку: занимает контейнер целиком (иначе после полного экрана раздувает окно).
+    renderer.domElement.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block";
     mount.appendChild(renderer.domElement);
     scene.add(new THREE.AmbientLight(0xffffff, 0.7));
     const d1 = new THREE.DirectionalLight(0xffffff, 0.9);
@@ -79,7 +89,7 @@ function RibPreview({ ribs, W, L }) {
     const resize = () => {
       const cw = mount.clientWidth, ch = mount.clientHeight;
       if (!cw || !ch) return;
-      renderer.setSize(cw, ch);
+      renderer.setSize(cw, ch, false);
       camera.aspect = cw / ch;
       camera.updateProjectionMatrix();
       place();
@@ -131,7 +141,7 @@ function RibPreview({ ribs, W, L }) {
           {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
         </button>
       )}
-      <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-white/80 px-2 py-0.5 text-[10px] text-zinc-500">{tr("Мышь — вращать · правая кнопка/Shift — сдвиг · колесо — масштаб · двойной клик — сбросить")}</div>
+      <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-white/80 px-2 py-0.5 text-[10px] text-zinc-500">{tr("Вращать · ПКМ/Shift — сдвиг · колесо — масштаб · 2×клик — сброс")}</div>
     </div>
   );
 }
@@ -193,9 +203,9 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const thickness = all.find(([k]) => k === "t");
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="max-w-3xl" onEscapeKeyDown={(e) => { if (escapeIsForFullscreen()) e.preventDefault(); }}>
         <DialogHeader><DialogTitle>{tr("Форма из панелей")}</DialogTitle></DialogHeader>
-        <div className="grid gap-4 md:grid-cols-[260px_1fr]">
+        <div className="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)]">
           <div className="space-y-3">
             {RIB_GROUPS.map((g) => (
               <div key={g}>
@@ -223,7 +233,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
             <button type="button" onClick={() => setMore(!more)} className="text-xs text-blue-700 hover:underline">{more ? tr("Скрыть дополнительные") : tr("Дополнительно")}</button>
             {more && <div className="space-y-1.5">{extra.map((f) => <Field key={f[0]} f={f} />)}</div>}
           </div>
-          <div className="space-y-2">
+          <div className="min-w-0 space-y-2">
             {built ? <RibPreview ribs={built.ribs} W={parsed.W ?? parsed.D} L={parsed.L ?? parsed.D} /> : <div className="flex h-[300px] items-center justify-center rounded-md border border-dashed border-zinc-300 px-4 text-center text-xs text-destructive">{error}</div>}
             <div className="flex items-center justify-between gap-3">
               <span className="text-xs text-zinc-500">{summary ? tr("Панелей: {0} · материал {1} м² · листов: {2}", summary.count, summary.areaM2, summary.sheets) : ""}</span>
