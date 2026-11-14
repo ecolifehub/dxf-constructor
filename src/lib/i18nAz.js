@@ -1060,4 +1060,6 @@ export const AZ = {
   "Листов в книге: {0}. Книга удалится для всех пользователей, вернуть её будет нельзя.": "Kitabda vərəq: {0}. Kitab bütün istifadəçilər üçün silinəcək, geri qaytarmaq olmayacaq.",
   "Книга открыта внизу — её вкладки тоже закроются.": "Kitab aşağıda açıqdır — onun vərəqələri də bağlanacaq.",
   "Удалить книгу": "Kitabı sil",
+  "Щёлкните ячейку": "Xanaya klikləyin",
+  "Щёлкните ячейку — кнопки действуют от неё; без выбора — от последней ячейки. Границы ячеек тянутся мышью.": "Xanaya klikləyin — düymələr ondan işləyir; seçim yoxdursa — sonuncu xanadan. Xanaların sərhədlərini siçanla dartın.",
 };
