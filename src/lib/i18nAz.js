@@ -1,5 +1,17 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Люстра-шар":"Şar çilçıraq",
+  "Подвесной потолок":"Asma tavan",
+  "Диаметр (длина набора)":"Diametr (dəstin uzunluğu)",
+  "Диаметр ребра":"Qabırğanın diametri",
+  "Форма (2 — шар, 1 — ромб, 4 — куб)":"Forma (2 — şar, 1 — romb, 4 — kub)",
+  "Ширина потолка":"Tavanın eni",
+  "Мин. высота панели":"Panelin min. hündürlüyü",
+  "Допуск паза (на посадку)":"Yuvanın tolerantlığı (oturuş üçün)",
+  "Панелей: {0} · материал {1} м² · листов: {2}":"Panel: {0} · material {1} m² · vərəq: {2}",
+  "Поперечная":"Köndələn",
+  "Поперечных панелей (0 — нет)":"Köndələn panellər (0 — yoxdur)",
+  "С поперечными панелями зазор должен быть не меньше толщины панели":"Köndələn panellər olanda məsafə panelin qalınlığından az olmamalıdır",
   "Панели заняли {0} листа(ов) рядом друг с другом": "Panellər yan-yana {0} vərəq tutdu",
   "Форма из панелей": "Panellərdən forma",
   "Форма из панелей (3D)": "Panellərdən forma (3D)",

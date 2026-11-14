@@ -8,10 +8,10 @@ import { build } from 'esbuild';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outfile = path.join(root, 'node_modules', '.cache', 'ribform-tests', 'bundle.mjs');
 await build({
-  stdin: { contents: "export { buildRibs, validateRibs, ribCount, ribContour, packRibs } from '@/lib/ribForm';", resolveDir: root },
+  stdin: { contents: "export { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary } from '@/lib/ribForm';", resolveDir: root },
   bundle: true, platform: 'node', format: 'esm', alias: { '@': path.join(root, 'src') }, loader: { '.js': 'jsx' }, external: ['three'], outfile, logLevel: 'error',
 });
-const { buildRibs, validateRibs, ribCount, ribContour, packRibs } = await import(pathToFileURL(outfile).href);
+const { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary } = await import(pathToFileURL(outfile).href);
 const base = { t: 18, gap: 12, band: 0 };
 
 test('число панелей по длине набора', () => {
@@ -66,4 +66,55 @@ test('раскладка: в пределах листа, без наложен�
     const a = boxes[i], c = boxes[j];
     assert.ok(!(a.minX < c.maxX && a.maxX > c.minX && a.minY < c.maxY && a.maxY > c.minY), `наложение ${i}/${j}`);
   }
+});
+
+test('перекрёстные панели: пазы сцепляются — дно паза сверху = потолок паза снизу', () => {
+  const v = { ...base, gap: 40, W: 400, L: 500, h0: 300, A: 0, k: 1, nCross: 2 };
+  const { ribs, total, totalCross } = buildRibs('wave', v);
+  assert.equal(totalCross, 2);
+  const A = ribs.filter((r) => r.kind === 'A'), B = ribs.filter((r) => r.kind === 'B');
+  assert.equal(A.length, total);
+  assert.equal(B.length, 2);
+  // Сплошное ребро высотой 300: паз сверху до 150, паз снизу от 150.
+  const ys = (r) => r.outline.map((p) => p.y);
+  assert.ok(ys(A[0]).includes(150) && ys(B[0]).includes(150));
+  // Пазов у продольного ребра — по одному на поперечное; у поперечного — по одному на продольное.
+  const notches = (r, level) => r.outline.filter((p, i, a) => p.y === level && a[(i + 1) % a.length].y === level).length;
+  assert.equal(notches(A[0], 150), 2);
+  assert.equal(notches(B[0], 150), total);
+});
+
+test('без поперечных панелей контуры прежние, с узким зазором — отказ', () => {
+  const v = { ...base, W: 600, L: 500, h0: 300, A: 100, k: 1 };
+  assert.ok(buildRibs('wave', v).ribs.every((r) => r.kind === 'A'));
+  assert.ok(validateRibs('wave', { ...v, nCross: 2 }));
+  assert.equal(validateRibs('wave', { ...v, nCross: 2, gap: 20 }), '');
+});
+
+test('допуск паза расширяет паз, спецификация считает площадь и листы', () => {
+  const v = { ...base, gap: 40, W: 400, L: 500, h0: 300, A: 0, k: 1, nCross: 1, fit: 0.4 };
+  const { ribs } = buildRibs('wave', v);
+  const xs = ribs.find((r) => r.kind === 'A').outline.filter((p) => p.y === 150).map((p) => p.x);
+  assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 18.4) < 0.02);
+  const sum = ribSummary([{ outer: [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 1000, y: 1000 }, { x: 0, y: 1000 }] }], { width: 1222, height: 2444 });
+  assert.deepEqual(sum, { count: 1, areaM2: 1, sheets: 1 });
+});
+
+test('люстра-шар: линзовидные рёбра, пазы сцепляются на середине высоты', () => {
+  const v = { ...base, gap: 40, W: 400, L: 400, H: 400, p: 2, nCross: 1, fit: 0 };
+  const { ribs, total } = buildRibs('sphere', v);
+  const A = ribs.filter((r) => r.kind === 'A'), B = ribs.filter((r) => r.kind === 'B');
+  assert.ok(B.length === 1 && A.length >= 5 && A.length <= total);
+  const mid = A[Math.floor(A.length / 2)];
+  const ys = mid.outline.map((p) => p.y);
+  assert.ok(Math.min(...ys) > 0 && Math.max(...ys) < 400);      // ребро линза, не до пола
+  assert.ok(ys.includes(200) && B[0].outline.some((p) => p.y === 200));
+});
+
+test('подвесной потолок: верх плоский, низ волной', () => {
+  const v = { ...base, W: 600, L: 800, h0: 100, A: 200, k: 1 };
+  const { ribs } = buildRibs('ceiling', v);
+  assert.ok(ribs.every((r) => r.height === 300));
+  const hs = ribs.map((r) => r.outline.reduce((m, p) => Math.min(m, p.y), 300));
+  assert.ok(Math.max(...hs) - Math.min(...hs) > 150);
 });
