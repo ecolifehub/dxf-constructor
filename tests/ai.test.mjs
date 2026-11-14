@@ -590,3 +590,14 @@ test('rəsm: yarıq düz hissə və radiusla verilir (1800 düz + R600)', () => 
   const r = buildAiContext({ ...next, viewMode: 'draw', templates: [], lang: 'ru' }).drawing.objects[0];
   assert.deepEqual([r.straight, r.radius, r.length], [1800, 300, 2400], 'radius dəyişəndə düz hissə saxlanır');
 });
+
+test('rib_form: parametrlər yoxlanır, təsir pəncərəni açır', () => {
+  const state = run([{ type: 'rib_form', form: 'bench', params: { W: 1800, L: 700, h0: 420, B: 480, t: 18, gap: 12, band: 0 } }]);
+  assert.deepEqual(state.effects, [{ type: 'rib_form', form: 'bench', params: { W: 1800, L: 700, h0: 420, B: 480, t: 18, gap: 12, band: 0 } }]);
+  assert.equal(validateActions([{ type: 'rib_form', form: 'sphere', params: {} }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'rib_form', form: 'dome', params: { W: -5 } }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'rib_form', form: 'dome', params: { W: '600' } }]).rejected, 1);
+  // naməlum sahələr atılır
+  const { actions } = validateActions([{ type: 'rib_form', form: 'dome', params: { W: 600, evil: 1 } }]);
+  assert.deepEqual(actions[0].params, { W: 600 });
+});

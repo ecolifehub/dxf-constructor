@@ -59,6 +59,7 @@ import LibrarySection from "@/components/datasheet/library/LibrarySection";
 import AiAssistant from "@/components/datasheet/AiAssistant";
 import SheetTabs from "@/components/datasheet/SheetTabs";
 import StartShapes from "@/components/datasheet/StartShapes";
+import RibFormDialog from "@/components/datasheet/RibFormDialog";
 import ToolHint from "@/components/datasheet/ToolHint";
 import BuiltinTemplateList from "@/components/datasheet/BuiltinTemplateList";
 import { applyActions, buildAiContext } from "@/lib/aiActions";
@@ -67,6 +68,7 @@ import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox } from "@/lib/placement";
+import { packRibs } from "@/lib/ribForm";
 import { Pencil, Square as SquareIcon, Box, Copy, Scissors, ClipboardPaste, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 
@@ -626,6 +628,27 @@ export default function DatasheetConstructor() {
       setFigures((prev) => [...prev, figure]);
       setActiveIndex(figures.length);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [figures, activeIndex, workPlane]);
+
+  const [ribDialog, setRibDialog] = useState({ open: false, initial: null });
+  // «Форма из панелей»: каждая панель — отдельная фигура, рядом с остальными.
+  const addRibFigures = useCallback((items, sheetName) => {
+    const active = figures[activeIndex];
+    const emptyActive = active && active.data.construction_type === "custom" && !(active.data.custom_contour?.polygons || []).length;
+    let acc = emptyActive ? figures.filter((_, i) => i !== activeIndex) : figures.slice();
+    const first = acc.length;
+    const { offsets, sheets } = packRibs(items.map((it) => it.contour), workPlane);
+    const made = items.map((it, i) => {
+      const f = makeFigure({ ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [it.contour] }, model: it.name, name: it.name, side_lengths: [], angles: [], filled: true });
+      f.transform = { ...offsets[i], angle: 0 };
+      return f;
+    });
+    acc = [...acc, ...made];
+    if (sheets > 1) notify(tr("Панели заняли {0} листа(ов) рядом друг с другом", sheets), "info");
+    setFigures(acc);
+    setActiveIndex(first);
+    if (emptyActive && figures.length === 1 && sheetName) nameCurrentSheet(sheetName);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [figures, activeIndex, workPlane]);
 
@@ -1520,6 +1543,7 @@ export default function DatasheetConstructor() {
     (async () => {
       for (const effect of effects) {
         if (effect.type === "set_view") handleViewMode(effect.mode);
+        if (effect.type === "rib_form") setRibDialog({ open: true, initial: { form: effect.form, params: effect.params } });
         if (effect.type === "export") await handleConfirmExport(exportReadyRef.current.holes, exportReadyRef.current.splitOpts, effect.format);
         if (effect.type === "save_template") {
           const { id, created_date, updated_date, created_by_id, ...rest } = effect.data;
@@ -2766,6 +2790,7 @@ export default function DatasheetConstructor() {
               selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
               onAddFigure={addFigure}
               onAddShape={addShapeFigure}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null })}
               onDeleteFigure={deleteFigure}
               onDuplicateFigure={duplicateFigure}
               customView={customView}
@@ -3062,6 +3087,7 @@ export default function DatasheetConstructor() {
             selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
             onAddFigure={addFigure}
             onAddShape={addShapeFigure}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null })}
             onDeleteFigure={deleteFigure}
             onDuplicateFigure={duplicateFigure}
             customView={customView}
@@ -3362,6 +3388,7 @@ export default function DatasheetConstructor() {
       />
     </div>
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} />
+    <RibFormDialog open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
     {isMobile && <AiAssistant getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
   );
