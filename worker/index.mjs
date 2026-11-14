@@ -1,4 +1,5 @@
 // Cloudflare Worker giriş nöqtəsi. Hesablar və açarlar Worker secret-lərindədir.
+import { connect } from 'cloudflare:sockets';
 import { DurableObject } from 'cloudflare:workers';
 import { createAi } from '../server/ai.mjs';
 import { createAuth, parseUsers } from '../server/auth.mjs';
@@ -58,7 +59,7 @@ export default {
       ai: createAi({ env, guard }),
       assets: env.ASSETS,
       // DB bağlanmayıbsa saxlama API-si yoxdur və brauzer öz yaddaşından istifadə edir.
-      apis: [...(env.DB ? [createStorage(env.DB)] : []), createEmail(env)],
+      apis: [...(env.DB ? [createStorage(env.DB)] : []), createEmail(env, { connect })],
     });
   },
 };

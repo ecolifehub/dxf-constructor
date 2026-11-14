@@ -131,7 +131,7 @@ test('saxlama: pozuq JSON qəbul edilmir, hamısını silmək işləyir', async 
 
 test('e-poçt: qurulmayıbsa göndərmir və bunu açıq deyir', async () => {
   const api = createEmail({});
-  assert.deepEqual((await call(api, 'GET', '/api/email/status')).body, { configured: false });
+  assert.deepEqual((await call(api, 'GET', '/api/email/status')).body, { configured: false, missing: ['RESEND_API_KEY', 'EMAIL_FROM'] });
   const res = await call(api, 'POST', '/api/email/send', { to: ['a@b.az'], subject: 's' });
   assert.equal(res.status, 503);
   assert.equal(res.body.error, 'not_configured');
@@ -142,9 +142,10 @@ test('e-poçt: Resend-ə hər ünvana ayrıca, qoşmalarla göndərilir', async 
   const fakeFetch = async (url, init) => {
     const body = JSON.parse(init.body);
     sent.push({ url, auth: init.headers.Authorization, body });
-    return { ok: body.to[0] !== 'pis@ecolife.az', status: body.to[0] === 'pis@ecolife.az' ? 422 : 200 };
+    const bad = body.to[0] === 'pis@ecolife.az';
+    return { ok: !bad, status: bad ? 422 : 200, json: async () => ({ message: 'The ecolife.az domain is not verified.' }) };
   };
-  const api = createEmail({ RESEND_API_KEY: 're_test', EMAIL_FROM: 'DXF <dxf@ecolife.az>' }, fakeFetch);
+  const api = createEmail({ RESEND_API_KEY: 're_test', EMAIL_FROM: 'DXF <dxf@ecolife.az>', EMAIL_REPLY_TO: 'info@ecolife.az' }, { fetch: fakeFetch });
   assert.equal((await call(api, 'GET', '/api/email/status')).body.configured, true);
   const res = await call(api, 'POST', '/api/email/send', {
     to: ['a@ecolife.az', 'pis@ecolife.az'],
@@ -153,18 +154,19 @@ test('e-poçt: Resend-ə hər ünvana ayrıca, qoşmalarla göndərilir', async 
     attachments: [{ filename: 'panel.pdf', content: Buffer.from('%PDF').toString('base64') }],
   });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body, { sent: 1, total: 2, failed: ['pis@ecolife.az'] });
+  assert.deepEqual(res.body, { sent: 1, total: 2, failed: ['pis@ecolife.az'], error: 'resend_422: The ecolife.az domain is not verified.' });
   assert.equal(sent.length, 2);
   assert.equal(sent[0].url, 'https://api.resend.com/emails');
   assert.equal(sent[0].auth, 'Bearer re_test');
   assert.deepEqual(sent[0].body.to, ['a@ecolife.az']);
+  assert.equal(sent[0].body.reply_to, 'info@ecolife.az');
   assert.ok(!sent[0].body.subject.includes('\n'), 'başlığa sətir sonu düşmür');
   assert.ok(sent[0].body.html.includes('&lt;b&gt;'), 'mətn HTML kimi icra olunmur');
   assert.equal(sent[0].body.attachments[0].filename, 'panel.pdf');
 });
 
 test('e-poçt: pis ünvan, çox alıcı və qadağan fayl adı rədd edilir', async () => {
-  const api = createEmail({ RESEND_API_KEY: 'k', EMAIL_FROM: 'a@b.az' }, async () => ({ ok: true }));
+  const api = createEmail({ RESEND_API_KEY: 'k', EMAIL_FROM: 'a@b.az' }, { fetch: async () => ({ ok: true }) });
   assert.equal((await call(api, 'POST', '/api/email/send', { to: ['yox'], subject: 's' })).status, 400);
   assert.equal((await call(api, 'POST', '/api/email/send', { to: Array.from({ length: 11 }, (_, i) => `u${i}@b.az`), subject: 's' })).status, 400);
   assert.equal((await call(api, 'POST', '/api/email/send', { to: ['a@b.az'], subject: 's', attachments: [{ filename: 'virus.exe', content: 'AA==' }] })).status, 400);
