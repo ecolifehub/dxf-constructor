@@ -48,6 +48,12 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #17** (2026-11-14, sınaqda, canlıya hələ yox): «Форма из панелей (3D)» — «+ Фигура» menyusunda.
+  - `src/lib/ribForm.js` (hesab, `three`-siz), `src/components/datasheet/RibFormDialog.jsx` (pəncərə + 3D önbaxış), testlər `tests/ribForm.test.mjs`.
+  - İki ailə: paralel qabırğalar (skamya, dalğa, günbəz, şar çilçıraq, asma tavan; köndələn panellər yuvalarla, `fit` tolerantlığı) və halqa mərtəbələri (şar/disk, damla, günbəz, çəllək; oval `e`, burulma `tw`, bağlama deşikləri).
+  - Hər panel vərəqdə ayrıca nömrələnmiş fiqur kimi düşür (`addRibFigures`, `packRibs` — sıra ilə vərəqlər üzrə).
+  - AI: `rib_form` əməliyyatı (`cleanAction`/`describeAction`/`applyOne` + prompt «RIB FORMS»); effekt pəncərəni parametrlərlə açır.
+  - Açıq qalanlar: ox ətrafında şaquli rəndəli formalar, asma deşiyi, detalda nömrə həkki, təlim videosu.
 - **PR #15** (2026-11-13, canlıdadır):
   - Ölçü sahələrində hesablama (`2450+2450`, `(600-20)*2`): `src/lib/calc.js`, `CalcInput`, `calcFields.js`.
   - Vərəqələr: kitab daxilində sürükləməklə sıra, aktiv olmayanlar çərçivəli, rəngli bayraqcıq (`src/lib/sheetColors.js`, kitabda və faylda saxlanır). «Книги» siyahısında açıq kitab seçilir. Kitab silinəndə təsdiq və aşağıdakı vərəqələri bağlanır.
