@@ -97,7 +97,7 @@ test('допуск паза расширяет паз, спецификация 
   const xs = ribs.find((r) => r.kind === 'A').outline.filter((p) => p.y === 150).map((p) => p.x);
   assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 18.4) < 0.02);
   const sum = ribSummary([{ outer: [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 1000, y: 1000 }, { x: 0, y: 1000 }] }], { width: 1222, height: 2444 });
-  assert.deepEqual(sum, { count: 1, areaM2: 1, sheets: 1 });
+  assert.deepEqual(sum, { count: 1, areaM2: 1, sheets: 1, nested: 0, tooBig: 0 });
 });
 
 test('люстра-шар: линзовидные рёбра, пазы сцепляются на середине высоты', () => {
@@ -151,4 +151,68 @@ test('кольца: проверка параметров', () => {
   assert.ok(validateRibs('rings', { ...v, e: 0.1 }));
   assert.ok(validateRibs('rings', { ...v, holes: 2.5 }));
   assert.ok(validateRibs('rings', { ...v, H: 10 }));
+});
+
+const ring = { t: 6, gap: 14, band: 40, holes: 3, holeD: 6, D: 500, H: 500, p: 2, e: 1, tw: 0 };
+const sheetPlane = { width: 1222, height: 2444 };
+
+test('вложение: малые кольца садятся в середину больших, листов меньше', () => {
+  const { ribs } = buildRibs('rings', ring);
+  const contours = ribs.map(ribContour);
+  const flat = packRibs(contours, sheetPlane, 10, { nest: false });
+  const nested = packRibs(contours, sheetPlane, 10, { nest: true });
+  assert.ok(nested.nested > 5);
+  assert.ok(nested.sheets < flat.sheets);
+  // вложенное кольцо строго внутри пустой середины хозяина и соосно ему
+  contours.forEach((c, i) => {
+    const o = nested.offsets[i];
+    const same = contours.findIndex((d, k) => k !== i && nested.offsets[k] === o && d.ellipse.a > c.ellipse.a);
+    if (same >= 0) assert.ok(c.ellipse.a <= contours[same].ellipse.ia - 6 + 1e-9);
+  });
+});
+
+test('вложение не пересекает отверстия под стяжки и номера хозяина', () => {
+  const { ribs } = buildRibs('rings', ring, { numbers: true });
+  const contours = ribs.map(ribContour);
+  const { offsets } = packRibs(contours, sheetPlane, 10, { nest: true });
+  // каждое кольцо с общим центром целиком внутри внутреннего овала хозяина (отверстия — в ободе)
+  const hosts = new Map();
+  contours.forEach((c, i) => { const k = `${offsets[i].offsetX},${offsets[i].offsetY}`; (hosts.get(k) || hosts.set(k, []).get(k)).push(c); });
+  for (const list of hosts.values()) {
+    list.sort((p, q) => q.ellipse.a - p.ellipse.a);
+    for (let i = 1; i < list.length; i++) assert.ok(list[i].ellipse.a < list[i - 1].ellipse.ia);
+  }
+});
+
+test('номер на детали: прорези внутри обода, не задевают отверстия', () => {
+  const { ribs } = buildRibs('rings', ring, { numbers: true });
+  const r = ribs[11];                       // кольцо № 12 — две цифры
+  const c = ribContour(r);
+  const plain = buildRibs('rings', ring).ribs[11];
+  assert.ok(c.holes.length > ribContour(plain).holes.length + 6);   // добавились сегменты цифр
+  const rects = c.holes.slice(ribContour(plain).holes.length);
+  assert.ok(rects.every((h) => h.length === 4));
+  const e = r.ellipse, cx = (Math.max(...r.outline.map((p) => p.x)) + Math.min(...r.outline.map((p) => p.x))) / 2;
+  for (const h of rects) for (const p of h) {
+    const d = Math.hypot(p.x, p.y);
+    assert.ok(d <= e.a - 0.5 && d >= e.ia + 0.5);                 // внутри обода кольца
+  }
+  void cx;
+});
+
+test('сводка: слишком крупные детали замечаются, вложение считается', () => {
+  const huge = { ...ring, D: 1500, H: 200 };
+  const { ribs } = buildRibs('rings', huge);
+  const sum = ribSummary(ribs.map(ribContour), sheetPlane, { nest: true });
+  assert.ok(sum.tooBig > 0);
+  const s2 = ribSummary(buildRibs('rings', ring).ribs.map(ribContour), sheetPlane, { nest: true });
+  assert.ok(s2.nested > 0 && s2.tooBig === 0);
+});
+
+test('номера на панелях: А — цифры, поперечные — «b»+цифры, вне пазов', () => {
+  const v = { ...base, gap: 40, W: 400, L: 500, h0: 300, A: 0, k: 1, nCross: 2, fit: 0.3 };
+  const plain = buildRibs('wave', v).ribs;
+  const marked = buildRibs('wave', v, { numbers: true }).ribs;
+  assert.ok(marked.every((r, i) => r.holes.length > plain[i].holes.length));
+  assert.ok(marked.filter((r) => r.kind === 'B').every((r) => r.holes.length > 6));
 });

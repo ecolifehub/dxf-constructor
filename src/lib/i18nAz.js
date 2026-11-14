@@ -1,5 +1,14 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Вложенные кольца не делятся: чтобы разделить детали, снимите «Вкладывать».": "İçəri yerləşdirilmiş halqalar bölünmür: detalları bölmək üçün «Yerləşdir» işarəsini götürün.",
+  "Выбрано фигур: {0}. Деление, шип-паз и отверстия применяются ко всем сразу.": "Seçilmiş fiqur: {0}. Bölmə, gic-yuva və deşiklər hamısına eyni anda tətbiq olunur.",
+  "Деталей больше листа: {0}. После создания они выделены — разделите их инструментом «Деление» (шип-паз рядом): он применится ко всем сразу.": "Vərəqdən böyük detal: {0}. Yaradıldıqdan sonra seçilir — «Bölmə» alətilə bölün (gic-yuva yanındadır): hamısına eyni anda tətbiq olunur.",
+  "Вкладывать малые детали в большие": "Kiçik detalları böyüklərin içinə yerləşdir",
+  "Номера на деталях (прорезью)": "Detallarda nömrələr (kəsiklə)",
+  "Деталей: {0} · материал {1} м² · листов: {2}": "Detal: {0} · material {1} m² · vərəq: {2}",
+  "Вложено деталей: {0} — листов {1} вместо {2}": "İçəri yerləşdirilən detal: {0} — {2} əvəzinə {1} vərəq",
+  "Нумерация: 1 — самая нижняя деталь, дальше вверх.": "Nömrələmə: 1 — ən aşağı detal, sonra yuxarı.",
+  "Создать детали на листе": "Detalları vərəqdə yarat",
   "Вращать · ПКМ/Shift — сдвиг · колесо — масштаб · 2×клик — сброс": "Fırlat · sağ düymə/Shift — sürüşdür · çarx — miqyas · 2×klik — sıfırla",
   "Выйти из полного экрана (Esc)": "Tam ekrandan çıx (Esc)",
   "На весь экран": "Tam ekran",

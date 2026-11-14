@@ -153,6 +153,9 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const [form, setForm] = useState("drop");
   const [vals, setVals] = useState({});
   const [more, setMore] = useState(false);
+  // Оптимизация раскладки: вложение малых деталей в большие и номера на деталях.
+  const [nest, setNest] = useState(true);
+  const [numbers, setNumbers] = useState(true);
   // Параметры от AI: форма и размеры подставляются при открытии.
   useEffect(() => {
     if (!open || !initial) return;
@@ -178,15 +181,21 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const error = validateRibs(form, parsed);
   const built = useMemo(() => {
     if (error) return null;
-    const b = buildRibs(form, parsed);
+    const b = buildRibs(form, parsed, { numbers });
     return { ...b, ribs: b.ribs.map((r) => ({ ...r, t: parsed.t })) };
-  }, [error, form, parsed]);
-  const summary = useMemo(() => (built ? ribSummary(built.ribs.map(ribContour), workPlane) : null), [built, workPlane]);
+  }, [error, form, parsed, numbers]);
+  const summary = useMemo(() => {
+    if (!built) return null;
+    const contours = built.ribs.map(ribContour);
+    const withNest = ribSummary(contours, workPlane, { nest });
+    // Что даёт вложение, если оно включено: листов без него.
+    return { ...withNest, sheetsFlat: nest ? ribSummary(contours, workPlane, { nest: false }).sheets : withNest.sheets };
+  }, [built, workPlane, nest]);
 
   const create = () => {
     if (!built) return;
     const name = `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
-    onCreate(built.ribs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r) })), name);
+    onCreate(built.ribs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r) })), name, { nest });
     onOpenChange(false);
   };
   const unit = (k) => (["k", "p", "e", "nCross", "holes"].includes(k) ? "" : k === "tw" ? "°" : tr("мм"));
@@ -201,6 +210,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     </label>
   );
   const thickness = all.find(([k]) => k === "t");
+  const isRings = spec.family === "rings";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl" onEscapeKeyDown={(e) => { if (escapeIsForFullscreen()) e.preventDefault(); }}>
@@ -235,9 +245,23 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
           </div>
           <div className="min-w-0 space-y-2">
             {built ? <RibPreview ribs={built.ribs} W={parsed.W ?? parsed.D} L={parsed.L ?? parsed.D} /> : <div className="flex h-[300px] items-center justify-center rounded-md border border-dashed border-zinc-300 px-4 text-center text-xs text-destructive">{error}</div>}
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-xs text-zinc-500">{summary ? tr("Панелей: {0} · материал {1} м² · листов: {2}", summary.count, summary.areaM2, summary.sheets) : ""}</span>
-              <Button size="sm" className="gap-1.5" disabled={!built} onClick={create}><Layers className="h-3.5 w-3.5" />{tr("Создать панели на листе")}</Button>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-700">
+              {isRings && (
+                <label className="flex items-center gap-1.5"><input type="checkbox" checked={nest} onChange={(e) => setNest(e.target.checked)} />{tr("Вкладывать малые детали в большие")}</label>
+              )}
+              <label className="flex items-center gap-1.5"><input type="checkbox" checked={numbers} onChange={(e) => setNumbers(e.target.checked)} />{tr("Номера на деталях (прорезью)")}</label>
+            </div>
+            {summary && (
+              <div className="space-y-1 rounded-md bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-600">
+                <div>{tr("Деталей: {0} · материал {1} м² · листов: {2}", summary.count, summary.areaM2, summary.sheets)}</div>
+                {summary.nested > 0 && <div className="text-emerald-700">{tr("Вложено деталей: {0} — листов {1} вместо {2}", summary.nested, summary.sheets, summary.sheetsFlat)}</div>}
+                {summary.tooBig > 0 && <div className="text-amber-700">{tr("Деталей больше листа: {0}. После создания они выделены — разделите их инструментом «Деление» (шип-паз рядом): он применится ко всем сразу.", summary.tooBig)}</div>}
+                {isRings && nest && summary.nested > 0 && <div className="text-zinc-500">{tr("Вложенные кольца не делятся: чтобы разделить детали, снимите «Вкладывать».")}</div>}
+                <div className="text-zinc-400">{tr("Нумерация: 1 — самая нижняя деталь, дальше вверх.")}</div>
+              </div>
+            )}
+            <div className="flex justify-end">
+              <Button size="sm" className="gap-1.5" disabled={!built} onClick={create}><Layers className="h-3.5 w-3.5" />{tr("Создать детали на листе")}</Button>
             </div>
           </div>
         </div>

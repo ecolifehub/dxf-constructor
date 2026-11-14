@@ -51,7 +51,8 @@
 - **PR #17** (2026-11-14, sınaqda, canlıya hələ yox): «Форма из панелей (3D)» — «+ Фигура» menyusunda.
   - `src/lib/ribForm.js` (hesab, `three`-siz), `src/components/datasheet/RibFormDialog.jsx` (pəncərə + 3D önbaxış), testlər `tests/ribForm.test.mjs`.
   - İki ailə: paralel qabırğalar (skamya, dalğa, günbəz, şar çilçıraq, asma tavan; köndələn panellər yuvalarla, `fit` tolerantlığı) və halqa mərtəbələri (şar/disk, damla, günbəz, çəllək; oval `e`, burulma `tw`, bağlama deşikləri).
-  - Hər panel vərəqdə ayrıca nömrələnmiş fiqur kimi düşür (`addRibFigures`, `packRibs` — sıra ilə vərəqlər üzrə).
+  - Hər panel vərəqdə ayrıca nömrələnmiş fiqur kimi düşür (`addRibFigures`, `packRibs` — sıra ilə vərəqlər üzrə). Detalda nömrə 7-seqmentli kəsiklə (`numberHoles`; köndələn panellər «b»+rəqəm). Halqalar soxulur: kiçik halqa böyüyün boş ortasına eyni mərkəzlə düşür (`packRibs` `nest`, zəncirvari); vərəq sayı xülasəsi pəncərədədir.
+  - Yaradılan panellər dərhal seçilir. Mövcud «Деление» və şip-yuva alətləri (`DxfExportPanel`) bir neçə seçilmiş fiqura eyni anda tətbiq olunur: `updateSelectedExportState` (`SHARED_SPLIT_KEYS`), kəsik xətlərinin uzunluğu hər fiqurun ölçüsünə görə yenidən hesablanır (`adaptCutLines`); simmetrik bölmə köçürülmür. Soxulmuş halqalar bölünmür (hissələr üst-üstə düşür) — bölməzdən əvvəl soxmanı söndür.
   - AI: `rib_form` əməliyyatı (`cleanAction`/`describeAction`/`applyOne` + prompt «RIB FORMS»); effekt pəncərəni parametrlərlə açır.
   - Açıq qalanlar: ox ətrafında şaquli rəndəli formalar, asma deşiyi, detalda nömrə həkki, təlim videosu.
 - **PR #15** (2026-11-13, canlıdadır):

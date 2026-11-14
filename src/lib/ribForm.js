@@ -154,35 +154,89 @@ const ellipsePoints = (a, b, n, phase = 0) => Array.from({ length: n }, (_, i) =
   return { x: r2(a * Math.cos(th)), y: r2(b * Math.sin(th)) };
 });
 
-function buildRingStack(form, v) {
+// ---------- Номера на деталях: 7-сегментные цифры, прорезаются сквозь деталь ----------
+const GLYPH = { 0: "abcdef", 1: "bc", 2: "abdeg", 3: "abcdg", 4: "bcfg", 5: "acdfg", 6: "acdefg", 7: "abc", 8: "abcdefg", 9: "abcdfg", A: "abcefg", b: "cdefg" };
+function digitRects(label, h) {
+  const dw = 0.6 * h, s = 0.18 * h, g = 0.1 * h, sp = 0.3 * h;
+  const seg = {
+    a: [s + g, h - s, dw - s - g, h], b: [dw - s, h / 2 + g, dw, h - s - g], c: [dw - s, s + g, dw, h / 2 - g],
+    d: [s + g, 0, dw - s - g, s], e: [0, s + g, s, h / 2 - g], f: [0, h / 2 + g, s, h - s - g], g: [s + g, h / 2 - s / 2, dw - s - g, h / 2 + s / 2],
+  };
+  const chars = [...String(label)].filter((c) => GLYPH[c]);
+  const rects = [];
+  chars.forEach((c, i) => { for (const k of GLYPH[c]) { const [x0, y0, x1, y1] = seg[k]; const dx = i * (dw + sp); rects.push([x0 + dx, y0, x1 + dx, y1]); } });
+  return { rects, w: Math.max(0, chars.length * dw + (chars.length - 1) * sp) };
+}
+function inPoly(poly, x, y) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) c = !c;
+  }
+  return c;
+}
+// Ищет свободное место для номера (ближе к anchor): рамка цифр целиком внутри детали,
+// вне отверстий, без вершин контуров внутри рамки. Возвращает кольца-прорези или [].
+function numberHoles(outer, holes, label, h, anchor) {
+  const { rects, w } = digitRects(label, h);
+  if (!rects.length) return [];
+  const pad = 2;
+  const hw = w / 2 + pad, hh = h / 2 + pad;
+  const xs = outer.map((p) => p.x), ys = outer.map((p) => p.y);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const step = Math.max(2, h * 0.6);
+  const cands = [];
+  for (let y = y0 + hh; y <= y1 - hh; y += step) for (let x = x0 + hw; x <= x1 - hw; x += step) cands.push([x, y]);
+  cands.sort((p, q) => Math.hypot(p[0] - anchor[0], p[1] - anchor[1]) - Math.hypot(q[0] - anchor[0], q[1] - anchor[1]));
+  const allVerts = [...outer, ...holes.flat()];
+  for (const [cx, cy] of cands.slice(0, 4000)) {
+    const bx0 = cx - hw, bx1 = cx + hw, by0 = cy - hh, by1 = cy + hh;
+    if (allVerts.some((p) => p.x > bx0 && p.x < bx1 && p.y > by0 && p.y < by1)) continue;
+    const probes = [[cx, cy]];
+    for (let i = 0; i <= 4; i++) { const fx = bx0 + ((bx1 - bx0) * i) / 4, fy = by0 + ((by1 - by0) * i) / 4; probes.push([fx, by0], [fx, by1], [bx0, fy], [bx1, fy]); }
+    if (probes.every(([px, py]) => inPoly(outer, px, py) && !holes.some((hole) => inPoly(hole, px, py)))) {
+      const ox = cx - w / 2, oy = cy - h / 2;
+      return rects.map(([ax, ay, bx, by]) => [{ x: r2(ox + ax), y: r2(oy + ay) }, { x: r2(ox + bx), y: r2(oy + ay) }, { x: r2(ox + bx), y: r2(oy + by) }, { x: r2(ox + ax), y: r2(oy + by) }]);
+    }
+  }
+  return [];
+}
+
+// ---------- Ярусы-кольца ----------
+function buildRingStack(form, v, opts = {}) {
   const radius = RING_PROFILES[form](v);
   const n = ringCount(v);
-  const ribs = [];
+  const rings = [];
   for (let i = 0; i < n; i++) {
     const y = i * (v.t + v.gap);
     const s = (y + v.t / 2) / v.H;
     const R = radius(s);
     if (R < v.band * 0.4 || R < 5) continue;
-    const a = R, b = R * v.e;
-    const tw = (v.tw * s * Math.PI) / 180;
-    const holes = [];
-    const ia = a - v.band, ib = b - v.band;
-    if (ia > 3 && ib > 3) holes.push(ellipsePoints(ia, ib, 96));
-    if (v.holes > 0) {
-      const ma = a - v.band / 2, mb = b - v.band / 2;
-      for (let k = 0; k < v.holes; k++) {
-        const th = (2 * Math.PI * k) / v.holes - tw;
-        const cx = ma * Math.cos(th), cy = mb * Math.sin(th);
-        holes.push(ellipsePoints(v.holeD / 2, v.holeD / 2, 20).map((p) => ({ x: r2(p.x + cx), y: r2(p.y + cy) })));
-      }
-    }
-    ribs.push({ kind: "R", index: ribs.length + 1, y, twist: tw, outline: ellipsePoints(a, b, 96), holes, height: v.H });
+    rings.push({ y, s, a: R, b: R * v.e });
   }
-  return { ribs, total: ribs.length, totalCross: 0 };
+  const ribs = [];
+  const numH = Math.min(10, Math.max(5, v.band * 0.3));
+  rings.forEach((ring, ri) => {
+    const { a, b, y, s } = ring;
+    const tw = (v.tw * s * Math.PI) / 180;
+    const ia = a - v.band, ib = b - v.band;
+    const hasInner = ia > 3 && ib > 3;
+    const ma = a - v.band / 2, mb = b - v.band / 2;
+    const holeAngles = Array.from({ length: v.holes }, (_, k) => (2 * Math.PI * k) / v.holes - tw);
+    const tie = holeAngles.map((th) => {
+      const cx = ma * Math.cos(th), cy = mb * Math.sin(th);
+      return ellipsePoints(v.holeD / 2, v.holeD / 2, 20).map((p) => ({ x: r2(p.x + cx), y: r2(p.y + cy) }));
+    });
+    const outline = ellipsePoints(a, b, 96);
+    const holes = [...(hasInner ? [ellipsePoints(ia, ib, 96)] : []), ...tie];
+    const digits = opts.numbers ? numberHoles(outline, holes, String(ri + 1), numH, [0, -mb]) : [];
+    ribs.push({ kind: "R", index: ri + 1, y, twist: tw, height: v.H, outline, holes: [...holes, ...digits], ellipse: { a, b, ia: hasInner ? ia : 0, ib: hasInner ? ib : 0 } });
+  });
+  return { ribs, total: rings.length, totalCross: 0 };
 }
 
-export function buildRibs(form, v) {
-  if (RIB_FORMS.find((f) => f.id === form)?.family === "rings") return buildRingStack(form, v);
+export function buildRibs(form, v, opts = {}) {
+  if (RIB_FORMS.find((f) => f.id === form)?.family === "rings") return buildRingStack(form, v, opts);
   const { top, bottom } = SURFACES[form](v);
   const n = ribCount(v);
   const nCross = Math.max(0, Math.floor(v.nCross || 0));
@@ -198,14 +252,23 @@ export function buildRibs(form, v) {
     const slots = [];
     for (const x of bX) { const y = floor(x + v.t / 2, z + v.t / 2); if (y !== null) slots.push({ s0: x - fit / 2, s1: x + v.t + fit / 2, y }); }
     const outline = ribOutline((x) => top(x, z + v.t / 2), (x) => bottom(x, z + v.t / 2), v.L, slots, "top");
-    if (outline) ribs.push({ kind: "A", index: i + 1, z, outline, height: Math.max(...outline.map((p) => p.y)) });
+    if (outline) ribs.push({ kind: "A", index: i + 1, z, outline, holes: [], height: Math.max(...outline.map((p) => p.y)) });
   });
   bX.forEach((x, j) => {
     const slots = [];
     for (const z of aZ) { const y = floor(x + v.t / 2, z + v.t / 2); if (y !== null) slots.push({ s0: z - fit / 2, s1: z + v.t + fit / 2, y }); }
     const outline = ribOutline((u) => top(x + v.t / 2, u), (u) => bottom(x + v.t / 2, u), aZ[n - 1] + v.t, slots, "bottom");
-    if (outline) ribs.push({ kind: "B", index: j + 1, x, outline, height: Math.max(...outline.map((p) => p.y)) });
+    if (outline) ribs.push({ kind: "B", index: j + 1, x, outline, holes: [], height: Math.max(...outline.map((p) => p.y)) });
   });
+  if (opts.numbers) {
+    // Номер на панели: А — цифры, поперечные — буква «b» и цифры. Ближе к середине ребра.
+    for (const rib of ribs) {
+      const xs = rib.outline.map((p) => p.x), ys = rib.outline.map((p) => p.y);
+      const hh = Math.min(10, Math.max(5, (Math.max(...ys) - Math.min(...ys)) * 0.12));
+      const anchor = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+      rib.holes = numberHoles(rib.outline, rib.holes, (rib.kind === "B" ? "b" : "") + rib.index, hh, anchor);
+    }
+  }
   return { ribs, total: n, totalCross: nCross };
 }
 
@@ -213,41 +276,69 @@ export function buildRibs(form, v) {
 export function ribContour(rib) {
   const xs = rib.outline.map((p) => p.x), ys = rib.outline.map((p) => p.y);
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-  return { outer: rib.outline.map((p) => ({ x: r2(p.x - cx), y: r2(p.y - cy) })), holes: (rib.holes || []).map((h) => h.map((p) => ({ x: r2(p.x - cx), y: r2(p.y - cy) }))) };
+  const sh = (p) => ({ x: r2(p.x - cx), y: r2(p.y - cy) });
+  return { outer: rib.outline.map(sh), holes: (rib.holes || []).map((h) => h.map(sh)), ellipse: rib.ellipse || null };
 }
-export const ribName = (rib, total, totalCross = 0) => (rib.kind === "R" ? `${tr("Кольцо")} ${rib.index}/${total}` : rib.kind === "B" ? `${tr("Поперечная")} ${rib.index}/${totalCross}` : `${tr("Панель")} ${rib.index}/${total}`);
+export const ribName = (rib, total, totalCross = 0) => {
+  if (rib.kind === "R") return `${tr("Кольцо")} ${rib.index}/${total}`;
+  return rib.kind === "B" ? `${tr("Поперечная")} ${rib.index}/${totalCross}` : `${tr("Панель")} ${rib.index}/${total}`;
+};
 
-// Раскладка панелей рядами по листам (как нестинг в Grasshopper/Fusion):
-// слева направо, сверху вниз; не влезло — следующий лист правее с зазором.
-// Возвращает смещения центров панелей и число листов.
-export function packRibs(contours, plane = { width: 1222, height: 2444 }, gap = 10) {
+// Раскладка: слева направо, сверху вниз; не влезло — следующий лист правее с зазором.
+// nest: целые кольца (овалы) вкладываются соосно в пустую середину больших — цепочкой;
+// вложенная деталь стоит в центре своей внешней и не занимает места на листе.
+// Возвращает смещения центров деталей, число листов и число вложенных.
+export function packRibs(contours, plane = { width: 1222, height: 2444 }, gap = 10, opts = {}) {
   const W = Number(plane.width) || 1222, H = Number(plane.height) || 2444;
-  const boxOf = (c) => {
+  const NEST_MARGIN = 6;
+  const bbox = (c) => {
     const xs = c.outer.map((p) => p.x), ys = c.outer.map((p) => p.y);
     return { w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
   };
-  const offsets = [];
+  // Кто в кого вложен: жадно от крупных к мелким, в самое тесное подходящее окно.
+  const parent = new Array(contours.length).fill(-1);
+  if (opts.nest) {
+    const order = contours.map((c, i) => i).filter((i) => contours[i].ellipse).sort((p, q) => contours[q].ellipse.a - contours[p].ellipse.a);
+    const windows = [];
+    for (const i of order) {
+      const e = contours[i].ellipse;
+      let best = -1;
+      windows.forEach((w, k) => {
+        if (w.ia - NEST_MARGIN >= e.a && w.ib - NEST_MARGIN >= e.b && (best < 0 || w.ia * w.ib < windows[best].ia * windows[best].ib)) best = k;
+      });
+      if (best >= 0) { parent[i] = windows[best].owner; windows.splice(best, 1); }
+      if (e.ia > 0) windows.push({ owner: i, ia: e.ia, ib: e.ib });
+    }
+  }
+  const root = (i) => { let r = i; while (parent[r] >= 0) r = parent[r]; return r; };
+  const offsets = new Array(contours.length);
   let sheet = 0, x = 0, y = 0, rowH = 0;
-  const place = (box) => {
+  contours.forEach((c, i) => {
+    if (parent[i] >= 0) return;
+    const box = bbox(c);
     if (x > 0 && x + box.w > W) { x = 0; y += rowH + gap; rowH = 0; }
     if (y > 0 && y + box.h > H) { sheet += 1; x = 0; y = 0; rowH = 0; }
-    const cx = sheet * (W + 200) - W / 2 + x + box.w / 2;
-    const cy = H / 2 - y - box.h / 2;
+    offsets[i] = { offsetX: Math.round(sheet * (W + 200) - W / 2 + x + box.w / 2), offsetY: Math.round(H / 2 - y - box.h / 2) };
     x += box.w + gap;
     rowH = Math.max(rowH, box.h);
-    return { offsetX: Math.round(cx), offsetY: Math.round(cy) };
-  };
-  for (const c of contours) offsets.push(place(boxOf(c)));
-  return { offsets, sheets: sheet + 1 };
+  });
+  contours.forEach((_, i) => { if (parent[i] >= 0) offsets[i] = offsets[root(i)]; });
+  return { offsets, sheets: sheet + 1, nested: parent.filter((p) => p >= 0).length };
 }
 
 // Спецификация (как в SolidWorks): число деталей, площадь материала, листы.
-export function ribSummary(contours, plane) {
+export function ribSummary(contours, plane, opts = {}) {
   const ringArea = (o) => {
     let a = 0;
     for (let i = 0; i < o.length; i++) { const p = o[i], q = o[(i + 1) % o.length]; a += p.x * q.y - q.x * p.y; }
     return Math.abs(a) / 2;
   };
   const area = contours.reduce((sum, c) => sum + ringArea(c.outer) - (c.holes || []).reduce((h, r) => h + ringArea(r), 0), 0);
-  return { count: contours.length, areaM2: Math.round(area / 1e4) / 100, sheets: packRibs(contours, plane).sheets };
+  const packed = packRibs(contours, plane, 10, opts);
+  const tooBig = contours.filter((c) => {
+    const xs = c.outer.map((p) => p.x), ys = c.outer.map((p) => p.y);
+    const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+    return w > plane.width || h > plane.height;
+  }).length;
+  return { count: contours.length, areaM2: Math.round(area / 1e4) / 100, sheets: packed.sheets, nested: packed.nested, tooBig };
 }
