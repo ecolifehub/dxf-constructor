@@ -133,8 +133,17 @@ function NoteBox({ note, area, onChange, onDelete }) {
   };
 
   // Столбцы и строки: добавить после текущей ячейки / удалить текущую.
+  // Ячейка для кнопок: где стоит курсор, иначе последняя ячейка последней таблицы.
+  const cellInNote = cell && editRef.current?.contains(cell) ? cell : null;
+  const lastCell = () => {
+    const tables = editRef.current?.querySelectorAll("table");
+    const t = tables?.[tables.length - 1];
+    const row = t?.rows[t.rows.length - 1];
+    return row?.cells[row.cells.length - 1] || null;
+  };
+  const hasTable = /<table/i.test(note.html || "");
   const tableOp = (op) => {
-    const c = cell;
+    const c = cellInNote || lastCell();
     const table = c?.closest("table");
     if (!c || !table || !editRef.current?.contains(table)) return;
     const col = c.cellIndex;
@@ -287,7 +296,7 @@ function NoteBox({ note, area, onChange, onDelete }) {
           <Trash2 className="h-3.5 w-3.5" />
         </button>
       </div>
-      {cell && editRef.current?.contains(cell) && (
+      {hasTable && (
         <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-amber-200 bg-amber-50 px-1 py-0.5 text-[10px] text-amber-900" onPointerDown={(e) => e.stopPropagation()}>
           <span>{tr("Столбец")}</span>
           {opBtn("addCol", "+", tr("Добавить столбец справа"))}
@@ -295,7 +304,9 @@ function NoteBox({ note, area, onChange, onDelete }) {
           <span className="ml-1">{tr("Строка")}</span>
           {opBtn("addRow", "+", tr("Добавить строку ниже"))}
           {opBtn("delRow", "−", tr("Удалить строку"))}
-          <span className="ml-auto hidden text-amber-700/70 sm:inline">{tr("Границы ячеек тянутся мышью")}</span>
+          <span className="ml-auto truncate text-amber-700/70" title={tr("Щёлкните ячейку — кнопки действуют от неё; без выбора — от последней ячейки. Границы ячеек тянутся мышью.")}>
+            {cellInNote ? tr("Границы ячеек тянутся мышью") : tr("Щёлкните ячейку")}
+          </span>
         </div>
       )}
       <div
@@ -309,7 +320,7 @@ function NoteBox({ note, area, onChange, onDelete }) {
         className="sheet-note min-h-0 flex-1 overflow-auto px-2 py-1.5 leading-snug text-zinc-900 outline-none"
         style={{ fontSize: font }}
         onInput={commitHtml}
-        onBlur={() => { commitHtml(); setCell(null); }}
+        onBlur={commitHtml}
         onPaste={onPaste}
         onPointerMove={onEditPointerMove}
         onPointerDown={onEditPointerDown}
