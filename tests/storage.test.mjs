@@ -153,7 +153,7 @@ test('e-poçt: Resend-ə hər ünvana ayrıca, qoşmalarla göndərilir', async 
     attachments: [{ filename: 'panel.pdf', content: Buffer.from('%PDF').toString('base64') }],
   });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body, { sent: 1, total: 2, failed: ['pis@ecolife.az'] });
+  assert.deepEqual(res.body, { sent: 1, total: 2, failed: ['pis@ecolife.az'], error: 'resend_422' });
   assert.equal(sent.length, 2);
   assert.equal(sent[0].url, 'https://api.resend.com/emails');
   assert.equal(sent[0].auth, 'Bearer re_test');

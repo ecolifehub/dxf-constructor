@@ -122,7 +122,7 @@ export default function EmailSendPanel({ data, holes = [], splitOpts = null }) {
       const body = await res.json().catch(() => ({}));
       if (!res.ok && !body.sent) throw new Error(body.error === "not_configured" ? tr("Отправка почты не настроена на сервере") : body.error || res.status);
       if (body.sent === body.total) notify(tr("Отправлено на {0} из {1} адрес(ов)", body.sent, body.total), "success");
-      else notify(tr("Отправлено на {0} из {1} адрес(ов)", body.sent, body.total) + ". " + tr("Не доставлено: ") + (body.failed || []).join(", "), "error");
+      else notify(tr("Отправлено на {0} из {1} адрес(ов)", body.sent, body.total) + ". " + tr("Не доставлено: ") + (body.failed || []).join(", ") + (body.error ? ` (${body.error})` : ""), "error");
     } catch (e) {
       notify(tr("Ошибка отправки: ") + (e.message || e), "error");
     } finally {

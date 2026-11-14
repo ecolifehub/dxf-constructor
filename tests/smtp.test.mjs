@@ -73,7 +73,7 @@ test('smtp: 465 portu, AUTH PLAIN, hər alıcıya ayrıca məktub, rədd edilən
     attachments: [{ filename: 'Панель 1.pdf', content: Buffer.from('%PDF-1.4').toString('base64') }],
   });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body, { sent: 2, total: 3, failed: ['pis@ecolife.az'] });
+  assert.deepEqual(res.body, { sent: 2, total: 3, failed: ['pis@ecolife.az'], error: 'smtp_rcpt: 550 No such user' });
   assert.deepEqual(server.log.opened[0], { hostname: 'smtppro.zoho.eu', port: 465, secureTransport: 'on', allowHalfOpen: false });
   assert.equal(server.log.tls, false);
   const auth = server.log.commands.find((c) => c.startsWith('AUTH PLAIN'));
@@ -110,7 +110,7 @@ test('smtp: səhv parol — heç nə göndərilmir, 502', async () => {
   const api = createEmail(env, { connect: server.connect });
   const res = await call(api, { to: ['a@ecolife.az', 'b@ecolife.az'], subject: 's' });
   assert.equal(res.status, 502);
-  assert.deepEqual(res.body, { sent: 0, total: 2, failed: ['a@ecolife.az', 'b@ecolife.az'] });
+  assert.deepEqual(res.body, { sent: 0, total: 2, failed: ['a@ecolife.az', 'b@ecolife.az'], error: 'smtp_auth: 535 Authentication Failed' });
   assert.equal(server.log.messages.length, 0);
 });
 

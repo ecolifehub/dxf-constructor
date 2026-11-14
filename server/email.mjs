@@ -31,7 +31,7 @@ export function createEmail(env = {}, { fetch: fetchImpl = globalThis.fetch, con
       return await sendSmtp({ connect, host: env.SMTP_HOST, port: env.SMTP_PORT || 465, user: env.SMTP_USER, pass: env.SMTP_PASS, from, messages });
     } catch (error) {
       console.error(`E-poçt: SMTP xətası: ${error.message}`);
-      return to.map((address) => ({ to: address, ok: false }));
+      return to.map((address) => ({ to: address, ok: false, reason: error.message }));
     }
   }
 
@@ -44,7 +44,7 @@ export function createEmail(env = {}, { fetch: fetchImpl = globalThis.fetch, con
         body: JSON.stringify({ from: env.EMAIL_FROM, to: [address], subject, html, attachments: files.map((f) => ({ filename: f.filename, content: f.content })) }),
       });
       if (!res.ok) console.error(`E-poçt göndərilmədi: ${res.status}`);
-      results.push({ to: address, ok: res.ok });
+      results.push({ to: address, ok: res.ok, reason: res.ok ? undefined : `resend_${res.status}` });
     }
     return results;
   }
@@ -67,7 +67,10 @@ export function createEmail(env = {}, { fetch: fetchImpl = globalThis.fetch, con
     // Hər ünvana ayrıca məktub: alıcılar bir-birinin ünvanını görmür.
     const results = await (via === 'smtp' ? viaSmtp : viaResend)({ to, subject, html, files });
     const sent = results.filter((r) => r.ok).length;
-    return json(sent ? 200 : 502, { sent, total: to.length, failed: results.filter((r) => !r.ok).map((r) => r.to) });
+    const failed = results.filter((r) => !r.ok);
+    // Xəta səbəbi (SMTP serverinin cavabı, parolsuz) interfeysdə göstərilir.
+    const reason = failed.find((r) => r.reason)?.reason;
+    return json(sent ? 200 : 502, { sent, total: to.length, failed: failed.map((r) => r.to), ...(reason ? { error: reason } : {}) });
   }
 
   async function handle({ method, pathname, body, user }) {

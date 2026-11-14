@@ -87,7 +87,7 @@ function replyReader(readable) {
 
 class SmtpError extends Error {
   constructor(stage, reply) {
-    super(`smtp_${stage}: ${reply?.code || ''} ${String(reply?.text || '').slice(0, 200)}`);
+    super(`smtp_${stage}: ${String(reply?.text || '').replace(/\s+/g, ' ').slice(0, 200)}`);
     this.code = reply?.code;
   }
 }
@@ -154,7 +154,7 @@ export async function sendSmtp({ connect, host, port = 465, user, pass, from, me
       } catch (error) {
         if (!error.code) throw error;
         console.error(`E-poçt göndərilmədi (${message.to.replace(/^[^@]+/, '***')}): ${error.message}`);
-        results.push({ to: message.to, ok: false });
+        results.push({ to: message.to, ok: false, reason: error.message });
         await smtp.command('RSET', 'rset').catch(() => {});
       }
     }
