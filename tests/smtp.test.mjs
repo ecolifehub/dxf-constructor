@@ -115,8 +115,15 @@ test('smtp: səhv parol — heç nə göndərilmir, 502', async () => {
 });
 
 test('smtp: soket funksiyası yoxdursa SMTP qurulmamış sayılır', async () => {
-  assert.deepEqual(await status(createEmail(env)), { configured: false, missing: ['sockets'] });
-  assert.deepEqual((await status(createEmail({ SMTP_HOST: 'h', SMTP_PASS: 'p' }, { connect: () => {} }))).missing, ['SMTP_USER']);
+  assert.equal((await status(createEmail(env))).configured, false);
+});
+
+test('e-poçt: Resend açarı varsa SMTP-dən üstündür', async () => {
+  const server = fakeServer();
+  const api = createEmail({ ...env, RESEND_API_KEY: 're_x', EMAIL_FROM: 'DXF <dxf@ecolife.az>' }, { connect: server.connect, fetch: async () => ({ ok: true }) });
+  assert.deepEqual(await status(api), { configured: true, via: 'resend' });
+  assert.equal((await call(api, { to: ['a@ecolife.az'], subject: 's' })).status, 200);
+  assert.equal(server.log.opened.length, 0);
 });
 
 test('smtp: ünvan təhlili və nöqtə ilə başlayan sətir', () => {

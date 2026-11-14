@@ -1,6 +1,7 @@
-// E-poçt göndərişi. Əsas yol — SMTP (Zoho): secret-lər SMTP_HOST, SMTP_PORT (465/587),
-// SMTP_USER, SMTP_PASS, istəyə görə EMAIL_FROM (susmaya görə "DXF Konstruktor <SMTP_USER>").
-// Ehtiyat yol — Resend API: RESEND_API_KEY və EMAIL_FROM (domen Resend-də təsdiqlənməlidir).
+// E-poçt göndərişi. Əsas yol — Resend API: RESEND_API_KEY və EMAIL_FROM (domen Resend-də
+// təsdiqlənməlidir), istəyə görə EMAIL_REPLY_TO (cavablar üçün, məs. info@ecolife.az).
+// Alternativ — SMTP (pulsuz Zoho SMTP-ni bağlayır, ödənişli planda işləyir): SMTP_HOST,
+// SMTP_PORT (465/587), SMTP_USER, SMTP_PASS. Hər ikisi varsa Resend seçilir.
 // Qurulmayıbsa status "configured: false" qaytarır və interfeys göndərişi bağlayır.
 import { buildMessage, sendSmtp } from './smtp.mjs';
 
@@ -17,13 +18,14 @@ const json = (status, body) => new Response(JSON.stringify(body), {
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 export function createEmail(env = {}, { fetch: fetchImpl = globalThis.fetch, connect } = {}) {
+  const resend = Boolean(env.RESEND_API_KEY && env.EMAIL_FROM);
   const smtp = Boolean(env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS && connect);
-  const via = smtp ? 'smtp' : env.RESEND_API_KEY && env.EMAIL_FROM ? 'resend' : null;
+  const via = resend ? 'resend' : smtp ? 'smtp' : null;
   const configured = Boolean(via);
-  // Diaqnostika: hansı SMTP secret-ləri çatmır (yalnız adlar, dəyərlər heç vaxt qaytarılmır).
-  const missing = ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'].filter((name) => !env[name]);
-  if (!connect) missing.push('sockets');
+  // Diaqnostika: hansı secret-lər çatmır (yalnız adlar, dəyərlər heç vaxt qaytarılmır).
+  const missing = ['RESEND_API_KEY', 'EMAIL_FROM'].filter((name) => !env[name]);
   const from = env.EMAIL_FROM || (smtp ? `DXF Konstruktor <${env.SMTP_USER}>` : '');
+  const replyTo = /^[^\s@<>]+@[^\s@<>]+$/.test(String(env.EMAIL_REPLY_TO || '').trim()) ? env.EMAIL_REPLY_TO.trim() : null;
 
   async function viaSmtp({ to, subject, html, files }) {
     const messages = to.map((address) => ({ to: address, data: buildMessage({ from, to: address, subject, html, attachments: files }) }));
@@ -41,10 +43,23 @@ export function createEmail(env = {}, { fetch: fetchImpl = globalThis.fetch, con
       const res = await fetchImpl('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: env.EMAIL_FROM, to: [address], subject, html, attachments: files.map((f) => ({ filename: f.filename, content: f.content })) }),
+        body: JSON.stringify({
+          from: env.EMAIL_FROM,
+          to: [address],
+          ...(replyTo ? { reply_to: replyTo } : {}),
+          subject,
+          html,
+          attachments: files.map((f) => ({ filename: f.filename, content: f.content })),
+        }),
       });
-      if (!res.ok) console.error(`E-poçt göndərilmədi: ${res.status}`);
-      results.push({ to: address, ok: res.ok, reason: res.ok ? undefined : `resend_${res.status}` });
+      let reason;
+      if (!res.ok) {
+        // Resend xəta mətni (məs. "domain is not verified") interfeysdə göstərilir.
+        const detail = await res.json?.().then((b) => b?.message).catch(() => null);
+        reason = `resend_${res.status}${detail ? `: ${String(detail).slice(0, 200)}` : ''}`;
+        console.error(`E-poçt göndərilmədi: ${reason}`);
+      }
+      results.push({ to: address, ok: res.ok, reason });
     }
     return results;
   }
