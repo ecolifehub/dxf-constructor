@@ -20,6 +20,9 @@ export function createEmail(env = {}, { fetch: fetchImpl = globalThis.fetch, con
   const smtp = Boolean(env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS && connect);
   const via = smtp ? 'smtp' : env.RESEND_API_KEY && env.EMAIL_FROM ? 'resend' : null;
   const configured = Boolean(via);
+  // Diaqnostika: hansı SMTP secret-ləri çatmır (yalnız adlar, dəyərlər heç vaxt qaytarılmır).
+  const missing = ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'].filter((name) => !env[name]);
+  if (!connect) missing.push('sockets');
   const from = env.EMAIL_FROM || (smtp ? `DXF Konstruktor <${env.SMTP_USER}>` : '');
 
   async function viaSmtp({ to, subject, html, files }) {
@@ -68,7 +71,7 @@ export function createEmail(env = {}, { fetch: fetchImpl = globalThis.fetch, con
   }
 
   async function handle({ method, pathname, body, user }) {
-    if (pathname === '/api/email/status' && method === 'GET') return json(200, configured ? { configured, via } : { configured });
+    if (pathname === '/api/email/status' && method === 'GET') return json(200, configured ? { configured, via } : { configured, missing });
     if (pathname !== '/api/email/send') return null;
     if (method !== 'POST') return json(405, { error: 'method_not_allowed' });
     if (!configured) return json(503, { error: 'not_configured' });

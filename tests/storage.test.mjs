@@ -131,7 +131,7 @@ test('saxlama: pozuq JSON qəbul edilmir, hamısını silmək işləyir', async 
 
 test('e-poçt: qurulmayıbsa göndərmir və bunu açıq deyir', async () => {
   const api = createEmail({});
-  assert.deepEqual((await call(api, 'GET', '/api/email/status')).body, { configured: false });
+  assert.deepEqual((await call(api, 'GET', '/api/email/status')).body, { configured: false, missing: ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'sockets'] });
   const res = await call(api, 'POST', '/api/email/send', { to: ['a@b.az'], subject: 's' });
   assert.equal(res.status, 503);
   assert.equal(res.body.error, 'not_configured');

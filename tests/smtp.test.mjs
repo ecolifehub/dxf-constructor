@@ -115,7 +115,8 @@ test('smtp: səhv parol — heç nə göndərilmir, 502', async () => {
 });
 
 test('smtp: soket funksiyası yoxdursa SMTP qurulmamış sayılır', async () => {
-  assert.deepEqual(await status(createEmail(env)), { configured: false });
+  assert.deepEqual(await status(createEmail(env)), { configured: false, missing: ['sockets'] });
+  assert.deepEqual((await status(createEmail({ SMTP_HOST: 'h', SMTP_PASS: 'p' }, { connect: () => {} }))).missing, ['SMTP_USER']);
 });
 
 test('smtp: ünvan təhlili və nöqtə ilə başlayan sətir', () => {
