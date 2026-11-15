@@ -131,5 +131,7 @@ export function detectCircle(points, tolRatio = 0.006, maxGapRad = 0.35) {
 export function copyContourPoint(p) {
   const q = { x: Number(p && p.x) || 0, y: Number(p && p.y) || 0 };
   if (Number(p && p.bulge)) q.bulge = Number(p.bulge);
+  // Инструмент ребра (раскраска для станка) идёт вместе с точкой.
+  if (p && p.tool) q.tool = p.tool;
   return q;
 }

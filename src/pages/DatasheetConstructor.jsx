@@ -31,7 +31,7 @@ import MobileTabBar from '@/components/datasheet/MobileTabBar';
 import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
-import { getFullCircle } from '@/lib/contourArcs';
+import { getFullCircle, edgePathPoints } from '@/lib/contourArcs';
 import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
 import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
@@ -50,6 +50,14 @@ import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
 import { closeAndSmoothPaths } from '@/lib/drawCloseSmooth';
 import { removeOverlaps } from '@/lib/drawDedupe';
+import { paintObject } from '@/lib/cutTools';
+
+// Расстояние от точки до отрезка (мм).
+const segDist = (p, a, b) => {
+  const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+};
 import { splitObjectsWithLines, splitLineForBox, symmetricCuts } from '@/lib/drawDividers';
 import DrawSplitPanel from '@/components/datasheet/DrawSplitPanel';
 import ContourObjectsList from '@/components/datasheet/ContourObjectsList';
@@ -432,6 +440,8 @@ export default function DatasheetConstructor() {
   const [drawOffsetScope, setDrawOffsetScope] = useState("contour");
   // Панель инструментов рисования перетаскивается; положение и ширина левой панели запоминаются.
   // Фигуры протяжкой: от угла или от центра; число сторон многоугольника; радиус скругления.
+  const [paintTool, setPaintTool] = useStoredState("dxf.paintTool", "t1", (v) => v === null || typeof v === "string");
+  const [toolLayers, setToolLayers] = useStoredState("dxf.toolLayers", {}, (v) => v && typeof v === "object" && !Array.isArray(v));
   const [shapeFrom, setShapeFrom] = useStoredState("dxf.shapeFrom", "corner", (v) => v === "corner" || v === "center");
   const [polygonSides, setPolygonSides] = useStoredState("dxf.polygonSides", 6, (v) => Number.isInteger(v) && v >= 3 && v <= 64);
   const [filletRadius, setFilletRadius] = useStoredState("dxf.filletRadius", 20, (v) => typeof v === "number" && v > 0);
@@ -1877,8 +1887,8 @@ export default function DatasheetConstructor() {
 
   // Экспорт из режима рисования: всё видимое уходит независимыми объектами.
   const exportDrawDxf = useCallback(() => {
-    exportDrawObjects(drawObjects, `datasheet_${data.model || "draw"}.dxf`);
-  }, [drawObjects, data.model]);
+    exportDrawObjects(drawObjects, `datasheet_${data.model || "draw"}.dxf`, { layers: toolLayers });
+  }, [drawObjects, data.model, toolLayers]);
 
   const exportDrawPdf = useCallback(async () => {
     try {
@@ -1891,7 +1901,7 @@ export default function DatasheetConstructor() {
     if (scope === "book") { await handleExportBook(formats); return; }
     if (formats.dxf) exportDrawDxf();
     if (formats.plt) {
-      try { savePltFile(buildPltDraw(drawObjects), `datasheet_${data.model || "draw"}.plt`); } catch (e) { notify(tr("Ошибка экспорта: ") + (e.message || e), "error"); }
+      try { savePltFile(buildPltDraw(drawObjects, { layers: toolLayers }), `datasheet_${data.model || "draw"}.plt`); } catch (e) { notify(tr("Ошибка экспорта: ") + (e.message || e), "error"); }
     }
     if (formats.pdf) await exportDrawPdf();
     if (formats.xlsx) {
@@ -2569,6 +2579,32 @@ export default function DatasheetConstructor() {
 
   // «Обрезать» (CAD Trim): клик удаляет участок линии или дуги между ближайшими
   // точками пересечения с другими объектами.
+  // «Раскраска»: инструмент станка для ребра (Shift — для всего контура).
+  const handlePaintAt = useCallback((point, tol, whole) => {
+    let best = null;
+    for (const o of drawObjects) {
+      if (o.hidden || (o.points || []).length < 2) continue;
+      if (o.ellipse) {
+        const d = Math.min(...objectPolyline(o).map((p, i, a) => (i ? segDist(point, a[i - 1], p) : Infinity)));
+        if (!best || d < best.d) best = { d, id: o.id, edge: null };
+        continue;
+      }
+      const pts = o.points, count = o.closed ? pts.length : pts.length - 1;
+      for (let i = 0; i < count; i++) {
+        const path = edgePathPoints(pts[i], pts[(i + 1) % pts.length]);
+        let d = Infinity;
+        for (let k = 1; k < path.length; k++) d = Math.min(d, segDist(point, path[k - 1], path[k]));
+        if (!best || d < best.d) best = { d, id: o.id, edge: i };
+      }
+    }
+    if (!best || best.d > tol * 2) return;
+    setDrawObjects((prev) => prev.map((o) => (o.id === best.id ? paintObject(o, paintTool, whole || best.edge == null ? null : best.edge) : o)));
+  }, [drawObjects, paintTool]);
+  const handlePaintSelected = useCallback(() => {
+    if (!drawSelectedIds.length) return;
+    setDrawObjects((prev) => prev.map((o) => (drawSelectedIds.includes(o.id) ? paintObject(o, paintTool) : o)));
+  }, [drawSelectedIds, paintTool]);
+
   const handleTrimAt = useCallback((point, tol) => {
     setDrawObjects((prev) => trimAt(prev, point, tol) || prev);
     setDrawSelectedIds([]);
@@ -2830,6 +2866,7 @@ export default function DatasheetConstructor() {
               onCopyObjects={copyDrawObjects}
               onCreateObject={addDrawObject}
               onTrimAt={handleTrimAt}
+              onPaintAt={handlePaintAt}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}
@@ -3349,6 +3386,7 @@ export default function DatasheetConstructor() {
               onCopyObjects={copyDrawObjects}
               onCreateObject={addDrawObject}
               onTrimAt={handleTrimAt}
+              onPaintAt={handlePaintAt}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}
@@ -3436,6 +3474,11 @@ export default function DatasheetConstructor() {
                 onOffsetScopeChange={changeOffsetScope}
                 onUnion={handleUnionObjects}
                 onRemoveOverlaps={handleRemoveOverlaps}
+                paintTool={paintTool}
+                onPaintTool={setPaintTool}
+                toolLayers={toolLayers}
+                onToolLayers={setToolLayers}
+                onPaintSelected={handlePaintSelected}
                 onCloseSmooth={handleCloseSmooth}
                 closeCount={drawSelectedIds.length}
                 openCount={drawObjects.filter((o) => !o.closed).length}

@@ -154,3 +154,19 @@ test('rəsmin PLT-si: qövslü kontur və dairə R12 DXF-dən plotter addımlar�
   // Yarımdairə sağa 50 mm çıxır: x 150 mm-ə qədər (40 vahid/mm).
   assert.ok(Math.max(...pts.map((p) => p.x)) > 290, 'dairə və qövs çəkilib');
 });
+
+test('rəngləmə: tillər alətlər üzrə DXF laylarına (rəng 62) və PLT qələmlərinə düşür', () => {
+  const sq = [{ x: 0, y: 0, tool: 't1' }, { x: 100, y: 0, tool: 't1' }, { x: 100, y: 100, tool: 't2' }, { x: 0, y: 100, tool: 't1' }];
+  const dxf = buildDrawDxf([{ points: sq, closed: true }], { layers: { t2: 'laser gravur' } });
+  assert.match(dxf, /\nPOLYLINE\n8\nCUT\n62\n1\n/);
+  assert.match(dxf, /\nPOLYLINE\n8\nLASER_GRAVUR\n62\n5\n/);
+  // Kəsim (t1) bir açıq zəncir: 3 til → 4 təpə; qravüra 1 til → 2 təpə.
+  assert.equal(entityCount(dxf, 'POLYLINE'), 2);
+  assert.equal(entityCount(dxf, 'VERTEX'), 6);
+  const plt = buildPltDraw([{ points: sq, closed: true }]);
+  assert.match(plt, /SP1;/);
+  assert.match(plt, /SP2;/);
+  // Rənglənməmiş kontur əvvəlki kimi bir qapalı polyline, lay 0.
+  const plain = buildDrawDxf([{ points: sq.map(({ x, y }) => ({ x, y })), closed: true }]);
+  assert.match(plain, /\nPOLYLINE\n8\n0\n66\n1\n/);
+});

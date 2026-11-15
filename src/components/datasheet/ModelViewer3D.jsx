@@ -23,6 +23,7 @@ import { tr } from "@/lib/i18n";
 import { bgAt, bgContains, bgCornerAt, bgCorners, bgResize } from "@/lib/bgImage";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { evalNumber } from "@/lib/calc";
+import { cutTool } from "@/lib/cutTools";
 
 function makeNumberSprite(num, color) {
   const canvas = document.createElement("canvas");
@@ -279,6 +280,7 @@ export default function ModelViewer3D({
   onCopyObjects = null,
   onCreateObject = () => {},
   onTrimAt = () => {},
+  onPaintAt = null,
   drawSelectedVertex = null,
   onSelectVertex,
   drawTool = null,
@@ -418,6 +420,7 @@ export default function ModelViewer3D({
   stateRef.current.onSelectObject = onSelectObject;
   stateRef.current.onCreateObject = onCreateObject;
   stateRef.current.onTrimAt = onTrimAt;
+  stateRef.current.onPaintAt = onPaintAt;
   stateRef.current.onAddMeasurement = onAddMeasurement;
   stateRef.current.drawShapeOptions = drawShapeOptions;
   stateRef.current.onFilletAt = onFilletAt;
@@ -1417,6 +1420,11 @@ export default function ModelViewer3D({
         // ближайшими пересечениями. Тянуть мышью не нужно.
         if (tool === "cut") {
           stateRef.current.onTrimAt?.(mm, pickTolMm(e, mm));
+          return;
+        }
+        // Раскраска: щелчок по ребру — инструмент ребра, Shift — весь контур.
+        if (tool === "paint") {
+          stateRef.current.onPaintAt?.(mm, pickTolMm(e, mm), e.shiftKey);
           return;
         }
 
@@ -3052,7 +3060,8 @@ export default function ModelViewer3D({
 
       // Все объекты одинаково яркие; выделенные (одним или несколькими кликами)
       // подсвечены оранжевым целиком.
-      const selObj = drawObjects.find((o) => o.id === drawSelectedId) || null;
+      // В «Раскраске» узлы и рёбра выделенного не рисуются — видны цвета инструментов.
+      const selObj = drawTool === "paint" ? null : drawObjects.find((o) => o.id === drawSelectedId) || null;
       const selIds = (Array.isArray(drawSelectedIds) && drawSelectedIds.length)
         ? drawSelectedIds
         : (drawSelectedId ? [drawSelectedId] : []);
@@ -3062,9 +3071,11 @@ export default function ModelViewer3D({
       let ellipseBody = null;
       for (const o of drawObjects) {
         if (o.hidden || (o.points || []).length < 2) continue;
-        const isSel = selIds.includes(o.id);
+        // В «Раскраске» видны цвета инструментов, а не оранжевое выделение.
+        const isSel = selIds.includes(o.id) && drawTool !== "paint";
         const color = isSel ? 0xea580c : (o.color ? parseInt(o.color.slice(1), 16) : 0x334155);
-        const mat = new THREE.LineBasicMaterial({ color });
+        const ellTool = !isSel && o.ellipse && o.points?.[0]?.tool ? cutTool(o.points[0].tool) : null;
+        const mat = new THREE.LineBasicMaterial({ color: ellTool ? parseInt(ellTool.hex.slice(1), 16) : color });
         // Эллипс рисуется одной гладкой кривой — как в Corel.
         if (o.ellipse) {
           const dense = ellipsePolyline(o.points);
@@ -3080,7 +3091,10 @@ export default function ModelViewer3D({
         const count = o.closed ? pts.length : pts.length - 1;
         for (let i = 0; i < count; i++) {
           const path = edgePathPoints(pts[i], pts[(i + 1) % pts.length]);
-          const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(path.map((p) => toVec(p, 0))), mat);
+          // Ребро, покрашенное инструментом станка, — своим цветом (кроме выделенного).
+          const tc = !isSel && pts[i].tool ? cutTool(pts[i].tool) : null;
+          const edgeMatl = tc ? new THREE.LineBasicMaterial({ color: parseInt(tc.hex.slice(1), 16) }) : mat;
+          const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(path.map((p) => toVec(p, 0))), edgeMatl);
           overlayGroup.add(line);
           if (isSel) bodyLines.push(line);
         }
