@@ -109,12 +109,10 @@ export default function DxfImportDialog({ workPlane, onImport, onImportImage, on
       <Button disabled={!file || busy} onClick={result ? add : read}>{busy && <Loader2 className="w-4 h-4 animate-spin" />}{busy ? tr("Чтение файла…") : result ? (result.open ? tr("Открыть в «Рисовании»") : tr("Добавить в рабочую область")) : isPic ? tr("Добавить картинку") : isBook ? tr("Открыть книгу") : tr("Прочитать файл")}</Button>
       {canTemplate && (
         <div className="space-y-1">
-          <Button variant="outline" className="w-full gap-1.5" disabled={busy || objects !== 1} onClick={saveTemplate}>
+          <Button variant="outline" className="w-full gap-1.5" disabled={busy || objects < 1} onClick={saveTemplate}>
             <BookmarkPlus className="w-4 h-4" />{tr("Сохранить в шаблоны")}
           </Button>
-          <p className={`text-[11px] ${objects === 1 ? 'text-muted-foreground' : 'text-amber-700'}`}>{objects === 1
-            ? tr("Шаблон хранится как DXF и появится в «Готовых шаблонах» у всех; щелчок по нему кладёт объект на лист.")
-            : tr("В шаблон сохраняется только один объект, а в файле их {0}. Оставьте в DXF один контур (вырезы внутри можно).", objects)}</p>
+          <p className="text-[11px] text-muted-foreground">{tr("Шаблон хранится как DXF (все замкнутые контуры файла) и появится в «Готовых шаблонах» у всех; щелчок по нему кладёт его на лист.")}</p>
         </div>
       )}
     </DialogContent>

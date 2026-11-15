@@ -621,10 +621,11 @@ test('hazır şablonlar: 18-i də DXF-ə çevrilir və bir obyekt kimi oxunur', 
   assert.equal(g.dxft.findDxfTemplate('звезда ø800').id, 'star');
 });
 
-test('şablon idxalı: bir neçə obyekt olan DXF rədd edilir', () => {
-  const two = g.dxft.builtinDxfTemplates().find((t) => t.id === 'square').dxf
-    .replace(/0\nENDSEC\n0\nEOF/, (m) => g.dxft.builtinDxfTemplates().find((t) => t.id === 'disc').dxf.split('ENTITIES')[1].split('0\nENDSEC')[0].replace(/^\n/, '').replace(/10\n0(\.0+)?\n20\n0(\.0+)?\n/, '10\n2000\n20\n0\n') + m);
-  assert.throws(() => g.dxft.readTemplateDxf(two), /2/);
+test('şablon idxalı: bir neçə obyektli DXF bir şablon olur, açıq xətlər qəbul edilmir', () => {
+  const sq = (x) => [L(x, 0, x + 100, 0), L(x + 100, 0, x + 100, 100), L(x + 100, 100, x, 100), L(x, 100, x, 0)];
+  const two = g.dxft.readTemplateDxf(dxfOf([...sq(0), ...sq(300)]));
+  assert.equal(two.custom_contour.polygons.length, 2);
+  assert.throws(() => g.dxft.readTemplateDxf(dxfOf([L(0, 0, 100, 0), L(100, 0, 100, 100)])), /qapalı|замкнут/i);
 });
 
 test('qeyd: şriftin ölçüsü saxlanır və 8–48 aralığına salınır', () => {
