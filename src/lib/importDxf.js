@@ -8,6 +8,10 @@ const identity = [1, 0, 0, 1, 0, 0];
 const apply = (m, p) => ({ x: m[0] * p.x + m[2] * p.y + m[4], y: m[1] * p.x + m[3] * p.y + m[5] });
 const multiply = (a, b) => [a[0]*b[0]+a[2]*b[1], a[1]*b[0]+a[3]*b[1], a[0]*b[2]+a[2]*b[3], a[1]*b[2]+a[3]*b[3], a[0]*b[4]+a[2]*b[5]+a[4], a[1]*b[4]+a[3]*b[5]+a[5]];
 const unitFactors = { 1: 25.4, 2: 304.8, 3: 1609344, 4: 1, 5: 10, 6: 1000, 7: 1e6, 8: 0.0000254, 9: 0.0254, 10: 914.4, 11: 1e-7, 12: 1e-6, 13: 0.001, 14: 100, 15: 10000, 16: 100000 };
+// Больше 10 000 точек модель тормозит: такой чертёж идёт в «Рисование», где его
+// упрощает «Замкнуть и сгладить». Совсем огромный файл не принимается.
+export const MODEL_POINTS = 10000;
+export const MAX_IMPORT_POINTS = 300000;
 const skippedTypes = new Set(['TEXT', 'MTEXT', 'DIMENSION', 'POINT', 'ATTRIB', 'ATTDEF', 'SEQEND', 'HATCH', 'VIEWPORT']);
 export function importDxf(text, units = 'auto') {
   const document = readDxfDocument(text);
@@ -39,13 +43,15 @@ export function importDxf(text, units = 'auto') {
       if (!path) throw new Error(tr("Объект {0} пока не поддерживается. Преобразуйте его в LINE, ARC или замкнутую полилинию в CAD.", e.type));
       const points = path.points.map((p) => { const q = apply(matrix, p); return { x: q.x * scale, y: q.y * scale }; });
       totalPoints += points.length;
-      if (totalPoints > 10000) throw new Error(tr("Контур содержит более 10 000 точек. Упростите его или импортируйте частями."));
+      if (totalPoints > MAX_IMPORT_POINTS) throw new Error(tr("Чертёж содержит более {0} точек. Импортируйте его частями.", MAX_IMPORT_POINTS));
       if (points.some((p) => !Number.isFinite(p.x + p.y))) throw new Error(tr("Некорректные координаты в DXF."));
       paths.push({ ...path, points });
       drawPaths.push(drawPathOf(e, matrix, scale, points, path.closed));
     }
   };
   walk(document.entities, identity);
+  const assumed = units === 'auto' && document.units === 0;
+  if (totalPoints > MODEL_POINTS) return openDrawResult(drawPaths, { points: totalPoints, scale, assumedUnits: assumed, skipped, reason: tr("В чертеже больше {0} точек — он откроется в «Рисовании», где «Замкнуть и сгладить» уберёт лишние точки.", MODEL_POINTS) });
   let polygons;
   try {
     polygons = importPathsToRegions(paths);
@@ -53,7 +59,7 @@ export function importDxf(text, units = 'auto') {
     // Незамкнутые / разветвлённые линии: чертёж открывается в «Рисовании»
     // как есть (дуги остаются дугами), там его замыкает «Замкнуть и сгладить».
     if (err.code !== 'open') throw err;
-    return openResult(drawPaths, totalPoints, scale, units === 'auto' && document.units === 0, skipped);
+    return openDrawResult(drawPaths, { points: totalPoints, scale, assumedUnits: assumed, skipped, reason: err.message });
   }
   const all = polygons.flatMap((p) => p.outer);
   if (!all.length) throw new Error(tr("Не найдены области материала для импорта."));
@@ -82,9 +88,14 @@ function drawPathOf(e, m, scale, sampled, closed) {
   };
 }
 
-function openResult(drawPaths, totalPoints, scale, assumedUnits, skipped) {
+// Чертёж, который нельзя сразу сделать фигурой, → объекты «Рисования».
+export function openDrawResult(drawPaths, { points: totalPoints = 0, scale = 1, assumedUnits = false, skipped = new Map(), reason = '', extra = {} } = {}) {
   // Соприкасающиеся куски (допуск 0,01 мм) сразу сшиваются в цепочки.
-  const chains = [...drawPaths.filter((p) => p.closed), ...joinPaths(drawPaths.filter((p) => !p.closed), 0.01)];
+  const area2 = (pts) => pts.reduce((sum, p, i) => { const q = pts[(i + 1) % pts.length]; return sum + p.x * q.y - q.x * p.y; }, 0);
+  const span = (pts) => Math.max(...pts.map((p) => p.x)) - Math.min(...pts.map((p) => p.x)) + Math.max(...pts.map((p) => p.y)) - Math.min(...pts.map((p) => p.y));
+  const chains = [...drawPaths.filter((p) => p.closed), ...joinPaths(drawPaths.filter((p) => !p.closed), 0.01)]
+    // Вырожденные куски (точка; замкнутая «линия туда-обратно» без площади) отбрасываются.
+    .filter((c) => c.points.length >= 2 && span(c.points) > 1e-6 && !(c.closed && !c.points.some((p) => p.bulge) && Math.abs(area2(c.points)) < 1e-6));
   const all = chains.flatMap((c) => c.points);
   if (!all.length) throw new Error(tr("Не найдены области материала для импорта."));
   const xs = all.map((p) => p.x), ys = all.map((p) => p.y);
@@ -96,6 +107,8 @@ function openResult(drawPaths, totalPoints, scale, assumedUnits, skipped) {
     drawPaths: draw,
     openCount: draw.filter((c) => !c.closed).length,
     width: maxX - minX, height: maxY - minY, points: totalPoints, scale, assumedUnits,
-    skipped: [...skipped].map(([type, count]) => `${type}: ${count}`).join(', '),
+    skipped: skipped instanceof Map ? [...skipped].map(([type, count]) => `${type}: ${count}`).join(', ') : String(skipped || ''),
+    reason,
+    ...extra,
   };
 }

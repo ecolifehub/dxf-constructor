@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
+import { Eye, EyeOff, Pencil, PenTool, Trash2 } from "lucide-react";
 import { tr } from "@/lib/i18n";
 
 // Кнопки элемента библиотеки: переименовать, скрыть / показать, удалить.
 // Видны при наведении (и всегда — у скрытого элемента).
-export function ItemActions({ hidden = false, onRename, onToggleHidden, onDelete, deleteTitle, className = "" }) {
+export function ItemActions({ hidden = false, onRename, onEdit, editTitle, onToggleHidden, onDelete, deleteTitle, className = "" }) {
   const btn = "flex h-5 w-5 items-center justify-center rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700";
   const stop = (fn) => (e) => { e.stopPropagation(); fn?.(); };
   return (
@@ -12,6 +12,11 @@ export function ItemActions({ hidden = false, onRename, onToggleHidden, onDelete
       {onRename && (
         <button type="button" className={btn} onClick={stop(onRename)} title={tr("Переименовать")} aria-label={tr("Переименовать")}>
           <Pencil className="h-3 w-3" />
+        </button>
+      )}
+      {onEdit && (
+        <button type="button" className={btn} onClick={stop(onEdit)} title={editTitle || tr("Изменить форму")} aria-label={tr("Изменить форму")}>
+          <PenTool className="h-3 w-3" />
         </button>
       )}
       {onToggleHidden && (

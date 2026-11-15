@@ -13,7 +13,7 @@ await build({
   stdin: {
     contents: `
       export * from '@/lib/exportDxf';
-      export { buildPlt, buildPltMulti } from '@/lib/exportPlt';
+      export { buildPlt, buildPltMulti, buildPltDraw } from '@/lib/exportPlt';
       export { importDxf } from '@/lib/importDxf';
     `,
     resolveDir: root,
@@ -28,7 +28,7 @@ await build({
   logLevel: 'error',
 });
 
-const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, importDxf } = await import(pathToFileURL(outfile).href);
+const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, buildPltDraw, importDxf } = await import(pathToFileURL(outfile).href);
 
 // R12 POLYLINE başlığındakı boş nöqtə (10/20/30 = 0) sayılmır — yalnız təpələr.
 const stripPolylineHeaders = (text) => text.replace(/\nPOLYLINE\n8\n[^\n]*\n66\n1\n10\n0\n20\n0\n30\n0\n/g, '\nPOLYLINE\n');
@@ -140,4 +140,17 @@ test('kəsiləndə qövs düz xəttə çevrilmir', () => {
   const xs = values(buildDxf(custom(outer), [], cut), 10);
   // bulge 0,4 və 200 mm vətər: qövsün zirvəsi kənardan 40 mm uzaqdadır.
   assert.ok(Math.abs(Math.max(...xs) - 240) < 0.5, `maxX: ${Math.max(...xs)}`);
+});
+
+test('rəsmin PLT-si: qövslü kontur və dairə R12 DXF-dən plotter addımlarına düşür', () => {
+  const plt = buildPltDraw([
+    { points: [{ x: 0, y: 0 }, { x: 100, y: 0, bulge: 1 }, { x: 100, y: 100 }, { x: 0, y: 100 }], closed: true },
+    { points: [{ x: 300, y: 50, bulge: 1 }, { x: 200, y: 50, bulge: 1 }], closed: true },
+  ]);
+  assert.match(plt, /^IN;/);
+  const paths = plt.match(/PU/g) || [];
+  assert.equal(paths.length, 2, 'iki kontur');
+  const pts = pltPoints(plt);
+  // Yarımdairə sağa 50 mm çıxır: x 150 mm-ə qədər (40 vahid/mm).
+  assert.ok(Math.max(...pts.map((p) => p.x)) > 290, 'dairə və qövs çəkilib');
 });

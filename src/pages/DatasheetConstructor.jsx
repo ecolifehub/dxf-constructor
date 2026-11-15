@@ -11,12 +11,13 @@ import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterF
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
 import DxfExportPanel from "@/components/datasheet/DxfExportPanel";
 import TemplateList from "@/components/datasheet/TemplateList";
-import { buildDxf, exportDxf, exportDxfMulti, exportDrawObjects, exportsAllFigures } from "@/lib/exportDxf";
+import { buildDrawDxf, buildDxf, exportDxf, exportDxfMulti, exportDrawObjects, exportsAllFigures } from "@/lib/exportDxf";
+import { importDxf } from "@/lib/importDxf";
 import { validSheetColor } from "@/lib/sheetColors";
 import { SITE, SITE_COLOR } from "@/lib/siteStage";
 import { insertAt, loadStashed, stashImages, takeStashed } from "@/lib/imageStash";
 import { DXF_TEMPLATE_LIMIT, builtinDxfTemplates, readTemplateDxf, templateFigureData } from "@/lib/dxfTemplates";
-import { exportPlt, exportPltMulti } from "@/lib/exportPlt";
+import { buildPltDraw, exportPlt, exportPltMulti, savePltFile } from "@/lib/exportPlt";
 import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } from "@/lib/exportDimensionsPdf";
 import ExportMenu from "@/components/datasheet/ExportMenu";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
@@ -48,6 +49,7 @@ import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
 import { closeAndSmoothPaths } from '@/lib/drawCloseSmooth';
+import { removeOverlaps } from '@/lib/drawDedupe';
 import { splitObjectsWithLines, splitLineForBox, symmetricCuts } from '@/lib/drawDividers';
 import DrawSplitPanel from '@/components/datasheet/DrawSplitPanel';
 import ContourObjectsList from '@/components/datasheet/ContourObjectsList';
@@ -835,9 +837,95 @@ export default function DatasheetConstructor() {
     setDxfTemplates((prev) => prev.filter((x) => x.id !== t.id));
     try { await base44.entities.DxfTemplate.delete(t.id); } catch (e) { notify(tr("Не удалось удалить: ") + (e.message || e), "error"); loadDxfTemplates(); }
   };
+  // Готовый шаблон из DXF-текста (контуры в мм) → нормализованная запись.
+  const templateRecord = (dxfText, name) => {
+    const result = readTemplateDxf(dxfText);
+    const dxf = buildDxf(templateFigureData(result, name));
+    if (dxf.length > DXF_TEMPLATE_LIMIT) throw new Error(tr("Контур слишком подробный для шаблона. Упростите его («Замкнуть и сгладить»)."));
+    return { name, dxf, width: Math.round(result.width * 10) / 10, height: Math.round(result.height * 10) / 10 };
+  };
+  // «Загрузить DXF» в блоке шаблонов: каждый файл — отдельный шаблон с именем файла.
+  const importTemplateFiles = async (files) => {
+    let ok = 0;
+    const errors = [];
+    for (const file of files) {
+      const name = file.name.replace(/\.(dxf|dwg)$/i, "");
+      if (/\.dwg$/i.test(file.name)) { errors.push(tr("«{0}»: DWG пока не поддерживается — сохраните как DXF.", file.name)); continue; }
+      try {
+        const text = await file.text();
+        const result = importDxf(text, "auto");
+        if (result.open) throw new Error(tr("{0} Откройте файл через «Импорт», исправьте в «Рисовании» и нажмите «Из рисунка».", result.reason || tr("Есть незамкнутые линии.")));
+        await base44.entities.DxfTemplate.create(templateRecord(buildDxf(templateFigureData(result, name)), name));
+        ok++;
+      } catch (e) {
+        errors.push(`«${file.name}»: ${e.message || e}`);
+      }
+    }
+    if (ok) await loadDxfTemplates();
+    if (ok) notify(tr("Добавлено в «Готовые шаблоны»: {0}.", ok), "success");
+    if (errors.length) notify(errors.join("\n"), "error");
+  };
+  // Замкнутые контуры рисунка → DXF для шаблона.
+  const drawingTemplateDxf = () => {
+    const closed = drawObjects.filter((o) => !o.hidden && (o.closed || o.ellipse));
+    if (!closed.length) throw new Error(tr("В рисунке нет замкнутых контуров. Замкните их («Замкнуть и сгладить»)."));
+    return buildDrawDxf(closed);
+  };
+  // «Из рисунка»: новый шаблон из замкнутых контуров текущего рисунка.
+  const templateFromDrawing = async () => {
+    if (!drawMode) { notify(tr("Перейдите в «Рисование»: шаблон берётся из замкнутых контуров рисунка."), "info"); return; }
+    let dxfText;
+    try { dxfText = drawingTemplateDxf(); } catch (e) { notify(e.message || String(e), "error"); return; }
+    const name = await promptDialog({ title: tr("Новый шаблон из рисунка"), description: tr("Название шаблона — так он будет виден в «Готовых шаблонах»."), defaultValue: sheets.find((x) => x.id === currentSheetId)?.name || tr("Шаблон"), confirmText: tr("Сохранить") });
+    if (!name || !name.trim()) return;
+    try {
+      await base44.entities.DxfTemplate.create(templateRecord(dxfText, name.trim()));
+      await loadDxfTemplates();
+      notify(tr("Шаблон «{0}» сохранён в «Готовые шаблоны».", name.trim()), "success");
+    } catch (e) {
+      notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
+    }
+  };
+  // Изменить форму шаблона: он открывается на новой вкладке в «Рисовании»,
+  // сверху — «Сохранить шаблон» / «Отмена».
+  const [templateEdit, setTemplateEdit] = useState(null);
+  const editTemplate = (template, name, user) => {
+    let objs;
+    try {
+      const result = readTemplateDxf(template.dxf);
+      objs = figuresToObjects([makeFigure({ ...DEFAULT_DATA, ...templateFigureData(result, name) })]);
+    } catch (e) {
+      notify(tr("Не удалось прочитать шаблон: ") + (e.message || e), "error");
+      return;
+    }
+    const snap = { ...emptySnap(), viewMode: "draw", drawObjects: objs };
+    const sheet = newSheet(currentBookId, { name: tr("Шаблон: {0}", name), auto: false, snap });
+    goToSheet(sheet.id, [...sheets, sheet]);
+    setTemplateEdit({ sheetId: sheet.id, name, user, id: template.id });
+  };
+  const saveTemplateEdit = async () => {
+    if (!templateEdit) return;
+    try {
+      const rec = templateRecord(drawingTemplateDxf(), templateEdit.name);
+      if (templateEdit.user) await base44.entities.DxfTemplate.update(templateEdit.id, rec);
+      else {
+        // Встроенный шаблон: изменённый становится своим, встроенный убирается
+        // (вернуть — «восстановить» под списком).
+        await base44.entities.DxfTemplate.create(rec);
+        await savePreset(templateEdit.id, { deleted: true });
+      }
+      await loadDxfTemplates();
+      notify(tr("Шаблон «{0}» обновлён.", templateEdit.name), "success");
+      setTemplateEdit(null);
+    } catch (e) {
+      notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
+    }
+  };
+
   const builtinProps = {
     presets, onRename: renamePreset, onDelete: deletePreset, onRestoreDeleted: restorePresets,
     userTemplates: dxfTemplates, onRenameUser: renameDxfTemplate, onDeleteUser: deleteDxfTemplate,
+    onEdit: editTemplate, onImportFiles: importTemplateFiles, onFromDrawing: templateFromDrawing,
   };
 
   // Сохранение в режиме рисования: рисунок уходит одним шаблоном в группу
@@ -1798,6 +1886,9 @@ export default function DatasheetConstructor() {
   const handleDrawExport = async ({ scope, formats }) => {
     if (scope === "book") { await handleExportBook(formats); return; }
     if (formats.dxf) exportDrawDxf();
+    if (formats.plt) {
+      try { savePltFile(buildPltDraw(drawObjects), `datasheet_${data.model || "draw"}.plt`); } catch (e) { notify(tr("Ошибка экспорта: ") + (e.message || e), "error"); }
+    }
     if (formats.pdf) await exportDrawPdf();
     if (formats.xlsx) {
       try { await exportSheetsXlsx(false, `datasheet_${data.model || "draw"}`); } catch (e) { notify(tr("Ошибка экспорта: ") + (e.message || e), "error"); }
@@ -2497,6 +2588,21 @@ export default function DatasheetConstructor() {
     }
   }, [drawObjects, drawSelectedIds]);
 
+  // «Объединить → Убрать наложения»: совпадающие линии — одной линией.
+  const handleRemoveOverlaps = useCallback(() => {
+    try {
+      const result = removeOverlaps(drawObjects, drawSelectedIds);
+      if (!result) { notify(tr("Нет объектов для обработки."), "info"); return; }
+      if (!result.removed) { notify(tr("Наложенных линий не найдено."), "info"); return; }
+      setDrawObjects(result.objects);
+      setDrawSelectedIds(result.created);
+      setDrawSelectedVertex(null);
+      notify(tr("Убрано наложений: {0}. Объектов было {1}, стало {2}.", result.removed, result.before, result.created.length), "success");
+    } catch (e) {
+      notify(tr("Не удалось убрать наложения") + ": " + (e.message || e), "error");
+    }
+  }, [drawObjects, drawSelectedIds]);
+
   // «Замкнуть и сгладить»: выделенные объекты (без выделения — все незамкнутые).
   const handleCloseSmooth = useCallback(({ tol = 1, close = true, precision = 0.05 } = {}) => {
     const targets = drawSelectedIds.length
@@ -2829,7 +2935,7 @@ export default function DatasheetConstructor() {
                       ? tr("Замкнутых областей в рисунке: {0} — столько фигур будет в модели.", drawRegionCount)
                       : tr("В рисунке нет замкнутых областей.")}
                   </p>
-                  <ExportMenu formats={["dxf", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
+                  <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
                 </div>
                 <div className="border-t border-zinc-200 pt-3">
                   <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
@@ -3293,6 +3399,13 @@ export default function DatasheetConstructor() {
             onCalibrateCancel={() => setBgCalibrating(false)}
             onAskAi={askAiAboutBg}
           />
+          {drawMode && templateEdit && templateEdit.sheetId === currentSheetId && (
+            <div className="absolute left-1/2 top-2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-md border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs text-blue-900 shadow">
+              <span>{tr("Редактирование шаблона «{0}»", templateEdit.name)}</span>
+              <button type="button" onClick={saveTemplateEdit} className="rounded bg-blue-600 px-2 py-1 font-medium text-white hover:bg-blue-700">{tr("Сохранить шаблон")}</button>
+              <button type="button" onClick={() => setTemplateEdit(null)} className="rounded px-2 py-1 hover:bg-blue-100">{tr("Отмена")}</button>
+            </div>
+          )}
           {drawMode && (
             <>
               <ToolHint tool={drawTool} />
@@ -3318,6 +3431,7 @@ export default function DatasheetConstructor() {
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
                 onUnion={handleUnionObjects}
+                onRemoveOverlaps={handleRemoveOverlaps}
                 onCloseSmooth={handleCloseSmooth}
                 closeCount={drawSelectedIds.length}
                 openCount={drawObjects.filter((o) => !o.closed).length}
@@ -3398,7 +3512,7 @@ export default function DatasheetConstructor() {
                     : tr("В рисунке нет замкнутых областей.")}
                 </p>
                 <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground pt-1">{tr("Экспорт всего видимого")}</div>
-                <ExportMenu formats={["dxf", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
+                <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
                 <p className="text-[11px] leading-tight text-zinc-500">
                   {tr("В файл уходят все видимые контуры и отрезки как независимые объекты.")}
                 </p>

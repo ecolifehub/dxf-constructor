@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
+import { FilePlus2, PenLine } from "lucide-react";
 import { builtinDxfTemplates } from "@/lib/dxfTemplates";
 import { tr } from "@/lib/i18n";
 import { useHiddenItems } from "@/hooks/use-hidden-items";
@@ -13,7 +14,8 @@ export function builtinName(template, presets = {}) {
 // Щелчок кладёт шаблон на текущий лист. Переименование и удаление — общие для
 // всех (встроенные — через «Preset», загруженные — сама запись DxfTemplate),
 // скрытие — только в этом браузере.
-export default function BuiltinTemplateList({ onLoad, presets = {}, onRename, onDelete, onRestoreDeleted, userTemplates = [], onRenameUser, onDeleteUser }) {
+export default function BuiltinTemplateList({ onLoad, presets = {}, onRename, onDelete, onRestoreDeleted, userTemplates = [], onRenameUser, onDeleteUser, onEdit, onImportFiles, onFromDrawing }) {
+  const fileRef = useRef(null);
   const hid = useHiddenItems("builtin");
   const [editing, setEditing] = useState(null);
   const builtins = builtinDxfTemplates();
@@ -59,6 +61,8 @@ export default function BuiltinTemplateList({ onLoad, presets = {}, onRename, on
                   className="absolute right-0.5 top-0.5 rounded bg-white/95"
                   hidden={hidden}
                   onRename={(it.user ? onRenameUser : onRename) ? () => setEditing(it.key) : null}
+                  onEdit={onEdit ? () => onEdit(it.template, it.name, it.user) : null}
+                  editTitle={tr("Изменить форму: шаблон откроется в «Рисовании» на новой вкладке")}
                   onToggleHidden={() => (hidden ? hid.unhide(it.key) : hid.hide(it.key))}
                   onDelete={(it.user ? onDeleteUser : onDelete) ? () => (it.user ? onDeleteUser : onDelete)(it.template, it.name) : null}
                   deleteTitle={it.user ? tr("Удалить шаблон для всех") : tr("Удалить для всех (можно восстановить)")}
@@ -69,7 +73,24 @@ export default function BuiltinTemplateList({ onLoad, presets = {}, onRename, on
         })}
       </div>
       {!visible.length && <div className="py-2 text-center text-[11px] text-zinc-400">{tr("Все готовые шаблоны скрыты.")}</div>}
-      <p className="mt-1.5 text-[10px] leading-snug text-zinc-400">{tr("Шаблоны хранятся как DXF. Свой шаблон — «Импорт» → «Сохранить в шаблоны».")}</p>
+      {(onImportFiles || onFromDrawing) && (
+        <div className="mt-1.5 flex gap-1.5">
+          {onImportFiles && (
+            <>
+              <input ref={fileRef} type="file" accept=".dxf,.dwg" multiple className="hidden" onChange={(e) => { const files = [...(e.target.files || [])]; e.target.value = ""; if (files.length) onImportFiles(files); }} />
+              <button type="button" onClick={() => fileRef.current?.click()} className="flex flex-1 items-center justify-center gap-1 rounded-md border border-dashed border-zinc-300 px-2 py-1 text-[11px] text-zinc-600 hover:border-zinc-400 hover:bg-zinc-50" title={tr("Загрузить один или несколько DXF в шаблоны")}>
+                <FilePlus2 className="h-3.5 w-3.5" /> {tr("Загрузить DXF")}
+              </button>
+            </>
+          )}
+          {onFromDrawing && (
+            <button type="button" onClick={onFromDrawing} className="flex flex-1 items-center justify-center gap-1 rounded-md border border-dashed border-zinc-300 px-2 py-1 text-[11px] text-zinc-600 hover:border-zinc-400 hover:bg-zinc-50" title={tr("Замкнутые контуры текущего рисунка — новым шаблоном")}>
+              <PenLine className="h-3.5 w-3.5" /> {tr("Из рисунка")}
+            </button>
+          )}
+        </div>
+      )}
+      <p className="mt-1.5 text-[10px] leading-snug text-zinc-400">{tr("Шаблоны хранятся как DXF. Щелчок — на лист; значок пера — изменить форму в «Рисовании».")}</p>
       <HiddenFooter
         count={hid.countIn(items.map((it) => it.key))}
         show={hid.showHidden}

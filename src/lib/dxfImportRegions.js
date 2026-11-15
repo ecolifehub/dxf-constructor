@@ -26,9 +26,18 @@ export function importPathsToRegions(paths, label = 'DXF') {
     ring.pop();
     rings.push(normalizeRing(ring));
   }
+  // Вырожденные контуры (нулевая площадь: линия туда-обратно, точка) не мешают
+  // импорту — они просто отбрасываются.
+  const good = rings.filter((r) => r.length >= 3 && Math.abs(area(r)) >= 1e-6);
+  rings.length = 0;
+  rings.push(...good);
   if (!rings.length) throw Object.assign(new Error(tr("В {0} не найдены замкнутые контуры для работы с материалом.", label)), { code: "open" });
-  if (rings.some((r) => r.length < 3 || Math.abs(area(r)) < 1e-6)) throw new Error(tr("В файле есть вырожденные контуры с нулевой площадью."));
-  validateDxfRings(rings);
+  try {
+    validateDxfRings(rings);
+  } catch (err) {
+    // Пересекающиеся / касающиеся контуры — тоже в «Рисование», там их можно поправить.
+    throw Object.assign(err, { code: "open" });
+  }
   const entries = rings.map((ring) => ({ ring, size: Math.abs(area(ring)), parent: null, depth: 0 })).sort((a, b) => b.size - a.size);
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];

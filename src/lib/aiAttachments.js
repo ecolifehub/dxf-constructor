@@ -87,6 +87,10 @@ const ringPoints = (ring) => ring.map((p) => (p.bulge ? { x: round(p.x), y: roun
 // Контуры CAD-файла → действия draw_add (замкнутые контуры по центру листа).
 export function cadToActions(result) {
   const actions = [];
+  // Незамкнутый чертёж (импорт «в Рисование») — линии как есть.
+  for (const p of result.drawPaths || []) {
+    if (p.points?.length >= 2) actions.push({ type: "draw_add", shape: "polyline", points: ringPoints(p.points), closed: !!p.closed });
+  }
   for (const polygon of result.custom_contour?.polygons || []) {
     for (const ring of [polygon.outer, ...(polygon.holes || [])]) {
       if (ring && ring.length >= 2) actions.push({ type: "draw_add", shape: "polyline", points: ringPoints(ring), closed: true });

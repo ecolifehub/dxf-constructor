@@ -11,6 +11,7 @@ export default function DxfImportReport({ result, workPlane, expand, onExpand })
     {result.open ? (
       <div className="space-y-1 rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
         <div className="font-medium">{tr("Незамкнутых контуров: {0} (всего объектов: {1})", result.openCount, result.drawPaths.length)}</div>
+        {result.reason && <p className="text-amber-800/80">{result.reason}</p>}
         <p>{tr("Чертёж откроется в «Рисовании» как есть, дуги останутся дугами. Замкните контуры инструментом «Замкнуть и сгладить», затем «Применить к модели».")}</p>
       </div>
     ) : (
