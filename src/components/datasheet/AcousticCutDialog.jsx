@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
 import { evalNumber } from "@/lib/calc";
-import { BOX_FIELDS, DEFAULT_BOX, THICKNESSES, TOOLS, buildBoxNet, buildCutDxf, buildCutPlt, cutSummary, cutTable, foldMatrices, pieceSolid, validateBox } from "@/lib/acousticCut";
+import { BOX_FIELDS, DEFAULT_BOX, FACE_IDS, FACE_LABELS, THICKNESSES, TOOLS, buildBoxNet, buildCutDxf, buildCutPlt, cutSummary, cutTable, foldMatrices, pieceSolid, validateBox } from "@/lib/acousticCut";
 
 const TOOL_COLOR = { straight: "#dc2626", bevel: "#16a34a", vgroove: "#2563eb" };
 
@@ -114,11 +114,11 @@ function NetView({ net }) {
 
 export default function AcousticCutDialog({ open, onOpenChange }) {
   const [vals, setVals] = useState({});
-  const [opt, setOpt] = useState({ lids: DEFAULT_BOX.lids, vJoint: DEFAULT_BOX.vJoint, lidHinge: DEFAULT_BOX.lidHinge, seam: DEFAULT_BOX.seam, lidJoin: DEFAULT_BOX.lidJoin, passes: DEFAULT_BOX.passes });
+  const [opt, setOpt] = useState({ faces: DEFAULT_BOX.faces, layout: DEFAULT_BOX.layout, rim: DEFAULT_BOX.rim, vJoint: DEFAULT_BOX.vJoint, lidHinge: DEFAULT_BOX.lidHinge, seam: DEFAULT_BOX.seam, lidJoin: DEFAULT_BOX.lidJoin, passes: DEFAULT_BOX.passes });
   const [k, setK] = useState(1);
   const get = (key) => vals[key] ?? String(DEFAULT_BOX[key]);
   const num = (key) => { const n = evalNumber(get(key)); return Number.isFinite(n) ? n : NaN; };
-  const v = { A: num("A"), B: num("B"), H: num("H"), t: num("t"), r: num("r"), ...opt };
+  const v = { A: num("A"), B: num("B"), H: num("H"), t: num("t"), r: num("r"), rimAngle: num("rimAngle"), ...opt };
   const error = validateBox(v);
   const net = useMemo(() => (error ? null : buildBoxNet(v)), [error, v.A, v.B, v.H, v.t, v.r, opt]); // eslint-disable-line react-hooks/exhaustive-deps
   const sum = net ? cutSummary(net) : null;
@@ -157,12 +157,20 @@ export default function AcousticCutDialog({ open, onOpenChange }) {
             <Num id="t" label="Толщина (вручную)" />
             <Num id="r" label="Остаток шарнира" />
             <div className="space-y-1.5 border-t border-zinc-100 pt-2">
-              <Choice id="lids" label="Крышки" options={[[0, "нет"], [1, "низ"], [2, "низ+верх"]]} />
-              <Choice id="vJoint" label="Углы стенок" options={[["fold", "сгиб"], ["miter", "ус 45°"]]} />
+              <div className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">{tr("Грани (нажмите, чтобы убрать)")}</div>
+              <div className="flex flex-wrap gap-1">
+                {FACE_IDS.map((id) => (
+                  <button key={id} type="button" onClick={() => setOpt((s) => ({ ...s, faces: { ...s.faces, [id]: !s.faces[id] } }))} className={`rounded border px-2 py-0.5 text-xs ${opt.faces[id] ? "border-zinc-900 bg-zinc-900 text-white" : "border-dashed border-zinc-300 text-zinc-400 line-through"}`}>{tr(FACE_LABELS[id])}</button>
+                ))}
+              </div>
+              <Choice id="layout" label="Раскрой" options={[["strip", "выкройка"], ["separate", "отдельные панели"]]} />
+              <Choice id="rim" label="Открытые края" options={[["straight", "прямой рез"], ["bevel", "под углом"]]} />
+              {opt.rim === "bevel" && <Num id="rimAngle" label="Угол реза края" unit="°" />}
+              {opt.layout === "strip" && <Choice id="vJoint" label="Углы стенок" options={[["fold", "сгиб"], ["miter", "ус 45°"]]} />}
               <Choice id="seam" label="Замыкающий шов" options={[["miter", "ус 45°"], ["butt", "прямой"]]} />
-              <Choice id="lidJoin" label="Тип крышек" options={[["miter", "ус, на шарнире"], ["butt", "вставные"]]} />
-              {opt.lidJoin === "miter" && opt.lids > 0 && <Choice id="lidHinge" label="Шарнир крышки" options={[["fold", "сгиб"], ["miter", "ус 45°"]]} />}
-              <Choice id="passes" label="Паз 90° ножом" options={[[2, "один нож ×2"], [1, "два ножа"]]} />
+              <Choice id="lidJoin" label="Тип крышек" options={[["miter", "ус 45°"], ["butt", "вставные"]]} />
+              {opt.layout === "strip" && opt.lidJoin === "miter" && <Choice id="lidHinge" label="Шарнир крышки" options={[["fold", "сгиб"], ["miter", "ус 45°"]]} />}
+              {opt.layout === "strip" && <Choice id="passes" label="Паз 90° ножом" options={[[2, "один нож ×2"], [1, "два ножа"]]} />}
             </div>
             <div className="rounded-md bg-zinc-50 px-2.5 py-1.5 text-[11px] text-zinc-500">{tr("Лист лежит наружной стороной вниз, нож входит сверху. Линии реза — на верхней (внутренней) поверхности. «Остаток» — тонкий слой наружной стороны, который остаётся в пазу и работает шарниром.")}</div>
           </div>

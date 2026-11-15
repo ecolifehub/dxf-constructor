@@ -94,3 +94,66 @@ test('проверка параметров', () => {
   assert.ok(m.validateBox({ ...base, r: 12 }));
   assert.ok(m.validateBox({ ...base, A: 20 }));
 });
+
+const inBox = (net, v, k = 1) => {
+  const M = m.foldMatrices(net, k);
+  for (const p of net.pieces) for (const c of m.pieceSolid(p, v.t).bottom) {
+    const [x, y, z] = m.applyM(M[p.id], c);
+    assert.ok(x > -1e-6 && x < v.A + 1e-6 && y > -1e-6 && y < v.H + 1e-6 && z > -1e-6 && z < v.B + 1e-6, `${p.id} (${x},${y},${z})`);
+  }
+};
+
+test('убранная грань: на открытых краях прямой рез, косых нет', () => {
+  const v = { ...base, lids: 0, faces: { W1: true, W2: true, W3: true, W4: false, BOT: false, TOP: false }, seam: 'miter' };
+  const net = m.buildBoxNet(v);
+  assert.equal(net.pieces.length, 3);
+  assert.equal(net.lines.filter((l) => l.tool === 'bevel').length, 0);
+  inBox(net, v);
+  // W3 края к убранной W4 — прямой рез
+  assert.equal(net.pieces.find((p) => p.id === 'W3').edges.r.kind, 'straight');
+  assert.equal(net.pieces.find((p) => p.id === 'W1').edges.l.kind, 'straight');
+});
+
+test('открытый край под заданным углом: косой рез со смещением t·tg(угол)', () => {
+  const v = { ...base, lids: 0, rim: 'bevel', rimAngle: 30 };
+  const net = m.buildBoxNet(v);
+  const b = net.lines.filter((l) => l.tool === 'bevel' && l.angle === 30);
+  assert.ok(b.length > 0);
+  const w1 = net.pieces.find((p) => p.id === 'W1');
+  assert.ok(Math.abs(w1.inset.t - 12 * Math.tan(Math.PI / 6)) < 1e-9);
+  assert.ok(m.layerOf(b[0]).startsWith('CUT_BEVEL_30_'));
+  assert.ok(m.validateBox({ ...v, rimAngle: 85 }));
+});
+
+test('убрана W2: полоса распадается на части, сборка всё равно в параллелепипеде', () => {
+  const v = { ...base, faces: { W2: false } };
+  const net = m.buildBoxNet(v);
+  assert.equal(net.pieces.length, 5);
+  inBox(net, v, 1);
+  const rects = net.pieces.map((p) => p.rect);
+  for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+    const a = rects[i], b = rects[j];
+    assert.ok(a.x1 <= b.x0 + 1e-6 || b.x1 <= a.x0 + 1e-6 || a.y1 <= b.y0 + 1e-6 || b.y1 <= a.y0 + 1e-6, `перекрытие ${i} ${j}`);
+  }
+});
+
+test('отдельные панели под углом: нет пазов, все стыки усы, детали не пересекаются, сборка верна', () => {
+  const v = { ...base, layout: 'separate' };
+  const net = m.buildBoxNet(v);
+  assert.equal(net.pieces.length, 6);
+  assert.equal(net.lines.filter((l) => l.tool === 'vgroove').length, 0);
+  assert.equal(net.hinges.length, 0);
+  for (const p of net.pieces) assert.ok(['l', 'r', 'b', 't'].every((s) => p.edges[s].kind === 'miter'), p.id);
+  // 6 деталей × 4 косых края
+  assert.equal(net.lines.filter((l) => l.tool === 'bevel').length, 24);
+  inBox(net, v, 1);
+  const rects = net.pieces.map((p) => p.rect);
+  for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+    const a = rects[i], b = rects[j];
+    assert.ok(a.x1 <= b.x0 + 1e-6 || b.x1 <= a.x0 + 1e-6 || a.y1 <= b.y0 + 1e-6 || b.y1 <= a.y0 + 1e-6);
+  }
+});
+
+test('нужна хотя бы одна грань', () => {
+  assert.ok(m.validateBox({ ...base, faces: { W1: false, W2: false, W3: false, W4: false, BOT: false, TOP: false } }));
+});

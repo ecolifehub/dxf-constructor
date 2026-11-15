@@ -14,9 +14,10 @@ export const TOOLS = {
 };
 export const THICKNESSES = [6, 9, 12, 18];
 export const BOX_FIELDS = [["A", "Длина (A)", 400], ["B", "Глубина (B)", 300], ["H", "Высота (H)", 200]];
-export const DEFAULT_BOX = { A: 400, B: 300, H: 200, t: 12, r: 1, lids: 0, vJoint: "fold", lidHinge: "fold", seam: "miter", lidJoin: "miter", passes: 2 };
+export const DEFAULT_BOX = { A: 400, B: 300, H: 200, t: 12, r: 1, lids: 0, faces: { W1: true, W2: true, W3: true, W4: true, BOT: false, TOP: false }, layout: "strip", rim: "straight", rimAngle: 45, vJoint: "fold", lidHinge: "fold", seam: "miter", lidJoin: "miter", passes: 2 };
 
 const EPS = 1e-6;
+const t_over = (v) => v.t * Math.tan((v.rimAngle * Math.PI) / 180) >= Math.min(v.A, v.B, v.H) / 2;
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
 export function validateBox(v) {
@@ -24,7 +25,10 @@ export function validateBox(v) {
   if (bad) return "Введите положительное число";
   if (!(Number.isFinite(v.r) && v.r >= 0)) return "Введите положительное число";
   if (v.r >= v.t) return "Остаток шарнира должен быть меньше толщины панели";
-  if (![0, 1, 2].includes(v.lids)) return "Введите положительное число";
+  if (!v.faces && ![0, 1, 2].includes(v.lids)) return "Введите положительное число";
+  if (!FACE_IDS.some((id) => facesOf(v)[id])) return "Оставьте хотя бы одну грань";
+  if (v.rim === "bevel" && !(v.rimAngle > 0 && v.rimAngle < 80)) return "Угол реза — от 1° до 79°";
+  if (v.rim === "bevel" && t_over(v)) return "Угол слишком велик для такой толщины";
   if (Math.min(v.A, v.B, v.H) <= 2 * v.t + 1) return "Размеры слишком малы для такой толщины панели";
   return "";
 }
@@ -32,66 +36,104 @@ export function validateBox(v) {
 // Паз под сгиб: глубина d = t − r (по Z), смещение линий от оси сгиба на поверхности = d·tan(φ/2).
 export const grooveOffset = (t, r, foldDeg = 90) => r3((t - r) * Math.tan((foldDeg * Math.PI) / 360));
 
+export const FACE_IDS = ["W1", "W2", "W3", "W4", "BOT", "TOP"];
+export const FACE_LABELS = { W1: "Перед", W2: "Правая", W3: "Зад", W4: "Левая", BOT: "Дно", TOP: "Крышка" };
+// Какие грани есть: явный набор faces или старое поле lids (0 — без крышек, 1 — дно, 2 — дно и верх).
+export function facesOf(v) {
+  if (v.faces) return Object.fromEntries(FACE_IDS.map((id) => [id, v.faces[id] !== false]));
+  return { W1: true, W2: true, W3: true, W4: true, BOT: v.lids >= 1, TOP: v.lids === 2 };
+}
+// Соседи по краям: грань → сторона развёртки → (грань, шарнирный ли стык в полосе).
+const NEIGHBOR = {
+  W1: { l: "W4", r: "W2", b: "BOT", t: "TOP" }, W2: { l: "W1", r: "W3", b: "BOT", t: "TOP" },
+  W3: { l: "W2", r: "W4", b: "BOT", t: "TOP" }, W4: { l: "W3", r: "W1", b: "BOT", t: "TOP" },
+  BOT: { t: "W1", l: "W4", r: "W2", b: "W3" }, TOP: { b: "W1", l: "W4", r: "W2", t: "W3" },
+};
+const tanDeg = (a) => Math.tan((a * Math.PI) / 180);
+
 // Развёртка коробки: детали (наружная грань лежит в плоскости развёртки), шарниры, линии реза.
+// v.layout: "strip" — детали на сгибах/усах остаются в одной выкройке; "separate" — отдельные панели
+// под углом (склейка). Убранные грани: открытые края — прямой рез или косой под углом rimAngle.
 export function buildBoxNet(v) {
   const { A, B, H, t, r } = v;
-  const d = grooveOffset(t, r);
+  const on = facesOf(v);
+  const separate = v.layout === "separate";
+  const rimEdge = v.rim === "bevel" ? { kind: "bevel", a: Number(v.rimAngle) || 45 } : { kind: "straight" };
   const lidsHinged = v.lidJoin === "miter";
-  const widths = [A, B, A, v.seam === "butt" ? B - t : B];
-  const pieces = [];
-  const hinges = []; // {a, b, axis: "v"|"h", pos, r}
-  const hingeKind = (j) => (j === "fold" ? r : 0);
-  let x = 0;
-  widths.forEach((w, i) => {
-    pieces.push({ id: `W${i + 1}`, label: `W${i + 1}`, kind: "wall", rect: { x0: x, y0: 0, x1: x + w, y1: H }, edges: {} });
-    x += w;
+  const w4 = v.seam === "butt" && on.W1 ? B - t : B;
+  const vr = {
+    W1: { x0: 0, y0: 0, x1: A, y1: H }, W2: { x0: A, y0: 0, x1: A + B, y1: H }, W3: { x0: A + B, y0: 0, x1: 2 * A + B, y1: H },
+    W4: { x0: 2 * A + B, y0: 0, x1: 2 * A + B + w4, y1: H }, BOT: { x0: 0, y0: -B, x1: A, y1: 0 }, TOP: { x0: 0, y0: H, x1: A, y1: H + B },
+  };
+  const hingeR = (j) => (j === "fold" ? r : 0);
+  const loose = (id) => !lidsHinged && (id === "BOT" || id === "TOP");
+  const ids = FACE_IDS.filter((id) => on[id]);
+  // Тип края детали id со стороны s.
+  const kindOf = (id, s) => {
+    const n = NEIGHBOR[id][s];
+    if (!on[n]) return rimEdge;
+    if (loose(id) || loose(n)) return { kind: "straight" };
+    const wallChain = id[0] === "W" && n[0] === "W" && ((id === "W1" && n === "W2") || (id === "W2" && n === "W1") || (id === "W2" && n === "W3") || (id === "W3" && n === "W2") || (id === "W3" && n === "W4") || (id === "W4" && n === "W3"));
+    if (wallChain) return separate ? { kind: "miter" } : { kind: "hinge", r: hingeR(v.vJoint), with: n };
+    if ((id === "W1" && n === "W4") || (id === "W4" && n === "W1")) return v.seam === "butt" ? { kind: "straight" } : { kind: "miter" };
+    if (id[0] === "W" && n[0] === "W") return { kind: "miter" };
+    if ((id === "W1" && (n === "BOT" || n === "TOP")) || (n === "W1" && (id === "BOT" || id === "TOP"))) return separate ? { kind: "miter" } : { kind: "hinge", r: hingeR(v.lidHinge), with: n };
+    return { kind: "miter" };
+  };
+  const pieces = ids.map((id) => {
+    const q = vr[id];
+    const edges = {};
+    for (const sd of ["l", "r", "b", "t"]) edges[sd] = NEIGHBOR[id][sd] ? kindOf(id, sd) : { kind: "straight" };
+    return { id, label: id, kind: id[0] === "W" ? "wall" : "lid", loose: loose(id), vrect: { ...q }, rect: { ...q }, shift: [0, 0], edges };
   });
   const P = (id) => pieces.find((p) => p.id === id);
-  // Вертикальные стыки полосы.
-  for (let i = 1; i <= 3; i++) {
-    const rr = hingeKind(v.vJoint);
-    P(`W${i}`).edges.r = { kind: "hinge", r: rr };
-    P(`W${i + 1}`).edges.l = { kind: "hinge", r: rr };
-    hinges.push({ a: `W${i}`, b: `W${i + 1}`, axis: "v", pos: P(`W${i}`).rect.x1, r: rr });
+  // Вставные крышки (прямой рез): (A−2t)×(B−2t), размещаются под выкройкой.
+  const lw = A - 2 * t, lh = B - 2 * t, gap = 10;
+  // Связные группы по сгибам: группа двигается как целое.
+  const hingePairs = [];
+  for (const p of pieces) for (const sd of ["l", "r", "b", "t"]) if (p.edges[sd].kind === "hinge" && p.id < p.edges[sd].with) hingePairs.push([p.id, p.edges[sd].with]);
+  const comp = {};
+  for (const p of pieces) comp[p.id] = p.id;
+  const find = (x) => (comp[x] === x ? x : (comp[x] = find(comp[x])));
+  for (const [a, b] of hingePairs) comp[find(a)] = find(b);
+  const groups = {};
+  for (const p of pieces) if (!p.loose) (groups[find(p.id)] ||= []).push(p);
+  const baseY = Math.min(0, ...pieces.filter((p) => !p.loose).map((p) => p.vrect.y0));
+  let cursor = 0;
+  for (const g of Object.values(groups).sort((p, q) => Math.min(...p.map((x) => x.vrect.x0)) - Math.min(...q.map((x) => x.vrect.x0)))) {
+    const bx0 = Math.min(...g.map((x) => x.vrect.x0)), bx1 = Math.max(...g.map((x) => x.vrect.x1)), by0 = Math.min(...g.map((x) => x.vrect.y0));
+    const sh = [cursor - bx0, baseY - by0];
+    for (const p of g) { p.shift = sh; p.rect = { x0: p.vrect.x0 + sh[0], x1: p.vrect.x1 + sh[0], y0: p.vrect.y0 + sh[1], y1: p.vrect.y1 + sh[1] }; }
+    cursor += bx1 - bx0 + gap;
   }
-  // Шов замыкания (W4 → W1).
-  const seamKind = v.seam === "butt" ? "straight" : "miter";
-  P("W1").edges.l = { kind: seamKind };
-  P("W4").edges.r = { kind: seamKind };
-  // Крышки: низ и верх.
-  const topLid = v.lids === 2, botLid = v.lids >= 1;
-  if (lidsHinged) {
-    if (botLid) {
-      pieces.push({ id: "BOT", label: "BOT", kind: "lid", rect: { x0: 0, y0: -B, x1: A, y1: 0 }, edges: { l: { kind: "miter" }, r: { kind: "miter" }, b: { kind: "miter" }, t: { kind: "hinge", r: hingeKind(v.lidHinge) } } });
-      P("W1").edges.b = { kind: "hinge", r: hingeKind(v.lidHinge) };
-      hinges.push({ a: "W1", b: "BOT", axis: "h", pos: 0, r: hingeKind(v.lidHinge) });
-      for (const id of ["W2", "W3", "W4"]) P(id).edges.b = { kind: "miter" };
-    }
-    if (topLid) {
-      pieces.push({ id: "TOP", label: "TOP", kind: "lid", rect: { x0: 0, y0: H, x1: A, y1: H + B }, edges: { l: { kind: "miter" }, r: { kind: "miter" }, t: { kind: "miter" }, b: { kind: "hinge", r: hingeKind(v.lidHinge) } } });
-      P("W1").edges.t = { kind: "hinge", r: hingeKind(v.lidHinge) };
-      hinges.push({ a: "W1", b: "TOP", axis: "h", pos: H, r: hingeKind(v.lidHinge) });
-      for (const id of ["W2", "W3", "W4"]) P(id).edges.t = { kind: "miter" };
-    }
-  } else if (botLid || topLid) {
-    // Крышки вставляются внутрь стенок (прямой рез): отдельные детали под полосой.
-    const lw = A - 2 * t, lh = B - 2 * t, gap = 10;
-    const place = (id, i) => pieces.push({ id, label: id, kind: "lid", loose: true, rect: { x0: i * (lw + gap), y0: -gap - lh, x1: i * (lw + gap) + lw, y1: -gap }, edges: { l: { kind: "straight" }, r: { kind: "straight" }, b: { kind: "straight" }, t: { kind: "straight" } } });
-    if (botLid) place("BOT", 0);
-    if (topLid) place("TOP", botLid ? 1 : 0);
+  let lx = 0;
+  for (const id of ["BOT", "TOP"]) {
+    const p = P(id);
+    if (!p || !p.loose) continue;
+    p.rect = { x0: lx, y0: baseY - gap - lh, x1: lx + lw, y1: baseY - gap };
+    p.vrect = { ...p.rect };
+    lx += lw + gap;
   }
-  // Свободные края без назначения — прямой рез.
-  for (const p of pieces) for (const s of ["l", "r", "b", "t"]) if (!p.edges[s]) p.edges[s] = { kind: "straight" };
+  const hinges = [];
+  for (const [a, b] of hingePairs) {
+    const pa = P(a), pb = P(b);
+    const sd = ["l", "r", "b", "t"].find((k) => pa.edges[k].kind === "hinge" && pa.edges[k].with === b);
+    const axis = sd === "l" || sd === "r" ? "v" : "h";
+    const pos = sd === "r" ? pa.rect.x1 : sd === "l" ? pa.rect.x0 : sd === "t" ? pa.rect.y1 : pa.rect.y0;
+    hinges.push({ a, b, axis, pos, r: pa.edges[sd].r });
+    void pb;
+  }
   // Врезка сверху: отступ верхнего контура от наружного.
-  const inset = (e) => (e.kind === "miter" ? t : e.kind === "hinge" ? t - e.r : 0);
+  const inset = (e) => (e.kind === "miter" ? t : e.kind === "bevel" ? t * tanDeg(e.a) : e.kind === "hinge" ? t - e.r : 0);
   for (const p of pieces) {
     p.inset = { l: inset(p.edges.l), r: inset(p.edges.r), b: inset(p.edges.b), t: inset(p.edges.t) };
     p.top = { x0: p.rect.x0 + p.inset.l, x1: p.rect.x1 - p.inset.r, y0: p.rect.y0 + p.inset.b, y1: p.rect.y1 - p.inset.t };
   }
+  const d = grooveOffset(t, r);
   const lines = buildLines(pieces, hinges, v, d);
   const all = pieces.map((p) => p.rect);
   const bbox = { x0: Math.min(...all.map((q) => q.x0)), y0: Math.min(...all.map((q) => q.y0)), x1: Math.max(...all.map((q) => q.x1)), y1: Math.max(...all.map((q) => q.y1)) };
-  return { pieces, hinges, lines, bbox, width: bbox.x1 - bbox.x0, height: bbox.y1 - bbox.y0, d, v: { ...v } };
+  return { pieces, hinges, lines, bbox, width: bbox.x1 - bbox.x0, height: bbox.y1 - bbox.y0, d, vr, v: { ...v } };
 }
 
 // Линия: {tool, p1, p2, lean, depth, piece}; lean — куда уходит кончик ножа (в сторону отхода).
@@ -109,7 +151,7 @@ function buildLines(pieces, hinges, v, d) {
       if (e.kind === "hinge") continue;
       const [a, b, lean] = sides[s];
       if (e.kind === "straight") add("straight", a, b, null, t, p.id, { side: s });
-      else add("bevel", a, b, lean, t, p.id, { side: s });
+      else add("bevel", a, b, lean, t, p.id, { side: s, angle: e.kind === "bevel" ? e.a : 45 });
     }
   }
   // Пазы на сгибах: две линии на ±d от оси; кончик ножа к оси сгиба.
@@ -134,7 +176,7 @@ function buildLines(pieces, hinges, v, d) {
   for (const l of out) {
     if (l.tool === "vgroove") { merged.push(l); continue; }
     const horiz = near(l.p1[1], l.p2[1]);
-    const key = `${l.tool}|${horiz ? "h" : "v"}|${r3(horiz ? l.p1[1] : l.p1[0])}|${l.lean || ""}`;
+    const key = `${l.tool}|${l.angle || ""}|${horiz ? "h" : "v"}|${r3(horiz ? l.p1[1] : l.p1[0])}|${l.lean || ""}`;
     (groups[key] ||= []).push(l);
   }
   for (const list of Object.values(groups)) {
@@ -163,7 +205,9 @@ export function leanSide(l) {
 
 export function layerOf(l) {
   const base = TOOLS[l.tool].layer;
-  return l.tool === "straight" ? base : `${base}_${leanSide(l)}`;
+  if (l.tool === "straight") return base;
+  if (l.tool === "bevel") return `CUT_BEVEL_${Math.round((l.angle || 45) * 10) / 10}_${leanSide(l)}`;
+  return `${base}_${leanSide(l)}`;
 }
 
 // Свод для оператора: длина по ножам, число проходов.
@@ -201,35 +245,34 @@ export const applyM = (m, p) => [
 ];
 
 // Матрицы деталей при доле сгиба k (0 — плоско, 1 — собрано). Ось Z — «вверх» над листом (внутрь коробки).
+// Цепочка считается по «виртуальной» полосе (все шесть граней), деталь с её сдвигом по листу —
+// через shift: мир = цепочка(p − shift) + (1 − k)·shift.
 export function foldMatrices(net, k) {
   const phi = (Math.PI / 2) * Math.min(1, Math.max(0, k));
-  const t = net.v.t;
-  const res = {};
-  const byId = Object.fromEntries(net.pieces.map((p) => [p.id, p]));
+  const t = net.v.t, { vr } = net;
+  const chain = {};
   const turn = (pivot, dir, mid) => {
-    // Знак угла: деталь за шарниром (в сторону mid) поднимается к +Z.
     const sgn = Math.sign(dir[0] * mid[1] - dir[1] * mid[0]) || 1;
     return rotAbout(pivot, dir, sgn * phi);
   };
-  res.W1 = ident();
-  // Цепочка стен: каждая следующая — поворот вокруг своего шарнира в системе предыдущей.
-  for (let i = 2; i <= 4; i++) res[`W${i}`] = mul(res[`W${i - 1}`], turn([byId[`W${i}`].rect.x0, 0], [0, 1], [1, 0]));
-  for (const id of ["BOT", "TOP"]) {
-    const p = byId[id];
-    if (!p) continue;
+  chain.W1 = ident();
+  for (let i = 2; i <= 4; i++) chain[`W${i}`] = mul(chain[`W${i - 1}`], turn([vr[`W${i}`].x0, 0], [0, 1], [1, 0]));
+  chain.BOT = mul(chain.W1, turn([0, 0], [1, 0], [0, -1]));
+  chain.TOP = mul(chain.W1, turn([0, net.v.H], [1, 0], [0, 1]));
+  const move = (x, y, z) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1];
+  const res = {};
+  for (const p of net.pieces) {
     if (!p.loose) {
-      const bot = id === "BOT";
-      res[id] = mul(res.W1, turn([0, bot ? 0 : net.v.H], [1, 0], [0, bot ? -1 : 1]));
-    } else {
-      // Вставная крышка: поворот вокруг края и смещение на место внутри стенок.
-      const bot = id === "BOT";
-      const hy = bot ? p.rect.y1 : p.rect.y0;
-      const rot = turn([p.rect.x0, hy], [1, 0], [0, bot ? -1 : 1]);
-      const finalT = [1, 0, 0, t - p.rect.x0, 0, 1, 0, bot ? -hy : net.v.H - hy, 0, 0, 1, t, 0, 0, 0, 1];
-      const part = Math.min(1, Math.max(0, k));
-      const tt = [1, 0, 0, finalT[3] * part, 0, 1, 0, finalT[7] * part, 0, 0, 1, finalT[11] * part, 0, 0, 0, 1];
-      res[id] = mul(tt, rot);
+      const [sx, sy] = p.shift;
+      res[p.id] = mul(move((1 - k) * sx, (1 - k) * sy, 0), mul(chain[p.id], move(-sx, -sy, 0)));
+      continue;
     }
+    // Вставная крышка: поворот вокруг края и смещение на место внутри стенок.
+    const bot = p.id === "BOT";
+    const hy = bot ? p.rect.y1 : p.rect.y0;
+    const rot = turn([p.rect.x0, hy], [1, 0], [0, bot ? -1 : 1]);
+    const part = Math.min(1, Math.max(0, k));
+    res[p.id] = mul(move((t - p.rect.x0) * part, (bot ? -hy : net.v.H - hy) * part, t * part), rot);
   }
   return res;
 }
@@ -286,6 +329,6 @@ export function buildCutPlt(net) {
 export function cutTable(net) {
   const order = { vgroove: 0, bevel: 1, straight: 2 };
   return net.lines.slice().sort((a, b) => order[a.tool] - order[b.tool]).map((l, i) => ({
-    n: i + 1, tool: l.tool, layer: layerOf(l), angle: l.tool === "straight" ? 90 : 45, tilt: leanSide(l), depth: r3(l.depth), length: l.length, from: l.p1.map(r3), to: l.p2.map(r3),
+    n: i + 1, tool: l.tool, layer: layerOf(l), angle: l.tool === "straight" ? 90 : l.tool === "bevel" ? l.angle || 45 : 45, tilt: leanSide(l), depth: r3(l.depth), length: l.length, from: l.p1.map(r3), to: l.p2.map(r3),
   }));
 }
