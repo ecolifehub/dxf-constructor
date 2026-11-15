@@ -229,8 +229,11 @@ function ScalePanel({ box, count, onScale, onClose }) {
 function ClosePanel({ count, openCount, onApply, onClose }) {
   const [tol, setTol] = useState("1");
   const [close, setClose] = useState(true);
+  const [prec, setPrec] = useState("0.05");
   const tv = evalNumber(tol);
-  const valid = Number.isFinite(tv) && tv >= 0;
+  const pv = evalNumber(prec);
+  const valid = Number.isFinite(tv) && tv >= 0 && Number.isFinite(pv) && pv > 0;
+  const run = () => { if (valid) onApply({ tol: tv, close, precision: pv }); };
   const field = "w-16 rounded border border-zinc-300 px-1 py-0.5 text-right text-[11px] text-zinc-800";
   return (
     <div className="relative h-0 w-full">
@@ -245,15 +248,20 @@ function ClosePanel({ count, openCount, onApply, onClose }) {
         <label className="flex items-center justify-between gap-1">
           <span className="text-zinc-500">{tr("Допуск стыковки, мм")}</span>
           <CalcInput as="input" aria-label={tr("Допуск стыковки, мм")} value={tol} onChange={(e) => setTol(e.target.value)}
-            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && valid) onApply({ tol: tv, close }); }} className={field} />
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") run(); }} className={field} />
+        </label>
+        <label className="flex items-center justify-between gap-1" title={tr("Насколько линия может отойти от исходных точек. Меньше — точнее, но больше дуг; 0,05 мм незаметно на резке.")}>
+          <span className="text-zinc-500">{tr("Точность сглаживания, мм")}</span>
+          <CalcInput as="input" aria-label={tr("Точность сглаживания, мм")} value={prec} onChange={(e) => setPrec(e.target.value)}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") run(); }} className={field} />
         </label>
         <label className="flex items-center gap-1.5">
           <input type="checkbox" checked={close} onChange={(e) => setClose(e.target.checked)} />
           <span>{tr("Замыкать оставшиеся разрывы прямым отрезком")}</span>
         </label>
-        <p className="text-[10px] leading-snug text-zinc-500">{tr("Концы ближе допуска сшиваются в один контур. Цепочки мелких отрезков на окружности становятся цельной дугой — без зазоров и лишних точек. Ctrl+Z — отменить.")}</p>
+        <p className="text-[10px] leading-snug text-zinc-500">{tr("Концы ближе допуска сшиваются в один контур. Цепочки мелких отрезков (и свободные кривые) становятся несколькими цельными дугами — одна сплошная линия, без зазоров и сотен точек. Острые углы остаются. Ctrl+Z — отменить.")}</p>
         <div className="flex justify-end border-t border-zinc-100 pt-2">
-          <button type="button" disabled={!valid} onClick={() => onApply({ tol: tv, close })}
+          <button type="button" disabled={!valid} onClick={run}
             className="rounded bg-zinc-900 px-2 py-1 text-[11px] text-white hover:bg-zinc-800 disabled:opacity-40">
             {tr("Применить")}
           </button>

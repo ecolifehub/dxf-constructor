@@ -4,7 +4,7 @@
 //  - прогоны мелких отрезков, лежащих на окружности, становятся одной дугой —
 //    закругление цельное, без зазоров и множества точек.
 // Точки: { x, y, bulge? } — bulge на начальной точке отрезка, как в DXF.
-import { fitArcsInPolyline } from "./fitArcs";
+import { fitCurve } from "./fitCurve";
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const pt = (p, bulge) => (bulge ? { x: p.x, y: p.y, bulge } : { x: p.x, y: p.y });
@@ -96,11 +96,11 @@ function cleanPoints(points, closed) {
   return keep.length >= (closed ? 3 : 2) ? keep : pts;
 }
 
-// Сглаживание: прямые прогоны из многих точек, лежащих на окружности, → дуги.
-// Готовые дуги (bulge) не трогаются.
-export function smoothPoints(points, closed) {
+// Сглаживание: прямые прогоны из многих точек → несколько дуг (точность tol,
+// мм), острые углы остаются. Готовые дуги (bulge) не трогаются.
+export function smoothPoints(points, closed, tol = 0.05) {
   let pts = cleanPoints(points, closed);
-  if (!pts.some((p) => p.bulge)) return fitArcsInPolyline(pts, { closed });
+  if (!pts.some((p) => p.bulge)) return fitCurve(pts, { tol, closed });
   // Замкнутый контур начинаем сразу после дуги — прямые прогоны не рвутся на шве.
   if (closed) {
     const k = pts.findIndex((p) => p.bulge);
@@ -111,14 +111,12 @@ export function smoothPoints(points, closed) {
   const flush = (endPoint) => {
     if (run.length) {
       const seq = endPoint ? [...run, pt(endPoint)] : run;
-      const fitted = seq.length >= 5 ? fitArcsInPolyline(seq, { closed: false }) : seq;
+      const fitted = seq.length >= 3 ? fitCurve(seq, { tol }) : seq;
       out.push(...(endPoint ? fitted.slice(0, -1) : fitted));
     }
     run = [];
   };
-  const n = pts.length;
-  for (let i = 0; i < n; i++) {
-    const p = pts[i];
+  for (const p of pts) {
     if (p.bulge) {
       flush(p);
       out.push(p);
@@ -130,17 +128,17 @@ export function smoothPoints(points, closed) {
 
 // Объекты рисунка: target — открытые/выбранные. Возвращает новые наборы точек.
 // opts: { tol — допуск стыковки, мм; close — замыкать оставшиеся разрывы }.
-export function closeAndSmoothPaths(paths, { tol = 1, close = true } = {}) {
+export function closeAndSmoothPaths(paths, { tol = 1, close = true, precision = 0.05 } = {}) {
   const open = paths.filter((p) => !p.closed);
   const closedOnes = paths.filter((p) => p.closed);
   // Сначала каждый кусок сглаживается: дуги из точек становятся дугами и при
   // стыковке остаются на месте, двигаются только прямые.
-  const joined = joinPaths(open.map((p) => ({ points: smoothPoints(p.points, false) })), tol);
+  const joined = joinPaths(open.map((p) => ({ points: smoothPoints(p.points, false, precision) })), tol);
   return [
-    ...closedOnes.map((p) => ({ points: smoothPoints(p.points, true), closed: true, joined: false })),
+    ...closedOnes.map((p) => ({ points: smoothPoints(p.points, true, precision), closed: true, joined: false })),
     ...joined.map((c) => {
       const isClosed = c.closed || (close && c.points.length > 2);
-      return { points: smoothPoints(c.points, isClosed), closed: isClosed, wasOpen: !c.closed };
+      return { points: smoothPoints(c.points, isClosed, precision), closed: isClosed, wasOpen: !c.closed };
     }),
   ];
 }

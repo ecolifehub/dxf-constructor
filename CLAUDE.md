@@ -14,7 +14,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-15, PR #19-dan sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-11-15, PR #21-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19, #21). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -32,13 +32,14 @@
 - Secret-lər: `DXF_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
 - GitHub repo secret-i: `CLOUDFLARE_API_TOKEN` (workflow deploy üçün).
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
-- Testlər `tests/` qovluğundadır: `npm test` (140 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
+- Testlər `tests/` qovluğundadır: `npm test` (141 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
 - Lokal işə salma: `npm run dev` → `http://localhost:5173/dxf/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
 - Ofis Windows serveri (`deploy/windows`) silinib, sayt yalnız Cloudflare-dədir.
 - Ortaq saxlama: `server/storage.mjs` (D1, binding `DB`: canlı `ecolife-dxf`, sınaq `ecolife-dxf-test`, `wrangler.jsonc`-da). Binding yoxdursa brauzer `localStorage`-dan istifadə edir (`src/api/localClient.js`). E-poçt: `server/email.mjs` (Resend).
 - Saxlama həddi: bir obyekt ~90 MB-dək (`MAX_ITEM_BYTES`); 500 min simvoldan böyük obyekt `entity_chunks` cədvəlində hissələrlə saxlanır (D1 sətri ≤ 2 MB). Worker sorğusu ≤ 95 MB. İş yerinin böyük şəkilləri brauzerin IndexedDB-sindədir (`src/lib/imageStash.js`), localStorage-da yalnız işarə; şəkillər qayıdana qədər avtomatik saxlama gözləyir.
 - Sınaq saytının nişanı (`src/lib/siteStage.js`): favicon-da rəngli zolaq və PR nömrəsi, vərəqə adında `#N TEST`, başlıqda «Тест #N»; rəng `stageColor(N)` — emoji kvadratı ilə eynidir. PR açanda sessiyanın adını `<emoji> #N · <ad>` et (`set_session_title`), ki Claude siyahısı ilə sınaq saytı uyğun gəlsin.
 - Açıq konturlu DXF: `importDxf` açıq/budaqlı xətlərdə xəta vermir, `open: true, drawPaths` qaytarır (qövslər bulge ilə, `entityDrawPath`), çertyoj «Рисование»-də açılır. «Замкнуть и сгладить» aləti (`src/lib/drawCloseSmooth.js`: `joinPaths`, `smoothPoints`, `closeAndSmoothPaths`): dözüm daxilində ucları birləşdirir (qövs yerində qalır, düz xətt sürüşür), qalan boşluğu düz parça ilə qapadır, dairə üzərindəki nöqtələri bütöv qövsə çevirir. DWG hələ dəstəklənmir (GPL kitabxanası lazımdır).
+- DXF ixracı **R12** formatındadır (`$ACADVER AC1009`, `DXF_HEADER`): kontur `POLYLINE`+`VERTEX` (qövs — 42 bulge)+`SEQEND`, dairə `CIRCLE`; ELLIPSE yoxdur — ellips 0,01 mm dəqiqliklə bir neçə qövsə çevrilir (köhnə kəsici dəzgahlar LWPOLYLINE/ELLIPSE oxumur). PLT ixracı həmin DXF-i oxuyur (`exportPlt.js` POLYLINE/VERTEX-i başa düşür). Sərbəst əyri → qövslər: `src/lib/fitCurve.js` (`fitCurve(points, { tol, cornerDeg, closed })`, «Замкнуть и сгладить»-də «Точность сглаживания»).
 - Dialoqlar və bildirişlər: `src/lib/dialogs.jsx` (`confirmDialog`, `promptDialog`, `notify`). Brauzerin `alert/confirm/prompt`-u işlədilmir.
 - Ölçü sahələri hesablamanı qəbul edir (`2450+2450`, `(600-20)*2`, `12,5*4`): rəqəm sahəsi üçün `<Input type="number">` yox, `CalcInput` (`src/components/ui/calc-input.jsx`); öz təhlili olan sahələr `evalNumber` (`src/lib/calc.js`, eval-siz) və `inputMode="decimal"` işlədir — Enter/çıxışda nəticə `src/lib/calcFields.js` ilə yazılır.
 - Yeni mətnlər `tr("...")` ilə yazılır və tərcüməsi `src/lib/i18nAz.js`-ə əlavə olunur. Susmaya görə dil Azərbaycan dilidir.
@@ -50,6 +51,7 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #21** (2026-11-15, canlıdadır): sərbəst əyri «Замкнуть и сгладить»-də bir neçə qövs olur (`fitCurve.js`, «Точность сглаживания»); DXF ixracı R12 (POLYLINE/VERTEX/SEQEND, CIRCLE, ellips qövslərlə) — kəsici dəzgahlar açır.
 - **PR #19** (2026-11-15, canlıdadır):
   - Sınaq saytının nişanı (`siteStage.js`): favicon-da rəngli zolaq + `#N`, vərəqə adında `#N TEST`, başlıqda «Тест #N»; rəng sessiya adındakı emoji ilə eyni. Lokalda `DEV`.
   - Açıq konturlu DXF «Рисование»-də açılır (qövslər bulge ilə); «Замкнуть и сгладить» aləti (`drawCloseSmooth.js`).

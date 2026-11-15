@@ -185,7 +185,7 @@ test('kontekst bütün fiqurları nömrələyir', () => {
 test('bütün hazır şablonlar ixrac olunur', () => {
   for (const template of BUILTIN_TEMPLATES) {
     const dxf = buildDxf({ ...baseData, ...template.data });
-    assert.match(dxf, /\n(LWPOLYLINE|CIRCLE|ELLIPSE)\n/, template.id);
+    assert.match(dxf, /\n(POLYLINE|CIRCLE)\n/, template.id);
     assert.match(buildPlt({ ...baseData, ...template.data }), /PD\d/, template.id);
   }
 });
