@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Download, Scissors } from "lucide-react";
+import { Download, Pencil, Scissors } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
@@ -112,10 +112,24 @@ function NetView({ net }) {
   );
 }
 
-export default function AcousticCutDialog({ open, onOpenChange }) {
+export default function AcousticCutDialog({ open, onOpenChange, onToDrawing, initial = null }) {
   const [vals, setVals] = useState({});
   const [opt, setOpt] = useState({ faces: DEFAULT_BOX.faces, layout: DEFAULT_BOX.layout, rim: DEFAULT_BOX.rim, vJoint: DEFAULT_BOX.vJoint, lidHinge: DEFAULT_BOX.lidHinge, seam: DEFAULT_BOX.seam, lidJoin: DEFAULT_BOX.lidJoin, passes: DEFAULT_BOX.passes });
   const [k, setK] = useState(1);
+  // Параметры от AI: подставляются при открытии окна.
+  useEffect(() => {
+    if (!open || !initial) return;
+    const { off = [], on = [], ...rest } = initial;
+    setVals((s) => ({ ...s, ...Object.fromEntries(["A", "B", "H", "t", "r", "rimAngle"].filter((k) => rest[k] !== undefined).map((k) => [k, String(rest[k])])) }));
+    setOpt((s) => {
+      const faces = { ...s.faces };
+      for (const f of off) faces[f] = false;
+      for (const f of on) faces[f] = true;
+      const next = { ...s, faces };
+      for (const k of ["layout", "rim", "vJoint", "lidHinge", "seam", "lidJoin"]) if (rest[k] !== undefined) next[k] = rest[k];
+      return next;
+    });
+  }, [open, initial]);
   const get = (key) => vals[key] ?? String(DEFAULT_BOX[key]);
   const num = (key) => { const n = evalNumber(get(key)); return Number.isFinite(n) ? n : NaN; };
   const v = { A: num("A"), B: num("B"), H: num("H"), t: num("t"), r: num("r"), rimAngle: num("rimAngle"), ...opt };
@@ -198,6 +212,7 @@ export default function AcousticCutDialog({ open, onOpenChange }) {
                   </table>
                 </details>
                 <div className="flex justify-end gap-2">
+                  {onToDrawing && <Button size="sm" variant="outline" className="gap-1.5" onClick={() => { onToDrawing(net); onOpenChange(false); }}><Pencil className="h-3.5 w-3.5" />{tr("В рисование (отверстия, вырезы)")}</Button>}
                   <Button size="sm" variant="outline" className="gap-1.5" onClick={() => download(buildCutPlt(net), `${fileName}.plt`, "application/vnd.hp-HPGL")}><Download className="h-3.5 w-3.5" />PLT</Button>
                   <Button size="sm" className="gap-1.5" onClick={() => download(buildCutDxf(net), `${fileName}.dxf`, "application/dxf")}><Scissors className="h-3.5 w-3.5" />{tr("Развёртка DXF")}</Button>
                 </div>

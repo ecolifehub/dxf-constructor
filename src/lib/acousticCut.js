@@ -332,3 +332,28 @@ export function cutTable(net) {
     n: i + 1, tool: l.tool, layer: layerOf(l), angle: l.tool === "straight" ? 90 : l.tool === "bevel" ? l.angle || 45 : 45, tilt: leanSide(l), depth: r3(l.depth), length: l.length, from: l.p1.map(r3), to: l.p2.map(r3),
   }));
 }
+
+// Развёртка → объекты рисования (в мм развёртки, Y вверх): справочные контуры деталей и линии реза по ножам.
+// Паз 90° — одна линия-ось с d; два прохода строятся при экспорте.
+export function netToDrawSpecs(net) {
+  const out = [];
+  for (const p of net.pieces) {
+    const { x0, y0, x1, y1 } = p.rect;
+    out.push({ points: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }], closed: true, knife: { tool: "ref" } });
+  }
+  const grooves = {};
+  for (const l of net.lines) {
+    const pts = [{ x: l.p1[0], y: l.p1[1] }, { x: l.p2[0], y: l.p2[1] }];
+    if (l.tool === "straight") out.push({ points: pts, closed: false, knife: { tool: "straight" } });
+    else if (l.tool === "bevel") out.push({ points: pts, closed: false, knife: { tool: "bevel", angle: l.angle || 45, lean: leanSide(l) } });
+    else (grooves[l.hinge] ||= []).push(l);
+  }
+  for (const pair of Object.values(grooves)) {
+    if (pair.length < 2) continue;
+    const [a, b] = pair;
+    const mid = (u, w) => (u + w) / 2;
+    const dd = Math.hypot(a.p1[0] - b.p1[0], a.p1[1] - b.p1[1]) / 2;
+    out.push({ points: [{ x: mid(a.p1[0], b.p1[0]), y: mid(a.p1[1], b.p1[1]) }, { x: mid(a.p2[0], b.p2[0]), y: mid(a.p2[1], b.p2[1]) }], closed: false, knife: { tool: "vgroove", t: net.v.t, r: net.v.t - dd } });
+  }
+  return out;
+}

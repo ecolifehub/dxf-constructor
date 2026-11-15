@@ -157,3 +157,59 @@ test('отдельные панели под углом: нет пазов, вс
 test('нужна хотя бы одна грань', () => {
   assert.ok(m.validateBox({ ...base, faces: { W1: false, W2: false, W3: false, W4: false, BOT: false, TOP: false } }));
 });
+
+// --- Ножи в рисовании ---
+const tools = await (async () => {
+  const out = path.join(root, 'node_modules', '.cache', 'acoustic-tests', 'tools.mjs');
+  await build({
+    stdin: { contents: "export * from '@/lib/cutTools'; export { buildDrawDxf } from '@/lib/exportDxf'; export { makeDrawObject } from '@/lib/drawObjects';", resolveDir: root },
+    bundle: true, platform: 'node', format: 'esm', alias: { '@': path.join(root, 'src') }, loader: { '.js': 'jsx' }, external: ['three'], outfile: out, logLevel: 'error',
+  });
+  return import(pathToFileURL(out).href);
+})();
+
+test('нож: цвет и поля объекта, сброс на «обычный»', () => {
+  const o = tools.makeDrawObject([{ x: 0, y: 0 }, { x: 100, y: 0 }], { closed: false });
+  const g = tools.applyKnife(o, { tool: 'vgroove', t: 12, r: 1 });
+  assert.equal(g.tool, 'vgroove'); assert.equal(g.d, 11); assert.equal(g.color, '#2563eb');
+  const b = tools.applyKnife(g, { tool: 'bevel', angle: 30 });
+  assert.equal(b.angle, 30); assert.equal(b.d, undefined);
+  const plain = tools.applyKnife(b, { tool: '' });
+  assert.equal(plain.tool, undefined); assert.equal(plain.color, null);
+});
+
+test('паз 90° по оси превращается в две линии ±d, наклон к оси', () => {
+  const o = tools.applyKnife(tools.makeDrawObject([{ x: 100, y: 0 }, { x: 100, y: 200 }], { closed: false }), { tool: 'vgroove', t: 12, r: 1 });
+  const e = tools.exportEntries([o]);
+  assert.equal(e.length, 2);
+  assert.deepEqual(e.map((x) => x.points[0].x).sort((a, b) => a - b), [89, 111]);
+  assert.deepEqual(new Set(e.map((x) => x.layer)), new Set(['CUT_VGROOVE_90_L', 'CUT_VGROOVE_90_R']));
+  // линия слева от оси (x=89) наклонена вправо по ходу вверх → «R»
+  assert.equal(e.find((x) => x.points[0].x === 89).layer, 'CUT_VGROOVE_90_R');
+});
+
+test('косой рез замкнутого контура: сторона по обходу, угол в слое', () => {
+  const sq = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]; // против часовой
+  const o = tools.applyKnife(tools.makeDrawObject(sq, { closed: true }), { tool: 'bevel', angle: 30 });
+  assert.equal(tools.exportEntries([o])[0].layer, 'CUT_BEVEL_30_R'); // «наружу» при обходе против часовой — справа
+  assert.equal(tools.exportEntries([{ ...o, lean: 'in' }])[0].layer, 'CUT_BEVEL_30_L');
+});
+
+test('DXF рисунка: слои ножей и таблица слоёв; без ножей — как раньше (слой 0)', () => {
+  const a = tools.applyKnife(tools.makeDrawObject([{ x: 0, y: 0 }, { x: 50, y: 0 }], { closed: false }), { tool: 'straight' });
+  const dxf = tools.buildDrawDxf([a]);
+  assert.ok(dxf.includes('CUT_STRAIGHT_90') && dxf.includes('LAYER'));
+  const plain = tools.buildDrawDxf([tools.makeDrawObject([{ x: 0, y: 0 }, { x: 50, y: 0 }], { closed: false })]);
+  assert.ok(!plain.includes('TABLES'));
+});
+
+test('развёртка → объекты рисования: контуры-справка, пазы одной осью', () => {
+  const net = m.buildBoxNet(base);
+  const specs = m.netToDrawSpecs(net);
+  assert.equal(specs.filter((s) => s.knife.tool === 'ref').length, 6);
+  const v = specs.filter((s) => s.knife.tool === 'vgroove');
+  assert.equal(v.length, net.hinges.length);
+  assert.ok(v.every((s) => Math.abs(tools.grooveD(s.knife.t, s.knife.r) - 11) < 1e-6));
+  // ось W1-W2 на x=400
+  assert.ok(v.some((s) => s.points.every((p) => Math.abs(p.x - 400) < 1e-6)));
+});

@@ -1,3 +1,4 @@
+import { exportEntries, layerFor } from "./cutTools";
 // Минимальный генератор DXF: план-контур конструкции в миллиметрах.
 import { buildSnakePath, computeTruncationAngle, ellipsePolygon, ovoidPolygon } from "./construction";
 import { buildSplitPieces } from "./dxfSplit";
@@ -482,20 +483,38 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
 // видимое как есть, независимо от того, из какого макета объект пришёл.
 export function buildDrawDxf(objects = []) {
   let entities = "";
+  const layers = new Set();
   for (const o of objects) {
     if (!o || o.hidden) continue;
     // Эллипс уходит настоящей кривой, а не ломаной из отрезков.
     if (o.ellipse) {
-      entities += ellipseEntity(o.points || [], 0);
+      const layer = o.tool ? layerFor(o) : 0;
+      if (layer) layers.add(layer);
+      entities += ellipseEntity(o.points || [], layer);
+      continue;
+    }
+    if (o.tool === "vgroove") {
+      for (const e of exportEntries([o])) {
+        layers.add(e.layer);
+        entities += contourEntity(e.points, false, e.layer);
+      }
       continue;
     }
     const pts = o.points || [];
     if (pts.length < 2) continue;
-    entities += contourEntity(pts, o.closed !== false, 0);
+    const layer = o.tool ? layerFor(o) : 0;
+    if (layer) layers.add(layer);
+    entities += contourEntity(pts, o.closed !== false, layer);
   }
   const header = `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
+  let tables = "";
+  if (layers.size) {
+    tables = `0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n${layers.size}\n`;
+    for (const name of layers) tables += `0\nLAYER\n2\n${name}\n70\n0\n62\n7\n6\nCONTINUOUS\n`;
+    tables += `0\nENDTAB\n0\nENDSEC\n`;
+  }
   const body = `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n`;
-  return header + body + `0\nEOF\n`;
+  return header + tables + body + `0\nEOF\n`;
 }
 
 export function exportDrawObjects(objects = [], filename = "datasheet.dxf") {
