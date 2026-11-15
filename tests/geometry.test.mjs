@@ -33,6 +33,8 @@ await build({
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { getPreviewData } from '@/lib/dxfHoles';
       export * as calc from '@/lib/calc';
+      export * as closeSmooth from '@/lib/drawCloseSmooth';
+      export { importDxf } from '@/lib/importDxf';
     `,
     resolveDir: root,
   },
@@ -682,4 +684,59 @@ test('kalkulyator: ölçü sahələrində hesablama', () => {
   assert.ok(!g.calc.hasExpr('-12,5'));
   assert.ok(g.calc.isPlainNumber('12,'));
   assert.ok(!g.calc.isPlainNumber('12+'));
+});
+
+// «Замkнуть и сгладить» və açıq konturlu DXF idxalı.
+const dxfOf = (ents) => ['0', 'SECTION', '2', 'ENTITIES', ...ents.flat(), '0', 'ENDSEC', '0', 'EOF'].join('\n');
+const L = (x1, y1, x2, y2) => ['0', 'LINE', '8', '0', '10', x1, '20', y1, '30', 0, '11', x2, '21', y2, '31', 0];
+const A = (cx, cy, r, a0, a1) => ['0', 'ARC', '8', '0', '10', cx, '20', cy, '30', 0, '40', r, '50', a0, '51', a1];
+
+test('qapat və hamarla: aralıqlı dörd xətt bir qapalı kvadrat olur', () => {
+  const paths = [
+    { points: [{ x: 0, y: 0 }, { x: 100, y: 0 }], closed: false },
+    { points: [{ x: 100.4, y: 0.3 }, { x: 100, y: 100 }], closed: false },
+    { points: [{ x: 0, y: 100 }, { x: 100, y: 100.5 }], closed: false }, // tərs istiqamət
+    { points: [{ x: 0, y: 100.2 }, { x: 0.3, y: 0.4 }], closed: false },
+  ];
+  const out = g.closeSmooth.closeAndSmoothPaths(paths, { tol: 1, close: true });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].closed, true);
+  assert.equal(out[0].points.length, 4);
+});
+
+test('qapat və hamarla: nöqtələrlə yarımdairə bütöv qövs olur, boşluq qapanır', () => {
+  const arc = Array.from({ length: 61 }, (_, i) => ({ x: 100 * Math.cos(Math.PI * i / 60), y: 100 * Math.sin(Math.PI * i / 60) }));
+  const out = g.closeSmooth.closeAndSmoothPaths([{ points: arc, closed: false }, { points: [{ x: -100, y: 0 }, { x: 99.5, y: 0 }], closed: false }], { tol: 1 });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].closed, true);
+  assert.ok(out[0].points.length <= 4, `nöqtə: ${out[0].points.length}`);
+  const sweep = out[0].points.reduce((sum, p) => sum + 4 * Math.atan(p.bulge || 0), 0);
+  assert.ok(Math.abs(Math.abs(sweep) - Math.PI) < 1e-3, `qövs ${sweep}`);
+  // Tərs çevrilmədə qövsün işarəsi dəyişir.
+  const rev = g.closeSmooth.reversePath([{ x: 0, y: 0, bulge: 0.5 }, { x: 10, y: 0 }]);
+  assert.deepEqual(rev, [{ x: 10, y: 0, bulge: -0.5 }, { x: 0, y: 0 }]);
+});
+
+test('DXF idxalı: açıq xətlər xəta vermir, «Rəsm»-ə qövslə gedir', () => {
+  const r = g.importDxf(dxfOf([L(0, 0, 100, 0), A(100, 50, 50, 270, 90), L(100, 100, 0, 100)]));
+  assert.equal(r.open, true);
+  assert.equal(r.openCount, 1, 'toxunan parçalar bir zəncirə birləşir');
+  const chain = r.drawPaths[0];
+  assert.equal(chain.closed, false);
+  assert.ok(chain.points.length <= 5, `nöqtə: ${chain.points.length}`);
+  const sweep = chain.points.reduce((sum, p) => sum + 4 * Math.atan(p.bulge || 0), 0);
+  assert.ok(Math.abs(Math.abs(sweep) - Math.PI) < 1e-6, 'qövs bulge ilə qalıb');
+  const closed = g.closeSmooth.closeAndSmoothPaths(r.drawPaths, { tol: 1 });
+  assert.equal(closed[0].closed, true);
+  // Aralıqla birləşmədə qövs yerində qalır (radius dəqiq 50), düz xətt sürüşür.
+  const gap = g.importDxf(dxfOf([L(0, 0, 100, 0), A(100, 50, 50, 270, 90), L(99.6, 100.3, 0, 100), L(0, 99.5, 0, 0.4)]));
+  const joined = g.closeSmooth.closeAndSmoothPaths(gap.drawPaths, { tol: 1 })[0];
+  const k = joined.points.findIndex((p) => p.bulge);
+  const a = joined.points[k], b = joined.points[(k + 1) % joined.points.length];
+  assert.ok(Math.abs(Math.hypot(b.x - a.x, b.y - a.y) - 100) < 1e-9, 'qövsün xordası dəqiq 100 (radius 50)');
+  const total = joined.points.reduce((sum, p) => sum + 4 * Math.atan(p.bulge || 0), 0);
+  assert.ok(Math.abs(Math.abs(total) - Math.PI) < 1e-9, 'qövs dəqiq 180°');
+  // Qapalı çertyoj əvvəlki kimi fiqur olur.
+  const ok = g.importDxf(dxfOf([L(0, 0, 100, 0), L(100, 0, 100, 100), L(100, 100, 0, 100), L(0, 100, 0, 0)]));
+  assert.ok(!ok.open && ok.custom_contour.polygons.length === 1);
 });

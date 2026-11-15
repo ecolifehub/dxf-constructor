@@ -47,6 +47,7 @@ import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
 import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
+import { closeAndSmoothPaths } from '@/lib/drawCloseSmooth';
 import { splitObjectsWithLines, splitLineForBox, symmetricCuts } from '@/lib/drawDividers';
 import DrawSplitPanel from '@/components/datasheet/DrawSplitPanel';
 import ContourObjectsList from '@/components/datasheet/ContourObjectsList';
@@ -1068,6 +1069,21 @@ export default function DatasheetConstructor() {
   }, [updateActiveData, drawMode, openAsDrawing, figures, activeIndex, workPlane, updateTransform]);
 
   const handleDxfImport = (result, name, expandPlane) => {
+    // Незамкнутые контуры — в «Рисование» как есть (дуги остаются дугами).
+    if (result.open) {
+      const created = result.drawPaths.map((p) => makeDrawObject(p.points, { closed: p.closed }));
+      setDrawObjects((prev) => [...prev, ...created]);
+      setDrawSelectedIds(created.map((o) => o.id));
+      setDrawSelectedVertex(null);
+      if (expandPlane) setWorkPlane((prev) => ({ width: Math.max(prev.width, Math.ceil(result.width)), height: Math.max(prev.height, Math.ceil(result.height)) }));
+      setViewMode('draw');
+      setViewResetVersion((v) => v + 1);
+      const openLeft = created.filter((o) => !o.closed).length;
+      notify(openLeft
+        ? tr("«{0}»: незамкнутых контуров {1}. Выделены — нажмите «Замкнуть и сгладить».", name, openLeft)
+        : tr("«{0}» открыт в «Рисовании»: все контуры замкнулись сами.", name), openLeft ? "info" : "success");
+      return;
+    }
     const figure = makeFigure({ ...DEFAULT_DATA, construction_type: 'custom', custom_contour: result.custom_contour, model: name, name, side_lengths: [], angles: [], filled: true });
     figure.transform = { ...placeBeside(figures, figure, workPlane), angle: 0 };
     setFigures((prev) => {
@@ -2481,6 +2497,34 @@ export default function DatasheetConstructor() {
     }
   }, [drawObjects, drawSelectedIds]);
 
+  // «Замкнуть и сгладить»: выделенные объекты (без выделения — все незамкнутые).
+  const handleCloseSmooth = useCallback(({ tol = 1, close = true } = {}) => {
+    const targets = drawSelectedIds.length
+      ? drawObjects.filter((o) => drawSelectedIds.includes(o.id) && !o.ellipse)
+      : drawObjects.filter((o) => !o.closed && !o.ellipse);
+    if (!targets.length) {
+      notify(tr("Нет незамкнутых объектов. Выделите объекты, которые нужно сгладить."), "info");
+      return;
+    }
+    try {
+      const result = closeAndSmoothPaths(targets.map((o) => ({ points: o.points, closed: o.closed })), { tol, close });
+      const color = targets.find((o) => o.color)?.color || null;
+      const created = result.map((r) => makeDrawObject(r.points, { closed: r.closed, color }));
+      const ids = new Set(targets.map((o) => o.id));
+      const first = drawObjects.findIndex((o) => ids.has(o.id));
+      const rest = drawObjects.filter((o) => !ids.has(o.id));
+      setDrawObjects([...rest.slice(0, first), ...created, ...rest.slice(first)]);
+      setDrawSelectedIds(created.map((o) => o.id));
+      setDrawSelectedVertex(null);
+      const stillOpen = created.filter((o) => !o.closed).length;
+      notify(stillOpen
+        ? tr("Готово: контуров {0}, незамкнутых осталось {1}. Увеличьте допуск или включите замыкание.", created.length, stillOpen)
+        : tr("Готово: замкнутых контуров {0}. Дуги собраны в цельные кривые.", created.length), stillOpen ? "info" : "success");
+    } catch (e) {
+      notify(tr("Не удалось замкнуть контуры") + ": " + (e.message || e), "error");
+    }
+  }, [drawObjects, drawSelectedIds]);
+
   const handleDeleteVertex = () => {
     if (drawSelectedVertex == null || !drawSelectedId) return;
     const obj = drawObjects.find((o) => o.id === drawSelectedId);
@@ -3274,6 +3318,9 @@ export default function DatasheetConstructor() {
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
                 onUnion={handleUnionObjects}
+                onCloseSmooth={handleCloseSmooth}
+                closeCount={drawSelectedIds.length}
+                openCount={drawObjects.filter((o) => !o.closed).length}
                 onUndo={undoDraw}
                 onRedo={redoDraw}
                 canUndo={canUndoDraw}

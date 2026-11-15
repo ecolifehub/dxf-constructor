@@ -1,5 +1,6 @@
 import { readDxfDocument, field, numberField as n } from '@/lib/dxfDocument';
-import { entityPath } from '@/lib/dxfCurves';
+import { entityDrawPath, entityPath } from '@/lib/dxfCurves';
+import { joinPaths } from '@/lib/drawCloseSmooth';
 import { importPathsToRegions } from '@/lib/dxfImportRegions';
 import { tr } from "@/lib/i18n";
 
@@ -12,7 +13,7 @@ export function importDxf(text, units = 'auto') {
   const document = readDxfDocument(text);
   const scale = units === 'auto' ? (document.units === 0 ? 1 : unitFactors[document.units]) : Number(units);
   if (!(scale > 0)) throw new Error(tr("Единицы DXF не распознаны. Выберите их вручную."));
-  const paths = [], skipped = new Map();
+  const paths = [], drawPaths = [], skipped = new Map();
   let totalPoints = 0, entityCount = 0;
   const walk = (entities, matrix, stack = []) => {
     for (const e of entities) {
@@ -41,10 +42,19 @@ export function importDxf(text, units = 'auto') {
       if (totalPoints > 10000) throw new Error(tr("Контур содержит более 10 000 точек. Упростите его или импортируйте частями."));
       if (points.some((p) => !Number.isFinite(p.x + p.y))) throw new Error(tr("Некорректные координаты в DXF."));
       paths.push({ ...path, points });
+      drawPaths.push(drawPathOf(e, matrix, scale, points, path.closed));
     }
   };
   walk(document.entities, identity);
-  const polygons = importPathsToRegions(paths);
+  let polygons;
+  try {
+    polygons = importPathsToRegions(paths);
+  } catch (err) {
+    // Незамкнутые / разветвлённые линии: чертёж открывается в «Рисовании»
+    // как есть (дуги остаются дугами), там его замыкает «Замкнуть и сгладить».
+    if (err.code !== 'open') throw err;
+    return openResult(drawPaths, totalPoints, scale, units === 'auto' && document.units === 0, skipped);
+  }
   const all = polygons.flatMap((p) => p.outer);
   if (!all.length) throw new Error(tr("Не найдены области материала для импорта."));
   const xs = all.map((p) => p.x), ys = all.map((p) => p.y);
@@ -52,4 +62,40 @@ export function importDxf(text, units = 'auto') {
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
   const center = (ring) => ring.map((p) => ({ x: p.x - cx, y: p.y - cy }));
   return { custom_contour: { polygons: polygons.map((p) => ({ outer: center(p.outer), holes: p.holes.map(center) })) }, width: maxX - minX, height: maxY - minY, points: totalPoints, scale, assumedUnits: units === 'auto' && document.units === 0, skipped: [...skipped].map(([type, count]) => `${type}: ${count}`).join(', ') };
+}
+// Объект для «Рисования»: с дугами (bulge), если преобразование блока их
+// сохраняет (поворот, перенос, равный масштаб, зеркало), иначе — точками.
+function drawPathOf(e, m, scale, sampled, closed) {
+  const raw = entityDrawPath(e);
+  const sx = Math.hypot(m[0], m[1]), sy = Math.hypot(m[2], m[3]);
+  const uniform = Math.abs(sx - sy) < 1e-9 * Math.max(1, sx) && Math.abs(m[0] * m[2] + m[1] * m[3]) < 1e-9 * Math.max(1, sx * sy);
+  if (!raw || (!uniform && raw.points.some((p) => p.bulge))) return { points: sampled, closed };
+  const flip = m[0] * m[3] - m[1] * m[2] < 0 ? -1 : 1;
+  return {
+    closed: raw.closed,
+    points: raw.points.map((p) => {
+      const q = apply(m, p);
+      const out = { x: q.x * scale, y: q.y * scale };
+      if (p.bulge) out.bulge = p.bulge * flip;
+      return out;
+    }),
+  };
+}
+
+function openResult(drawPaths, totalPoints, scale, assumedUnits, skipped) {
+  // Соприкасающиеся куски (допуск 0,01 мм) сразу сшиваются в цепочки.
+  const chains = [...drawPaths.filter((p) => p.closed), ...joinPaths(drawPaths.filter((p) => !p.closed), 0.01)];
+  const all = chains.flatMap((c) => c.points);
+  if (!all.length) throw new Error(tr("Не найдены области материала для импорта."));
+  const xs = all.map((p) => p.x), ys = all.map((p) => p.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  const draw = chains.map((c) => ({ closed: c.closed, points: c.points.map((p) => ({ ...p, x: p.x - cx, y: p.y - cy })) }));
+  return {
+    open: true,
+    drawPaths: draw,
+    openCount: draw.filter((c) => !c.closed).length,
+    width: maxX - minX, height: maxY - minY, points: totalPoints, scale, assumedUnits,
+    skipped: [...skipped].map(([type, count]) => `${type}: ${count}`).join(', '),
+  };
 }

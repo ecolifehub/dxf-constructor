@@ -103,10 +103,10 @@ export default function DxfImportDialog({ workPlane, onImport, onImportImage, on
         ? tr("Картинка ляжет под рисунок: первая — по центру листа, следующие — рядом. Размер, видимость и масштаб по двум точкам — в панели картинки справа внизу. Скриншот или скопированную картинку можно вставить прямо на лист: Ctrl+V.")
         : isPlt
         ? tr("PLT (HPGL): линии PU/PD и окружности CI, 1 единица = 0,025 мм. Если файл нарисован несколькими перьями, выберите нужное — незамкнутые линии не сшиваются.")
-        : tr("ASCII DXF: линии, полилинии, дуги, окружности, эллипсы и блоки. Границы должны быть замкнутыми; вложенные контуры становятся вырезами. Кривые преобразуются в отрезки. SPLINE и 3D-объекты нужно преобразовать в плоские полилинии в CAD.")}</p>
+        : tr("ASCII DXF: линии, полилинии, дуги, окружности, эллипсы и блоки. Замкнутые границы становятся фигурой, вложенные контуры — вырезами. Если есть незамкнутые линии, чертёж откроется в «Рисовании», где его можно замкнуть и сгладить. SPLINE и 3D-объекты нужно преобразовать в плоские полилинии в CAD.")}</p>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {result && <DxfImportReport result={result} workPlane={workPlane} expand={expand} onExpand={setExpand} />}
-      <Button disabled={!file || busy} onClick={result ? add : read}>{busy && <Loader2 className="w-4 h-4 animate-spin" />}{busy ? tr("Чтение файла…") : result ? tr("Добавить в рабочую область") : isPic ? tr("Добавить картинку") : isBook ? tr("Открыть книгу") : tr("Прочитать файл")}</Button>
+      <Button disabled={!file || busy} onClick={result ? add : read}>{busy && <Loader2 className="w-4 h-4 animate-spin" />}{busy ? tr("Чтение файла…") : result ? (result.open ? tr("Открыть в «Рисовании»") : tr("Добавить в рабочую область")) : isPic ? tr("Добавить картинку") : isBook ? tr("Открыть книгу") : tr("Прочитать файл")}</Button>
       {canTemplate && (
         <div className="space-y-1">
           <Button variant="outline" className="w-full gap-1.5" disabled={busy || objects !== 1} onClick={saveTemplate}>
