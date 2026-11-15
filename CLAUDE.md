@@ -14,7 +14,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-15, PR #19-dan sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-11-15, PR #21-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19, #21). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -51,6 +51,7 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #21** (2026-11-15, canlıdadır): sərbəst əyri «Замкнуть и сгладить»-də bir neçə qövs olur (`fitCurve.js`, «Точность сглаживания»); DXF ixracı R12 (POLYLINE/VERTEX/SEQEND, CIRCLE, ellips qövslərlə) — kəsici dəzgahlar açır.
 - **PR #19** (2026-11-15, canlıdadır):
   - Sınaq saytının nişanı (`siteStage.js`): favicon-da rəngli zolaq + `#N`, vərəqə adında `#N TEST`, başlıqda «Тест #N»; rəng sessiya adındakı emoji ilə eyni. Lokalda `DEV`.
   - Açıq konturlu DXF «Рисование»-də açılır (qövslər bulge ilə); «Замкнуть и сгладить» aləti (`drawCloseSmooth.js`).
