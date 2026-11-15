@@ -7,6 +7,7 @@ import { findDxfTemplate, readTemplateDxf, templateFigureData } from "@/lib/dxfT
 import { cutHolesInFigure, figureLocalBox, unionFigures } from "@/lib/shapeUnion";
 import { figuresToObjects, objectBounds } from "@/lib/drawObjects";
 import { tr } from "@/lib/i18n";
+import { RIB_FORMS, ribFields } from "@/lib/ribForm";
 import { applyDrawAction, buildDrawContext, cleanDrawAction, describeDrawAction } from "@/lib/aiDraw";
 
 const MAX_MM = 100000;
@@ -167,6 +168,19 @@ function cleanAction(raw) {
       const indices = [...new Set(raw.indices)];
       return indices.length >= 2 ? { type, indices } : null;
     }
+    case "rib_form": {
+      // Форма из панелей: открывает окно с параметрами (3D-вид и создание — там).
+      const spec = RIB_FORMS.find((f) => f.id === raw.form);
+      if (!spec || !raw.params || typeof raw.params !== "object") return null;
+      const params = {};
+      for (const [key, , , o] of ribFields(spec)) {
+        const v = raw.params[key];
+        if (v === undefined) continue;
+        if (!isNumber(v, o?.min ?? 0, o?.max ?? MAX_MM) || (o?.integer && !Number.isInteger(v))) return null;
+        params[key] = v;
+      }
+      return { type, form: spec.id, params };
+    }
     case "auto_nest":
       if (!isIndex(raw.source) || !isIndex(raw.target) || raw.source === raw.target || !optional(raw.gap, (g) => isNumber(g, 0, 10000))) return null;
       return { type, source: raw.source, target: raw.target, gap: raw.gap };
@@ -235,6 +249,7 @@ export function describeAction(action) {
     case "clear_split": return `${tr("Убрать разделение")}${n}`;
     case "cut_hole": return `${tr("Вырез в фигуре")}${n}: ${action.holes.map((h) => (h.shape === "rect" ? `${h.width}×${h.height}` : `Ø${h.diameter}`)).join(", ")}`;
     case "union_figures": return `${tr("Объединить фигуры")}: ${action.indices.join(", ")}`;
+    case "rib_form": return `${tr("Форма из панелей")}: ${tr((RIB_FORMS.find((f) => f.id === action.form) || {}).label || action.form)}`;
     case "auto_nest": return `${tr("Автораскладка")}: ${action.source} → ${action.target}`;
     case "load_template": return `${tr("Загрузить шаблон")}: ${action.name}`;
     case "save_template": return `${tr("Сохранить шаблон")}: ${action.name}`;
@@ -403,6 +418,9 @@ function applyOne(state, action, deps) {
       patchFigure(state, state.activeIndex, { data });
       break;
     }
+    case "rib_form":
+      state.effects.push({ type: "rib_form", form: action.form, params: action.params });
+      break;
     case "save_template":
       state.effects.push({ type: "save_template", name: action.name, data: state.figures[state.activeIndex].data });
       break;

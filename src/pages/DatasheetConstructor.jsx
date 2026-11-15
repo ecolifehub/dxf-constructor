@@ -59,6 +59,7 @@ import LibrarySection from "@/components/datasheet/library/LibrarySection";
 import AiAssistant from "@/components/datasheet/AiAssistant";
 import SheetTabs from "@/components/datasheet/SheetTabs";
 import StartShapes from "@/components/datasheet/StartShapes";
+import RibFormDialog from "@/components/datasheet/RibFormDialog";
 import ToolHint from "@/components/datasheet/ToolHint";
 import BuiltinTemplateList from "@/components/datasheet/BuiltinTemplateList";
 import { applyActions, buildAiContext } from "@/lib/aiActions";
@@ -67,8 +68,10 @@ import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox } from "@/lib/placement";
+import { packRibs } from "@/lib/ribForm";
 import { Pencil, Square as SquareIcon, Box, Copy, Scissors, ClipboardPaste, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
+import { getPreviewData } from "@/lib/dxfHoles";
 
 const DEFAULT_DATA = {
   luminaire_type: "linear",
@@ -603,6 +606,38 @@ export default function DatasheetConstructor() {
     });
   }, []);
 
+  // «Деление» и шип-паз действуют сразу на все выделенные фигуры: линии реза задаются от
+  // габарита каждой фигуры (центр/край + сдвиг), поэтому подходят и фигурам разного размера.
+  // История линий реза и положение кусков остаются у каждой фигуры свои.
+  const SHARED_SPLIT_KEYS = ["split", "cutLines", "gap", "jointEnabled", "jointShape", "jointSize", "jointCount", "jointRatio", "symMode", "addHoles", "edgeOffset", "step", "diameter"];
+  const figureSize = (figure) => {
+    try {
+      const { bbox } = getPreviewData(figure.data, null);
+      return { w: Math.max(bbox.maxX - bbox.minX, 1), h: Math.max(bbox.maxY - bbox.minY, 1) };
+    } catch {
+      return null;
+    }
+  };
+  // Концы линии заданы в мм от габарита активной фигуры: другой фигуре их пересчитываем
+  // пропорционально её габариту. Симметричное деление (точки привязаны к вершинам) не переносится.
+  const adaptCutLines = (lines, from, to) => lines.filter((l) => !(l.symVertex && l.symCentroid)).map((l) => {
+    if (!from || !to) return l;
+    const k = l.axis === "y" ? to.w / from.w : to.h / from.h;
+    const scale = (v) => String(Math.round((evalNumber(v) || 0) * k * 100) / 100);
+    return { ...l, end1: scale(l.end1), end2: scale(l.end2) };
+  });
+  const updateSelectedExportState = (patch) => {
+    updateFigureExportState(activeIndex, patch);
+    if (selectedFigureIndices.length < 2) return;
+    const shared = Object.fromEntries(Object.entries(patch).filter(([k]) => SHARED_SPLIT_KEYS.includes(k)));
+    if (!Object.keys(shared).length) return;
+    const fromSize = shared.cutLines ? figureSize(figures[activeIndex]) : null;
+    for (const i of selectedFigureIndices) {
+      if (i === activeIndex) continue;
+      updateFigureExportState(i, shared.cutLines ? { ...shared, cutLines: adaptCutLines(shared.cutLines, fromSize, figureSize(figures[i])) } : shared);
+    }
+  };
+
   // Yeni fiqur mövcudların üstünə yox, yanındakı boş yerə düşür.
   const addFigure = useCallback(() => {
     const figure = makeFigure(DEFAULT_DATA);
@@ -626,6 +661,29 @@ export default function DatasheetConstructor() {
       setFigures((prev) => [...prev, figure]);
       setActiveIndex(figures.length);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [figures, activeIndex, workPlane]);
+
+  const [ribDialog, setRibDialog] = useState({ open: false, initial: null });
+  // «Форма из панелей»: каждая панель — отдельная фигура, рядом с остальными.
+  const addRibFigures = useCallback((items, sheetName, packOpts = {}) => {
+    const active = figures[activeIndex];
+    const emptyActive = active && active.data.construction_type === "custom" && !(active.data.custom_contour?.polygons || []).length;
+    let acc = emptyActive ? figures.filter((_, i) => i !== activeIndex) : figures.slice();
+    const first = acc.length;
+    const { offsets, sheets } = packRibs(items.map((it) => it.contour), workPlane, 10, packOpts);
+    const made = items.map((it, i) => {
+      const f = makeFigure({ ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [{ outer: it.contour.outer, holes: it.contour.holes }] }, model: it.name, name: it.name, side_lengths: [], angles: [], filled: true });
+      f.transform = { ...offsets[i], angle: 0 };
+      return f;
+    });
+    acc = [...acc, ...made];
+    if (sheets > 1) notify(tr("Панели заняли {0} листа(ов) рядом друг с другом", sheets), "info");
+    setFigures(acc);
+    setActiveIndex(first);
+    // Созданные детали сразу выделены: «Деление» и шип-паз применятся ко всем сразу.
+    setFigSelIds(made.length > 1 ? made.map((f) => f.id) : []);
+    if (emptyActive && figures.length === 1 && sheetName) nameCurrentSheet(sheetName);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [figures, activeIndex, workPlane]);
 
@@ -1520,6 +1578,7 @@ export default function DatasheetConstructor() {
     (async () => {
       for (const effect of effects) {
         if (effect.type === "set_view") handleViewMode(effect.mode);
+        if (effect.type === "rib_form") setRibDialog({ open: true, initial: { form: effect.form, params: effect.params } });
         if (effect.type === "export") await handleConfirmExport(exportReadyRef.current.holes, exportReadyRef.current.splitOpts, effect.format);
         if (effect.type === "save_template") {
           const { id, created_date, updated_date, created_by_id, ...rest } = effect.data;
@@ -2766,6 +2825,7 @@ export default function DatasheetConstructor() {
               selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
               onAddFigure={addFigure}
               onAddShape={addShapeFigure}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null })}
               onDeleteFigure={deleteFigure}
               onDuplicateFigure={duplicateFigure}
               customView={customView}
@@ -2782,7 +2842,8 @@ export default function DatasheetConstructor() {
                 onVizChange={setVizData}
                 interactionRef={interactionRef}
                 state={activeFigure?.exportState || DEFAULT_EXPORT_STATE}
-                onChange={(patch) => updateFigureExportState(activeIndex, patch)}
+                onChange={updateSelectedExportState}
+                multiCount={selectedFigureIndices.length > 1 ? selectedFigureIndices.length : 0}
                 interactionMode={interactionMode}
                 onInteractionModeChange={setInteractionMode}
                 copyCount={copyCount}
@@ -3062,6 +3123,7 @@ export default function DatasheetConstructor() {
             selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
             onAddFigure={addFigure}
             onAddShape={addShapeFigure}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null })}
             onDeleteFigure={deleteFigure}
             onDuplicateFigure={duplicateFigure}
             customView={customView}
@@ -3292,7 +3354,8 @@ export default function DatasheetConstructor() {
               onVizChange={setVizData}
               interactionRef={interactionRef}
               state={activeFigure?.exportState || DEFAULT_EXPORT_STATE}
-              onChange={(patch) => updateFigureExportState(activeIndex, patch)}
+              onChange={updateSelectedExportState}
+                multiCount={selectedFigureIndices.length > 1 ? selectedFigureIndices.length : 0}
               interactionMode={interactionMode}
               onInteractionModeChange={setInteractionMode}
               copyCount={copyCount}
@@ -3362,6 +3425,7 @@ export default function DatasheetConstructor() {
       />
     </div>
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} />
+    <RibFormDialog workPlane={workPlane} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
     {isMobile && <AiAssistant getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
   );
