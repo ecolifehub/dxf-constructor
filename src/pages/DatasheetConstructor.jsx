@@ -1102,7 +1102,13 @@ export default function DatasheetConstructor() {
     return figures
       .map((f, i) => ({ f, i }))
       .filter(({ f }) => !f.nestingGroup)
-      .map(({ f, i }) => ({ id: f.id, name: `${i + 1}. ${f.data?.model || f.data?.name || tr("Фигура {0}", i + 1)}`, center: figureCenter(f) }));
+      .map(({ f, i }) => {
+        let area = 0;
+        try { area = figureRegions(f).reduce((s, r) => s + Math.abs(polygonArea(r.outer)) - (r.holes || []).reduce((h, x) => h + Math.abs(polygonArea(x)), 0), 0); } catch { /* пусто */ }
+        return { id: f.id, name: `${i + 1}. ${f.data?.model || f.data?.name || tr("Фигура {0}", i + 1)}`, center: figureCenter(f), area };
+      })
+      // Порядок постоянный — по площади, самая большая сверху; от ролей не зависит.
+      .sort((a, b) => b.area - a.area);
   })();
   const nestMarks = nestOpen ? nestMarksFor(nestItems, nestRoles) : [];
   const setNestRole = (id, role) => setNestRoles((prev) => {

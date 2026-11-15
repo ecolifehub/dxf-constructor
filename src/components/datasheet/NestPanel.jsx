@@ -10,8 +10,7 @@ import { tr } from "@/lib/i18n";
 export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, gap, onGap, busy, error, onRun, onClose }) {
   const sources = items.filter((it) => roles[it.id] === "source");
   const targets = items.filter((it) => roles[it.id] === "target");
-  const order = { source: 0, target: 1 };
-  const rows = [...items].sort((a, b) => (order[roles[a.id]] ?? 2) - (order[roles[b.id]] ?? 2));
+  const rows = items; // уже по площади, большие сверху
   const roleBtn = (it, role) => {
     const on = roles[it.id] === role;
     const cls = role === "source"
