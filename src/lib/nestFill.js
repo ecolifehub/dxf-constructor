@@ -40,4 +40,35 @@ export function modelNestJob(figures, roles, counts, gap) {
 export function nestMarksFor(items, roles) {
   return items.filter((it) => roles[it.id]).map((it) => ({ ...it.center, kind: roles[it.id] }));
 }
-export const figureCenter = (f) => centerOf(figureRegions(f).flatMap((r) => r.outer));
+// Точка для метки — в материале фигуры, а не в вырезе: у негатива центр
+// габарита часто попадает в пустоту. Берётся точка сетки, дальше всего от краёв.
+const segDist = (p, a, b) => {
+  const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+};
+const inMaterial = (p, regions) => regions.some((r) => contains(p, r.outer) && !(r.holes || []).some((h) => contains(p, h)));
+export function materialPoint(regions) {
+  const all = regions.flatMap((r) => r.outer);
+  if (!all.length) return { x: 0, y: 0 };
+  const c = centerOf(all);
+  const rings = regions.flatMap((r) => [r.outer, ...(r.holes || [])]);
+  const edgeDist = (p) => Math.min(...rings.map((ring) => Math.min(...ring.map((q, i) => segDist(p, q, ring[(i + 1) % ring.length])))));
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of all) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); }
+  const span = Math.max(maxX - minX, maxY - minY);
+  // Центр годится, если он в материале и не прижат к краю.
+  if (inMaterial(c, regions) && edgeDist(c) > span * 0.08) return c;
+  let best = null, bestD = -1;
+  const N = 16;
+  for (let i = 1; i < N; i++) {
+    for (let j = 1; j < N; j++) {
+      const p = { x: minX + ((maxX - minX) * i) / N, y: minY + ((maxY - minY) * j) / N };
+      if (!inMaterial(p, regions)) continue;
+      const d = edgeDist(p) - Math.hypot(p.x - c.x, p.y - c.y) * 0.05; // ближе к центру — при прочих равных
+      if (d > bestD) { bestD = d; best = p; }
+    }
+  }
+  return best || c;
+}
+export const figureCenter = (f) => materialPoint(figureRegions(f));
