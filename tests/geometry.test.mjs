@@ -34,6 +34,8 @@ await build({
       export { getPreviewData } from '@/lib/dxfHoles';
       export * as calc from '@/lib/calc';
       export * as closeSmooth from '@/lib/drawCloseSmooth';
+      export { fitCurve } from '@/lib/fitCurve';
+      export { objectPolyline as polyOf } from '@/lib/drawObjects';
       export { importDxf } from '@/lib/importDxf';
     `,
     resolveDir: root,
@@ -739,4 +741,26 @@ test('DXF idxalı: açıq xətlər xəta vermir, «Rəsm»-ə qövslə gedir', (
   // Qapalı çertyoj əvvəlki kimi fiqur olur.
   const ok = g.importDxf(dxfOf([L(0, 0, 100, 0), L(100, 0, 100, 100), L(100, 100, 0, 100), L(0, 100, 0, 0)]));
   assert.ok(!ok.open && ok.custom_contour.polygons.length === 1);
+});
+
+test('sərbəst əyri (spiral) bir neçə qövs olur, sapma ≤ dəqiqlik', () => {
+  const pts = Array.from({ length: 400 }, (_, i) => {
+    const t = (i / 399) * Math.PI * 1.5, r = 100 + 60 * t;
+    return { x: r * Math.cos(t), y: r * Math.sin(t) };
+  });
+  const out = g.fitCurve(pts, { tol: 0.05 });
+  assert.ok(out.length < 40, `düyün: ${out.length}`);
+  assert.ok(out.some((p) => p.bulge), 'qövslər var');
+  // Hər ilkin nöqtə alınan əyriyə 0,05 mm-dən yaxındır.
+  const dense = g.polyOf({ points: out, closed: false });
+  const segDist = (p, a, b) => {
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+    return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+  };
+  const far = Math.max(...pts.map((p) => Math.min(...dense.slice(1).map((q, i) => segDist(p, dense[i], q)))));
+  assert.ok(far < 0.15, `sapma ${far}`);
+  // Künc saxlanılır: L-şəkilli xətt iki parça qalır.
+  const corner = g.fitCurve([{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }, { x: 100, y: 100 }], { tol: 0.05 });
+  assert.deepEqual(corner.map((p) => [p.x, p.y]), [[0, 0], [100, 0], [100, 100]]);
 });

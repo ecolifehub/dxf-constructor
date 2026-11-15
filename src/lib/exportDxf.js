@@ -4,7 +4,8 @@ import { buildSplitPieces } from "./dxfSplit";
 import { transformPiece } from "./pieceTransform";
 import { getContours, roundedContourPoints } from "./dxfHoles";
 import { getFullCircle } from "./contourArcs";
-import { ellipseAxes, ellipseAxisPoints } from "./drawEllipse";
+import { ellipseAxes, ellipseAxisPoints, ellipsePolyline } from "./drawEllipse";
+import { fitCurve } from "./fitCurve";
 import { computeFigurePieces } from "./figurePieces";
 import { computeFigureExport } from "./figureExport";
 
@@ -95,10 +96,22 @@ const fmt = (n) => (Math.round(n * 1000) / 1000).toString();
 // Bulge, nisbət və bucaq ölçüsüzdür: 3 rəqəm iri detalda onlarla mikron xəta verir.
 const fmtExact = (n) => (Math.round(n * 1e9) / 1e9).toString();
 
+// Формат R12 (AC1009): его читают и старые контроллеры режущих станков.
+// Полилиния — POLYLINE + VERTEX (дуги — bulge, код 42) + SEQEND.
+export const DXF_HEADER = `0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
+
+function polylineR12(pts, closed = true, layer = 0) {
+  let s = `0\nPOLYLINE\n8\n${layer}\n66\n1\n10\n0\n20\n0\n30\n0\n70\n${closed ? 1 : 0}\n`;
+  for (const p of pts) {
+    s += `0\nVERTEX\n8\n${layer}\n10\n${fmt(p.x)}\n20\n${fmt(p.y)}\n30\n0\n`;
+    const b = Number(p.bulge) || 0;
+    if (b) s += `42\n${fmtExact(b)}\n`;
+  }
+  return s + `0\nSEQEND\n8\n${layer}\n`;
+}
+
 function lwpolyline(pts, closed = true, layer = 0) {
-  let s = `0\nLWPOLYLINE\n8\n${layer}\n90\n${pts.length}\n70\n${closed ? 1 : 0}\n`;
-  for (const p of pts) s += `10\n${fmt(p.x)}\n20\n${fmt(p.y)}\n`;
-  return s;
+  return polylineR12(pts.map((p) => ({ x: p.x, y: p.y })), closed, layer);
 }
 
 function roundedLwpolyline(verts, radius, layer = 0) {
@@ -131,19 +144,22 @@ function roundedLwpolyline(verts, radius, layer = 0) {
     const j = (i + 1) % n;
     pts.push(tin[j]); bulges.push(bulge[j]);
   }
-  let s = `0\nLWPOLYLINE\n8\n${layer}\n90\n${pts.length}\n70\n1\n`;
-  for (let k = 0; k < pts.length; k++) {
-    s += `10\n${fmt(pts[k].x)}\n20\n${fmt(pts[k].y)}\n42\n${fmtExact(bulges[k])}\n`;
-  }
-  return s;
+  return polylineR12(pts.map((p, k) => ({ x: p.x, y: p.y, bulge: bulges[k] })), true, layer);
 }
 
 function circle(cx, cy, r, layer = 0) {
   return `0\nCIRCLE\n8\n${layer}\n10\n${fmt(cx)}\n20\n${fmt(cy)}\n40\n${fmt(r)}\n`;
 }
 
-// Эллипс уходит настоящей кривой ELLIPSE (как в Corel), а не набором отрезков.
+// Эллипса в R12 нет: он уходит цельной кривой из нескольких дуг (точность
+// 0,01 мм), а не набором отрезков.
 function ellipseEntity(points, layer = 0) {
+  const dense = ellipsePolyline(points, 720);
+  if (dense.length >= 8) return polylineR12(fitCurve(dense, { tol: 0.01, closed: true, cornerDeg: 179 }), true, layer);
+  return ellipseEntityR2000(points, layer);
+}
+
+function ellipseEntityR2000(points, layer = 0) {
   const a = ellipseAxes(points);
   if (!a) return "";
   const uLen = Math.hypot(a.U.x, a.U.y);
@@ -157,9 +173,7 @@ function ellipseEntity(points, layer = 0) {
 
 // Полилиния с дугами: код 42 хранит bulge у вершины.
 function bulgeLwpolyline(pts, closed = true, layer = 0) {
-  let s = `0\nLWPOLYLINE\n8\n${layer}\n90\n${pts.length}\n70\n${closed ? 1 : 0}\n`;
-  for (const p of pts) s += `10\n${fmt(p.x)}\n20\n${fmt(p.y)}\n42\n${fmtExact(Number(p.bulge) || 0)}\n`;
-  return s;
+  return polylineR12(pts, closed, layer);
 }
 
 // Контур произвольной формы: окружность уходит отдельной сущностью CIRCLE,
@@ -202,7 +216,7 @@ export function buildDxf(data, holes = [], splitOpts = null) {
         if (!ct || ct.copyOf == null || ct.copyOf >= allPieces.length) continue;
         emitPiece(allPieces[ct.copyOf], ct);
       }
-      const header = `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
+      const header = DXF_HEADER;
       const body = `0\nSECTION\n2\nENTITIES\n${splitEntities}0\nENDSEC\n`;
       return header + body + `0\nEOF\n`;
     }
@@ -351,7 +365,7 @@ export function buildDxf(data, holes = [], splitOpts = null) {
     for (const h of holes) entities += circle(h.cx, h.cy, h.r, 1);
   }
 
-  const header = `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
+  const header = DXF_HEADER;
   const body = `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n`;
   return header + body + `0\nEOF\n`;
 }
@@ -473,7 +487,7 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
       }
     }
   }
-  const header = `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
+  const header = DXF_HEADER;
   const body = `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n`;
   return header + body + `0\nEOF\n`;
 }
@@ -493,7 +507,7 @@ export function buildDrawDxf(objects = []) {
     if (pts.length < 2) continue;
     entities += contourEntity(pts, o.closed !== false, 0);
   }
-  const header = `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
+  const header = DXF_HEADER;
   const body = `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n`;
   return header + body + `0\nEOF\n`;
 }

@@ -2498,7 +2498,7 @@ export default function DatasheetConstructor() {
   }, [drawObjects, drawSelectedIds]);
 
   // «Замкнуть и сгладить»: выделенные объекты (без выделения — все незамкнутые).
-  const handleCloseSmooth = useCallback(({ tol = 1, close = true } = {}) => {
+  const handleCloseSmooth = useCallback(({ tol = 1, close = true, precision = 0.05 } = {}) => {
     const targets = drawSelectedIds.length
       ? drawObjects.filter((o) => drawSelectedIds.includes(o.id) && !o.ellipse)
       : drawObjects.filter((o) => !o.closed && !o.ellipse);
@@ -2507,7 +2507,7 @@ export default function DatasheetConstructor() {
       return;
     }
     try {
-      const result = closeAndSmoothPaths(targets.map((o) => ({ points: o.points, closed: o.closed })), { tol, close });
+      const result = closeAndSmoothPaths(targets.map((o) => ({ points: o.points, closed: o.closed })), { tol, close, precision });
       const color = targets.find((o) => o.color)?.color || null;
       const created = result.map((r) => makeDrawObject(r.points, { closed: r.closed, color }));
       const ids = new Set(targets.map((o) => o.id));
@@ -2519,7 +2519,7 @@ export default function DatasheetConstructor() {
       const stillOpen = created.filter((o) => !o.closed).length;
       notify(stillOpen
         ? tr("Готово: контуров {0}, незамкнутых осталось {1}. Увеличьте допуск или включите замыкание.", created.length, stillOpen)
-        : tr("Готово: замкнутых контуров {0}. Дуги собраны в цельные кривые.", created.length), stillOpen ? "info" : "success");
+        : tr("Готово: замкнутых контуров {0}, узлов {1} (было {2}). Линии сплошные.", created.length, created.reduce((n, o) => n + o.points.length, 0), targets.reduce((n, o) => n + o.points.length, 0)), stillOpen ? "info" : "success");
     } catch (e) {
       notify(tr("Не удалось замкнуть контуры") + ": " + (e.message || e), "error");
     }

@@ -1150,4 +1150,8 @@ export const AZ = {
   "Готово: замкнутых контуров {0}. Дуги собраны в цельные кривые.": "Hazırdır: qapalı kontur {0}. Qövslər bütöv əyrilərə yığıldı.",
   "Не удалось замкнуть контуры": "Konturları qapatmaq alınmadı",
   "«{0}» открыт в «Рисовании»: все контуры замкнулись сами.": "«{0}» «Rəsm»-də açıldı: bütün konturlar özü qapandı.",
+  "Точность сглаживания, мм": "Hamarlama dəqiqliyi, mm",
+  "Насколько линия может отойти от исходных точек. Меньше — точнее, но больше дуг; 0,05 мм незаметно на резке.": "Xətt ilkin nöqtələrdən nə qədər uzaqlaşa bilər. Az — daha dəqiq, amma qövs çox olur; 0,05 mm kəsimdə hiss olunmur.",
+  "Концы ближе допуска сшиваются в один контур. Цепочки мелких отрезков (и свободные кривые) становятся несколькими цельными дугами — одна сплошная линия, без зазоров и сотен точек. Острые углы остаются. Ctrl+Z — отменить.": "Dözümdən yaxın uclar bir konturda birləşir. Xırda parça zəncirləri (və sərbəst əyrilər) bir neçə bütöv qövs olur — bir bütöv xətt, boşluqsuz və yüzlərlə nöqtəsiz. İti künclər qalır. Ctrl+Z — geri al.",
+  "Готово: замкнутых контуров {0}, узлов {1} (было {2}). Линии сплошные.": "Hazırdır: qapalı kontur {0}, düyün {1} (idi {2}). Xətlər bütövdür.",
 };

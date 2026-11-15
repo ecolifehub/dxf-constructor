@@ -30,7 +30,9 @@ await build({
 
 const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, importDxf } = await import(pathToFileURL(outfile).href);
 
-const values = (text, code) => [...text.matchAll(new RegExp(`\\n${code}\\n(-?[\\d.eE+-]+)(?=\\n)`, 'g'))].map((m) => Number(m[1]));
+// R12 POLYLINE başlığındakı boş nöqtə (10/20/30 = 0) sayılmır — yalnız təpələr.
+const stripPolylineHeaders = (text) => text.replace(/\nPOLYLINE\n8\n[^\n]*\n66\n1\n10\n0\n20\n0\n30\n0\n/g, '\nPOLYLINE\n');
+const values = (text, code) => [...stripPolylineHeaders(text).matchAll(new RegExp(`\\n${code}\\n(-?[\\d.eE+-]+)(?=\\n)`, 'g'))].map((m) => Number(m[1]));
 const entityCount = (text, name) => (text.match(new RegExp(`\\n${name}\\n`, 'g')) || []).length;
 
 function pltPoints(text) {
@@ -53,10 +55,13 @@ test('ellips PLT faylında itmir', () => {
   assert.ok(Math.abs(Math.max(...ys) - Math.min(...ys) - 600) < 0.1);
 });
 
-test('ellips DXF-də tam qapanır və nisbət dəqiqdir', () => {
+test('ellips DXF-də (R12) bir neçə qövslə tam qapanır, ölçüləri dəqiqdir', () => {
   const dxf = buildDxf({ construction_type: 'ellipse', ellipse_rx_mm: 1000, ellipse_ry_mm: 333.333, width_mm: 50, filled: true });
-  assert.ok(Math.abs(values(dxf, 42)[0] - 2 * Math.PI) < 1e-6);
-  assert.ok(Math.abs(values(dxf, 40)[0] - 0.333333) < 1e-6);
+  assert.match(dxf, /\$ACADVER\n1\nAC1009/);
+  assert.equal(entityCount(dxf, 'ELLIPSE'), 0);
+  assert.ok(entityCount(dxf, 'VERTEX') < 80, `təpə: ${entityCount(dxf, 'VERTEX')}`);
+  const back = importDxf(dxf);
+  assert.ok(Math.abs(back.width - 2000) < 0.1 && Math.abs(back.height - 666.666) < 0.1, `${back.width}×${back.height}`);
 });
 
 test('bulge yuvarlaqlaşdırma ilə təhrif olunmur', () => {

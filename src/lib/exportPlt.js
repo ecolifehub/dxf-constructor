@@ -22,15 +22,23 @@ function parseDxfEntities(text) {
     const code = raw[i];
     const value = raw[i + 1];
     if (code === "0") {
+      // R12 POLYLINE: вершины идут отдельными VERTEX до SEQEND.
+      if (value === "VERTEX" && cur && cur.heavy) { cur.inVertex = true; continue; }
+      if (value === "SEQEND" && cur && cur.heavy) { entities.push(cur); cur = null; continue; }
       if (cur) entities.push(cur);
+      if (value === "POLYLINE") {
+        cur = { type: "LWPOLYLINE", heavy: true, inVertex: false, layer: 0, pts: [], closed: false, r: 0, cx: 0, cy: 0, pendingX: 0 };
+        continue;
+      }
       cur = value === "LWPOLYLINE" || value === "CIRCLE" || value === "ELLIPSE"
         ? { type: value, layer: 0, pts: [], closed: false, r: 0, cx: 0, cy: 0, pendingX: 0, majorX: 0, majorY: 0, start: 0, end: 2 * Math.PI }
         : null;
       continue;
     }
     if (!cur) continue;
-    if (code === "8") cur.layer = parseInt(value, 10) || 0;
-    else if (code === "70") cur.closed = value === "1";
+    if (cur.heavy && !cur.inVertex && code !== "8" && code !== "70") continue;
+    if (code === "8") { if (!cur.inVertex) cur.layer = parseInt(value, 10) || 0; }
+    else if (code === "70") { if (!cur.inVertex) cur.closed = (parseInt(value, 10) & 1) === 1; }
     else if (code === "10") {
       cur.pendingX = parseFloat(value) || 0;
       if (cur.type !== "LWPOLYLINE") cur.cx = cur.pendingX;
