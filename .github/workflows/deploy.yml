@@ -52,6 +52,10 @@ jobs:
         run: npm run deploy:test
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # Значок и название вкладки показывают, какой PR сейчас на тестовом сайте.
+          VITE_SITE_STAGE: test
+          VITE_SITE_PR: ${{ github.event.pull_request.number }}
+          VITE_SITE_BRANCH: ${{ github.head_ref || github.ref_name }}
       - name: Canlı sayt
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.target == 'production')
         run: npm run deploy

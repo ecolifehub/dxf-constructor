@@ -5,9 +5,11 @@ import '@/index.css'
 import { getLanguage, tr } from '@/lib/i18n'
 import { applyUiSettings, readUiSettings } from '@/lib/uiSettings'
 import { installCalcFields } from '@/lib/calcFields'
+import { applySiteFavicon, siteTitlePrefix } from '@/lib/siteStage'
 
 document.documentElement.lang = getLanguage()
-document.title = `${tr('DXF Конструктор')} - Ecolife`
+document.title = `${siteTitlePrefix()}${tr('DXF Конструктор')} - Ecolife`
+applySiteFavicon()
 applyUiSettings(readUiSettings())
 installCalcFields()
 

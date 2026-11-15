@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso } from "lucide-react";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
@@ -224,6 +224,45 @@ function ScalePanel({ box, count, onScale, onClose }) {
   );
 }
 
+// «Замкнуть и сгладить»: сшить куски, замкнуть разрывы, мелкие отрезки на
+// окружности превратить в цельные дуги.
+function ClosePanel({ count, openCount, onApply, onClose }) {
+  const [tol, setTol] = useState("1");
+  const [close, setClose] = useState(true);
+  const tv = evalNumber(tol);
+  const valid = Number.isFinite(tv) && tv >= 0;
+  const field = "w-16 rounded border border-zinc-300 px-1 py-0.5 text-right text-[11px] text-zinc-800";
+  return (
+    <div className="relative h-0 w-full">
+      <div className="absolute left-full bottom-[-40px] ml-3 z-40 w-64 space-y-2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-md">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold">{tr("Замкнуть и сгладить")}</span>
+          <button type="button" onClick={onClose} className="px-1 text-zinc-400 hover:text-zinc-700" aria-label={tr("Закрыть")}>✕</button>
+        </div>
+        <p className="text-[10px] leading-snug text-zinc-500">
+          {count ? tr("Выделено объектов: {0}", count) : tr("Ничего не выделено — берутся все незамкнутые объекты ({0}).", openCount)}
+        </p>
+        <label className="flex items-center justify-between gap-1">
+          <span className="text-zinc-500">{tr("Допуск стыковки, мм")}</span>
+          <CalcInput as="input" aria-label={tr("Допуск стыковки, мм")} value={tol} onChange={(e) => setTol(e.target.value)}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && valid) onApply({ tol: tv, close }); }} className={field} />
+        </label>
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" checked={close} onChange={(e) => setClose(e.target.checked)} />
+          <span>{tr("Замыкать оставшиеся разрывы прямым отрезком")}</span>
+        </label>
+        <p className="text-[10px] leading-snug text-zinc-500">{tr("Концы ближе допуска сшиваются в один контур. Цепочки мелких отрезков на окружности становятся цельной дугой — без зазоров и лишних точек. Ctrl+Z — отменить.")}</p>
+        <div className="flex justify-end border-t border-zinc-100 pt-2">
+          <button type="button" disabled={!valid} onClick={() => onApply({ tol: tv, close })}
+            className="rounded bg-zinc-900 px-2 py-1 text-[11px] text-white hover:bg-zinc-800 disabled:opacity-40">
+            {tr("Применить")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function IconMini({ icon: Icon, label, onClick, disabled }) {
   return (
     <button
@@ -261,6 +300,9 @@ export default function ContourDrawToolbar({
   drawOffsetScope = "contour",
   onOffsetScopeChange,
   onUnion,
+  onCloseSmooth,
+  closeCount = 0,
+  openCount = 0,
   showDims = false,
   onToggleDims,
   position = { x: 12, y: 12 },
@@ -272,6 +314,7 @@ export default function ContourDrawToolbar({
 }) {
   const [alignOpen, setAlignOpen] = useState(false);
   const [scaleOpen, setScaleOpen] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
   // Названия инструментов можно скрыть — остаются одни значки (выбор запоминается).
   const [showNames, setShowNames] = useStoredState("dxf.toolNames", true, (v) => typeof v === "boolean");
   const boxRef = useRef(null);
@@ -467,7 +510,7 @@ export default function ContourDrawToolbar({
         name={tr("Выравнивание")}
         label={tr("Выравнивание: выровнять и распределить выделенные, выпрямить перекошенные")}
         active={alignOpen}
-        onClick={() => { setAlignOpen((v) => !v); setScaleOpen(false); }}
+        onClick={() => { setAlignOpen((v) => !v); setScaleOpen(false); setCloseOpen(false); }}
       />
       {alignOpen && <AlignPanel onAlign={onAlign} onDistribute={onDistribute} onStraighten={onStraighten} onClose={() => setAlignOpen(false)} />}
       <ToolButton
@@ -475,10 +518,20 @@ export default function ContourDrawToolbar({
         name={tr("Масштаб")}
         label={tr("Масштаб: увеличить или уменьшить выделенные объекты (без выделения — весь рисунок) в заданное число раз или до нужного размера")}
         active={scaleOpen}
-        onClick={() => { setScaleOpen((v) => !v); setAlignOpen(false); }}
+        onClick={() => { setScaleOpen((v) => !v); setAlignOpen(false); setCloseOpen(false); }}
       />
       {scaleOpen && <ScalePanel box={scaleBox} count={scaleCount} onScale={onScale} onClose={() => setScaleOpen(false)} />}
       <ToolButton icon={Combine} name={tr("Объединить")} label={tr("Объединить: замкнутые контуры в один, внутренние линии удаляются")} onClick={onUnion} />
+      {onCloseSmooth && (
+        <ToolButton
+          icon={Lasso}
+          name={tr("Замкнуть")}
+          label={tr("Замкнуть и сгладить: сшить куски, замкнуть контур, мелкие отрезки на окружности — в цельные дуги")}
+          active={closeOpen}
+          onClick={() => { setCloseOpen((v) => !v); setAlignOpen(false); setScaleOpen(false); }}
+        />
+      )}
+      {closeOpen && <ClosePanel count={closeCount} openCount={openCount} onApply={onCloseSmooth} onClose={() => setCloseOpen(false)} />}
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
       <ToolButton icon={Trash2} name={tr("Удалить")} label={tr("Удалить выбранный объект")} onClick={onDeleteObject} disabled={!hasSelection} />
       <ToolButton icon={Eraser} name={tr("Очистить всё")} label={tr("Очистить всё")} onClick={onClear} />

@@ -62,3 +62,43 @@ export function entityPath(e, scale) {
   }
   return null;
 }
+// Для режима «Рисование»: тот же объект, но дуги остаются дугами (bulge на
+// начальной точке отрезка), а не разбиваются на точки. null — объект нужно
+// разложить в точки (эллипс, сплайн).
+export function entityDrawPath(e) {
+  if (e.type === 'LINE') return { points: [{ x: n(e, 10), y: n(e, 20) }, { x: n(e, 11), y: n(e, 21) }], closed: false };
+  if (e.type === 'LWPOLYLINE' || e.type === 'POLYLINE') {
+    let vertices = [];
+    if (e.type === 'POLYLINE') vertices = e.vertices.map((v) => ({ x: n(v, 10), y: n(v, 20), bulge: n(v, 42) }));
+    else {
+      for (const [code, value] of e.values) {
+        if (code === 10) vertices.push({ x: Number(value), y: 0, bulge: 0 });
+        else if (vertices.length && code === 20) vertices.at(-1).y = Number(value);
+        else if (vertices.length && code === 42) vertices.at(-1).bulge = Number(value);
+      }
+    }
+    const closed = !!(n(e, 70) & 1);
+    const points = vertices.map((v, i) => (v.bulge && (closed || i < vertices.length - 1) ? { x: v.x, y: v.y, bulge: v.bulge } : { x: v.x, y: v.y }));
+    return { points, closed };
+  }
+  if (e.type === 'CIRCLE') {
+    const cx = n(e, 10), cy = n(e, 20), r = n(e, 40);
+    return { points: [{ x: cx + r, y: cy, bulge: 1 }, { x: cx - r, y: cy, bulge: 1 }], closed: true };
+  }
+  if (e.type === 'ARC') {
+    const cx = n(e, 10), cy = n(e, 20), r = n(e, 40);
+    const a0 = n(e, 50) * Math.PI / 180;
+    const sweep = ((n(e, 51) * Math.PI / 180 - a0) % TAU + TAU) % TAU || TAU;
+    // Дуга больше 180° — двумя половинами: bulge остаётся умеренным.
+    const parts = sweep > Math.PI ? 2 : 1;
+    const points = [];
+    for (let i = 0; i <= parts; i++) {
+      const a = a0 + (sweep * i) / parts;
+      const p = { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) };
+      if (i < parts) p.bulge = Math.tan(sweep / parts / 4);
+      points.push(p);
+    }
+    return { points, closed: false };
+  }
+  return null;
+}
