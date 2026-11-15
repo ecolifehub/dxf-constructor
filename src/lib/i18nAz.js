@@ -116,6 +116,7 @@ export const AZ = {
   "Не режется": "Kəsilmir",
   "В рисование (отверстия, вырезы)": "Rəsmə (deşiklər, kəsiklər)",
   "Развёртка передана в рисование: цвет объекта — нож, новые объекты режутся выбранным ножом": "Açılış rəsmə verildi: obyektin rəngi — bıçaq, yeni obyektlər seçilmiş bıçaqla kəsilir",
+  "Тестовый сайт": "Sınaq saytı",
   "Форма из панелей": "Panellərdən forma",
   "Форма из панелей (3D)": "Panellərdən forma (3D)",
   "Набор параллельных панелей: контур каждой следует поверхности формы. Каждая панель ляжет на лист отдельной фигурой для резки.": "Paralel panellər dəsti: hər birinin konturu formanın səthini izləyir. Hər panel kəsim üçün vərəqdə ayrıca fiqur kimi düşəcək.",

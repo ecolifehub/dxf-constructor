@@ -61,6 +61,7 @@ import SheetTabs from "@/components/datasheet/SheetTabs";
 import StartShapes from "@/components/datasheet/StartShapes";
 import RibFormDialog from "@/components/datasheet/RibFormDialog";
 import AcousticCutDialog from "@/components/datasheet/AcousticCutDialog";
+import { deployLabel } from "@/lib/deployLabel";
 import KnifePanel from "@/components/datasheet/KnifePanel";
 import { DEFAULT_KNIFE, applyKnife, knifeProps } from "@/lib/cutTools";
 import { netToDrawSpecs } from "@/lib/acousticCut";
@@ -672,6 +673,7 @@ export default function DatasheetConstructor() {
 
   const [ribDialog, setRibDialog] = useState({ open: false, initial: null });
   const [acousticOpen, setAcousticOpen] = useState(false);
+  const testLabel = useMemo(() => deployLabel(), []);
   // «Форма из панелей»: каждая панель — отдельная фигура, рядом с остальными.
   const addRibFigures = useCallback((items, sheetName, packOpts = {}) => {
     const active = figures[activeIndex];
@@ -2946,6 +2948,7 @@ export default function DatasheetConstructor() {
       <header className="shrink-0 border-b border-zinc-200 bg-white/90 backdrop-blur px-4 py-1.5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <img src={appUrl("/ecolife-logo.png")} alt="Ecolife" className="h-8 w-auto" />
+          {testLabel && <span title={tr("Тестовый сайт")} className="rounded px-1.5 py-0.5 text-xs font-bold text-white" style={{ background: testLabel.color }}>{testLabel.text}</span>}
           <div className="border-l border-zinc-200 pl-3">
             <h1 className="text-base font-semibold leading-tight text-zinc-900">{tr("DXF Конструктор")}</h1>
             <p className="text-[11px] text-zinc-500 leading-tight">{tr("Модель · механические параметры")}</p>

@@ -213,3 +213,14 @@ test('развёртка → объекты рисования: контуры-�
   // ось W1-W2 на x=400
   assert.ok(v.some((s) => s.points.every((p) => Math.abs(p.x - 400) < 1e-6)));
 });
+
+test('метка тестового сайта: номер PR и цвет', async () => {
+  const out = path.join(root, 'node_modules', '.cache', 'acoustic-tests', 'label.mjs');
+  await build({ stdin: { contents: "export * from '@/lib/deployLabel';", resolveDir: root }, bundle: true, platform: 'node', format: 'esm', alias: { '@': path.join(root, 'src') }, define: { 'import.meta.env': '{}' }, outfile: out, logLevel: 'error' });
+  const { deployLabel } = await import(pathToFileURL(out).href);
+  assert.equal(deployLabel(''), null);
+  assert.deepEqual(deployLabel('#20'), { text: '#20', color: '#2563eb' });
+  assert.equal(deployLabel('#19').color, '#16a34a');
+  assert.equal(deployLabel('#17').color, '#ea580c');
+  assert.equal(deployLabel('TEST').color, '#2563eb');
+});
