@@ -224,6 +224,33 @@ function ScalePanel({ box, count, onScale, onClose }) {
   );
 }
 
+// «Объединить»: слить контуры в один (внутренние линии удаляются) или только
+// убрать наложенные линии (внутренние остаются — для подготовки к резке).
+function UnionPanel({ count, onUnion, onRemoveOverlaps, onClose }) {
+  const btn = "w-full rounded border border-zinc-200 px-2 py-1.5 text-left hover:border-zinc-400 hover:bg-zinc-50";
+  return (
+    <div className="relative h-0 w-full">
+      <div className="absolute left-full bottom-[-40px] ml-3 z-40 w-64 space-y-2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-md">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold">{tr("Объединить")}</span>
+          <button type="button" onClick={onClose} className="px-1 text-zinc-400 hover:text-zinc-700" aria-label={tr("Закрыть")}>✕</button>
+        </div>
+        <p className="text-[10px] leading-snug text-zinc-500">
+          {count ? tr("Выделено объектов: {0}", count) : tr("Ничего не выделено — берётся весь рисунок.")}
+        </p>
+        <button type="button" className={btn} onClick={() => { onUnion?.(); onClose(); }}>
+          <div className="font-medium">{tr("Объединить контуры")}</div>
+          <div className="text-[10px] text-zinc-500">{tr("Замкнутые контуры сливаются в один, внутренние линии удаляются.")}</div>
+        </button>
+        <button type="button" className={btn} onClick={() => { onRemoveOverlaps?.(); onClose(); }}>
+          <div className="font-medium">{tr("Убрать наложения")}</div>
+          <div className="text-[10px] text-zinc-500">{tr("Внутренние линии остаются, но совпадающие стороны идут одной линией — станок не режет дважды.")}</div>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // «Замкнуть и сгладить»: сшить куски, замкнуть разрывы, мелкие отрезки на
 // окружности превратить в цельные дуги.
 function ClosePanel({ count, openCount, onApply, onClose }) {
@@ -308,6 +335,7 @@ export default function ContourDrawToolbar({
   drawOffsetScope = "contour",
   onOffsetScopeChange,
   onUnion,
+  onRemoveOverlaps,
   onCloseSmooth,
   closeCount = 0,
   openCount = 0,
@@ -323,6 +351,7 @@ export default function ContourDrawToolbar({
   const [alignOpen, setAlignOpen] = useState(false);
   const [scaleOpen, setScaleOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
+  const [unionOpen, setUnionOpen] = useState(false);
   // Названия инструментов можно скрыть — остаются одни значки (выбор запоминается).
   const [showNames, setShowNames] = useStoredState("dxf.toolNames", true, (v) => typeof v === "boolean");
   const boxRef = useRef(null);
@@ -529,14 +558,21 @@ export default function ContourDrawToolbar({
         onClick={() => { setScaleOpen((v) => !v); setAlignOpen(false); setCloseOpen(false); }}
       />
       {scaleOpen && <ScalePanel box={scaleBox} count={scaleCount} onScale={onScale} onClose={() => setScaleOpen(false)} />}
-      <ToolButton icon={Combine} name={tr("Объединить")} label={tr("Объединить: замкнутые контуры в один, внутренние линии удаляются")} onClick={onUnion} />
+      <ToolButton
+        icon={Combine}
+        name={tr("Объединить")}
+        label={tr("Объединить: контуры в один или только убрать наложенные линии")}
+        active={unionOpen}
+        onClick={() => { setUnionOpen((v) => !v); setAlignOpen(false); setScaleOpen(false); setCloseOpen(false); }}
+      />
+      {unionOpen && <UnionPanel count={closeCount} onUnion={onUnion} onRemoveOverlaps={onRemoveOverlaps} onClose={() => setUnionOpen(false)} />}
       {onCloseSmooth && (
         <ToolButton
           icon={Lasso}
           name={tr("Замкнуть")}
           label={tr("Замкнуть и сгладить: сшить куски, замкнуть контур, мелкие отрезки на окружности — в цельные дуги")}
           active={closeOpen}
-          onClick={() => { setCloseOpen((v) => !v); setAlignOpen(false); setScaleOpen(false); }}
+          onClick={() => { setCloseOpen((v) => !v); setAlignOpen(false); setScaleOpen(false); setUnionOpen(false); }}
         />
       )}
       {closeOpen && <ClosePanel count={closeCount} openCount={openCount} onApply={onCloseSmooth} onClose={() => setCloseOpen(false)} />}

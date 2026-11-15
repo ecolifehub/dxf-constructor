@@ -48,6 +48,7 @@ import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
 import { closeAndSmoothPaths } from '@/lib/drawCloseSmooth';
+import { removeOverlaps } from '@/lib/drawDedupe';
 import { splitObjectsWithLines, splitLineForBox, symmetricCuts } from '@/lib/drawDividers';
 import DrawSplitPanel from '@/components/datasheet/DrawSplitPanel';
 import ContourObjectsList from '@/components/datasheet/ContourObjectsList';
@@ -2500,6 +2501,21 @@ export default function DatasheetConstructor() {
     }
   }, [drawObjects, drawSelectedIds]);
 
+  // «Объединить → Убрать наложения»: совпадающие линии — одной линией.
+  const handleRemoveOverlaps = useCallback(() => {
+    try {
+      const result = removeOverlaps(drawObjects, drawSelectedIds);
+      if (!result) { notify(tr("Нет объектов для обработки."), "info"); return; }
+      if (!result.removed) { notify(tr("Наложенных линий не найдено."), "info"); return; }
+      setDrawObjects(result.objects);
+      setDrawSelectedIds(result.created);
+      setDrawSelectedVertex(null);
+      notify(tr("Убрано наложений: {0}. Объектов было {1}, стало {2}.", result.removed, result.before, result.created.length), "success");
+    } catch (e) {
+      notify(tr("Не удалось убрать наложения") + ": " + (e.message || e), "error");
+    }
+  }, [drawObjects, drawSelectedIds]);
+
   // «Замкнуть и сгладить»: выделенные объекты (без выделения — все незамкнутые).
   const handleCloseSmooth = useCallback(({ tol = 1, close = true, precision = 0.05 } = {}) => {
     const targets = drawSelectedIds.length
@@ -3321,6 +3337,7 @@ export default function DatasheetConstructor() {
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
                 onUnion={handleUnionObjects}
+                onRemoveOverlaps={handleRemoveOverlaps}
                 onCloseSmooth={handleCloseSmooth}
                 closeCount={drawSelectedIds.length}
                 openCount={drawObjects.filter((o) => !o.closed).length}

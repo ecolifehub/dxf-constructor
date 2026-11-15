@@ -34,6 +34,7 @@ await build({
       export { getPreviewData } from '@/lib/dxfHoles';
       export * as calc from '@/lib/calc';
       export * as closeSmooth from '@/lib/drawCloseSmooth';
+      export * as dedupe from '@/lib/drawDedupe';
       export { fitCurve } from '@/lib/fitCurve';
       export { objectPolyline as polyOf } from '@/lib/drawObjects';
       export { importDxf } from '@/lib/importDxf';
@@ -776,4 +777,24 @@ test('PLT idxalı: sıfır sahəli kontur və kəsişən xətlər xəta vermir',
   assert.equal(cross.drawPaths.length, 2);
   assert.ok(cross.reason.length > 0);
   assert.deepEqual(cross.pens, [1]);
+});
+
+test('birləşdir → üst-üstə düşən xətləri sil: 2×2 düzbucaqlı şəbəkədə ortaq tərəflər bir dəfə', () => {
+  const rect = (x, y, w, h) => g.makeDrawObject([{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }], { closed: true });
+  const objs = [rect(0, 0, 100, 50), rect(100, 0, 100, 50), rect(0, 50, 100, 50), rect(100, 50, 100, 50)];
+  const res = g.dedupe.removeOverlaps(objs, []);
+  assert.ok(res.removed >= 4, `silinən: ${res.removed}`);
+  // Ümumi uzunluq: xarici perimetr 600 + daxili xətlər 200 + 100 = 900 (əvvəl 4×300 = 1200).
+  const total = res.objects.reduce((sum, o) => {
+    const p = g.polyOf(o);
+    let l = 0; for (let i = 1; i < p.length; i++) l += Math.hypot(p[i].x - p[i - 1].x, p[i].y - p[i - 1].y);
+    if (o.closed) l += Math.hypot(p[0].x - p.at(-1).x, p[0].y - p.at(-1).y);
+    return sum + l;
+  }, 0);
+  assert.ok(Math.abs(total - 900) < 0.01, `uzunluq ${total}`);
+  // Eyni dairə iki dəfə → bir dairə.
+  const c = g.makeDrawObject(g.circleContour(0, 0, 50), { closed: true });
+  const c2 = g.makeDrawObject(g.circleContour(0, 0, 50), { closed: true });
+  const rc = g.dedupe.removeOverlaps([c, c2], []);
+  assert.equal(rc.objects.length, 1);
 });
