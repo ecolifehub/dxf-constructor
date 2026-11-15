@@ -10,7 +10,7 @@ import { tr } from "@/lib/i18n";
 
 let seq = 0;
 
-export function makeDrawObject(points, { closed = true, color = null, ellipse = false } = {}) {
+export function makeDrawObject(points, { closed = true, color = null, ellipse = false, tool, angle, d, lean } = {}) {
   seq += 1;
   let pts = (points || []).map(copyContourPoint);
   let isClosed = closed !== false;
@@ -34,6 +34,10 @@ export function makeDrawObject(points, { closed = true, color = null, ellipse = 
     color: color || null,
     hidden: false,
     ellipse: !!ellipse,
+    ...(tool ? { tool } : {}),
+    ...(angle ? { angle } : {}),
+    ...(d ? { d } : {}),
+    ...(lean ? { lean } : {}),
   };
 }
 

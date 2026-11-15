@@ -8,6 +8,7 @@ import { cutHolesInFigure, figureLocalBox, unionFigures } from "@/lib/shapeUnion
 import { figuresToObjects, objectBounds } from "@/lib/drawObjects";
 import { tr } from "@/lib/i18n";
 import { RIB_FORMS, ribFields } from "@/lib/ribForm";
+import { FACE_IDS } from "@/lib/acousticCut";
 import { applyDrawAction, buildDrawContext, cleanDrawAction, describeDrawAction } from "@/lib/aiDraw";
 
 const MAX_MM = 100000;
@@ -181,6 +182,32 @@ function cleanAction(raw) {
       }
       return { type, form: spec.id, params };
     }
+    case "acoustic_box": {
+      // Акустическая коробка: открывает окно раскроя с параметрами.
+      const p = raw.params;
+      if (!p || typeof p !== "object") return null;
+      const out = {};
+      for (const key of ["A", "B", "H", "t", "r", "rimAngle"]) {
+        if (p[key] === undefined) continue;
+        if (!isNumber(p[key], key === "r" ? 0 : 0.1, key === "rimAngle" ? 79 : MAX_MM)) return null;
+        out[key] = p[key];
+      }
+      const choices = { layout: ["strip", "separate"], rim: ["straight", "bevel"], vJoint: ["fold", "miter"], lidHinge: ["fold", "miter"], seam: ["miter", "butt"], lidJoin: ["miter", "butt"] };
+      for (const [key, list] of Object.entries(choices)) {
+        if (p[key] === undefined) continue;
+        if (!list.includes(p[key])) return null;
+        out[key] = p[key];
+      }
+      if (p.off !== undefined) {
+        if (!Array.isArray(p.off) || !p.off.every((f) => FACE_IDS.includes(f))) return null;
+        out.off = p.off;
+      }
+      if (p.on !== undefined) {
+        if (!Array.isArray(p.on) || !p.on.every((f) => FACE_IDS.includes(f))) return null;
+        out.on = p.on;
+      }
+      return { type, params: out };
+    }
     case "auto_nest":
       if (!isIndex(raw.source) || !isIndex(raw.target) || raw.source === raw.target || !optional(raw.gap, (g) => isNumber(g, 0, 10000))) return null;
       return { type, source: raw.source, target: raw.target, gap: raw.gap };
@@ -250,6 +277,7 @@ export function describeAction(action) {
     case "cut_hole": return `${tr("Вырез в фигуре")}${n}: ${action.holes.map((h) => (h.shape === "rect" ? `${h.width}×${h.height}` : `Ø${h.diameter}`)).join(", ")}`;
     case "union_figures": return `${tr("Объединить фигуры")}: ${action.indices.join(", ")}`;
     case "rib_form": return `${tr("Форма из панелей")}: ${tr((RIB_FORMS.find((f) => f.id === action.form) || {}).label || action.form)}`;
+    case "acoustic_box": return `${tr("Раскрой акустики (коробка)")}: ${["A", "B", "H"].map((k) => action.params[k]).filter(Boolean).join("×")}`;
     case "auto_nest": return `${tr("Автораскладка")}: ${action.source} → ${action.target}`;
     case "load_template": return `${tr("Загрузить шаблон")}: ${action.name}`;
     case "save_template": return `${tr("Сохранить шаблон")}: ${action.name}`;
@@ -420,6 +448,9 @@ function applyOne(state, action, deps) {
     }
     case "rib_form":
       state.effects.push({ type: "rib_form", form: action.form, params: action.params });
+      break;
+    case "acoustic_box":
+      state.effects.push({ type: "acoustic_box", params: action.params });
       break;
     case "save_template":
       state.effects.push({ type: "save_template", name: action.name, data: state.figures[state.activeIndex].data });

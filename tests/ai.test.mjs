@@ -611,3 +611,31 @@ test('rib_form: halqa formaları, mənfi burulma, sahə hüdudları', () => {
   // halqa formasında köndələn panel sahəsi yoxdur
   assert.deepEqual(validateActions([{ type: 'rib_form', form: 'rings', params: { nCross: 3, D: 300 } }]).actions[0].params, { D: 300 });
 });
+
+test('acoustic_box: parametrlər yoxlanır, təsir pəncərəni açır', () => {
+  const state = run([{ type: 'acoustic_box', params: { A: 500, B: 300, H: 200, t: 9, off: ['TOP'], rim: 'bevel', rimAngle: 30 } }]);
+  assert.deepEqual(state.effects, [{ type: 'acoustic_box', params: { A: 500, B: 300, H: 200, t: 9, off: ['TOP'], rim: 'bevel', rimAngle: 30 } }]);
+  assert.equal(validateActions([{ type: 'acoustic_box', params: { A: -1 } }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'acoustic_box', params: { off: ['ROOF'] } }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'acoustic_box', params: { layout: 'diag' } }]).rejected, 1);
+  assert.deepEqual(validateActions([{ type: 'acoustic_box', params: { A: 400, evil: 1 } }]).actions[0].params, { A: 400 });
+});
+
+test('draw_knife və draw_add knife: bıçaq rəngi və kontekst', () => {
+  const { actions, rejected } = validateActions([
+    { type: 'draw_add', shape: 'circle', x: 0, y: 0, diameter: 20, knife: { tool: 'straight' } },
+    { type: 'draw_add', shape: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }], closed: false },
+    { type: 'draw_knife', indices: [2], tool: 'vgroove', t: 12, r: 1 },
+    { type: 'draw_knife', indices: [1], tool: 'bevel', angle: 30 },
+    { type: 'draw_knife', indices: [1], tool: 'laser' },
+    { type: 'draw_add', shape: 'circle', diameter: 10, knife: { tool: 'x' } },
+  ]);
+  assert.equal(rejected, 2);
+  const state = applyActions({ ...project(), viewMode: 'draw', drawObjects: [] }, actions, deps);
+  const [c, l] = state.drawObjects;
+  assert.equal(c.tool, 'bevel'); assert.equal(c.angle, 30);
+  assert.equal(l.tool, 'vgroove'); assert.equal(l.d, 11);
+  const ctx = buildAiContext({ ...state, templates: [], lang: 'ru', drawSelectedIds: [] }).drawing.objects;
+  assert.equal(ctx[1].knife, 'vgroove');
+  assert.throws(() => applyActions({ ...project(), viewMode: 'draw', drawObjects: [] }, [{ type: 'draw_knife', indices: [5], knife: { tool: 'straight' }, }], deps));
+});

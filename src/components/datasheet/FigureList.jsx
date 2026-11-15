@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { DEFAULT_FIGURE_COLOR } from "@/lib/figureColors";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import StartShapes from "./StartShapes";
-import { Plus, Trash2, Copy, Layers } from "lucide-react";
+import { Plus, Trash2, Copy, Layers, Scissors } from "lucide-react";
 import { tr } from "@/lib/i18n";
 
 const TYPE_SHORT = {
@@ -11,7 +11,7 @@ const TYPE_SHORT = {
   triangle: tr("Треуг"), square: tr("Квад"), custom: tr("Негатив"),
 };
 
-export default function FigureList({ figures = [], activeIndex = 0, selectedIds = [], onSelect, onAdd, onAddShape, onOpenRibs, onDelete, onDuplicate }) {
+export default function FigureList({ figures = [], activeIndex = 0, selectedIds = [], onSelect, onAdd, onAddShape, onOpenRibs, onOpenAcoustic, onDelete, onDuplicate }) {
   // «+ Фигура» открывает то же меню фигур, что и «С чего начать» на новом листе.
   const [addOpen, setAddOpen] = useState(false);
   return (
@@ -74,6 +74,12 @@ export default function FigureList({ figures = [], activeIndex = 0, selectedIds 
               <button type="button" onClick={() => { setAddOpen(false); onOpenRibs(); }} className="mt-3 flex w-full items-center gap-2 rounded-md border border-zinc-200 px-3 py-2 text-left text-xs text-zinc-700 hover:border-zinc-300">
                 <Layers className="h-4 w-4 text-zinc-500" />
                 {tr("Форма из панелей (3D)")}
+              </button>
+            )}
+            {onOpenAcoustic && (
+              <button type="button" onClick={() => { setAddOpen(false); onOpenAcoustic(); }} className="mt-2 flex w-full items-center gap-2 rounded-md border border-zinc-200 px-3 py-2 text-left text-xs text-zinc-700 hover:border-zinc-300">
+                <Scissors className="h-4 w-4 text-zinc-500" />
+                {tr("Раскрой акустики (коробка)")}
               </button>
             )}
           </PopoverContent>

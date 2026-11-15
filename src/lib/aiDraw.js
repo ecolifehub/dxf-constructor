@@ -5,6 +5,7 @@ import { makeDrawObject, objectBounds, objectPolyline, objectSegmentLengths } fr
 import { circleContour, getFullCircle } from "@/lib/contourArcs";
 import { ellipseAxes, ellipseAxisPoints } from "@/lib/drawEllipse";
 import { tr } from "@/lib/i18n";
+import { applyKnife, knifeById } from "@/lib/cutTools";
 
 const MAX_MM = 100000;
 const MAX_POINTS = 2000;
@@ -73,7 +74,7 @@ function slotPoints(cx, cy, length, diameter, angle = 0) {
 // Описание объекта для модели.
 export function describeDrawObject(obj, i) {
   const b = objectBounds(obj);
-  const base = { index: i + 1, color: obj.color || undefined, hidden: obj.hidden || undefined, bounds: { minX: r1(b.minX), minY: r1(b.minY), maxX: r1(b.maxX), maxY: r1(b.maxY) } };
+  const base = { index: i + 1, color: obj.color || undefined, knife: obj.tool || undefined, knifeAngle: obj.tool === "bevel" ? obj.angle : undefined, hidden: obj.hidden || undefined, bounds: { minX: r1(b.minX), minY: r1(b.minY), maxX: r1(b.maxX), maxY: r1(b.maxY) } };
   const circle = obj.closed ? getFullCircle(obj.points) : null;
   if (circle) return { ...base, kind: "circle", x: r1(circle.cx), y: r1(circle.cy), diameter: r1(circle.r * 2), radius: r1(circle.r) };
   if (obj.ellipse) {
@@ -123,7 +124,26 @@ function cleanPoints(raw) {
 
 const isIdx = (v) => Number.isInteger(v) && v >= 1 && v <= 1000;
 
+// Нож в ответе модели: {tool: straight|bevel|vgroove|ref|none, angle, t, r}.
+function cleanKnife(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const tool = raw.tool === "none" ? "" : raw.tool;
+  if (tool !== "" && !knifeById(tool)) return null;
+  if (![raw.angle, raw.t, raw.r].every((v) => optional(v, (n) => isNumber(n, 0, 90)))) return null;
+  return { tool, angle: raw.angle, t: raw.t ?? 12, r: raw.r ?? 1, lean: ["L", "R", "in", "out"].includes(raw.lean) ? raw.lean : undefined };
+}
+
 export function cleanDrawAction(raw) {
+  const action = cleanDrawBase(raw);
+  if (action && action.type === "draw_add" && raw.knife !== undefined) {
+    const knife = cleanKnife(raw.knife);
+    if (!knife) return null;
+    action.knife = knife;
+  }
+  return action;
+}
+
+function cleanDrawBase(raw) {
   const { type } = raw;
   switch (type) {
     case "draw_add": {
@@ -178,6 +198,12 @@ export function cleanDrawAction(raw) {
       return isIdx(raw.index) ? { type, index: raw.index } : null;
     case "draw_color":
       return isIdx(raw.index) && COLOR.test(raw.color) ? { type, index: raw.index, color: raw.color } : null;
+    case "draw_knife": {
+      const knife = cleanKnife(raw);
+      const indices = Array.isArray(raw.indices) ? raw.indices : [raw.index];
+      if (!knife || !indices.length || indices.length > 200 || !indices.every(isIdx)) return null;
+      return { type, indices, knife };
+    }
     case "draw_clear":
       return { type };
     default:
@@ -202,6 +228,7 @@ export function describeDrawAction(action) {
     case "draw_replace": return `${tr("Изменить форму объекта")}${n}`;
     case "draw_delete": return `${tr("Удалить объект")}${n}`;
     case "draw_color": return `${tr("Цвет объекта")}${n}`;
+    case "draw_knife": return `${tr("Нож")}: ${action.knife.tool ? tr((knifeById(action.knife.tool) || {}).label) : tr("Обычный")} (${action.indices.join(", ")})`;
     case "draw_clear": return tr("Очистить рисунок");
     default: return action.type;
   }
@@ -340,7 +367,7 @@ export function applyDrawAction(objects, action) {
       else if (action.shape === "circle") points = circleContour(action.x, action.y, action.diameter / 2);
       else if (action.shape === "ellipse") { points = ellipseAxisPoints(action.x, action.y, action.rx, action.ry); opts.ellipse = true; }
       else { points = action.points; opts.closed = action.closed; }
-      return [...objects, makeDrawObject(points, opts)];
+      return [...objects, action.knife ? applyKnife(makeDrawObject(points, opts), action.knife) : makeDrawObject(points, opts)];
     }
     case "draw_resize":
       return replaceAt(objects, action.index, resize(pick(objects, action.index), action));
@@ -356,6 +383,9 @@ export function applyDrawAction(objects, action) {
       return objects.filter((_, i) => i !== action.index - 1);
     case "draw_color":
       return replaceAt(objects, action.index, { ...pick(objects, action.index), color: action.color });
+    case "draw_knife":
+      for (const i of action.indices) pick(objects, i);
+      return objects.map((o, i) => (action.indices.includes(i + 1) ? applyKnife(o, action.knife) : o));
     case "draw_clear":
       return [];
     default:
