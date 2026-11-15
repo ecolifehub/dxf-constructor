@@ -5,7 +5,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2 } from "lucide-react";
+import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -23,7 +23,9 @@ import ExportMenu from "@/components/datasheet/ExportMenu";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
 import { createReverseContour } from '@/lib/reverseContour';
 import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDialog';
-import AutoNestDialog from '@/components/datasheet/AutoNestDialog';
+import NestPanel from '@/components/datasheet/NestPanel';
+import { drawNestJob, figureCenter, modelNestJob, nestMarksFor, objectCenter } from '@/lib/nestFill';
+import { NEST_WARN_COUNT } from '@/lib/autoNest';
 import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
 import { useIsMobile } from '@/hooks/use-mobile';
 import MobileBottomSheet from '@/components/datasheet/MobileBottomSheet';
@@ -32,7 +34,7 @@ import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle, edgePathPoints } from '@/lib/contourArcs';
-import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
+import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea, objectLabel } from '@/lib/drawObjects';
 import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
@@ -1086,28 +1088,107 @@ export default function DatasheetConstructor() {
     }
   };
 
-  // «Заполнить»: results = [{ index, transforms }] — копии каждого макета.
-  const handleAutoNest = (results, targetIndex, notes = []) => {
-    const group = `nest-${Date.now()}`;
-    const copies = results.flatMap(({ index, transforms }) => {
-      const source = figures[index];
-      return transforms.map((transform) => {
-        const copy = makeFigure(source.data);
-        copy.transform = transform;
-        copy.color = source.color;
-        copy.exportState = { ...(source.exportState || DEFAULT_EXPORT_STATE) };
-        copy.nestingGroup = group;
-        copy.nestingTargetId = figures[targetIndex]?.id;
-        return copy;
-      });
+  // «Заполнить» (модель и рисунок): панель с ролями «что» / «куда».
+  const [nestOpen, setNestOpen] = useState(false);
+  const [nestRoles, setNestRoles] = useState({});
+  const [nestCounts, setNestCounts] = useState({});
+  const [nestGap, setNestGap] = useState(2);
+  const [nestBusy, setNestBusy] = useState(false);
+  const [nestError, setNestError] = useState("");
+  const nestItems = (() => {
+    if (!nestOpen) return [];
+    if (drawMode) {
+      return drawObjects
+        .map((o, i) => ({ o, i }))
+        .filter(({ o }) => !o.hidden && (o.closed || o.ellipse) && (o.points || []).length >= 2)
+        .map(({ o, i }) => ({ id: o.id, name: objectLabel(o, i), center: objectCenter(o) }));
+    }
+    return figures
+      .map((f, i) => ({ f, i }))
+      .filter(({ f }) => !f.nestingGroup)
+      .map(({ f, i }) => ({ id: f.id, name: `${i + 1}. ${f.data?.model || f.data?.name || tr("Фигура {0}", i + 1)}`, center: figureCenter(f) }));
+  })();
+  const nestMarks = nestOpen ? nestMarksFor(nestItems, nestRoles) : [];
+  const setNestRole = (id, role) => setNestRoles((prev) => {
+    const next = { ...prev };
+    if (role) next[id] = role; else delete next[id];
+    return next;
+  });
+  const markNestSelected = (role) => {
+    const ids = drawMode ? drawSelectedIds : selectedFigureIdList;
+    setNestRoles((prev) => {
+      const next = { ...prev };
+      for (const id of ids) if (nestItems.some((it) => it.id === id)) next[id] = role;
+      return next;
     });
-    setFigures((prev) => [...prev, ...copies]);
-    setActiveIndex(figures.length);
-    setViewMode('model');
-    setViewResetVersion((v) => v + 1);
-    setCustomView(false);
-    notify([tr("Размещено деталей: {0}.", copies.length), ...notes].join("\n"), notes.length ? "info" : "success");
   };
+  const openNest = () => {
+    setNestError("");
+    // Выделенные сразу становятся «что раскладывать».
+    const ids = drawMode ? drawSelectedIds : selectedFigureIdList;
+    setNestRoles(Object.fromEntries(ids.map((id) => [id, "source"])));
+    setNestCounts({});
+    setNestOpen(true);
+  };
+  useEffect(() => { setNestOpen(false); }, [drawMode, currentSheetId]);
+  const runNest = async () => {
+    setNestBusy(true);
+    setNestError("");
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const counts = Object.fromEntries(Object.entries(nestCounts).map(([k, v]) => [k, evalNumber(v)]));
+      let total = 0;
+      let res;
+      if (drawMode) {
+        res = drawNestJob(drawObjects, nestRoles, counts, evalNumber(nestGap));
+        const made = res.copies.map(({ object, points }) => makeDrawObject(points, { closed: object.closed, color: object.color, ellipse: object.ellipse }));
+        total = Object.values(res.counts).reduce((a, b) => a + b, 0);
+        if (!total) throw new Error(tr("Выбранные макеты не помещаются в доступную область основы."));
+        setDrawObjects((prev) => [...prev, ...made]);
+      } else {
+        res = modelNestJob(figures, nestRoles, counts, evalNumber(nestGap));
+        total = res.results.length;
+        if (!total) throw new Error(tr("Выбранные макеты не помещаются в доступную область основы."));
+        const group = `nest-${Date.now()}`;
+        const copies = res.results.map(({ sourceId, targetId, transform }) => {
+          const source = figures.find((f) => f.id === sourceId);
+          const copy = makeFigure(source.data);
+          copy.transform = transform;
+          copy.color = source.color;
+          copy.exportState = { ...(source.exportState || DEFAULT_EXPORT_STATE) };
+          copy.nestingGroup = group;
+          copy.nestingTargetId = targetId;
+          return copy;
+        });
+        setFigures((prev) => [...prev, ...copies]);
+      }
+      const notes = [];
+      for (const it of nestItems) {
+        const want = Number(counts[it.id]) > 0 ? Math.floor(counts[it.id]) : null;
+        if (nestRoles[it.id] !== "source") continue;
+        const got = res.counts[it.id] || 0;
+        notes.push(want && got < want ? tr("«{0}»: поместилось {1} из {2}.", it.name, got, want) : `«${it.name}»: ${got}`);
+      }
+      if (total > NEST_WARN_COUNT) notes.push(tr("Размещено {0} деталей — работа с листом может замедлиться.", total));
+      notify([tr("Размещено деталей: {0}.", total), ...notes].join("\n"), "success");
+      setNestOpen(false);
+    } catch (e) {
+      setNestError(e.message || tr("Не удалось выполнить раскладку."));
+    } finally {
+      setNestBusy(false);
+    }
+  };
+  const nestPanel = nestOpen ? (
+    <NestPanel
+      items={nestItems} roles={nestRoles} counts={nestCounts}
+      onRole={setNestRole} onCount={(id, v) => setNestCounts((prev) => ({ ...prev, [id]: v }))}
+      onMarkSelected={markNestSelected}
+      selectedCount={(drawMode ? drawSelectedIds : selectedFigureIdList).length}
+      gap={nestGap} onGap={setNestGap}
+      busy={nestBusy} error={nestError} onRun={runNest} onClose={() => setNestOpen(false)}
+    />
+  ) : null;
+  const nestButtonDisabled = drawMode ? drawObjects.filter((o) => !o.hidden && (o.closed || o.ellipse)).length < 2 : figures.length < 2;
 
   // Сохранённое из рисования открывается обратно в рисовании: контуры снова
   // становятся независимыми объектами, режим не переключается на 3D-модель.
@@ -2867,6 +2948,7 @@ export default function DatasheetConstructor() {
               onCreateObject={addDrawObject}
               onTrimAt={handleTrimAt}
               onPaintAt={handlePaintAt}
+              nestMarks={nestMarks}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}
@@ -3005,7 +3087,7 @@ export default function DatasheetConstructor() {
               </Button>
               <div className="grid grid-cols-2 gap-2 mt-2">
                 <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
-                <AutoNestDialog figures={figures} activeIndex={activeIndex} onApply={handleAutoNest} />
+                <Button variant="outline" className="gap-1.5" disabled={nestButtonDisabled} onClick={() => (nestOpen ? setNestOpen(false) : openNest())}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>
               </div>
             </div>
             <MechanicalParameterForm
@@ -3150,7 +3232,7 @@ export default function DatasheetConstructor() {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <AutoNestDialog figures={figures} activeIndex={activeIndex} onApply={handleAutoNest} />
+          <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => (nestOpen ? setNestOpen(false) : openNest())} title={tr("Заполнить: разложить макеты в основы (модель и рисунок)")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
           <Button onClick={handleNew} variant="outline" className="gap-1.5" title={tr("Новая вкладка — текущая остаётся внизу")}>
             <Plus className="w-4 h-4" />
@@ -3387,6 +3469,7 @@ export default function DatasheetConstructor() {
               onCreateObject={addDrawObject}
               onTrimAt={handleTrimAt}
               onPaintAt={handlePaintAt}
+              nestMarks={nestMarks}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}
@@ -3441,6 +3524,7 @@ export default function DatasheetConstructor() {
             onCalibrateCancel={() => setBgCalibrating(false)}
             onAskAi={askAiAboutBg}
           />
+          {nestPanel}
           {drawMode && templateEdit && templateEdit.sheetId === currentSheetId && (
             <div className="absolute left-1/2 top-2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-md border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs text-blue-900 shadow">
               <span>{tr("Редактирование шаблона «{0}»", templateEdit.name)}</span>

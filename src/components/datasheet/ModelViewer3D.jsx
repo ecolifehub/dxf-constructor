@@ -289,6 +289,7 @@ export default function ModelViewer3D({
   onCreateObject = () => {},
   onTrimAt = () => {},
   onPaintAt = null,
+  nestMarks = [],
   drawSelectedVertex = null,
   onSelectVertex,
   drawTool = null,
@@ -397,6 +398,43 @@ export default function ModelViewer3D({
     rebuildBg();
      
   }, [bgImages, bgSelectedId]);
+  // «Заполнить»: голубой кружок — что раскладываем, фиолетовый — куда.
+  // Отдельная группа: метки меняются без перестройки чертежа и камеры.
+  useEffect(() => {
+    const st = stateRef.current;
+    const scene = st.scene;
+    if (!scene) return;
+    if (st.nestGroup) {
+      scene.remove(st.nestGroup);
+      st.nestGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+      st.nestGroup = null;
+    }
+    if (!nestMarks.length) return;
+    const group = new THREE.Group();
+    group.renderOrder = 20;
+    const k = st.commonScale || 1;
+    const y = (st.topY || 0) + 2;
+    for (const m of nestMarks) {
+      const color = m.kind === "target" ? 0x9333ea : 0x0ea5e9;
+      const marker = new THREE.Group();
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(6, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.95 }));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(6, 10, 40), new THREE.MeshBasicMaterial({ color, depthTest: false, side: THREE.DoubleSide }));
+      const dot = new THREE.Mesh(new THREE.CircleGeometry(m.kind === "target" ? 2.5 : 3.5, 24), new THREE.MeshBasicMaterial({ color, depthTest: false }));
+      for (const [mesh, order] of [[disc, 21], [ring, 22], [dot, 23]]) {
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.renderOrder = order;
+        marker.add(mesh);
+      }
+      marker.position.set(m.x * k, y, m.y * k);
+      marker.userData.mm = { x: m.x, y: m.y };
+      screenSized(marker, 9, 10);
+      group.add(marker);
+    }
+    scene.add(group);
+    st.nestGroup = group;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(nestMarks)]);
+
   // Масштаб по двум точкам: отмена убирает начатую линию.
   useEffect(() => {
     if (bgCalibrating) return;
@@ -831,13 +869,19 @@ export default function ModelViewer3D({
       }
       // Узлы и ручки — одного размера на экране при любом масштабе.
       const og = stateRef.current.overlayGroup;
-      if (og && rect.height > 0) {
+      const ng = stateRef.current.nestGroup;
+      if ((og || ng) && rect.height > 0) {
         const y = stateRef.current.topY || 0;
         const a = (stateRef.current.pxA ||= new THREE.Vector3()).set(0, y, 0).project(camera);
         const b = (stateRef.current.pxB ||= new THREE.Vector3()).set(1, y, 0).project(camera);
         const pxPerUnit = Math.hypot((b.x - a.x) * rect.width / 2, (b.y - a.y) * rect.height / 2);
         if (pxPerUnit > 0) {
-          for (const m of og.children) {
+          // Метки «Заполнить» привязаны к мм листа — масштаб сцены мог измениться.
+          if (ng) {
+            const k = stateRef.current.commonScale || 1, yy = (stateRef.current.topY || 0) + 2;
+            for (const m of ng.children) if (m.userData.mm) m.position.set(m.userData.mm.x * k, yy, m.userData.mm.y * k);
+          }
+          for (const m of [...(og ? og.children : []), ...(ng ? ng.children : [])]) {
             if (!m.userData || !m.userData.px) continue;
             m.scale.setScalar(m.userData.px / pxPerUnit / m.userData.r0);
           }

@@ -127,25 +127,51 @@ export function autoNest(sourceFigure, targetFigure, gap = 2) {
   return toTransforms(result);
 }
 
-// Несколько макетов в одну основу: items = [{ figure, count }] (count пусто —
-// сколько поместится). Крупные детали раскладываются первыми.
-// → [{ figure, transforms, wanted }]
-export function autoNestMulti(items, targetFigure, gap = 2) {
-  const target = figureRegions(targetFigure);
-  if (!target.length) throw new Error(tr("Для раскладки нужны замкнутые контуры."));
+const ringArea = (ring) => Math.abs(ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length]; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
+const regionsArea = (regions) => regions.reduce((s, r) => s + ringArea(r.outer) - (r.holes || []).reduce((h, x) => h + ringArea(x), 0), 0);
+
+// Общее ядро «Заполнить»: несколько макетов в несколько основ.
+// items   — [{ key, regions, count }]: regions в своих координатах (копия =
+//           поворот на angle вокруг 0,0 и сдвиг на x,y); count пусто — сколько поместится.
+// targets — [{ key, regions }] в координатах листа; заполняются по очереди.
+// Перебираются варианты (повороты 0°/90°, порядок крупные/мелкие первыми),
+// берётся тот, где занято больше площади.
+// → { placements: [{ itemKey, targetKey, x, y, angle }], counts: { key: n } }
+export function nestRegions(items, targets, gap = 2) {
   const clearance = Math.max(0, Number(gap) || 0);
-  const list = items
-    .filter((it) => it.figure && it.figure.id !== targetFigure.id)
-    .map((it) => ({ ...it, regions: sourceRegions(it.figure) }))
-    .filter((it) => it.regions.length);
-  if (!list.length) throw new Error(tr("Для раскладки нужны замкнутые контуры."));
+  const list = items.filter((it) => it.regions && it.regions.length).map((it) => ({ ...it, area: regionsArea(it.regions), limit: Number(it.count) > 0 ? Math.floor(Number(it.count)) : Infinity }));
+  const bases = targets.filter((t) => t.regions && t.regions.length);
+  if (!list.length || !bases.length) throw new Error(tr("Для раскладки нужны замкнутые контуры."));
   const cell = Math.max(...list.map((it) => cellFor(it.regions, clearance)));
-  const placed = makePlaced(cell);
-  const order = [...list].sort((a, b) => areaOf(b.regions) - areaOf(a.regions));
-  const done = new Map();
-  for (const it of order) {
-    const limit = Number(it.count) > 0 ? Math.floor(Number(it.count)) : Infinity;
-    done.set(it, packInto(it.regions, target, clearance, [0, 90], placed, limit));
+  const variants = [];
+  for (const angles of [[0, 90], [0], [90]]) {
+    for (const order of ["big", "small"]) variants.push({ angles, order });
   }
-  return list.map((it) => ({ figure: it.figure, transforms: toTransforms(done.get(it)), wanted: Number(it.count) > 0 ? Math.floor(Number(it.count)) : null }));
+  let best = null;
+  for (const v of variants) {
+    const left = new Map(list.map((it) => [it.key, it.limit]));
+    const placements = [];
+    let area = 0;
+    const order = [...list].sort((a, b) => (v.order === "big" ? b.area - a.area : a.area - b.area));
+    for (const t of bases) {
+      const placed = makePlaced(cell);
+      for (const it of order) {
+        const limit = left.get(it.key);
+        if (!(limit > 0)) continue;
+        const got = packInto(it.regions, t.regions, clearance, v.angles, placed, limit);
+        left.set(it.key, limit - got.length);
+        area += got.length * it.area;
+        for (const g of got) placements.push({ itemKey: it.key, targetKey: t.key, x: Math.round(g.x * 100) / 100, y: Math.round(g.y * 100) / 100, angle: g.angle });
+      }
+    }
+    if (!best || area > best.area + 1e-6) best = { area, placements };
+    // Все заказанные количества уже разложены — дальше искать незачем.
+    if (list.every((it) => Number.isFinite(it.limit)) && [...left.values()].every((n) => n <= 0)) break;
+  }
+  const counts = {};
+  for (const p of best.placements) counts[p.itemKey] = (counts[p.itemKey] || 0) + 1;
+  return { placements: best.placements, counts };
 }
+
+// Фигура модели → контуры в своих координатах (для копии нужен transform).
+export const figureLocalRegions = (figure) => sourceRegions(figure);

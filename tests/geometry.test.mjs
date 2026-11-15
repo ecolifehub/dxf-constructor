@@ -811,12 +811,15 @@ test('doldurma: 500-dən çox detal xətasız yerləşir', () => {
   assert.ok(out.length > 500, `detal: ${out.length}`);
 });
 
-test('doldurma: bir neçə maket, hər birinin sayı', () => {
-  const res = g.nest.autoNestMulti([
-    { figure: rectFigure('a', 100, 100), count: 3 },
-    { figure: rectFigure('b', 50, 50), count: null },
-  ], rectFigure('t', 400, 200), 0);
-  assert.equal(res[0].transforms.length, 3, 'a — düz 3');
-  // Qalan sahə: 400×200 − 3×(100×100) = 50 000 mm² → 50×50-dən 20 ədəd.
-  assert.equal(res[1].transforms.length, 20, `b: ${res[1].transforms.length}`);
+test('doldurma (nestRegions): iki maket iki əsasa, saylar və həddsiz', () => {
+  const sq = (w, h, x = 0, y = 0) => [{ outer: [{ x: x - w / 2, y: y - h / 2 }, { x: x + w / 2, y: y - h / 2 }, { x: x + w / 2, y: y + h / 2 }, { x: x - w / 2, y: y + h / 2 }], holes: [] }];
+  const res = g.nest.nestRegions(
+    [{ key: 'a', regions: sq(100, 100), count: 5 }, { key: 'b', regions: sq(50, 50), count: null }],
+    [{ key: 'T1', regions: sq(400, 200, 0, 0) }, { key: 'T2', regions: sq(200, 200, 1000, 0) }],
+    0,
+  );
+  assert.equal(res.counts.a, 5, 'a — 5 ədəd');
+  // Ümumi sahə 80 000 + 40 000 = 120 000; a 5×10 000 = 50 000 → b 70 000 / 2500 = 28.
+  assert.equal(res.counts.b, 28, `b: ${res.counts.b}`);
+  assert.ok(res.placements.some((p) => p.targetKey === 'T2'), 'ikinci əsas da dolur');
 });
