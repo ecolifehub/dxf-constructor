@@ -4,7 +4,7 @@ import { tr } from "@/lib/i18n";
 import { KNIVES, grooveD, knifeSummary } from "@/lib/cutTools";
 
 // «Нож»: чем режется новый контур. Цвет объекта = цвет ножа, в DXF — слой ножа.
-export default function KnifePanel({ knife, onChange, objects = [], selectedCount = 0, onApply }) {
+export default function KnifePanel({ knife, onChange, objects = [], selectedCount = 0, onApply, unassigned = 0, onAssignUnassigned, onBackToModel }) {
   const set = (patch) => onChange({ ...knife, ...patch });
   const sum = knifeSummary(objects);
   const num = (key, label, unit) => (
@@ -38,6 +38,15 @@ export default function KnifePanel({ knife, onChange, objects = [], selectedCoun
         <span className="text-[10px] text-zinc-500">{tr("Новые объекты режутся этим ножом")}</span>
         <button type="button" disabled={!selectedCount} onClick={onApply} className="rounded border border-zinc-300 px-1.5 py-0.5 text-[11px] text-zinc-700 enabled:hover:border-zinc-500 disabled:opacity-40">{tr("Выбранным ({0})", selectedCount)}</button>
       </div>
+      {unassigned > 0 && (
+        <div className="flex items-center justify-between gap-2 rounded bg-amber-50 px-1.5 py-1 text-[10px] text-amber-800">
+          <span>{tr("Без ножа: {0}. Задайте, чем резать.", unassigned)}</span>
+          <button type="button" disabled={!knife.tool} onClick={onAssignUnassigned} className="shrink-0 rounded border border-amber-300 px-1.5 py-0.5 text-[11px] enabled:hover:border-amber-500 disabled:opacity-40">{tr("Назначить всем")}</button>
+        </div>
+      )}
+      {onBackToModel && (
+        <button type="button" onClick={onBackToModel} className="w-full rounded border border-zinc-900 bg-zinc-900 px-2 py-1 text-[11px] text-white hover:bg-zinc-700">{tr("← Вернуться в модель раскроя")}</button>
+      )}
       {(sum.straight || sum.bevel || sum.vgroove) > 0 && (
         <div className="text-[10px] text-zinc-500">{tr("Резать: прямой {0} мм · косой {1} мм · паз {2} мм (проходов ×2)", sum.straight, sum.bevel, sum.vgroove)}</div>
       )}

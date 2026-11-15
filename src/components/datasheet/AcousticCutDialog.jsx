@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
 import { evalNumber } from "@/lib/calc";
+import { objectPolyline } from "@/lib/drawObjects";
 import { BOX_FIELDS, DEFAULT_BOX, FACE_IDS, FACE_LABELS, THICKNESSES, TOOLS, buildBoxNet, buildCutDxf, buildCutPlt, cutSummary, cutTable, foldMatrices, pieceSolid, validateBox } from "@/lib/acousticCut";
 
 const TOOL_COLOR = { straight: "#dc2626", bevel: "#16a34a", vgroove: "#2563eb" };
@@ -92,7 +93,7 @@ function FoldPreview({ net, k }) {
   return <div ref={ref} className="relative h-[280px] w-full cursor-grab overflow-hidden rounded-md border border-zinc-200 bg-[#f1f4f9]" />;
 }
 
-function NetView({ net }) {
+function NetView({ net, extras = [] }) {
   const pad = 30;
   const { x0, y0, width, height } = { ...net.bbox, width: net.width, height: net.height };
   const vb = `${x0 - pad} ${-(y0 + height) - pad} ${width + 2 * pad} ${height + 2 * pad}`;
@@ -105,6 +106,9 @@ function NetView({ net }) {
           <text x={p.rect.x0 + 8} y={fy(p.rect.y1) + Math.max(width, height) / 22} fontSize={Math.max(width, height) / 30} fill="#52525b">{p.label}</text>
         </g>
       ))}
+      {extras.map((o) => (
+        <polyline key={o.id} points={(o.points || []).map((p) => `${p.x},${fy(p.y)}`).join(" ") + (o.closed ? ` ${o.points[0].x},${fy(o.points[0].y)}` : "")} fill="none" stroke={o.color || "#0f172a"} strokeWidth={Math.max(width, height) / 450} />
+      ))}
       {net.lines.map((l) => (
         <line key={l.id} x1={l.p1[0]} y1={fy(l.p1[1])} x2={l.p2[0]} y2={fy(l.p2[1])} stroke={TOOL_COLOR[l.tool]} strokeWidth={Math.max(width, height) / 450} />
       ))}
@@ -112,10 +116,16 @@ function NetView({ net }) {
   );
 }
 
-export default function AcousticCutDialog({ open, onOpenChange, onToDrawing, initial = null }) {
+export default function AcousticCutDialog({ open, onOpenChange, onToDrawing, initial = null, restore = null, extras = [] }) {
   const [vals, setVals] = useState({});
   const [opt, setOpt] = useState({ faces: DEFAULT_BOX.faces, layout: DEFAULT_BOX.layout, rim: DEFAULT_BOX.rim, vJoint: DEFAULT_BOX.vJoint, lidHinge: DEFAULT_BOX.lidHinge, seam: DEFAULT_BOX.seam, lidJoin: DEFAULT_BOX.lidJoin, passes: DEFAULT_BOX.passes });
   const [k, setK] = useState(1);
+  // Возврат из рисования: параметры коробки и дорисованные объекты.
+  useEffect(() => {
+    if (!open || !restore) return;
+    setVals(restore.vals || {});
+    setOpt(restore.opt || {});
+  }, [open, restore]);
   // Параметры от AI: подставляются при открытии окна.
   useEffect(() => {
     if (!open || !initial) return;
@@ -136,6 +146,7 @@ export default function AcousticCutDialog({ open, onOpenChange, onToDrawing, ini
   const error = validateBox(v);
   const net = useMemo(() => (error ? null : buildBoxNet(v)), [error, v.A, v.B, v.H, v.t, v.r, opt]); // eslint-disable-line react-hooks/exhaustive-deps
   const sum = net ? cutSummary(net) : null;
+  const flatExtras = useMemo(() => extras.map((o) => ({ ...o, points: objectPolyline(o) })), [extras]);
   const table = useMemo(() => (net ? cutTable(net) : []), [net]);
   const fileName = `acoustic_${v.A}x${v.B}x${v.H}_t${v.t}`;
   const Num = ({ id, label, unit = tr("мм") }) => (
@@ -196,7 +207,7 @@ export default function AcousticCutDialog({ open, onOpenChange, onToDrawing, ini
                   <input type="range" min="0" max="1" step="0.01" value={k} onChange={(e) => setK(Number(e.target.value))} className="flex-1" />
                   {tr("Собрано")}
                 </label>
-                <NetView net={net} />
+                <NetView net={net} extras={flatExtras} />
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-zinc-600">
                   {Object.values(TOOLS).map((tool) => <span key={tool.id} className="flex items-center gap-1"><i className="inline-block h-2 w-4 rounded-sm" style={{ background: TOOL_COLOR[tool.id] }} />{tr(tool.label)} — {sum.by[tool.id].n} {tr("линий")}, {Math.round(sum.by[tool.id].mm)} {tr("мм")}</span>)}
                 </div>
@@ -212,9 +223,9 @@ export default function AcousticCutDialog({ open, onOpenChange, onToDrawing, ini
                   </table>
                 </details>
                 <div className="flex justify-end gap-2">
-                  {onToDrawing && <Button size="sm" variant="outline" className="gap-1.5" onClick={() => { onToDrawing(net); onOpenChange(false); }}><Pencil className="h-3.5 w-3.5" />{tr("В рисование (отверстия, вырезы)")}</Button>}
+                  {onToDrawing && <Button size="sm" variant="outline" className="gap-1.5" onClick={() => { onToDrawing(net, { vals, opt }, extras); onOpenChange(false); }}><Pencil className="h-3.5 w-3.5" />{tr("В рисование (отверстия, вырезы)")}</Button>}
                   <Button size="sm" variant="outline" className="gap-1.5" onClick={() => download(buildCutPlt(net), `${fileName}.plt`, "application/vnd.hp-HPGL")}><Download className="h-3.5 w-3.5" />PLT</Button>
-                  <Button size="sm" className="gap-1.5" onClick={() => download(buildCutDxf(net), `${fileName}.dxf`, "application/dxf")}><Scissors className="h-3.5 w-3.5" />{tr("Развёртка DXF")}</Button>
+                  <Button size="sm" className="gap-1.5" onClick={() => download(buildCutDxf(net, flatExtras), `${fileName}.dxf`, "application/dxf")}><Scissors className="h-3.5 w-3.5" />{tr("Развёртка DXF")}</Button>
                 </div>
               </>
             ) : <div className="flex h-[300px] items-center justify-center rounded-md border border-dashed border-zinc-300 px-4 text-center text-xs text-destructive">{tr(error)}</div>}

@@ -1680,26 +1680,55 @@ export default function DatasheetConstructor() {
   }, []);
 
   // Развёртка акустической коробки → рисунок: контуры деталей и линии реза по ножам.
-  const addAcousticDrawing = useCallback((net) => {
+  // snap — параметры окна (вернуться в модель раскроя), extras — объекты, дорисованные раньше.
+  const [acousticJob, setAcousticJob] = useState(null);
+  const addAcousticDrawing = useCallback((net, snap, extras = []) => {
     const specs = netToDrawSpecs(net);
     if (!specs.length) return;
-    const made = specs.map((sp) => makeDrawObject(sp.points, { closed: sp.closed, ...knifeProps(sp.knife) }));
+    const made = specs.map((sp) => ({ ...makeDrawObject(sp.points, { closed: sp.closed, ...knifeProps(sp.knife) }), src: "acoustic" }));
     const box = made.map(objectBounds).reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), maxX: Math.max(a.maxX, b.maxX), minY: Math.min(a.minY, b.minY), maxY: Math.max(a.maxY, b.maxY) }));
-    const base = drawMode ? drawObjects : figuresToObjects(figures);
+    const drawn = drawMode ? drawObjects : figuresToObjects(figures);
+    const old = new Set(acousticJob ? acousticJob.ids : []);
+    const base = drawn.filter((o) => !old.has(o.id));
     const spot = placeBox(base.filter((o) => !o.hidden).map(objectBounds), box, workPlane);
     const cx = (box.minX + box.maxX) / 2, cy = (box.minY + box.maxY) / 2;
     const dx = (base.length ? spot.offsetX : 0) - cx, dy = (base.length ? spot.offsetY : 0) - cy;
-    const placed = copyObjectsWithStep(made, made.map((o) => o.id), dx, dy, 1);
+    const all = [...made, ...extras.map((o) => ({ ...o, id: undefined }))].map((o) => (o.id ? o : { ...o, id: `x${Math.random().toString(36).slice(2, 9)}` }));
+    const placed = copyObjectsWithStep(all, all.map((o) => o.id), dx, dy, 1);
     if (!drawMode) {
       drawSourceRef.current = { figures, objects: base };
       setViewMode("draw");
     }
     setDrawObjects([...base, ...placed]);
+    setAcousticJob({ ...snap, offset: [dx, dy], baseIds: base.map((o) => o.id), ids: placed.map((o) => o.id) });
+    // Дорисованное по умолчанию режется прямым ножом: каждому объекту нужно задание.
+    setKnife((k) => (k.tool ? k : { ...k, tool: "straight" }));
     setDrawSelectedIds([]);
     setDrawSelectedVertex(null);
     notify(tr("Развёртка передана в рисование: цвет объекта — нож, новые объекты режутся выбранным ножом"), "success");
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drawMode, drawObjects, figures, workPlane]);
+  }, [drawMode, drawObjects, figures, workPlane, acousticJob]);
+
+  // Назад в модель раскроя: дорисованные объекты уходят в окно (в координатах развёртки).
+  const backToAcousticModel = useCallback(() => {
+    if (!acousticJob) return;
+    const [dx, dy] = acousticJob.offset;
+    const baseIds = new Set(acousticJob.baseIds);
+    const mine = drawObjects.filter((o) => !baseIds.has(o.id));
+    const extras = copyObjectsWithStep(mine.filter((o) => o.src !== "acoustic"), mine.filter((o) => o.src !== "acoustic").map((o) => o.id), -dx, -dy, 1).map(({ id, ...rest }) => ({ ...rest, id }));
+    setDrawObjects((prev) => prev.filter((o) => baseIds.has(o.id)));
+    setDrawSelectedIds([]);
+    setAcousticJob(null);
+    setAcousticOpen({ restore: { vals: acousticJob.vals, opt: acousticJob.opt }, extras });
+  }, [acousticJob, drawObjects]);
+
+  // Объекты без ножа получают выбранный нож (задание: чем резать).
+  const unassignedCount = drawObjects.filter((o) => !o.hidden && !o.tool).length;
+  const assignKnifeToUnassigned = useCallback(() => {
+    const k = knifeRef.current;
+    if (!k.tool) return;
+    setDrawObjects((prev) => prev.map((o) => (!o.hidden && !o.tool ? applyKnife(o, k) : o)));
+  }, []);
 
   const colorDrawObject = useCallback((id, color) => {
     setDrawObjects((prev) => prev.map((o) => (o.id === id ? { ...o, color } : o)));
@@ -2780,7 +2809,7 @@ export default function DatasheetConstructor() {
           <div className="space-y-4">
             {drawMode ? (
               <>
-                <KnifePanel knife={knife} onChange={setKnife} objects={drawObjects} selectedCount={drawSelectedIds.length} onApply={applyKnifeToSelected} />
+                <KnifePanel knife={knife} onChange={setKnife} objects={drawObjects} selectedCount={drawSelectedIds.length} onApply={applyKnifeToSelected} unassigned={acousticJob ? unassignedCount : 0} onAssignUnassigned={assignKnifeToUnassigned} onBackToModel={acousticJob ? backToAcousticModel : null} />
                 <ContourObjectsList
                   objects={drawObjects}
                   selectedId={drawSelectedId}
@@ -3086,7 +3115,7 @@ export default function DatasheetConstructor() {
                 </p>
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto p-2">
-                <KnifePanel knife={knife} onChange={setKnife} objects={drawObjects} selectedCount={drawSelectedIds.length} onApply={applyKnifeToSelected} />
+                <KnifePanel knife={knife} onChange={setKnife} objects={drawObjects} selectedCount={drawSelectedIds.length} onApply={applyKnifeToSelected} unassigned={acousticJob ? unassignedCount : 0} onAssignUnassigned={assignKnifeToUnassigned} onBackToModel={acousticJob ? backToAcousticModel : null} />
                 <ContourObjectsList
                   objects={drawObjects}
                   selectedId={drawSelectedId}
@@ -3474,7 +3503,7 @@ export default function DatasheetConstructor() {
     </div>
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} />
     <RibFormDialog workPlane={workPlane} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
-    <AcousticCutDialog open={!!acousticOpen} initial={acousticOpen?.initial} onOpenChange={(o) => setAcousticOpen(o)} onToDrawing={addAcousticDrawing} />
+    <AcousticCutDialog open={!!acousticOpen} initial={acousticOpen?.initial} restore={acousticOpen?.restore} extras={acousticOpen?.extras} onOpenChange={(o) => setAcousticOpen(o)} onToDrawing={addAcousticDrawing} />
     {isMobile && <AiAssistant getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
   );

@@ -1,3 +1,4 @@
+import { exportEntries } from "./cutTools";
 // Раскрой акустических (ПЭТ) панелей: коробка 3D → развёртка 2D с типами реза.
 // Три ножа станка:
 //   1 — прямой рез 90° (насквозь);
@@ -295,8 +296,9 @@ export function stampText(net) {
   return `ECOLIFE ACOUSTIC CUT ${v.A}x${v.B}x${v.H} t${v.t} r${v.r}`;
 }
 
-export function buildCutDxf(net) {
-  const layers = [...new Set([...net.lines.map(layerOf), "REF_OUTER", "INFO"])];
+export function buildCutDxf(net, extras = []) {
+  const extra = exportEntries(extras);
+  const layers = [...new Set([...net.lines.map(layerOf), ...extra.map((e) => e.layer).filter((l) => l !== 0), "REF_OUTER", "INFO"])];
   let s = `0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
   s += `0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n${layers.length}\n`;
   for (const name of layers) s += `0\nLAYER\n2\n${name}\n70\n0\n62\n${LAYER_COLORS[name] || 7}\n6\nCONTINUOUS\n`;
@@ -304,6 +306,11 @@ export function buildCutDxf(net) {
   const line = (a, b, layer) => `0\nLINE\n8\n${layer}\n10\n${fmt(a[0])}\n20\n${fmt(a[1])}\n30\n0\n11\n${fmt(b[0])}\n21\n${fmt(b[1])}\n31\n0\n`;
   const text = (p, h, str, layer = "INFO") => `0\nTEXT\n8\n${layer}\n10\n${fmt(p[0])}\n20\n${fmt(p[1])}\n30\n0\n40\n${fmt(h)}\n1\n${str}\n`;
   for (const l of net.lines) s += line(l.p1, l.p2, layerOf(l));
+  // Дорисованное (отверстия, вырезы) — ломаными по слою ножа.
+  for (const e of extra) {
+    const pts = e.points || [];
+    for (let i = 0; i + (e.closed ? 0 : 1) < pts.length; i++) s += line([pts[i].x, pts[i].y], [pts[(i + 1) % pts.length].x, pts[(i + 1) % pts.length].y], e.layer || "0");
+  }
   for (const p of net.pieces) {
     const { x0, y0, x1, y1 } = p.rect;
     s += line([x0, y0], [x1, y0], "REF_OUTER") + line([x1, y0], [x1, y1], "REF_OUTER") + line([x1, y1], [x0, y1], "REF_OUTER") + line([x0, y1], [x0, y0], "REF_OUTER");
