@@ -60,6 +60,7 @@ import AiAssistant from "@/components/datasheet/AiAssistant";
 import SheetTabs from "@/components/datasheet/SheetTabs";
 import StartShapes from "@/components/datasheet/StartShapes";
 import RibFormDialog from "@/components/datasheet/RibFormDialog";
+import AcousticCutDialog from "@/components/datasheet/AcousticCutDialog";
 import ToolHint from "@/components/datasheet/ToolHint";
 import BuiltinTemplateList from "@/components/datasheet/BuiltinTemplateList";
 import { applyActions, buildAiContext } from "@/lib/aiActions";
@@ -665,6 +666,7 @@ export default function DatasheetConstructor() {
   }, [figures, activeIndex, workPlane]);
 
   const [ribDialog, setRibDialog] = useState({ open: false, initial: null });
+  const [acousticOpen, setAcousticOpen] = useState(false);
   // «Форма из панелей»: каждая панель — отдельная фигура, рядом с остальными.
   const addRibFigures = useCallback((items, sheetName, packOpts = {}) => {
     const active = figures[activeIndex];
@@ -2826,6 +2828,7 @@ export default function DatasheetConstructor() {
               onAddFigure={addFigure}
               onAddShape={addShapeFigure}
               onOpenRibs={() => setRibDialog({ open: true, initial: null })}
+              onOpenAcoustic={() => setAcousticOpen(true)}
               onDeleteFigure={deleteFigure}
               onDuplicateFigure={duplicateFigure}
               customView={customView}
@@ -3124,6 +3127,7 @@ export default function DatasheetConstructor() {
             onAddFigure={addFigure}
             onAddShape={addShapeFigure}
               onOpenRibs={() => setRibDialog({ open: true, initial: null })}
+              onOpenAcoustic={() => setAcousticOpen(true)}
             onDeleteFigure={deleteFigure}
             onDuplicateFigure={duplicateFigure}
             customView={customView}
@@ -3426,6 +3430,7 @@ export default function DatasheetConstructor() {
     </div>
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} />
     <RibFormDialog workPlane={workPlane} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
+    <AcousticCutDialog open={acousticOpen} onOpenChange={setAcousticOpen} />
     {isMobile && <AiAssistant getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
   );
