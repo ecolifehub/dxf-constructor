@@ -1239,4 +1239,5 @@ export const AZ = {
   "DXF и PLT пишутся в этом порядке: каждый инструмент — свой слой и цвет (в PLT — перо).": "DXF və PLT bu ardıcıllıqla yazılır: hər alət — ayrıca lay və rəng (PLT-də qələm).",
   "Инструменты": "Alətlər",
   "Инструменты станка для контуров и порядок резки": "Konturlar üçün dəzgah alətləri və kəsim ardıcıllığı",
+  "Можно продолжить: добавьте следующую модель (шаблон или «+ Фигура») — она станет «Что», уже разложенное останется препятствием.": "Davam etmək olar: növbəti modeli əlavə edin (şablon və ya «+ Fiqur») — o «Nə» olacaq, artıq düzülənlər maneə kimi qalacaq.",
 };

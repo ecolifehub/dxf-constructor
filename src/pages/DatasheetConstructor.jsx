@@ -1138,6 +1138,17 @@ export default function DatasheetConstructor() {
     setNestOpen(true);
   };
   useEffect(() => { setNestOpen(false); }, [drawMode, currentSheetId]);
+  // Пока панель открыта, новая модель на листе (шаблон, «+ Фигура») сразу
+  // становится «Что» — так заполнение продолжается по очереди.
+  const nestKnownRef = useRef(new Set());
+  useEffect(() => {
+    const ids = figures.filter((f) => !f.nestingGroup).map((f) => f.id);
+    if (nestOpen) {
+      const fresh = ids.filter((id) => !nestKnownRef.current.has(id));
+      if (fresh.length) setNestRoles((prev) => ({ ...prev, ...Object.fromEntries(fresh.map((id) => [id, "source"])) }));
+    }
+    nestKnownRef.current = new Set(ids);
+  }, [figures, nestOpen]);
   const runNest = async () => {
     setNestBusy(true);
     setNestError("");
@@ -1167,8 +1178,11 @@ export default function DatasheetConstructor() {
         notes.push(want && got < want ? tr("«{0}»: поместилось {1} из {2}.", it.name, got, want) : `«${it.name}»: ${got}`);
       }
       if (total > NEST_WARN_COUNT) notes.push(tr("Размещено {0} деталей — работа с листом может замедлиться.", total));
-      notify([tr("Размещено деталей: {0}.", total), ...notes].join("\n"), "success");
-      setNestOpen(false);
+      notify([tr("Размещено деталей: {0}.", total), ...notes, tr("Можно продолжить: добавьте следующую модель (шаблон или «+ Фигура») — она станет «Что», уже разложенное останется препятствием.")].join("\n"), "success");
+      // По очереди: панель остаётся открытой, основы («Куда») остаются,
+      // разложенные модели снимаются с «Что».
+      setNestRoles((prev) => Object.fromEntries(Object.entries(prev).filter(([, role]) => role === "target")));
+      setNestCounts({});
     } catch (e) {
       setNestError(e.message || tr("Не удалось выполнить раскладку."));
     } finally {
