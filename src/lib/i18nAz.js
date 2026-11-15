@@ -1226,5 +1226,5 @@ export const AZ = {
   "Отметьте, что раскладывать": "Nəyi düzəcəyinizi qeyd edin",
   "Отметьте, куда раскладывать": "Hara düzəcəyinizi qeyd edin",
   "Заполнить ({0} → {1})": "Doldur ({0} → {1})",
-  "Заполнить: разложить макеты в основы (модель и рисунок)": "Doldur: maketləri əsaslara düz (model və rəsm)",
+  "Заполнить: разложить макеты в основы": "Doldur: maketləri əsaslara düz",
 };
