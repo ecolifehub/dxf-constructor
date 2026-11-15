@@ -21,8 +21,14 @@ function detect() {
 export const SITE = detect();
 
 // Свой цвет у каждого теста (по номеру PR), локальный — фиолетовый.
-const PALETTE = ["#dc2626", "#ea580c", "#16a34a", "#0891b2", "#2563eb", "#9333ea", "#db2777", "#65a30d"];
-export const SITE_COLOR = SITE.stage === "local" ? "#7c3aed" : PALETTE[(Number(SITE.pr) || 0) % PALETTE.length];
+// Цвета совпадают с квадратиками-эмодзи, которые ставятся в название сессии
+// Claude («🟨 #19 · …»), чтобы тест на сайте и сессию было легко сопоставить.
+export const STAGE_COLORS = [
+  ["🟥", "#dc2626"], ["🟧", "#ea580c"], ["🟨", "#ca8a04"], ["🟩", "#16a34a"],
+  ["🟦", "#2563eb"], ["🟪", "#9333ea"], ["🟫", "#92400e"], ["⬛", "#27272a"],
+];
+export const stageColor = (pr) => STAGE_COLORS[(Number(pr) || 0) % STAGE_COLORS.length];
+export const SITE_COLOR = SITE.stage === "local" ? "#7c3aed" : stageColor(SITE.pr)[1];
 
 export function siteTitlePrefix() {
   if (SITE.stage === "test") return `${SITE.label} TEST · `;
