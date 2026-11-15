@@ -5,7 +5,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid } from "lucide-react";
+import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -24,6 +24,7 @@ import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
 import { createReverseContour } from '@/lib/reverseContour';
 import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDialog';
 import NestPanel from '@/components/datasheet/NestPanel';
+import CutToolsPanel from '@/components/datasheet/CutToolsPanel';
 import { figureCenter, modelNestJob, nestMarksFor } from '@/lib/nestFill';
 import { NEST_WARN_COUNT } from '@/lib/autoNest';
 import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
@@ -52,7 +53,7 @@ import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
 import { closeAndSmoothPaths } from '@/lib/drawCloseSmooth';
 import { removeOverlaps } from '@/lib/drawDedupe';
-import { paintObject } from '@/lib/cutTools';
+import { CUT_TOOLS, paintObject, setToolPrefs, validOrder } from '@/lib/cutTools';
 
 // Расстояние от точки до отрезка (мм).
 const segDist = (p, a, b) => {
@@ -1162,6 +1163,32 @@ export default function DatasheetConstructor() {
       setNestBusy(false);
     }
   };
+  // Режим DXF: инструменты по контурам фигур и порядок резки.
+  const [cutPanelOpen, setCutPanelOpen] = useState(false);
+  const [toolOrder, setToolOrder] = useStoredState("dxf.toolOrder", CUT_TOOLS.map((t) => t.id), (v) => Array.isArray(v));
+  const [innerFirst, setInnerFirst] = useStoredState("dxf.innerFirst", true, (v) => typeof v === "boolean");
+  useEffect(() => { setToolPrefs({ layers: toolLayers, order: validOrder(toolOrder), innerFirst }); }, [toolLayers, toolOrder, innerFirst]);
+  useEffect(() => { if (drawMode) setCutPanelOpen(false); }, [drawMode]);
+  const assignCutTool = (role, tool) => {
+    const ids = selectedFigureIdList;
+    setFigures((prev) => prev.map((f) => {
+      if (!ids.includes(f.id)) return f;
+      const cut = { ...(f.data.cut_tools || {}) };
+      if (tool) cut[role] = tool; else delete cut[role];
+      return { ...f, data: { ...f.data, cut_tools: Object.keys(cut).length ? cut : undefined } };
+    }));
+  };
+  const cutPanel = cutPanelOpen && !drawMode ? (
+    <CutToolsPanel
+      selected={figures.filter((f) => selectedFigureIdList.includes(f.id))}
+      onAssign={assignCutTool}
+      order={validOrder(toolOrder)} onOrder={setToolOrder}
+      innerFirst={innerFirst} onInnerFirst={setInnerFirst}
+      layers={toolLayers} onLayers={setToolLayers}
+      onClose={() => setCutPanelOpen(false)}
+    />
+  ) : null;
+
   const nestPanel = nestOpen ? (
     <NestPanel
       items={nestItems} roles={nestRoles} counts={nestCounts}
@@ -3217,7 +3244,8 @@ export default function DatasheetConstructor() {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => (nestOpen ? setNestOpen(false) : openNest())} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
+          {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); if (nestOpen) setNestOpen(false); else openNest(); }} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
+          {!drawMode && <Button variant={cutPanelOpen ? "default" : "outline"} className="gap-1.5" onClick={() => { setNestOpen(false); setCutPanelOpen((v) => !v); }} title={tr("Инструменты станка для контуров и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
           <Button onClick={handleNew} variant="outline" className="gap-1.5" title={tr("Новая вкладка — текущая остаётся внизу")}>
             <Plus className="w-4 h-4" />
@@ -3510,6 +3538,7 @@ export default function DatasheetConstructor() {
             onAskAi={askAiAboutBg}
           />
           {nestPanel}
+          {!nestOpen && cutPanel}
           {drawMode && templateEdit && templateEdit.sheetId === currentSheetId && (
             <div className="absolute left-1/2 top-2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-md border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs text-blue-900 shadow">
               <span>{tr("Редактирование шаблона «{0}»", templateEdit.name)}</span>

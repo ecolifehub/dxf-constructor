@@ -23,7 +23,7 @@ import { tr } from "@/lib/i18n";
 import { bgAt, bgContains, bgCornerAt, bgCorners, bgResize } from "@/lib/bgImage";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { evalNumber } from "@/lib/calc";
-import { cutTool } from "@/lib/cutTools";
+import { cutTool, figureTool } from "@/lib/cutTools";
 
 // Маркер (узел, ручка) постоянного размера на экране: px — радиус в пикселях,
 // r0 — радиус геометрии. Масштаб пересчитывается в каждом кадре.
@@ -2964,8 +2964,10 @@ export default function ModelViewer3D({
       const innerMat = new THREE.LineBasicMaterial({ color: 0x94a3b8 });
       const drawContoursFor = (fig, figMmToScene, outerColor, innerColor) => {
         const contours = getContours(fig.data);
-        const outerMat = new THREE.LineBasicMaterial({ color: outerColor });
-        const figInnerMat = new THREE.LineBasicMaterial({ color: innerColor != null ? innerColor : 0x94a3b8 });
+        // Контур с инструментом станка — цветом инструмента.
+        const toolHex = (role) => { const t = figureTool(fig.data, role); return t ? parseInt(cutTool(t).hex.slice(1), 16) : null; };
+        const outerMat = new THREE.LineBasicMaterial({ color: toolHex("outer") ?? outerColor });
+        const figInnerMat = new THREE.LineBasicMaterial({ color: toolHex("inner") ?? (innerColor != null ? innerColor : 0x94a3b8) });
         for (const c of contours) {
           const mat = c.role === "inner" ? figInnerMat : outerMat;
           if (c.kind === "circle") {
@@ -2995,10 +2997,12 @@ export default function ModelViewer3D({
       // Отверстия вдоль контура в DXF-виде: у активной фигуры — из панели
       // (обновляются сразу), у остальных — по их настройкам.
       const dxfHoleMat = new THREE.MeshBasicMaterial({ color: 0xdc2626, side: THREE.DoubleSide });
-      const drawHolesFor = (holes, figMmToScene) => {
+      const drawHolesFor = (holes, figMmToScene, fig = null) => {
+        const ht = fig ? figureTool(fig.data, "holes") : null;
+        const holeMat = ht ? new THREE.MeshBasicMaterial({ color: parseInt(cutTool(ht).hex.slice(1), 16), side: THREE.DoubleSide }) : dxfHoleMat;
         for (const h of holes || []) {
           const pos = figMmToScene(h.cx, h.cy);
-          const circle = new THREE.Mesh(new THREE.CircleGeometry(Math.max(h.r * commonScale, 0.8), 16), dxfHoleMat);
+          const circle = new THREE.Mesh(new THREE.CircleGeometry(Math.max(h.r * commonScale, 0.8), 16), holeMat);
           circle.position.set(pos.x, topY + 0.5, pos.z);
           circle.rotation.x = -Math.PI / 2;
           overlayGroup.add(circle);
@@ -3093,17 +3097,18 @@ export default function ModelViewer3D({
           const inner = fc != null ? fc : (sameTone || isActive ? 0x2563eb : 0x94a3b8);
           const figMmToScene = makeMmToScene(fig, layoutOffsets[fi]);
           const selIndices = isActive ? vizSelectedPieces : null;
-          const hasSplitPieces = drawPiecesFor(fig, figMmToScene, outer, selIndices);
+          const outerTool = figureTool(fig.data, "outer");
+          const hasSplitPieces = drawPiecesFor(fig, figMmToScene, outerTool ? parseInt(cutTool(outerTool).hex.slice(1), 16) : outer, selIndices);
           if (!hasSplitPieces) {
             drawContoursFor(fig, figMmToScene, outer, inner);
-            drawHolesFor(figureHoles(fig, isActive), figMmToScene);
+            drawHolesFor(figureHoles(fig, isActive), figMmToScene, fig);
           }
         }
       } else if (dxfScope === "active" && !hasPieces) {
         const fig = figures[activeIndex] || figures[0];
         const color = fig.data.construction_type === 'custom' && fig.color ? parseInt(fig.color.slice(1), 16) : null;
         drawContoursFor(fig, mmToScene, color ?? 0x334155, color ?? 0x94a3b8);
-        drawHolesFor(vizHoles, mmToScene);
+        drawHolesFor(vizHoles, mmToScene, fig);
       }
     }
 
@@ -3169,7 +3174,8 @@ export default function ModelViewer3D({
       stateRef.current.drawEllipseBody = ellipseBody;
 
       // Вершины и рёбра выбранного объекта — за них тянем мышью.
-      const selVerts = selObj ? (selObj.points || []).map(copyContourPoint) : [];
+      // Полная окружность — цельная: узлов у неё нет, размер задаёт радиус.
+      const selVerts = selObj && !getFullCircle(selObj.points) ? (selObj.points || []).map(copyContourPoint) : [];
       stateRef.current.drawVerts = selVerts;
       stateRef.current.drawSelected = selObj;
       const handleGeom = new THREE.SphereGeometry(3, 12, 12);

@@ -14,6 +14,7 @@ await build({
     contents: `
       export * from '@/lib/exportDxf';
       export { buildPlt, buildPltMulti, buildPltDraw } from '@/lib/exportPlt';
+      export * as cutTools from '@/lib/cutTools';
       export { importDxf } from '@/lib/importDxf';
     `,
     resolveDir: root,
@@ -28,7 +29,7 @@ await build({
   logLevel: 'error',
 });
 
-const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, buildPltDraw, importDxf } = await import(pathToFileURL(outfile).href);
+const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, buildPltDraw, importDxf, cutTools } = await import(pathToFileURL(outfile).href);
 
 // R12 POLYLINE başlığındakı boş nöqtə (10/20/30 = 0) sayılmır — yalnız təpələr.
 const stripPolylineHeaders = (text) => text.replace(/\nPOLYLINE\n8\n[^\n]*\n66\n1\n10\n0\n20\n0\n30\n0\n/g, '\nPOLYLINE\n');
@@ -169,4 +170,21 @@ test('rəngləmə: tillər alətlər üzrə DXF laylarına (rəng 62) və PLT q�
   // Rənglənməmiş kontur əvvəlki kimi bir qapalı polyline, lay 0.
   const plain = buildDrawDxf([{ points: sq.map(({ x, y }) => ({ x, y })), closed: true }]);
   assert.match(plain, /\nPOLYLINE\n8\n0\n66\n1\n/);
+});
+
+test('DXF rejimi: fiqur konturlarının alətləri, laylar və kəsim ardıcıllığı', () => {
+  // Halqa: xarici dairə + daxili dairə (kəsik). Xarici — Резка, daxili — Гравировка.
+  const ring = { construction_type: 'circle', ring_radius_mm: 100, width_mm: 30, side_lengths: [], angles: [], cut_tools: { outer: 't1', inner: 't2' } };
+  cutTools.setToolPrefs({ order: ['t2', 't1', 't3', 't4', 't5', 't6'], innerFirst: true, layers: {} });
+  const dxf = buildDxfMulti([{ data: ring, transform: {}, exportState: {} }], [], 0);
+  const order = [...dxf.matchAll(/\n0\n(CIRCLE|POLYLINE)\n8\n([^\n]+)\n62\n(\d+)/g)].map((m) => m[2]);
+  assert.deepEqual(order, ['ENGRAVE', 'CUT'], `ardıcıllıq: ${order}`);
+  // Ardıcıllıq dəyişəndə fayl da dəyişir.
+  cutTools.setToolPrefs({ order: ['t1', 't2', 't3', 't4', 't5', 't6'] });
+  const dxf2 = buildDxf(ring, []);
+  const order2 = [...dxf2.matchAll(/\n0\n(CIRCLE|POLYLINE)\n8\n([^\n]+)\n62\n(\d+)/g)].map((m) => m[2]);
+  assert.deepEqual(order2, ['CUT', 'ENGRAVE']);
+  // Alətsiz fiqur əvvəlki kimi (lay 0, rəng yoxdur).
+  const plain = buildDxf({ ...ring, cut_tools: undefined }, []);
+  assert.ok(!/\n62\n/.test(plain));
 });

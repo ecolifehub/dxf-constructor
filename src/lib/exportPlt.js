@@ -148,7 +148,9 @@ function clipSegment(a, b, box) {
 function dxfToHpgl(dxfText, { pens = "flat", cutSegments = [], penOf = null } = {}) {
   const paths = [];
   for (const e of parseDxfEntities(dxfText)) {
-    const pen = penOf ? penOf(e) : (pens === "pens" && e.layer === 1 ? 3 : 1);
+    // Контур с инструментом (цвет DXF) — перо инструмента; иначе как раньше.
+    const toolPen = e.color ? CUT_TOOLS.find((t) => t.aci === e.color)?.pen : null;
+    const pen = penOf ? penOf(e) : (toolPen || (pens === "pens" && e.layer === 1 ? 3 : 1));
     if (e.type === "CIRCLE") {
       const pts = circlePoints(e.cx, e.cy, e.r);
       if (pts.length) paths.push({ pen, pts, closed: true });

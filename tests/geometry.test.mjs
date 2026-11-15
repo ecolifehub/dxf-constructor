@@ -823,3 +823,17 @@ test('doldurma (nestRegions): iki maket iki əsasa, saylar və həddsiz', () => 
   assert.equal(res.counts.b, 28, `b: ${res.counts.b}`);
   assert.ok(res.placements.some((p) => p.targetKey === 'T2'), 'ikinci əsas da dolur');
 });
+
+test('hamarlama: bir dairənin qövsləri birləşir, qapalı dörd qövs — bütöv dairə', () => {
+  const q = Math.tan(Math.PI / 8); // 90° qövs
+  const four = [{ x: 100, y: 0, bulge: q }, { x: 0, y: 100, bulge: q }, { x: -100, y: 0, bulge: q }, { x: 0, y: -100, bulge: q }];
+  const c = g.closeSmooth.mergeSameArcs(four, true);
+  assert.equal(c.length, 2);
+  assert.ok(Math.abs(Math.abs(c[0].bulge) - 1) < 1e-9 && Math.abs(Math.abs(c[1].bulge) - 1) < 1e-9, 'dairə — iki yarım (bütöv dairə kimi saxlanır)');
+  // Açıq: iki 45° qövs bir 90° qövs olur.
+  const h = Math.tan(Math.PI / 16);
+  const open = [{ x: 100, y: 0, bulge: h }, { x: 100 * Math.SQRT1_2, y: 100 * Math.SQRT1_2, bulge: h }, { x: 0, y: 100 }];
+  const m = g.closeSmooth.mergeSameArcs(open, false);
+  assert.equal(m.length, 2);
+  assert.ok(Math.abs(m[0].bulge - q) < 1e-6);
+});

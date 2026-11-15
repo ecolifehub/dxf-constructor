@@ -5,6 +5,7 @@
 //    закругление цельное, без зазоров и множества точек.
 // Точки: { x, y, bulge? } — bulge на начальной точке отрезка, как в DXF.
 import { fitCurve } from "./fitCurve";
+import { arcFromBulge, circleContour } from "./contourArcs";
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const pt = (p, bulge) => (bulge ? { x: p.x, y: p.y, bulge } : { x: p.x, y: p.y });
@@ -96,11 +97,39 @@ function cleanPoints(points, closed) {
   return keep.length >= (closed ? 3 : 2) ? keep : pts;
 }
 
+// Соседние дуги одной окружности сливаются в одну дугу; замкнутый контур из
+// дуг одной окружности становится цельной окружностью (без лишних узлов).
+export function mergeSameArcs(points, closed) {
+  const n = points.length;
+  if (n < 2) return points;
+  const count = closed ? n : n - 1;
+  const arcAt = (i) => (points[i].bulge ? arcFromBulge(points[i], points[(i + 1) % n], points[i].bulge) : null);
+  const arcs = Array.from({ length: count }, (_, i) => arcAt(i));
+  const same = (a, b) => a && b && Math.hypot(a.cx - b.cx, a.cy - b.cy) < 0.02 && Math.abs(a.r - b.r) < 0.02 && Math.sign(a.sweep) === Math.sign(b.sweep);
+  if (closed && arcs.every((a) => same(a, arcs[0]))) {
+    const total = arcs.reduce((t, a) => t + a.sweep, 0);
+    if (Math.abs(Math.abs(total) - 2 * Math.PI) < 1e-3) return circleContour(arcs[0].cx, arcs[0].cy, arcs[0].r);
+  }
+  const out = [];
+  let i = 0;
+  while (i < count) {
+    const a = arcs[i];
+    if (!a) { out.push(points[i]); i++; continue; }
+    let sweep = a.sweep, j = i + 1;
+    // Сливаем, пока дуга не больше 340° (дальше это уже окружность).
+    while (j < count && same(arcs[j], a) && Math.abs(sweep + arcs[j].sweep) < (340 * Math.PI) / 180) { sweep += arcs[j].sweep; j++; }
+    out.push({ ...points[i], bulge: Math.round(Math.tan(sweep / 4) * 1e9) / 1e9 });
+    i = j;
+  }
+  if (!closed) out.push(points[n - 1]);
+  return out;
+}
+
 // Сглаживание: прямые прогоны из многих точек → несколько дуг (точность tol,
 // мм), острые углы остаются. Готовые дуги (bulge) не трогаются.
 export function smoothPoints(points, closed, tol = 0.05) {
   let pts = cleanPoints(points, closed);
-  if (!pts.some((p) => p.bulge)) return fitCurve(pts, { tol, closed });
+  if (!pts.some((p) => p.bulge)) return mergeSameArcs(fitCurve(pts, { tol, closed }), closed);
   // Замкнутый контур начинаем сразу после дуги — прямые прогоны не рвутся на шве.
   if (closed) {
     const k = pts.findIndex((p) => p.bulge);
@@ -123,7 +152,7 @@ export function smoothPoints(points, closed, tol = 0.05) {
     } else run.push(p);
   }
   flush(closed ? out[0] || null : null);
-  return out;
+  return mergeSameArcs(out, closed);
 }
 
 // Объекты рисунка: target — открытые/выбранные. Возвращает новые наборы точек.

@@ -67,3 +67,37 @@ export function paintObject(obj, tool, edgeIndex = null) {
 }
 
 export const objectTools = (obj) => [...new Set((obj.points || []).map((p) => p.tool).filter(Boolean))];
+
+// --- Режим DXF (модель): инструмент по контурам фигуры ---------------------
+// data.cut_tools = { outer, inner, holes } — инструмент наружного контура,
+// внутренних вырезов и отверстий. Порядок резки — порядок инструментов
+// (пользователь меняет в панели), внутри инструмента вырезы и отверстия
+// режутся раньше наружного контура.
+export const CUT_ROLES = ["inner", "holes", "outer"];
+export const figureTool = (data, role) => (data && data.cut_tools && cutTool(data.cut_tools[role]) ? data.cut_tools[role] : null);
+export const hasFigureTools = (data) => CUT_ROLES.some((r) => figureTool(data, r));
+
+// Настройки экспорта (имена слоёв, порядок) задаёт интерфейс.
+let prefs = { layers: {}, order: CUT_TOOLS.map((t) => t.id), innerFirst: true };
+export const setToolPrefs = (p) => { prefs = { ...prefs, ...p }; };
+export const getToolPrefs = () => prefs;
+export const validOrder = (order) => {
+  const ids = CUT_TOOLS.map((t) => t.id);
+  const list = Array.isArray(order) ? order.filter((id) => ids.includes(id)) : [];
+  return [...new Set([...list, ...ids])];
+};
+
+// Сортировка записей DXF: [{ tool, role, text }] → порядок резки.
+// Без инструментов порядок не меняется.
+export function orderCutEntities(list, { order = prefs.order, innerFirst = prefs.innerFirst } = {}) {
+  if (!list.some((e) => e.tool)) return list;
+  const rank = (t) => {
+    const i = validOrder(order).indexOf(t);
+    return t ? i : -1; // без инструмента — первыми, как раньше
+  };
+  const roleRank = (r) => (innerFirst ? (r === "outer" ? 1 : 0) : 0);
+  return list
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => rank(a.e.tool) - rank(b.e.tool) || roleRank(a.e.role) - roleRank(b.e.role) || a.i - b.i)
+    .map(({ e }) => e);
+}
