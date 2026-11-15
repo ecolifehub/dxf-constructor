@@ -25,6 +25,14 @@ import { useStoredState } from "@/hooks/use-stored-state";
 import { evalNumber } from "@/lib/calc";
 import { cutTool } from "@/lib/cutTools";
 
+// Маркер (узел, ручка) постоянного размера на экране: px — радиус в пикселях,
+// r0 — радиус геометрии. Масштаб пересчитывается в каждом кадре.
+const screenSized = (mesh, px, r0) => {
+  mesh.userData.px = px;
+  mesh.userData.r0 = r0;
+  return mesh;
+};
+
 function makeNumberSprite(num, color) {
   const canvas = document.createElement("canvas");
   canvas.width = 64;
@@ -820,6 +828,20 @@ export default function ModelViewer3D({
         );
         ug.minor.visible = px >= 4;
         ug.major.visible = px * 10 >= 4;
+      }
+      // Узлы и ручки — одного размера на экране при любом масштабе.
+      const og = stateRef.current.overlayGroup;
+      if (og && rect.height > 0) {
+        const y = stateRef.current.topY || 0;
+        const a = (stateRef.current.pxA ||= new THREE.Vector3()).set(0, y, 0).project(camera);
+        const b = (stateRef.current.pxB ||= new THREE.Vector3()).set(1, y, 0).project(camera);
+        const pxPerUnit = Math.hypot((b.x - a.x) * rect.width / 2, (b.y - a.y) * rect.height / 2);
+        if (pxPerUnit > 0) {
+          for (const m of og.children) {
+            if (!m.userData || !m.userData.px) continue;
+            m.scale.setScalar(m.userData.px / pxPerUnit / m.userData.r0);
+          }
+        }
       }
       renderer.autoClear = false;
       renderer.clear();
@@ -2839,8 +2861,8 @@ export default function ModelViewer3D({
             new THREE.Vector3(p2.x, topY + 0.5, p2.z),
           ]);
           overlayGroup.add(new THREE.Line(geom, lineMat));
-          const s1 = new THREE.Mesh(endGeom, endMat); s1.position.set(p1.x, topY + 0.5, p1.z); overlayGroup.add(s1);
-          const s2 = new THREE.Mesh(endGeom, endMat); s2.position.set(p2.x, topY + 0.5, p2.z); overlayGroup.add(s2);
+          const s1 = screenSized(new THREE.Mesh(endGeom, endMat), 3.5, 2.5); s1.position.set(p1.x, topY + 0.5, p1.z); overlayGroup.add(s1);
+          const s2 = screenSized(new THREE.Mesh(endGeom, endMat), 3.5, 2.5); s2.position.set(p2.x, topY + 0.5, p2.z); overlayGroup.add(s2);
         }
         stateRef.current.handlePos = null;
         if (selectedLineIndex != null && vizCutLines[selectedLineIndex]) {
@@ -2860,7 +2882,7 @@ export default function ModelViewer3D({
             new THREE.Vector3(handleScene.x, topY + 0.5, handleScene.z),
           ]);
           overlayGroup.add(new THREE.Line(handleLineGeom, new THREE.LineBasicMaterial({ color: 0xf59e0b })));
-          const handleMesh = new THREE.Mesh(new THREE.SphereGeometry(3.5, 12, 12), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+          const handleMesh = screenSized(new THREE.Mesh(new THREE.SphereGeometry(3.5, 12, 12), new THREE.MeshBasicMaterial({ color: 0xf59e0b })), 5, 3.5);
           handleMesh.position.set(handleScene.x, topY + 0.5, handleScene.z);
           overlayGroup.add(handleMesh);
           stateRef.current.handlePos = new THREE.Vector3(handleScene.x, topY + 0.5, handleScene.z);
@@ -2887,7 +2909,7 @@ export default function ModelViewer3D({
           new THREE.Vector3(handleScene.x, topY + 0.5, handleScene.z),
         ]);
         overlayGroup.add(new THREE.Line(handleLineGeom, new THREE.LineBasicMaterial({ color: 0xf59e0b })));
-        const handleMesh = new THREE.Mesh(new THREE.SphereGeometry(3.5, 12, 12), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+        const handleMesh = screenSized(new THREE.Mesh(new THREE.SphereGeometry(3.5, 12, 12), new THREE.MeshBasicMaterial({ color: 0xf59e0b })), 5, 3.5);
         handleMesh.position.set(handleScene.x, topY + 0.5, handleScene.z);
         overlayGroup.add(handleMesh);
         stateRef.current.handlePos = new THREE.Vector3(handleScene.x, topY + 0.5, handleScene.z);
@@ -3112,7 +3134,7 @@ export default function ModelViewer3D({
       const handles = [];
       for (let i = 0; i < selVerts.length; i++) {
         const pos = mmToScene(selVerts[i].x, selVerts[i].y);
-        const m = new THREE.Mesh(handleGeom, i === drawSelectedVertex ? dragMat : handleMat);
+        const m = screenSized(new THREE.Mesh(handleGeom, i === drawSelectedVertex ? dragMat : handleMat), 4, 3);
         m.position.set(pos.x, topY + 0.6, pos.z);
         overlayGroup.add(m);
         handles.push(m);
@@ -3161,7 +3183,7 @@ export default function ModelViewer3D({
         const top = toVec({ x: box.x, y: box.maxY }, 0.5);
         const handlePt = toVec({ x: box.x, y: hy }, 0.5);
         overlayGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([top, handlePt]), new THREE.LineBasicMaterial({ color: 0x16a34a })));
-        const ring = new THREE.Mesh(new THREE.SphereGeometry(3.5, 14, 14), new THREE.MeshBasicMaterial({ color: 0x16a34a }));
+        const ring = screenSized(new THREE.Mesh(new THREE.SphereGeometry(3.5, 14, 14), new THREE.MeshBasicMaterial({ color: 0x16a34a })), 5, 3.5);
         ring.position.copy(handlePt);
         overlayGroup.add(ring);
         stateRef.current.rotateHandle = { id: selObj.id, x: box.x, y: hy, cx: box.x, cy: box.y };
@@ -3179,7 +3201,7 @@ export default function ModelViewer3D({
             if (!o.closed && (i === 0 || i === n - 1)) return;
             const prev = pts[(i - 1 + n) % n];
             if (Number(prev.bulge) || Number(p.bulge)) return;
-            const m = new THREE.Mesh(dotGeom, dotMat);
+            const m = screenSized(new THREE.Mesh(dotGeom, dotMat), 3, 2.2);
             m.position.copy(toVec(p, 0.7));
             overlayGroup.add(m);
           });
