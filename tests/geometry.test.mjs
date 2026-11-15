@@ -37,6 +37,7 @@ await build({
       export { fitCurve } from '@/lib/fitCurve';
       export { objectPolyline as polyOf } from '@/lib/drawObjects';
       export { importDxf } from '@/lib/importDxf';
+      export { importPlt } from '@/lib/importPlt';
     `,
     resolveDir: root,
   },
@@ -763,4 +764,16 @@ test('sərbəst əyri (spiral) bir neçə qövs olur, sapma ≤ dəqiqlik', () =
   // Künc saxlanılır: L-şəkilli xətt iki parça qalır.
   const corner = g.fitCurve([{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }, { x: 100, y: 100 }], { tol: 0.05 });
   assert.deepEqual(corner.map((p) => [p.x, p.y]), [[0, 0], [100, 0], [100, 100]]);
+});
+
+test('PLT idxalı: sıfır sahəli kontur və kəsişən xətlər xəta vermir', () => {
+  // Kvadrat + eyni xətt üzrə gedib-qayıdan «kontur» (sahə 0) → kvadrat fiqur olur.
+  const ok = g.importPlt('IN;SP1;PU0,0;PD4000,0,4000,4000,0,4000,0,0;PU0,0;PD2000,0,0,0;SP0;');
+  assert.ok(!ok.open && ok.custom_contour.polygons.length === 1, 'degenerat kontur atıldı');
+  // Kəsişən iki kvadrat → «Rəsm»-ə gedir, səbəb göstərilir.
+  const cross = g.importPlt('IN;SP1;PU0,0;PD4000,0,4000,4000,0,4000,0,0;PU2000,2000;PD6000,2000,6000,6000,2000,6000,2000,2000;');
+  assert.equal(cross.open, true);
+  assert.equal(cross.drawPaths.length, 2);
+  assert.ok(cross.reason.length > 0);
+  assert.deepEqual(cross.pens, [1]);
 });

@@ -19,6 +19,7 @@ export function builtinDxfTemplates() {
 // (вырезы внутри него допускаются).
 export function readTemplateDxf(text, units = "auto") {
   const result = importDxf(text, units);
+  if (result.open) throw new Error(tr("Для шаблона нужен замкнутый контур. Откройте файл в «Рисовании», замкните его («Замкнуть и сгладить») и экспортируйте DXF."));
   const n = result.custom_contour.polygons.length;
   if (n !== 1) throw new Error(tr("В файле объектов: {0}. В шаблон сохраняется только один объект — один замкнутый контур (вырезы внутри можно).", n));
   return result;

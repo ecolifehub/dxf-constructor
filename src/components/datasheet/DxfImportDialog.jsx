@@ -83,7 +83,7 @@ export default function DxfImportDialog({ workPlane, onImport, onImportImage, on
   const add = () => { onImport(result, baseName(), expand); setOpen(false); reset(); };
   // В шаблоны — только DXF и только один объект (контур, вырезы внутри можно).
   const objects = result?.custom_contour?.polygons?.length || 0;
-  const canTemplate = !!result && !!file && DXF_EXT.test(file.name) && !!onSaveTemplate;
+  const canTemplate = !!result && !result.open && !!file && DXF_EXT.test(file.name) && !!onSaveTemplate;
   const saveTemplate = async () => {
     setBusy(true);
     try {

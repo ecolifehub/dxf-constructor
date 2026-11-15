@@ -1,9 +1,9 @@
 import { importPathsToRegions } from '@/lib/dxfImportRegions';
+import { MAX_IMPORT_POINTS, MODEL_POINTS, openDrawResult } from '@/lib/importDxf';
 import { tr } from "@/lib/i18n";
 
 // HPGL/PLT: 1 единица = 0,025 мм (40 единиц в миллиметре)
 const MM_PER_UNIT = 0.025;
-const MAX_POINTS = 10000;
 const COMMAND = /([A-Z]{2})([^A-Za-z;]*)/g;
 
 const numbers = (text) => text.split(/[\s,]+/).filter((s) => s.length).map(Number).filter(Number.isFinite);
@@ -60,11 +60,21 @@ export function importPlt(text, penFilter = 'all') {
   let totalPoints = 0;
   const scaled = kept.map((path) => {
     totalPoints += path.points.length;
-    if (totalPoints > MAX_POINTS) throw new Error(tr("Контур содержит более 10 000 точек. Упростите его или импортируйте частями."));
+    if (totalPoints > MAX_IMPORT_POINTS) throw new Error(tr("Чертёж содержит более {0} точек. Импортируйте его частями.", MAX_IMPORT_POINTS));
     return { closed: path.closed, points: path.points.map((p) => ({ x: p.x * MM_PER_UNIT, y: p.y * MM_PER_UNIT })) };
   });
 
-  const polygons = importPathsToRegions(scaled, 'PLT');
+  const extra = { pens: availablePens, pen: penFilter === 'all' ? null : wanted };
+  const toDraw = (reason) => openDrawResult(scaled, { points: totalPoints, scale: MM_PER_UNIT, reason, extra });
+  if (totalPoints > MODEL_POINTS) return toDraw(tr("В чертеже больше {0} точек — он откроется в «Рисовании», где «Замкнуть и сгладить» уберёт лишние точки.", MODEL_POINTS));
+  let polygons;
+  try {
+    polygons = importPathsToRegions(scaled, 'PLT');
+  } catch (err) {
+    // Незамкнутые, пересекающиеся линии — в «Рисование» как есть.
+    if (err.code !== 'open') throw err;
+    return toDraw(err.message);
+  }
   const all = polygons.flatMap((p) => p.outer);
   if (!all.length) throw new Error(tr("Не найдены области материала для импорта."));
   const xs = all.map((p) => p.x), ys = all.map((p) => p.y);

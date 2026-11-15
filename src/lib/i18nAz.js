@@ -1154,4 +1154,7 @@ export const AZ = {
   "Насколько линия может отойти от исходных точек. Меньше — точнее, но больше дуг; 0,05 мм незаметно на резке.": "Xətt ilkin nöqtələrdən nə qədər uzaqlaşa bilər. Az — daha dəqiq, amma qövs çox olur; 0,05 mm kəsimdə hiss olunmur.",
   "Концы ближе допуска сшиваются в один контур. Цепочки мелких отрезков (и свободные кривые) становятся несколькими цельными дугами — одна сплошная линия, без зазоров и сотен точек. Острые углы остаются. Ctrl+Z — отменить.": "Dözümdən yaxın uclar bir konturda birləşir. Xırda parça zəncirləri (və sərbəst əyrilər) bir neçə bütöv qövs olur — bir bütöv xətt, boşluqsuz və yüzlərlə nöqtəsiz. İti künclər qalır. Ctrl+Z — geri al.",
   "Готово: замкнутых контуров {0}, узлов {1} (было {2}). Линии сплошные.": "Hazırdır: qapalı kontur {0}, düyün {1} (idi {2}). Xətlər bütövdür.",
+  "Для шаблона нужен замкнутый контур. Откройте файл в «Рисовании», замкните его («Замкнуть и сгладить») и экспортируйте DXF.": "Şablon üçün qapalı kontur lazımdır. Faylı «Rəsm»-də açın, qapadın («Qapat və hamarla») və DXF ixrac edin.",
+  "Чертёж содержит более {0} точек. Импортируйте его частями.": "Çertyojda {0} nöqtədən çox var. Onu hissə-hissə idxal edin.",
+  "В чертеже больше {0} точек — он откроется в «Рисовании», где «Замкнуть и сгладить» уберёт лишние точки.": "Çertyojda {0} nöqtədən çox var — «Rəsm»-də açılacaq, orada «Qapat və hamarla» artıq nöqtələri siləcək.",
 };
