@@ -35,6 +35,7 @@ await build({
       export * as calc from '@/lib/calc';
       export * as closeSmooth from '@/lib/drawCloseSmooth';
       export * as dedupe from '@/lib/drawDedupe';
+      export * as nest from '@/lib/autoNest';
       export { fitCurve } from '@/lib/fitCurve';
       export { objectPolyline as polyOf } from '@/lib/drawObjects';
       export { importDxf } from '@/lib/importDxf';
@@ -798,4 +799,24 @@ test('birləşdir → üst-üstə düşən xətləri sil: 2×2 düzbucaqlı şə
   const c2 = g.makeDrawObject(g.circleContour(0, 0, 50), { closed: true });
   const rc = g.dedupe.removeOverlaps([c, c2], []);
   assert.equal(rc.objects.length, 1);
+});
+
+const rectFigure = (id, w, h, x = 0, y = 0) => ({
+  id, data: { construction_type: 'custom', filled: true, custom_contour: { polygons: [{ outer: [{ x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 }, { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 }], holes: [] }] } },
+  transform: { offsetX: x, offsetY: y, angle: 0 },
+});
+
+test('doldurma: 500-dən çox detal xətasız yerləşir', () => {
+  const out = g.nest.autoNest(rectFigure('s', 10, 10), rectFigure('t', 1000, 300), 0);
+  assert.ok(out.length > 500, `detal: ${out.length}`);
+});
+
+test('doldurma: bir neçə maket, hər birinin sayı', () => {
+  const res = g.nest.autoNestMulti([
+    { figure: rectFigure('a', 100, 100), count: 3 },
+    { figure: rectFigure('b', 50, 50), count: null },
+  ], rectFigure('t', 400, 200), 0);
+  assert.equal(res[0].transforms.length, 3, 'a — düz 3');
+  // Qalan sahə: 400×200 − 3×(100×100) = 50 000 mm² → 50×50-dən 20 ədəd.
+  assert.equal(res[1].transforms.length, 20, `b: ${res[1].transforms.length}`);
 });

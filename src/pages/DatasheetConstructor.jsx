@@ -1076,23 +1076,27 @@ export default function DatasheetConstructor() {
     }
   };
 
-  const handleAutoNest = (placements, targetIndex) => {
-    const source = figures[activeIndex];
+  // «Заполнить»: results = [{ index, transforms }] — копии каждого макета.
+  const handleAutoNest = (results, targetIndex, notes = []) => {
     const group = `nest-${Date.now()}`;
-    const copies = placements.map((transform) => {
-      const copy = makeFigure(source.data);
-      copy.transform = transform;
-      copy.color = source.color;
-      copy.exportState = { ...(source.exportState || DEFAULT_EXPORT_STATE) };
-      copy.nestingGroup = group;
-      copy.nestingTargetId = figures[targetIndex]?.id;
-      return copy;
+    const copies = results.flatMap(({ index, transforms }) => {
+      const source = figures[index];
+      return transforms.map((transform) => {
+        const copy = makeFigure(source.data);
+        copy.transform = transform;
+        copy.color = source.color;
+        copy.exportState = { ...(source.exportState || DEFAULT_EXPORT_STATE) };
+        copy.nestingGroup = group;
+        copy.nestingTargetId = figures[targetIndex]?.id;
+        return copy;
+      });
     });
     setFigures((prev) => [...prev, ...copies]);
     setActiveIndex(figures.length);
     setViewMode('model');
     setViewResetVersion((v) => v + 1);
     setCustomView(false);
+    notify([tr("Размещено деталей: {0}.", copies.length), ...notes].join("\n"), notes.length ? "info" : "success");
   };
 
   // Сохранённое из рисования открывается обратно в рисовании: контуры снова
