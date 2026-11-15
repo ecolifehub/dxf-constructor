@@ -26,6 +26,7 @@ import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDi
 import NestPanel from '@/components/datasheet/NestPanel';
 import CutToolsPanel from '@/components/datasheet/CutToolsPanel';
 import { figureCenter, modelNestJob, nestMarksFor } from '@/lib/nestFill';
+import { figureRegions } from '@/lib/reverseContour';
 import { NEST_WARN_COUNT } from '@/lib/autoNest';
 import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -1121,7 +1122,18 @@ export default function DatasheetConstructor() {
     setNestError("");
     // Выделенные сразу становятся «что раскладывать».
     const ids = selectedFigureIdList;
-    setNestRoles(Object.fromEntries(ids.map((id) => [id, "source"])));
+    const roles = Object.fromEntries(ids.map((id) => [id, "source"]));
+    // Куда: негативы (после «Реверса») сразу основа; иначе — самая крупная
+    // из невыделенных фигур.
+    const free = figures.filter((f) => !f.nestingGroup && !roles[f.id]);
+    const negatives = free.filter((f) => f.isReverse);
+    if (negatives.length) negatives.forEach((f) => { roles[f.id] = "target"; });
+    else if (free.length && ids.length) {
+      const size = (f) => { try { const r = figureRegions(f).flatMap((x) => x.outer); const xs = r.map((p) => p.x), ys = r.map((p) => p.y); return (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys)); } catch { return 0; } };
+      const big = [...free].sort((a, b) => size(b) - size(a))[0];
+      if (big) roles[big.id] = "target";
+    }
+    setNestRoles(roles);
     setNestCounts({});
     setNestOpen(true);
   };
