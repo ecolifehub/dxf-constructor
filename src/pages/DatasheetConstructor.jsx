@@ -16,7 +16,7 @@ import { validSheetColor } from "@/lib/sheetColors";
 import { SITE, SITE_COLOR } from "@/lib/siteStage";
 import { insertAt, loadStashed, stashImages, takeStashed } from "@/lib/imageStash";
 import { DXF_TEMPLATE_LIMIT, builtinDxfTemplates, readTemplateDxf, templateFigureData } from "@/lib/dxfTemplates";
-import { exportPlt, exportPltMulti } from "@/lib/exportPlt";
+import { buildPltDraw, exportPlt, exportPltMulti, savePltFile } from "@/lib/exportPlt";
 import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } from "@/lib/exportDimensionsPdf";
 import ExportMenu from "@/components/datasheet/ExportMenu";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
@@ -1798,6 +1798,9 @@ export default function DatasheetConstructor() {
   const handleDrawExport = async ({ scope, formats }) => {
     if (scope === "book") { await handleExportBook(formats); return; }
     if (formats.dxf) exportDrawDxf();
+    if (formats.plt) {
+      try { savePltFile(buildPltDraw(drawObjects), `datasheet_${data.model || "draw"}.plt`); } catch (e) { notify(tr("Ошибка экспорта: ") + (e.message || e), "error"); }
+    }
     if (formats.pdf) await exportDrawPdf();
     if (formats.xlsx) {
       try { await exportSheetsXlsx(false, `datasheet_${data.model || "draw"}`); } catch (e) { notify(tr("Ошибка экспорта: ") + (e.message || e), "error"); }
@@ -2829,7 +2832,7 @@ export default function DatasheetConstructor() {
                       ? tr("Замкнутых областей в рисунке: {0} — столько фигур будет в модели.", drawRegionCount)
                       : tr("В рисунке нет замкнутых областей.")}
                   </p>
-                  <ExportMenu formats={["dxf", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
+                  <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
                 </div>
                 <div className="border-t border-zinc-200 pt-3">
                   <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
@@ -3398,7 +3401,7 @@ export default function DatasheetConstructor() {
                     : tr("В рисунке нет замкнутых областей.")}
                 </p>
                 <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground pt-1">{tr("Экспорт всего видимого")}</div>
-                <ExportMenu formats={["dxf", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
+                <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
                 <p className="text-[11px] leading-tight text-zinc-500">
                   {tr("В файл уходят все видимые контуры и отрезки как независимые объекты.")}
                 </p>
