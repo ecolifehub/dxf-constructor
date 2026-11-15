@@ -1130,4 +1130,7 @@ export const AZ = {
   "Удалить книгу": "Kitabı sil",
   "Щёлкните ячейку": "Xanaya klikləyin",
   "Щёлкните ячейку — кнопки действуют от неё; без выбора — от последней ячейки. Границы ячеек тянутся мышью.": "Xanaya klikləyin — düymələr ondan işləyir; seçim yoxdursa — sonuncu xanadan. Xanaların sərhədlərini siçanla dartın.",
+  "Тестовый сайт{0}": "Sınaq saytı{0}",
+  "Локальная версия": "Lokal versiya",
+  "Тест": "Sınaq",
 };

@@ -13,6 +13,7 @@ import DxfExportPanel from "@/components/datasheet/DxfExportPanel";
 import TemplateList from "@/components/datasheet/TemplateList";
 import { buildDxf, exportDxf, exportDxfMulti, exportDrawObjects, exportsAllFigures } from "@/lib/exportDxf";
 import { validSheetColor } from "@/lib/sheetColors";
+import { SITE, SITE_COLOR } from "@/lib/siteStage";
 import { insertAt, loadStashed, stashImages, takeStashed } from "@/lib/imageStash";
 import { DXF_TEMPLATE_LIMIT, builtinDxfTemplates, readTemplateDxf, templateFigureData } from "@/lib/dxfTemplates";
 import { exportPlt, exportPltMulti } from "@/lib/exportPlt";
@@ -2904,7 +2905,18 @@ export default function DatasheetConstructor() {
         <div className="flex items-center gap-3">
           <img src={appUrl("/ecolife-logo.png")} alt="Ecolife" className="h-8 w-auto" />
           <div className="border-l border-zinc-200 pl-3">
-            <h1 className="text-base font-semibold leading-tight text-zinc-900">{tr("DXF Конструктор")}</h1>
+            <h1 className="flex items-center gap-1.5 text-base font-semibold leading-tight text-zinc-900">
+              {tr("DXF Конструктор")}
+              {SITE.stage !== "live" && (
+                <span
+                  className="rounded px-1.5 py-px text-[10px] font-bold uppercase tracking-wide text-white"
+                  style={{ background: SITE_COLOR }}
+                  title={SITE.stage === "test" ? tr("Тестовый сайт{0}", SITE.branch ? ` · ${SITE.branch}` : "") : tr("Локальная версия")}
+                >
+                  {SITE.stage === "test" ? `${tr("Тест")} ${SITE.pr ? `#${SITE.pr}` : ""}`.trim() : "DEV"}
+                </span>
+              )}
+            </h1>
             <p className="text-[11px] text-zinc-500 leading-tight">{tr("Модель · механические параметры")}</p>
           </div>
         </div>
