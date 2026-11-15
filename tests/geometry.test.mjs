@@ -824,6 +824,25 @@ test('doldurma (nestRegions): iki maket iki əsasa, saylar və həddsiz', () => 
   assert.ok(res.placements.some((p) => p.targetKey === 'T2'), 'ikinci əsas da dolur');
 });
 
+test('doldurma: düzgün altıbucaqlı pətək kimi düzülür, dairələr şahmat', () => {
+  const ngon = (n, r, rot = 0) => [{ outer: Array.from({ length: n }, (_, i) => ({ x: r * Math.cos(rot + (2 * Math.PI * i) / n), y: r * Math.sin(rot + (2 * Math.PI * i) / n) })), holes: [] }];
+  const sq = (w, h) => [{ outer: [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }], holes: [] }];
+  // Altıbucaqlı r=50 (en 100, hündürlük 86.6), sahə 1000×600.
+  // Cərgə ilə: 10×6 = 60; pətəklə ≥ 72.
+  const t0 = Date.now();
+  const hex = g.nest.nestRegions([{ key: 'h', regions: ngon(6, 50) }], [{ key: 'T', regions: sq(1000, 600) }], 0);
+  assert.ok(hex.counts.h >= 72, `altıbucaqlı: ${hex.counts.h}`);
+  const hexGap = g.nest.nestRegions([{ key: 'h', regions: ngon(6, 50) }], [{ key: 'T', regions: sq(1000, 600) }], 2);
+  assert.ok(hexGap.counts.h >= 70, `altıbucaqlı (zazor 2): ${hexGap.counts.h}`);
+  // Dairə Ø100 (64 tərəf), sahə 1000×600: kvadrat tor (addım 102) 45, şahmat ≥ 50.
+  const circ = g.nest.nestRegions([{ key: 'c', regions: ngon(64, 50) }], [{ key: 'T', regions: sq(1000, 600) }], 2);
+  assert.ok(circ.counts.c >= 50, `dairə: ${circ.counts.c}`);
+  assert.ok(Date.now() - t0 < 20000, `vaxt: ${Date.now() - t0} ms`);
+  // Düzbucaqlı üçün tor dəyişmir.
+  const rect = g.nest.nestRegions([{ key: 'r', regions: sq(100, 50) }], [{ key: 'T', regions: sq(1000, 600) }], 0);
+  assert.equal(rect.counts.r, 120);
+});
+
 test('hamarlama: bir dairənin qövsləri birləşir, qapalı dörd qövs — bütöv dairə', () => {
   const q = Math.tan(Math.PI / 8); // 90° qövs
   const four = [{ x: 100, y: 0, bulge: q }, { x: 0, y: 100, bulge: q }, { x: -100, y: 0, bulge: q }, { x: 0, y: -100, bulge: q }];
