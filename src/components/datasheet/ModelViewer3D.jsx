@@ -324,6 +324,10 @@ export default function ModelViewer3D({
   showDims = false,
   onAddMeasurement = () => {},
   drawShapeOptions = { from: "corner", sides: 6 },
+  // «Все DXF»: фигура протяжкой сразу становится новой фигурой листа.
+  dxfShapeTool = null,
+  onCreateFigureShape = null,
+  onEditFigureShape = null,
   onFilletAt = () => {},
   onEditDimension = null,
   onShapeDrawn = null,
@@ -493,6 +497,8 @@ export default function ModelViewer3D({
   stateRef.current.onPaintAt = onPaintAt;
   stateRef.current.onAddMeasurement = onAddMeasurement;
   stateRef.current.drawShapeOptions = drawShapeOptions;
+  stateRef.current.dxfShapeTool = drawMode ? null : dxfShapeTool;
+  stateRef.current.onCreateFigureShape = onCreateFigureShape;
   stateRef.current.onFilletAt = onFilletAt;
   stateRef.current.onEditDimension = onEditDimension;
   stateRef.current.onShapeDrawn = onShapeDrawn;
@@ -639,7 +645,7 @@ export default function ModelViewer3D({
   // Начатая фигура сбрасывается при смене инструмента и по Esc.
   useEffect(() => {
     cancelShapeDraft();
-  }, [drawTool, drawMode, cancelShapeDraft]);
+  }, [drawTool, drawMode, dxfShapeTool, cancelShapeDraft]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -1064,14 +1070,16 @@ export default function ModelViewer3D({
     };
 
     // Предпросмотр фигуры при протягивании: контур и его размер у курсора.
-    const renderShapePreview = (shape, labelAt) => {
+    const renderShapePreview = (shape, labelAt, plan = false) => {
       const st = stateRef.current;
       if (!st.overlayGroup || !st.mmToScene || !shape) return;
+      const cs = st.commonScale || 1;
+      const toScene = plan ? (x, y) => ({ x: x * cs, z: y * cs }) : st.mmToScene;
       const topY = st.topY || 0;
       const h = labelHeight();
       const poly = objectPolyline({ points: shape.points, closed: shape.closed, ellipse: !!shape.ellipse });
       const pts = poly.map((p) => {
-        const sp = st.mmToScene(p.x, p.y);
+        const sp = toScene(p.x, p.y);
         return new THREE.Vector3(sp.x, topY + 1, sp.z);
       });
       if (shape.closed && pts.length) pts.push(pts[0].clone());
@@ -1093,7 +1101,7 @@ export default function ModelViewer3D({
           drawLabel(st.shapeLabel, shape.label);
           st.shapeLabelText = shape.label;
         }
-        const lp = st.mmToScene(labelAt.x, labelAt.y);
+        const lp = toScene(labelAt.x, labelAt.y);
         st.shapeLabel.position.set(lp.x, topY + h * 1.2, lp.z);
       }
     };
@@ -1155,12 +1163,12 @@ export default function ModelViewer3D({
 
     // После протяжки — поля размеров у курсора (как в Shapr 3D / Fusion):
     // сначала одна сторона, Enter, затем другая, Enter — готово.
-    const openShapePrompt = (id, tool, p0, p1, e) => {
+    const openShapePrompt = (id, tool, p0, p1, e, dxf = false) => {
       const opts = stateRef.current.drawShapeOptions || {};
       const fromCenter = (opts.from === "center") !== !!(e && e.altKey);
       const square = !!(e && e.shiftKey);
       const sx = Math.sign(p1.x - p0.x) || 1, sy = Math.sign(p1.y - p0.y) || 1;
-      const meta = { tool, p0, sx, sy, fromCenter, sides: opts.sides || 6, a0: Math.atan2(p1.y - p0.y, p1.x - p0.x) };
+      const meta = { tool, p0, sx, sy, fromCenter, sides: opts.sides || 6, a0: Math.atan2(p1.y - p0.y, p1.x - p0.x), dxf };
       const r1 = (v) => Math.round(v * 10) / 10;
       let fields;
       if (tool === "rect") {
@@ -1414,6 +1422,14 @@ export default function ModelViewer3D({
         stateRef.current.dragging = true;
         stateRef.current.lastX = e.clientX;
         stateRef.current.lastY = e.clientY;
+        return;
+      }
+      // «Все DXF» с инструментом фигуры: протяжка в мм листа, без привязок рисунка.
+      if (!stateRef.current.drawMode && stateRef.current.dxfShapeTool && e.button === 0) {
+        stateRef.current.setShapePrompt?.(null);
+        const pm = planMm(e);
+        if (!pm) return;
+        stateRef.current.shapeDraft = { tool: stateRef.current.dxfShapeTool, start: pm, startClient: { x: e.clientX, y: e.clientY }, plan: true };
         return;
       }
       if (stateRef.current.drawMode && e.button === 0) {
@@ -1887,6 +1903,12 @@ export default function ModelViewer3D({
         }
         return;
       }
+      if (!stateRef.current.drawMode && stateRef.current.shapeDraft?.plan) {
+        const d = stateRef.current.shapeDraft;
+        const pm = planMm(e);
+        if (pm) renderShapePreview(shapeFromDrag(d.tool, d.start, pm, e), pm, true);
+        return;
+      }
       // Рисуемая фигура: контур и размер у курсора.
       if (stateRef.current.drawMode && stateRef.current.shapeDraft) {
         const d = stateRef.current.shapeDraft;
@@ -2340,6 +2362,15 @@ export default function ModelViewer3D({
       if (sd) {
         stateRef.current.shapeDraft = null;
         clearShapePreview();
+        if (sd.plan) {
+          const pm = planMm(e);
+          if (Math.hypot(e.clientX - sd.startClient.x, e.clientY - sd.startClient.y) < 4 || !pm) return;
+          const shape = shapeFromDrag(sd.tool, sd.start, pm, e);
+          if (!shape) return;
+          const id = stateRef.current.onCreateFigureShape?.(shape.points, { ellipse: !!shape.ellipse, tool: sd.tool });
+          if (id) openShapePrompt(id, sd.tool, sd.start, pm, e, true);
+          return;
+        }
         const mm = screenToMm(e);
         // Простой щелчок ничего не создаёт: фигуру задают протяжкой.
         if (Math.hypot(e.clientX - sd.startClient.x, e.clientY - sd.startClient.y) < 4 || !mm) return;
@@ -3441,7 +3472,8 @@ export default function ModelViewer3D({
             const res = promptPoints(shapePrompt.meta, values);
             if (!res) return tr("Этот размер нельзя изменить");
             if (res.error) return res.error;
-            onEditObject?.(shapePrompt.id, res.points);
+            if (shapePrompt.meta?.dxf) onEditFigureShape?.(shapePrompt.id, res.points, { ellipse: shapePrompt.meta.tool === "ellipse" });
+            else onEditObject?.(shapePrompt.id, res.points);
             return null;
           }}
           onClose={() => setShapePrompt(null)}

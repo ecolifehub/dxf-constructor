@@ -615,6 +615,37 @@ export default function DatasheetConstructor() {
   };
   deleteSelectedRef.current = deleteSelectedFigures;
 
+  // «Все DXF»: прямоугольник, круг, эллипс, многоугольник протяжкой — сразу новая
+  // фигура листа (настройки профиля — как у активной), остальные не трогаются.
+  const [dxfDrawTool, setDxfDrawTool] = useState(null);
+  const dxfDrawOn = viewMode === "all";
+  useEffect(() => { if (!dxfDrawOn) setDxfDrawTool(null); }, [dxfDrawOn]);
+  const SHAPE_NAMES = { rect: "Прямоугольник", circle: "Окружность", ellipse: "Эллипс", polygon: "Многоугольник" };
+  const shapeFigure = (points, opts, base) => {
+    const { figures: made } = drawingToFigures([{ id: "shape", points, closed: true, ellipse: !!opts?.ellipse }], {
+      baseData: base?.data || EMPTY_DATA, baseColor: base?.color || null, makeFigure,
+    });
+    return made[0] || null;
+  };
+  const createFigureShape = (points, opts) => {
+    const fig = shapeFigure(points, opts, figures[activeIndex] || figures[0]);
+    if (!fig) return null;
+    const name = tr(SHAPE_NAMES[opts?.tool] || "Фигура");
+    const named = { ...fig, data: { ...fig.data, model: name, name, cut_tools: undefined } };
+    // Пустой лист — фигура встаёт вместо заглушки.
+    setFigures((prev) => (isEmptyProject ? [named] : [...prev, named]));
+    setFigSelIds([]);
+    setActiveIndex(isEmptyProject ? 0 : figures.length);
+    return named.id;
+  };
+  const editFigureShape = (id, points, opts) => {
+    setFigures((prev) => prev.map((f) => {
+      if (f.id !== id) return f;
+      const fig = shapeFigure(points, opts, f);
+      return fig ? { ...f, data: { ...f.data, custom_contour: fig.data.custom_contour }, transform: fig.transform } : f;
+    }));
+  };
+
   const updateFigureExportState = useCallback((idx, patch) => {
     setFigures((prev) => {
       if (!prev[idx]) return prev;
@@ -2981,6 +3012,9 @@ export default function DatasheetConstructor() {
               workPlane={workPlane}
               hideModel={hideModel}
               dxfScope={dxfScope}
+              dxfShapeTool={dxfDrawOn ? dxfDrawTool : null}
+              onCreateFigureShape={createFigureShape}
+              onEditFigureShape={editFigureShape}
               drawMode={drawMode}
               drawObjects={drawObjects}
               drawSelectedId={drawSelectedId}
@@ -3503,6 +3537,9 @@ export default function DatasheetConstructor() {
               workPlane={workPlane}
               hideModel={hideModel}
               dxfScope={dxfScope}
+              dxfShapeTool={dxfDrawOn ? dxfDrawTool : null}
+              onCreateFigureShape={createFigureShape}
+              onEditFigureShape={editFigureShape}
               drawMode={drawMode}
               drawObjects={drawObjects}
               drawSelectedId={drawSelectedId}
@@ -3529,7 +3566,7 @@ export default function DatasheetConstructor() {
               onEditDimension={handleEditDimensionLabel}
             />
           )}
-          {!drawMode && isEmptyProject && !bgImages.length && (
+          {!drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && (
             <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
               <div className="pointer-events-auto w-[380px] max-w-[calc(100%-32px)] rounded-xl border border-zinc-200 bg-white/95 p-5 shadow-lg backdrop-blur">
                 <h2 className="text-base font-semibold text-zinc-900">{tr("С чего начать")}</h2>
@@ -3577,6 +3614,25 @@ export default function DatasheetConstructor() {
               <button type="button" onClick={saveTemplateEdit} className="rounded bg-blue-600 px-2 py-1 font-medium text-white hover:bg-blue-700">{tr("Сохранить шаблон")}</button>
               <button type="button" onClick={() => setTemplateEdit(null)} className="rounded px-2 py-1 hover:bg-blue-100">{tr("Отмена")}</button>
             </div>
+          )}
+          {dxfDrawOn && (
+            <ContourDrawToolbar
+              shapesOnly
+              drawTool={dxfDrawTool || "select"}
+              onToolChange={(t) => setDxfDrawTool((prev) => (t === "select" || prev === t ? null : t))}
+              onDeleteObject={deleteSelectedFigures}
+              hasSelection={!isEmptyProject}
+              shapeFrom={shapeFrom}
+              onShapeFromChange={setShapeFrom}
+              polygonSides={polygonSides}
+              onPolygonSidesChange={setPolygonSides}
+              onUndo={undoAny}
+              onRedo={redoAny}
+              canUndo={canUndoAny}
+              canRedo={canRedoAny}
+              position={toolbarPos}
+              onMove={setToolbarPos}
+            />
           )}
           {drawMode && (
             <>

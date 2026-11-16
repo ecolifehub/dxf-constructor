@@ -391,6 +391,8 @@ export default function ContourDrawToolbar({
   onRedo,
   canUndo = false,
   canRedo = false,
+  // «Все DXF»: только фигуры (каждая сразу — новая фигура листа) и удаление.
+  shapesOnly = false,
 }) {
   const [alignOpen, setAlignOpen] = useState(false);
   const [scaleOpen, setScaleOpen] = useState(false);
@@ -460,6 +462,7 @@ export default function ContourDrawToolbar({
         active={drawTool === "select"}
         onClick={() => onToolChange?.("select")}
       />
+      {!shapesOnly && (<>
       <ToolButton
         icon={Disc}
         name={tr("Вершины")}
@@ -534,6 +537,7 @@ export default function ContourDrawToolbar({
         active={showDims}
         onClick={onToggleDims}
       />
+      </>)}
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
       <ToolButton
         icon={Square}
@@ -576,6 +580,7 @@ export default function ContourDrawToolbar({
           )}
         </ToolOptions>
       )}
+      {!shapesOnly && (<>
       <ToolButton
         icon={Spline}
         name={tr("Дуга")}
@@ -632,9 +637,10 @@ export default function ContourDrawToolbar({
         />
       )}
       {closeOpen && <ClosePanel count={closeCount} openCount={openCount} onApply={onCloseSmooth} onClose={() => setCloseOpen(false)} />}
+      </>)}
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
-      <ToolButton icon={Trash2} name={tr("Удалить")} label={tr("Удалить выбранный объект")} onClick={onDeleteObject} disabled={!hasSelection} />
-      <ToolButton icon={Eraser} name={tr("Очистить всё")} label={tr("Очистить всё")} onClick={onClear} />
+      <ToolButton icon={Trash2} name={tr("Удалить")} label={shapesOnly ? tr("Удалить выделенные фигуры") : tr("Удалить выбранный объект")} onClick={onDeleteObject} disabled={!hasSelection} />
+      {!shapesOnly && <ToolButton icon={Eraser} name={tr("Очистить всё")} label={tr("Очистить всё")} onClick={onClear} />}
     </div>
     </ToolNamesContext.Provider>
   );
