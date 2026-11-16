@@ -11,7 +11,7 @@ import { copyContourPoint, edgePathPoints, getFullCircle } from "@/lib/contourAr
 import { objectPolyline, objectBounds, offsetObjectPoints } from "@/lib/drawObjects";
 import { ellipseAxisPoints, ellipsePolyline, resizeEllipseHandle } from "@/lib/drawEllipse";
 import { guideTargets, objectBox, snapBox, snapPoint } from "@/lib/drawAlign";
-import { arcThrough, bulgeThrough, circleFromDrag, edgeMidpoint, ellipseFromDrag, parseDimensionKey, pointsCenter, polygonFromDrag, rectFromDrag, rotatePoints, setArcRadius } from "@/lib/drawShapes";
+import { arcThrough, bulgeThrough, circleFromDrag, edgeMidpoint, ellipseFromDrag, parseDimensionKey, pointsCenter, polygonFromDrag, polygonUnit, rectFromDrag, rotatePoints, setArcRadius } from "@/lib/drawShapes";
 import {
   createOffsetPreview,
   updateOffsetPreview,
@@ -154,6 +154,15 @@ function objectInBox(pts, r, crossing, closed) {
 // (угол или центр) остаётся на месте, направление протяжки сохраняется.
 function promptPoints(meta, v) {
   const { tool, p0, sx, sy, fromCenter } = meta;
+  if (tool === "polygon" && meta.unit) {
+    // Правильный: масштаб по последнему изменённому полю (они пересчитаны в ShapeSizePrompt).
+    const u = meta.unit, key = [v._key, "s", "w", "h", "d"].find((k) => k && u[k] && v[k] > 0);
+    if (!key) return null;
+    const k = v[key] / u[key];
+    if (fromCenter) return { points: polygonFromDrag(p0, { x: p0.x + Math.cos(meta.a0) * k, y: p0.y + Math.sin(meta.a0) * k }, { fromCenter: true, sides: meta.sides }).points };
+    const p1 = { x: p0.x + sx * u.w * k, y: p0.y + sy * u.h * k };
+    return { points: polygonFromDrag(p0, p1, { fromCenter: false, sides: meta.sides }).points };
+  }
   if (tool === "rect" || tool === "ellipse" || (tool === "polygon" && !fromCenter)) {
     const w = v.w, h = v.h;
     const p1 = fromCenter ? { x: p0.x + w / 2, y: p0.y + h / 2 } : { x: p0.x + sx * w, y: p0.y + sy * h };
@@ -193,6 +202,7 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
   const [step, setStep] = useState(0);
   const [error, setError] = useState("");
   const refs = useRef([]);
+  const lastKey = useRef(null); // какое поле правили последним (у связанных полей — от него масштаб)
   useEffect(() => {
     const el = refs.current[step];
     if (el) { el.focus(); el.select(); }
@@ -206,6 +216,7 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
     const nums = numbers(upTo);
     const bad = prompt.fields.some((f) => f.key in nums && (f.signed ? !Number.isFinite(nums[f.key]) : !(nums[f.key] > 0)));
     if (bad) { setError(tr("Введите положительное число")); return false; }
+    if (lastKey.current && lastKey.current in nums) nums._key = lastKey.current;
     const err = onApply(nums);
     if (err) { setError(err); return false; }
     return true;
@@ -224,7 +235,20 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
             value={values[f.key]}
             inputMode="decimal"
             onFocus={() => setStep(i)}
-            onChange={(e) => { setValues({ ...values, [f.key]: e.target.value }); setError(""); }}
+            onChange={(e) => {
+              const text = e.target.value;
+              const next = { ...values, [f.key]: text };
+              lastKey.current = f.key;
+              // Правильный многоугольник: грань, ширина, высота, диаметр связаны.
+              const u = prompt.meta?.unit;
+              const num = evalNumber(text);
+              if (u && u[f.key] && num > 0) {
+                const k = num / u[f.key];
+                for (const g of prompt.fields) if (g.key !== f.key && u[g.key]) next[g.key] = String(Math.round(u[g.key] * k * 10) / 10);
+              }
+              setValues(next);
+              setError("");
+            }}
             onKeyDown={(e) => {
               if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
               if (e.key !== "Enter") return;
@@ -1149,11 +1173,16 @@ export default function ModelViewer3D({
         fields = [{ key: "d", label: tr("Диаметр"), value: r1(circleFromDrag(p0, p1, { fromCenter }).r * 2) }];
       } else if (tool === "polygon") {
         const pg = polygonFromDrag(p0, p1, { fromCenter, square, sides: meta.sides });
+        // Поля связаны (meta.unit): фигура остаётся правильной, грань — отдельным полем.
+        const u = polygonUnit(meta.sides);
+        meta.unit = u;
         if (fromCenter) {
-          fields = [{ key: "d", label: tr("Диаметр описанной окружности"), value: r1(pg.r * 2) }];
+          const k = pg.r;
+          fields = [{ key: "s", label: tr("Грань"), value: r1(u.s * k) }, { key: "d", label: tr("Диаметр описанной окружности"), value: r1(u.d * k) }];
         } else {
           const b = pointsCenter(pg.points);
-          fields = [{ key: "w", label: tr("Ширина"), value: r1(b.maxX - b.minX) }, { key: "h", label: tr("Высота"), value: r1(b.maxY - b.minY) }];
+          const k = (b.maxX - b.minX) / u.w;
+          fields = [{ key: "s", label: tr("Грань"), value: r1(u.s * k) }, { key: "w", label: tr("Ширина"), value: r1(u.w * k) }, { key: "h", label: tr("Высота"), value: r1(u.h * k) }];
         }
       } else return;
       const rect = renderer.domElement.getBoundingClientRect();

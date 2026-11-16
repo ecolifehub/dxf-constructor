@@ -100,6 +100,19 @@ export function pointsCenter(points) {
   return { x: (minX + maxX) / 2, y: (minY + maxY) / 2, minX, maxX, minY, maxY };
 }
 
+// Размеры правильного n-угольника с радиусом описанной окружности 1 и плоским
+// низом: ширина, высота, грань, диаметр. Для связанных полей «Грань / Ширина /
+// Высота» — меняют одно, остальные пересчитываются, фигура не растягивается.
+export function polygonUnit(sides) {
+  const n = Math.max(3, Math.min(64, Math.round(sides) || 6));
+  const xs = [], ys = [];
+  for (let i = 0; i < n; i++) {
+    const a = -Math.PI / 2 + Math.PI / n + (2 * Math.PI * i) / n;
+    xs.push(Math.cos(a)); ys.push(Math.sin(a));
+  }
+  return { w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys), s: 2 * Math.sin(Math.PI / n), d: 2 };
+}
+
 // Правильный многоугольник. От центра: радиус описанной окружности — до курсора,
 // одна вершина смотрит на курсор (так фигуру сразу и поворачивают). От угла:
 // многоугольник вписан в рамку протяжки (square — без растяжения).

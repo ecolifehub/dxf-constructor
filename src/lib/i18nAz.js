@@ -755,6 +755,7 @@ export const AZ = {
   "Из центра": "Mərkəzdən",
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
+  "Грань": "Tərəf",
   "Радиус": "Radius",
   "Готово": "Hazır",
   "Оставить как нарисовано (Esc)": "Çəkildiyi kimi saxla (Esc)",
