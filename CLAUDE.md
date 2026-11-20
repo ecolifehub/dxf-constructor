@@ -32,7 +32,7 @@
 - Secret-lər: `DXF_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
 - GitHub repo secret-i: `CLOUDFLARE_API_TOKEN` (workflow deploy üçün).
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
-- Testlər `tests/` qovluğundadır: `npm test` (144 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
+- Testlər `tests/` qovluğundadır: `npm test` (146 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
 - Lokal işə salma: `npm run dev` → `http://localhost:5173/dxf/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
 - Ofis Windows serveri (`deploy/windows`) silinib, sayt yalnız Cloudflare-dədir.
 - Ortaq saxlama: `server/storage.mjs` (D1, binding `DB`: canlı `ecolife-dxf`, sınaq `ecolife-dxf-test`, `wrangler.jsonc`-da). Binding yoxdursa brauzer `localStorage`-dan istifadə edir (`src/api/localClient.js`). E-poçt: `server/email.mjs` (Resend).
@@ -51,7 +51,8 @@
 - Prompt: `server/aiPrompt.mjs`. Action-ların yoxlanması və icrası: `src/lib/aiActions.js`. Server: `server/ai.mjs` (OpenAI-uyğun endpoint).
 - Yeni action əlavə edəndə dördünü birlikdə dəyiş: `cleanAction`, `describeAction`, `applyOne`, prompt. Test də yaz (`tests/ai.test.mjs`).
 - Model: canlı və sınaq Worker-lərində Amazon Bedrock **Kimi K3.1** (`AI_MODEL=us.moonshotai.kimi-k3.1`, `AI_BASE_URL` — `bedrock-runtime.us-east-1.amazonaws.com`, Bedrock API açarı). 12 tapşırıqlıq testdə 12/12 düzgün, cavab 3–6 s. Canlıya 2026-11-09-da keçirilib.
-- Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
+- **Admin paneli «Настройки → AI модель»** (`src/components/datasheet/AiModelSettings.jsx`, yalnız `role=admin`): Base URL, API açarı (boş — köhnəsi qalır, amma yalnız eyni host üçün), model (+ «Список»: OpenAI `/models`, Bedrock `foundation-models` + `inference-profiles`), «Проверить» (`POST /api/ai/test`), «Сохранить» (`PUT /api/ai/config`). Worker-də dəyərlər Cloudflare API ilə həmin Worker-in **secret-lərinə** yazılır (`server/cfSecrets.mjs`, `PUT .../workers/scripts/{CF_SCRIPT_NAME}/secrets`) — Cloudflare yeni versiyanı özü yayır, panel statusu yenilənənə qədər gözləyir. Lazımdır: secret `CF_API_TOKEN` (Workers Scripts: Edit) hər iki Worker-də; `CF_ACCOUNT_ID`, `CF_SCRIPT_NAME` — `wrangler.jsonc` `vars`. Lokalda `data/ai.env`-ə yazılır. Açar heç vaxt cavabda qaytarılmır (yalnız son 4 simvol).
+- Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri administrator «AI модель» panelindəki «Список» ilə görür (`GET/POST /dxf/api/ai/models`); xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
 - **PR #22** (2026-11-15, canlıdadır): rəsmdə PLT ixracı (`buildPltDraw`); idxal xəta vermir (sıfır sahəli atılır, problemli çertyoj «Рисование»-də); «Объединить» → «Убрать наложения» (`drawDedupe.js`); hazır şablonlar: «Загрузить DXF», «Из рисунка», «Изменить форму», bir neçə konturlu şablon.

@@ -26,12 +26,15 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "ecolife-dxf", "database_id": "5e835f96-1aaf-4520-93c6-1d3f7e07389d" }
   ],
+  // AI ayarları admin panelindən bu Worker-in secret-lərinə yazılır (server/cfSecrets.mjs; token — CF_API_TOKEN secret-i).
+  "vars": { "CF_ACCOUNT_ID": "2c70a60bc085fbfd87c84fb96be613da", "CF_SCRIPT_NAME": "ecolife-dxf" },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LoginGuard"] }],
   "env": {
     "test": {
       "name": "ecolife-dxf-test",
       "workers_dev": true,
       "routes": [],
+      "vars": { "CF_ACCOUNT_ID": "2c70a60bc085fbfd87c84fb96be613da", "CF_SCRIPT_NAME": "ecolife-dxf-test" },
       "durable_objects": {
         "bindings": [{ "name": "GUARD", "class_name": "LoginGuard" }]
       },
