@@ -1,7 +1,10 @@
 # DXF Konstruktor — iş qaydaları
 
 ## Ünsiyyət
-- İstifadəçi ilə həmişə **rus dilində** danış və rus dilində düşün (istifadəçinin istəyi, 2026-11-10). / Общайся с пользователем и рассуждай **на русском языке**.
+- Dil hesaba görədir (2026-11-20):
+  - **IT xidmətləri hesabı** (`itservices`) — **Azərbaycan dilində** danış.
+  - **CEO hesabı** — **rus dilində** danış və düşün. / С CEO общайся **на русском языке**.
+  - Hesab bilinmirsə — istifadəçinin yazdığı dildə.
 - Commit mətnləri və PR təsvirləri Azərbaycan dilində qalır.
 
 ## Dəyişiklik və deploy qaydası (məcburi)
