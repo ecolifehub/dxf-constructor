@@ -128,3 +128,26 @@
   - AI: `union_figures` action-u, kontekstdə fiqurların `bounds`-u, yerləşdirmə və kəsişmə qaydaları, nümunə. Rəsm rejimində AI nəticəsi dərhal görünür.
   - GitHub Actions ilə avtomatik test və deploy.
   - Ofis serveri silindi.
+
+## Helper agents (token economy)
+
+Claude is the lead: it plans, delegates, reviews and writes the final result.
+Helper models are reached through the `helpers` MCP server (`.claude/helpers/`):
+
+| Name     | Model                    | Use for |
+|----------|--------------------------|---------|
+| Astra    | gpt-6.2-astra            | general coding and reasoning |
+| DeepSeek | cn:deepseek-v4.1-flash   | fast/cheap: boilerplate, simple edits, summaries |
+| GLM      | cn:glm-5.3               | general coding, second opinion |
+| Kimi     | cn:kimi-k3.1-pro         | long context, larger code generation |
+
+Rules:
+- When the user names a helper ("Kimi-yə ver", "DeepSeek etsin" …), send that task to it with `ask_helper`.
+- Otherwise delegate self-contained, well-specified sub-tasks (drafting code, tests, translations, summaries) to a helper when that saves tokens; keep planning, architecture and risky decisions yourself.
+- Helpers cannot see the repo or the conversation: include the relevant code and requirements in `task`.
+- Always review helper output before applying it; Claude writes the files and owns correctness. Tell the user which helper did what.
+- If a helper errors (missing key, network), say so and do the work yourself or with another helper.
+
+Setup (environment variables in the cloud environment settings): `HELPER_BASE_URL` (OpenAI-compatible, including `/v1`),
+`ASTRA_API_KEY`, `DEEPSEEK_API_KEY`, `GLM_API_KEY`, `KIMI_API_KEY`. The base URL's domain must be in Allowed domains.
+To add a helper, add an entry to `.claude/helpers/agents.json`.

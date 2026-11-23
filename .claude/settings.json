@@ -1,0 +1,9 @@
+{
+  "enableAllProjectMcpServers": true,
+  "permissions": {
+    "allow": [
+      "mcp__helpers__ask_helper",
+      "mcp__helpers__list_helpers"
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "agents": {
+    "Astra": {
+      "model": "gpt-6.2-astra",
+      "key_env": "ASTRA_API_KEY",
+      "role": "GPT 6.2 Astra — general coding and reasoning"
+    },
+    "DeepSeek": {
+      "model": "cn:deepseek-v4.1-flash",
+      "key_env": "DEEPSEEK_API_KEY",
+      "role": "DeepSeek v4.1 Flash — fast, cheap; boilerplate, simple edits, summaries"
+    },
+    "GLM": {
+      "model": "cn:glm-5.3",
+      "key_env": "GLM_API_KEY",
+      "role": "GLM 5.3 — general coding, second opinion"
+    },
+    "Kimi": {
+      "model": "cn:kimi-k3.1-pro",
+      "key_env": "KIMI_API_KEY",
+      "role": "Kimi 3.1 Pro — long context, larger code generation"
+    }
+  }
+}
