@@ -151,6 +151,7 @@ Cost control — these are PAID APIs, Claude must keep every call minimal:
 - Helpers cannot see the repo or the conversation. Send ONLY what the sub-task needs: the specific function(s) or line ranges, relevant type/interface signatures, the exact error text, and short requirements. Never send whole files, the whole repo, lockfiles, build output, or unrelated code.
 - Summarise surrounding context in one or two sentences instead of pasting it.
 - Ask for exactly the output needed (e.g. "return only the changed function", "unified diff only", "no explanation"), and set `max_tokens` as small as the task allows.
+- Thinking level (`effort` = `reasoning_effort`): default `low` (server default, env `HELPER_DEFAULT_EFFORT`). Pass `effort: "medium"` or `"high"` ONLY when the owner asks for it in that task ("medium", "high", "dərin düşünsün" …). With low effort, still give reasoning models room (`max_tokens` ≥ 50), or the answer can come back empty.
 - Prefer the cheapest helper that can do the job (DeepSeek for simple work); use Kimi/Astra only when the task needs it.
 - Don't call several helpers for the same task unless the user asks for a comparison; don't retry a failed call blindly.
 - The server enforces limits (task ≤ `HELPER_MAX_TASK_CHARS`, default 16000 chars; output ≤ 8000 tokens). If the limit is hit, trim the context — do not split one large dump into several calls.

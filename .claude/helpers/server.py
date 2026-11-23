@@ -23,6 +23,9 @@ DEFAULT_TIMEOUT = int(os.environ.get("HELPER_TIMEOUT", "300"))
 MAX_TASK_CHARS = int(os.environ.get("HELPER_MAX_TASK_CHARS", "16000"))   # ~4k tokens of input
 DEFAULT_MAX_TOKENS = int(os.environ.get("HELPER_DEFAULT_MAX_TOKENS", "2048"))
 MAX_OUTPUT_TOKENS = int(os.environ.get("HELPER_MAX_OUTPUT_TOKENS", "8000"))
+# Thinking level: low by default; raised per task only when the owner asks (medium/high).
+EFFORTS = ("none", "low", "medium", "high")
+DEFAULT_EFFORT = os.environ.get("HELPER_DEFAULT_EFFORT", "low").strip().lower()
 USAGE = {}  # per-agent totals for this session: calls, in, out
 
 
@@ -48,7 +51,7 @@ def ssl_context():
     return ssl.create_default_context()
 
 
-def call_agent(agent_name, task, system=None, max_tokens=None, temperature=None):
+def call_agent(agent_name, task, system=None, max_tokens=None, temperature=None, effort=None):
     agents = load_agents()
     agent = agents.get(agent_name.strip().lower())
     if not agent:
@@ -76,16 +79,33 @@ def call_agent(agent_name, task, system=None, max_tokens=None, temperature=None)
     body["max_tokens"] = min(int(max_tokens or agent.get("max_tokens") or DEFAULT_MAX_TOKENS), MAX_OUTPUT_TOKENS)
     if temperature is not None:
         body["temperature"] = float(temperature)
+    level = str(effort or agent.get("effort") or DEFAULT_EFFORT).strip().lower()
+    if level not in EFFORTS:
+        raise RuntimeError(f"Unknown effort '{level}'. Use one of: {', '.join(EFFORTS)}")
+    body["reasoning_effort"] = level
 
-    req = urllib.request.Request(
-        endpoint(),
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
-        method="POST",
-    )
-    try:
+    def post(payload):
+        req = urllib.request.Request(
+            endpoint(),
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+            method="POST",
+        )
         with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT, context=ssl_context()) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+            return json.loads(resp.read().decode("utf-8"))
+
+    try:
+        try:
+            data = post(body)
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:2000]
+            # Model does not accept reasoning_effort: retry once without it.
+            if e.code in (400, 422) and "reasoning" in detail.lower():
+                body.pop("reasoning_effort", None)
+                level = "n/a"
+                data = post(body)
+            else:
+                raise RuntimeError(f"HTTP {e.code} from helper endpoint: {detail}")
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:2000]
         raise RuntimeError(f"HTTP {e.code} from helper endpoint: {detail}")
@@ -100,7 +120,7 @@ def call_agent(agent_name, task, system=None, max_tokens=None, temperature=None)
     u["in"] += int(usage.get("prompt_tokens") or 0)
     u["out"] += int(usage.get("completion_tokens") or 0)
     meta = (
-        f"[{agent['name']} · {agent['model']} · "
+        f"[{agent['name']} · {agent['model']} · effort={level} · "
         f"in={usage.get('prompt_tokens', '?')} out={usage.get('completion_tokens', '?')} · "
         f"finish={choice.get('finish_reason', '?')}]"
     )
@@ -124,6 +144,8 @@ TOOLS = [
                 "system": {"type": "string", "description": "Optional system prompt override."},
                 "max_tokens": {"type": "integer", "description": "Output token limit (default 2048, max 8000). Keep it as small as the task allows."},
                 "temperature": {"type": "number", "description": "Optional sampling temperature."},
+                "effort": {"type": "string", "enum": list(EFFORTS),
+                           "description": "Thinking level (reasoning_effort). Default low; use medium/high only when the owner asks for it."},
             },
             "required": ["agent", "task"],
         },
@@ -141,7 +163,7 @@ def list_helpers():
     for a in load_agents().values():
         ok = "yes" if os.environ.get(a["key_env"]) else "NO"
         lines.append(f"- {a['name']}: model={a['model']} key({a['key_env']}) set: {ok} — {a.get('role', '')}")
-    lines.append(f"limits: task<={MAX_TASK_CHARS} chars, output<={MAX_OUTPUT_TOKENS} tokens (default {DEFAULT_MAX_TOKENS})")
+    lines.append(f"limits: task<={MAX_TASK_CHARS} chars, output<={MAX_OUTPUT_TOKENS} tokens (default {DEFAULT_MAX_TOKENS}), effort default: {DEFAULT_EFFORT}")
     if USAGE:
         lines.append("usage this session: " + "; ".join(
             f"{n}: {u['calls']} calls, in={u['in']} out={u['out']} tokens" for n, u in USAGE.items()))
@@ -169,6 +191,7 @@ def handle(msg):
                 text = call_agent(
                     args.get("agent", ""), args.get("task", ""),
                     args.get("system"), args.get("max_tokens"), args.get("temperature"),
+                    args.get("effort"),
                 )
             elif name == "list_helpers":
                 text = list_helpers()
