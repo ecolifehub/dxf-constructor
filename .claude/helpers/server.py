@@ -19,6 +19,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(HERE, "agents.json")
 PROTOCOL_VERSION = "2024-11-05"
 DEFAULT_TIMEOUT = int(os.environ.get("HELPER_TIMEOUT", "300"))
+# Cost guards: paid APIs, so keep requests small.
+MAX_TASK_CHARS = int(os.environ.get("HELPER_MAX_TASK_CHARS", "16000"))   # ~4k tokens of input
+DEFAULT_MAX_TOKENS = int(os.environ.get("HELPER_DEFAULT_MAX_TOKENS", "2048"))
+MAX_OUTPUT_TOKENS = int(os.environ.get("HELPER_MAX_OUTPUT_TOKENS", "8000"))
+USAGE = {}  # per-agent totals for this session: calls, in, out
 
 
 def load_agents():
@@ -54,6 +59,13 @@ def call_agent(agent_name, task, system=None, max_tokens=None, temperature=None)
     if not key:
         raise RuntimeError(f"{agent['key_env']} is not set in the environment.")
 
+    total_chars = len(task) + len(system or "")
+    if total_chars > MAX_TASK_CHARS:
+        raise RuntimeError(
+            f"Task is {total_chars} chars; limit is {MAX_TASK_CHARS}. Send only the relevant "
+            "functions/lines and requirements, not whole files or the repo."
+        )
+
     messages = []
     sys_prompt = system or agent.get("system")
     if sys_prompt:
@@ -61,8 +73,7 @@ def call_agent(agent_name, task, system=None, max_tokens=None, temperature=None)
     messages.append({"role": "user", "content": task})
 
     body = {"model": agent["model"], "messages": messages}
-    if max_tokens:
-        body["max_tokens"] = int(max_tokens)
+    body["max_tokens"] = min(int(max_tokens or agent.get("max_tokens") or DEFAULT_MAX_TOKENS), MAX_OUTPUT_TOKENS)
     if temperature is not None:
         body["temperature"] = float(temperature)
 
@@ -84,6 +95,10 @@ def call_agent(agent_name, task, system=None, max_tokens=None, temperature=None)
     choice = (data.get("choices") or [{}])[0]
     content = (choice.get("message") or {}).get("content") or ""
     usage = data.get("usage") or {}
+    u = USAGE.setdefault(agent["name"], {"calls": 0, "in": 0, "out": 0})
+    u["calls"] += 1
+    u["in"] += int(usage.get("prompt_tokens") or 0)
+    u["out"] += int(usage.get("completion_tokens") or 0)
     meta = (
         f"[{agent['name']} · {agent['model']} · "
         f"in={usage.get('prompt_tokens', '?')} out={usage.get('completion_tokens', '?')} · "
@@ -97,7 +112,8 @@ TOOLS = [
         "name": "ask_helper",
         "description": (
             "Delegate a self-contained task to a named helper model (cheaper than doing it yourself). "
-            "The helper cannot see files or the conversation: put all needed context in `task`. "
+            "The helper cannot see files or the conversation. These are PAID APIs: send only the minimal "
+            "relevant snippets (specific functions/lines, signatures, error text), never whole files or the repo. "
             "Review its answer before using it."
         ),
         "inputSchema": {
@@ -106,7 +122,7 @@ TOOLS = [
                 "agent": {"type": "string", "description": "Helper name, e.g. Kimi, Astra, DeepSeek, GLM."},
                 "task": {"type": "string", "description": "Full task with all context the helper needs."},
                 "system": {"type": "string", "description": "Optional system prompt override."},
-                "max_tokens": {"type": "integer", "description": "Optional output token limit."},
+                "max_tokens": {"type": "integer", "description": "Output token limit (default 2048, max 8000). Keep it as small as the task allows."},
                 "temperature": {"type": "number", "description": "Optional sampling temperature."},
             },
             "required": ["agent", "task"],
@@ -125,6 +141,10 @@ def list_helpers():
     for a in load_agents().values():
         ok = "yes" if os.environ.get(a["key_env"]) else "NO"
         lines.append(f"- {a['name']}: model={a['model']} key({a['key_env']}) set: {ok} — {a.get('role', '')}")
+    lines.append(f"limits: task<={MAX_TASK_CHARS} chars, output<={MAX_OUTPUT_TOKENS} tokens (default {DEFAULT_MAX_TOKENS})")
+    if USAGE:
+        lines.append("usage this session: " + "; ".join(
+            f"{n}: {u['calls']} calls, in={u['in']} out={u['out']} tokens" for n, u in USAGE.items()))
     return "\n".join(lines)
 
 

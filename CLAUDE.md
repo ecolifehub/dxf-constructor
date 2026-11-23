@@ -144,9 +144,17 @@ Helper models are reached through the `helpers` MCP server (`.claude/helpers/`):
 Rules:
 - When the user names a helper ("Kimi-yə ver", "DeepSeek etsin" …), send that task to it with `ask_helper`.
 - Otherwise delegate self-contained, well-specified sub-tasks (drafting code, tests, translations, summaries) to a helper when that saves tokens; keep planning, architecture and risky decisions yourself.
-- Helpers cannot see the repo or the conversation: include the relevant code and requirements in `task`.
 - Always review helper output before applying it; Claude writes the files and owns correctness. Tell the user which helper did what.
 - If a helper errors (missing key, network), say so and do the work yourself or with another helper.
+
+Cost control — these are PAID APIs, Claude must keep every call minimal:
+- Helpers cannot see the repo or the conversation. Send ONLY what the sub-task needs: the specific function(s) or line ranges, relevant type/interface signatures, the exact error text, and short requirements. Never send whole files, the whole repo, lockfiles, build output, or unrelated code.
+- Summarise surrounding context in one or two sentences instead of pasting it.
+- Ask for exactly the output needed (e.g. "return only the changed function", "unified diff only", "no explanation"), and set `max_tokens` as small as the task allows.
+- Prefer the cheapest helper that can do the job (DeepSeek for simple work); use Kimi/Astra only when the task needs it.
+- Don't call several helpers for the same task unless the user asks for a comparison; don't retry a failed call blindly.
+- The server enforces limits (task ≤ `HELPER_MAX_TASK_CHARS`, default 16000 chars; output ≤ 8000 tokens). If the limit is hit, trim the context — do not split one large dump into several calls.
+- `list_helpers` shows per-session token usage; report it to the user when asked.
 
 Setup (environment variables in the cloud environment settings): `HELPER_BASE_URL` (OpenAI-compatible, including `/v1`),
 `ASTRA_API_KEY`, `DEEPSEEK_API_KEY`, `GLM_API_KEY`, `KIMI_API_KEY`. The base URL's domain must be in Allowed domains.
