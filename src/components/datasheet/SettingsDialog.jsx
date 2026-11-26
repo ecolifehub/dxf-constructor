@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { LANGUAGES, getLanguage, tr } from "@/lib/i18n";
 import { readUiSettings, saveUiSettings } from "@/lib/uiSettings";
+import AiModelSettings from "@/components/datasheet/AiModelSettings";
 
 function Row({ title, hint, children }) {
   return (
@@ -17,7 +18,7 @@ function Row({ title, hint, children }) {
   );
 }
 
-export default function SettingsDialog({ open, onOpenChange, onLanguageChange }) {
+export default function SettingsDialog({ open, onOpenChange, onLanguageChange, isAdmin = false }) {
   const [settings, setSettings] = useState(readUiSettings);
 
   const update = (patch) => {
@@ -28,7 +29,7 @@ export default function SettingsDialog({ open, onOpenChange, onLanguageChange })
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className={isAdmin ? "max-w-md max-h-[90vh] overflow-y-auto" : "max-w-sm"}>
         <DialogHeader>
           <DialogTitle>{tr("Настройки")}</DialogTitle>
         </DialogHeader>
@@ -61,6 +62,15 @@ export default function SettingsDialog({ open, onOpenChange, onLanguageChange })
               onCheckedChange={(checked) => update({ cards: checked })}
             />
           </Row>
+          {isAdmin && (
+            <div className="space-y-2 border-t border-zinc-200 pt-4">
+              <div>
+                <div className="text-sm font-medium text-zinc-900">{tr("AI модель")}</div>
+                <div className="text-xs text-zinc-500">{tr("Только для администратора")}</div>
+              </div>
+              {open && <AiModelSettings />}
+            </div>
+          )}
         </div>
       </DialogContent>
     </Dialog>

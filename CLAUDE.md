@@ -1,7 +1,10 @@
 # DXF Konstruktor — iş qaydaları
 
 ## Ünsiyyət
-- İstifadəçi ilə həmişə **rus dilində** danış və rus dilində düşün (istifadəçinin istəyi, 2026-11-10). / Общайся с пользователем и рассуждай **на русском языке**.
+- Dil hesaba görədir (2026-11-20):
+  - **IT xidmətləri hesabı** (`itservices`) — **Azərbaycan dilində** danış.
+  - **CEO hesabı** — **rus dilində** danış və düşün. / С CEO общайся **на русском языке**.
+  - Hesab bilinmirsə — istifadəçinin yazdığı dildə.
 - Commit mətnləri və PR təsvirləri Azərbaycan dilində qalır.
 
 ## Dəyişiklik və deploy qaydası (məcburi)
@@ -14,7 +17,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-15, PR #22-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19, #21, #22). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-11-20, PR #24-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19, #21, #22, #24). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -32,7 +35,7 @@
 - Secret-lər: `DXF_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
 - GitHub repo secret-i: `CLOUDFLARE_API_TOKEN` (workflow deploy üçün).
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
-- Testlər `tests/` qovluğundadır: `npm test` (149 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
+- Testlər `tests/` qovluğundadır: `npm test` (152 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
 - Lokal işə salma: `npm run dev` → `http://localhost:5173/dxf/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
 - Ofis Windows serveri (`deploy/windows`) silinib, sayt yalnız Cloudflare-dədir.
 - Ortaq saxlama: `server/storage.mjs` (D1, binding `DB`: canlı `ecolife-dxf`, sınaq `ecolife-dxf-test`, `wrangler.jsonc`-da). Binding yoxdursa brauzer `localStorage`-dan istifadə edir (`src/api/localClient.js`). E-poçt: `server/email.mjs` (Resend).
@@ -56,9 +59,11 @@
 - Prompt: `server/aiPrompt.mjs`. Action-ların yoxlanması və icrası: `src/lib/aiActions.js`. Server: `server/ai.mjs` (OpenAI-uyğun endpoint).
 - Yeni action əlavə edəndə dördünü birlikdə dəyiş: `cleanAction`, `describeAction`, `applyOne`, prompt. Test də yaz (`tests/ai.test.mjs`).
 - Model: canlı və sınaq Worker-lərində Amazon Bedrock **Kimi K3.1** (`AI_MODEL=us.moonshotai.kimi-k3.1`, `AI_BASE_URL` — `bedrock-runtime.us-east-1.amazonaws.com`, Bedrock API açarı). 12 tapşırıqlıq testdə 12/12 düzgün, cavab 3–6 s. Canlıya 2026-11-09-da keçirilib.
-- Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri görmək üçün administrator `GET /dxf/api/ai/models` açır; xəta mətni Worker loglarında (`wrangler tail`) görünür.
+- **Admin paneli «Настройки → AI модель»** (`src/components/datasheet/AiModelSettings.jsx`, yalnız `role=admin`): Base URL, API açarı (boş — köhnəsi qalır, amma yalnız eyni host üçün), model (+ «Список»: OpenAI `/models`, Bedrock `foundation-models` + `inference-profiles`), «Проверить» (`POST /api/ai/test`), «Сохранить» (`PUT /api/ai/config`). Worker-də dəyərlər Cloudflare API ilə həmin Worker-in **secret-lərinə** yazılır (`server/cfSecrets.mjs`, `PUT .../workers/scripts/{CF_SCRIPT_NAME}/secrets`) — Cloudflare yeni versiyanı özü yayır, panel statusu yenilənənə qədər gözləyir. `CF_API_TOKEN` secret-ini deploy workflow-u özü yükləyir (GitHub-dakı `CLOUDFLARE_API_TOKEN`, `wrangler deploy --secrets-file`; istifadəçi razılaşıb, 2026-11-20); `CF_ACCOUNT_ID`, `CF_SCRIPT_NAME` — `wrangler.jsonc` `vars`. Lokalda `data/ai.env`-ə yazılır. Açar heç vaxt cavabda qaytarılmır (yalnız son 4 simvol).
+- Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri administrator «AI модель» panelindəki «Список» ilə görür (`GET/POST /dxf/api/ai/models`); xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #24** (2026-11-20, canlıdadır): AI model idarəetməsi — «Настройки → AI модель» (admin): Base URL, açar, model, siyahı, yoxlama; saxlananda Worker-in Cloudflare secret-lərinə yazılır (`server/cfSecrets.mjs`); `CF_API_TOKEN` deploy ilə yüklənir. Ünsiyyət dili hesaba görə. Sınaq saytında «Saxla» real girişlə hələ yoxlanmayıb.
 - **PR #22** (2026-11-15, canlıdadır): rəsmdə PLT ixracı (`buildPltDraw`); idxal xəta vermir (sıfır sahəli atılır, problemli çertyoj «Рисование»-də); «Объединить» → «Убрать наложения» (`drawDedupe.js`); hazır şablonlar: «Загрузить DXF», «Из рисунка», «Изменить форму», bir neçə konturlu şablon.
 - **PR #21** (2026-11-15, canlıdadır): sərbəst əyri «Замкнуть и сгладить»-də bir neçə qövs olur (`fitCurve.js`, «Точность сглаживания»); DXF ixracı R12 (POLYLINE/VERTEX/SEQEND, CIRCLE, ellips qövslərlə) — kəsici dəzgahlar açır.
 - **PR #19** (2026-11-15, canlıdadır):

@@ -1,5 +1,6 @@
 // AI köməkçi: OpenAI-uyğun endpoint-ə serverdən sorğu göndərir.
-// Açar yalnız data\ai.env faylındadır: brauzerə, cavaba və loglara düşmür.
+// Açar Worker secret-lərində (lokalda data/ai.env) saxlanır: brauzerə, cavaba və loglara düşmür.
+// Administrator ayarları «Настройки → AI модель»-dən dəyişir (GET/PUT /api/ai/config).
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -188,28 +189,94 @@ function cleanMessages(list) {
     .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) }));
 }
 
+const ADMIN_PATHS = new Set(['/api/ai/config', '/api/ai/models', '/api/ai/test']);
+
+function hostOf(value) {
+  try {
+    return new URL(value).host;
+  } catch {
+    return '';
+  }
+}
+
+async function fetchJson(url, key) {
+  const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(20_000), headers: { Authorization: `Bearer ${key}` } });
+  return { response, body: await response.json().catch(() => ({})) };
+}
+
+// Bu açarla əlçatan modellərin adları. OpenAI-uyğun: GET /models.
+// Bedrock: idarə ünvanında əsas modellər və inference profilləri (us.moonshotai.kimi-k3.1 kimi).
+async function listModels(config) {
+  try {
+    if (config.style === 'converse') {
+      const region = /^bedrock-runtime\.([a-z0-9-]+)\.amazonaws\.com$/.exec(new URL(config.endpoint).hostname)?.[1];
+      if (!region) return [400, { error: 'not_supported' }];
+      const base = `https://bedrock.${region}.amazonaws.com`;
+      const [models, profiles] = await Promise.all([
+        fetchJson(`${base}/foundation-models?byOutputModality=TEXT`, config.key),
+        fetchJson(`${base}/inference-profiles?maxResults=1000`, config.key),
+      ]);
+      const ids = [
+        ...(profiles.body.inferenceProfileSummaries || []).map((p) => p.inferenceProfileId),
+        ...(models.body.modelSummaries || []).filter((m) => (m.inferenceTypesSupported || ['ON_DEMAND']).includes('ON_DEMAND')).map((m) => m.modelId),
+      ].filter((id) => typeof id === 'string');
+      const ok = models.response.ok || profiles.response.ok;
+      return [ok ? 200 : 502, { status: ok ? 200 : models.response.status, models: [...new Set(ids)].sort() }];
+    }
+    const { response, body } = await fetchJson(config.endpoint.replace(/\/chat\/completions$/, '/models'), config.key);
+    const ids = Array.isArray(body.data) ? body.data.map((m) => String(m.id)).sort() : [];
+    return [response.ok ? 200 : 502, { status: response.status, models: ids }];
+  } catch (error) {
+    return [502, { error: error.name === 'TimeoutError' ? 'timeout' : 'network_error' }];
+  }
+}
+
+// Faylda dəyər bir sətirdir: sətir sonu və idarə simvolları ola bilməz.
+const envLine = (value) => String(value).replace(/[\x00-\x1f\x7f]/g, '');
+
 function createFileConfig(dataDir) {
   const dir = dataDir || process.env.DXF_DATA_DIR || fileURLToPath(new URL('../data', import.meta.url));
   const envFile = path.join(dir, 'ai.env');
   mkdirSync(dir, { recursive: true });
   if (!existsSync(envFile)) writeFileSync(envFile, ENV_TEMPLATE, 'utf8');
 
-  let cache = { mtimeMs: -1, config: { error: 'not_configured' } };
-  function getConfig() {
+  let cache = { mtimeMs: -1, env: {} };
+  function getEnv() {
     try {
       const { mtimeMs } = statSync(envFile);
-      if (mtimeMs !== cache.mtimeMs) cache = { mtimeMs, config: buildConfig(parseEnv(readFileSync(envFile, 'utf8'))) };
+      if (mtimeMs !== cache.mtimeMs) cache = { mtimeMs, env: parseEnv(readFileSync(envFile, 'utf8')) };
     } catch {
-      cache = { mtimeMs: -1, config: { error: 'not_configured' } };
+      cache = { mtimeMs: -1, env: {} };
     }
-    return cache.config;
+    return cache.env;
   }
-  return getConfig;
+
+  // Lokal dev server: ayarlar data/ai.env faylına yazılır, digər sətirlər (şərhlər) qalır.
+  const store = {
+    kind: 'file',
+    target: 'data/ai.env',
+    ready: true,
+    async save(entries) {
+      let text = existsSync(envFile) ? readFileSync(envFile, 'utf8') : ENV_TEMPLATE;
+      for (const [name, value] of Object.entries(entries)) {
+        const line = `${name}=${envLine(value)}`;
+        const re = new RegExp(`^\\s*${name}\\s*=.*$`, 'm');
+        text = re.test(text) ? text.replace(re, () => line) : `${text.replace(/\n*$/, '\n')}${line}\n`;
+      }
+      writeFileSync(envFile, text, 'utf8');
+      return { ok: true, saved: Object.keys(entries) };
+    },
+  };
+  return { getEnv, store };
 }
 
 // env verilməsə data/ai.env faylı (lokal dev server) işlədilir; Worker secret-lərini və limit sayğacını verir.
-export function createAi({ dataDir, env, guard = createGuard() } = {}) {
-  const getConfig = env ? () => buildConfig(env) : createFileConfig(dataDir);
+// store: ayarları yazan yer (Worker-də Cloudflare secret-ləri, lokalda data/ai.env).
+export function createAi({ dataDir, env, guard = createGuard(), store } = {}) {
+  const file = env ? null : createFileConfig(dataDir);
+  const getEnv = env ? () => env : file.getEnv;
+  const getConfig = () => buildConfig(getEnv());
+  const configStore = store || file?.store || { kind: null, target: null, ready: false, save: async () => ({ error: 'store_not_configured' }) };
 
   function postModel(config, messages, extra) {
     return fetch(config.endpoint, {
@@ -311,6 +378,103 @@ export function createAi({ dataDir, env, guard = createGuard() } = {}) {
     }
   }
 
+  // Administratorun gördüyü ayarlar: açarın özü heç vaxt qaytarılmır, yalnız son 4 simvolu.
+  function publicSettings() {
+    const current = getEnv();
+    const config = getConfig();
+    const key = current.AI_API_KEY || '';
+    return {
+      baseUrl: current.AI_BASE_URL || '',
+      model: current.AI_MODEL || '',
+      keySet: Boolean(key),
+      keyHint: key.length >= 12 ? `…${key.slice(-4)}` : null,
+      configured: !config.error,
+      error: config.error || null,
+      style: config.style || null,
+      host: config.endpoint ? new URL(config.endpoint).host : null,
+      store: { kind: configStore.kind, target: configStore.target, ready: configStore.ready },
+    };
+  }
+
+  // Formadakı dəyərlər. Açar boşdursa köhnəsi qalır, amma yalnız eyni host üçün:
+  // açar başqa ünvana göndərilməməlidir.
+  function candidate(body) {
+    const current = getEnv();
+    const text = (value) => (typeof value === 'string' ? value.trim() : '');
+    const next = { ...current, AI_BASE_URL: text(body?.baseUrl), AI_MODEL: text(body?.model), AI_API_KEY: text(body?.apiKey) };
+    if (!next.AI_API_KEY) {
+      const sameHost = hostOf(current.AI_BASE_URL) && hostOf(current.AI_BASE_URL) === hostOf(next.AI_BASE_URL);
+      if (!sameHost || !current.AI_API_KEY) return { error: current.AI_API_KEY ? 'key_required_for_new_host' : 'not_configured' };
+      next.AI_API_KEY = current.AI_API_KEY;
+    }
+    const config = buildConfig(next);
+    return config.error ? { error: config.error } : { env: next, config };
+  }
+
+  async function handleAdmin(req, res, pathname) {
+    if (pathname === '/api/ai/config' && req.method === 'GET') {
+      sendJson(res, 200, publicSettings());
+      return;
+    }
+    if (pathname === '/api/ai/models' && req.method === 'GET') {
+      const config = getConfig();
+      if (config.error) sendJson(res, 400, { error: config.error });
+      else sendJson(res, ...await listModels(config));
+      return;
+    }
+    if (req.method !== 'POST' && req.method !== 'PUT') {
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (error) {
+      sendJson(res, error.message === 'too_large' ? 413 : 400, { error: error.message });
+      return;
+    }
+    const next = candidate(body);
+    if (next.error) {
+      sendJson(res, 400, { error: next.error });
+      return;
+    }
+    if (pathname === '/api/ai/models') {
+      sendJson(res, ...await listModels(next.config));
+      return;
+    }
+    if (pathname === '/api/ai/test') {
+      const started = Date.now();
+      try {
+        const result = await callModel(next.config, [
+          { role: 'system', content: 'Connection test. Reply only with JSON: {"reply":"ok"}' },
+          { role: 'user', content: 'ping' },
+        ]);
+        if (result.error) sendJson(res, 200, { ok: false, error: result.error, ms: Date.now() - started });
+        else sendJson(res, 200, { ok: true, ms: Date.now() - started, reply: parseModelReply(result.content).reply.slice(0, 200) });
+      } catch (error) {
+        sendJson(res, 200, { ok: false, error: error.name === 'TimeoutError' ? 'timeout' : 'network_error', ms: Date.now() - started });
+      }
+      return;
+    }
+    // PUT /api/ai/config: yalnız dəyişən dəyərlər yazılır.
+    if (!configStore.ready) {
+      sendJson(res, 503, { error: 'store_not_configured' });
+      return;
+    }
+    const current = getEnv();
+    const entries = {};
+    for (const name of ['AI_BASE_URL', 'AI_MODEL', 'AI_API_KEY']) {
+      if (next.env[name] !== (current[name] || '')) entries[name] = next.env[name];
+    }
+    if (!Object.keys(entries).length) {
+      sendJson(res, 200, { ok: true, saved: [] });
+      return;
+    }
+    const result = await configStore.save(entries);
+    if (result.error) sendJson(res, 502, { error: result.error, saved: result.saved || [] });
+    else sendJson(res, 200, { ok: true, saved: result.saved, store: configStore.kind });
+  }
+
   // Sorğunu özü cavablayıbsa true qaytarır.
   async function handle(req, res, user) {
     const pathname = appPath(req.url);
@@ -319,27 +483,9 @@ export function createAi({ dataDir, env, guard = createGuard() } = {}) {
       sendJson(res, 200, { configured: !config.error, error: config.error || null, model: config.model || null, style: config.style || null, host: config.endpoint ? new URL(config.endpoint).host : null });
       return true;
     }
-    // Yalnız administrator: provayderdə bu açarla əlçatan modellərin adları (düzgün AI_MODEL seçmək üçün).
-    if (pathname === '/api/ai/models' && req.method === 'GET') {
-      const config = getConfig();
-      if (user.role !== 'admin') {
-        sendJson(res, 403, { error: 'forbidden' });
-      } else if (config.error || config.style !== 'openai') {
-        sendJson(res, 400, { error: config.error || 'not_supported' });
-      } else {
-        try {
-          const response = await fetch(config.endpoint.replace(/\/chat\/completions$/, '/models'), {
-            redirect: 'manual',
-            signal: AbortSignal.timeout(20_000),
-            headers: { Authorization: `Bearer ${config.key}` },
-          });
-          const body = await response.json().catch(() => ({}));
-          const ids = Array.isArray(body.data) ? body.data.map((m) => String(m.id)).sort() : [];
-          sendJson(res, response.ok ? 200 : 502, { status: response.status, models: ids });
-        } catch (error) {
-          sendJson(res, 502, { error: error.name });
-        }
-      }
+    if (ADMIN_PATHS.has(pathname)) {
+      if (user.role !== 'admin') sendJson(res, 403, { error: 'forbidden' });
+      else await handleAdmin(req, res, pathname);
       return true;
     }
     if (pathname === '/api/ai/chat' && req.method === 'POST') {

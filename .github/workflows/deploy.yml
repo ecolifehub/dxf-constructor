@@ -47,9 +47,17 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # AI admin paneli ayarları Worker-in öz secret-lərinə yazır (server/cfSecrets.mjs):
+      # bunun üçün eyni token Worker-ə CF_API_TOKEN secret-i kimi deploy ilə birlikdə yüklənir
+      # (istifadəçinin qərarı, 2026-11-20).
+      - name: Worker secret faylı
+        run: |
+          node -e 'require("fs").writeFileSync(process.env.RUNNER_TEMP + "/cf-secrets.json", JSON.stringify({ CF_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN }))'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Sınaq Worker-i
         if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.target == 'test')
-        run: npm run deploy:test
+        run: npm run deploy:test -- --secrets-file "$RUNNER_TEMP/cf-secrets.json"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           # Значок и название вкладки показывают, какой PR сейчас на тестовом сайте.
@@ -58,6 +66,6 @@ jobs:
           VITE_SITE_BRANCH: ${{ github.head_ref || github.ref_name }}
       - name: Canlı sayt
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.target == 'production')
-        run: npm run deploy
+        run: npm run deploy -- --secrets-file "$RUNNER_TEMP/cf-secrets.json"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

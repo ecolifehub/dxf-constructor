@@ -1,6 +1,6 @@
 // AI köməkçi və hazır şablon testləri.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { cleanImages, createAi, isStructuredReply, parseModelReply } from '../server/ai.mjs';
+import { createCloudflareSecrets } from '../server/cfSecrets.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outfile = path.join(root, 'node_modules', '.cache', 'ai-tests', 'bundle.mjs');
@@ -610,4 +611,109 @@ test('rib_form: halqa formaları, mənfi burulma, sahə hüdudları', () => {
   assert.equal(validateActions([{ type: 'rib_form', form: 'rings', params: { holes: 2.5 } }]).rejected, 1);
   // halqa formasında köndələn panel sahəsi yoxdur
   assert.deepEqual(validateActions([{ type: 'rib_form', form: 'rings', params: { nCross: 3, D: 300 } }]).actions[0].params, { D: 300 });
+});
+
+test('administrator AI ayarlarını görür, yoxlayır və data/ai.env-ə yazır', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dxfai-'));
+  const received = [];
+  const model = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      received.push({ url: req.url, auth: req.headers.authorization, body: body && JSON.parse(body) });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.url.endsWith('/models')) res.end(JSON.stringify({ data: [{ id: 'm-b' }, { id: 'm-a' }] }));
+      else res.end(JSON.stringify({ choices: [{ message: { content: '{"reply":"ok"}' } }] }));
+    });
+  });
+  await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
+  const admin = { username: 'a', role: 'admin' };
+  const base = `http://127.0.0.1:${model.address().port}/v1`;
+  try {
+    writeFileSync(path.join(dir, 'ai.env'), `# şərh\nAI_BASE_URL=${base}\nAI_API_KEY=old-secret-key-1234\nAI_MODEL=old-model\n`);
+    const ai = createAi({ dataDir: dir });
+
+    let result = await call(ai, '/dxf/api/ai/config', 'GET', undefined, { username: 'u', role: 'user' });
+    assert.equal(result.status, 403);
+    result = await call(ai, '/dxf/api/ai/config', 'PUT', { baseUrl: base, model: 'x' }, { username: 'u', role: 'user' });
+    assert.equal(result.status, 403);
+
+    result = await call(ai, '/dxf/api/ai/config', 'GET', undefined, admin);
+    const settings = JSON.parse(result.text);
+    assert.equal(settings.model, 'old-model');
+    assert.equal(settings.keyHint, '…1234');
+    assert.equal(settings.store.kind, 'file');
+    assert.ok(!result.text.includes('old-secret-key'));
+
+    result = await call(ai, '/dxf/api/ai/models', 'POST', { baseUrl: base, model: 'new-model' }, admin);
+    assert.deepEqual(JSON.parse(result.text).models, ['m-a', 'm-b']);
+
+    result = await call(ai, '/dxf/api/ai/test', 'POST', { baseUrl: base, model: 'new-model' }, admin);
+    assert.equal(JSON.parse(result.text).ok, true);
+    assert.equal(received.at(-1).body.model, 'new-model');
+    assert.equal(received.at(-1).auth, 'Bearer old-secret-key-1234');
+
+    // Başqa ünvana köhnə açar göndərilmir.
+    result = await call(ai, '/dxf/api/ai/test', 'POST', { baseUrl: 'https://other.example.com/v1', model: 'm' }, admin);
+    assert.equal(JSON.parse(result.text).error, 'key_required_for_new_host');
+    result = await call(ai, '/dxf/api/ai/config', 'PUT', { baseUrl: base, model: 'bad model!' }, admin);
+    assert.equal(JSON.parse(result.text).error, 'bad_model');
+
+    result = await call(ai, '/dxf/api/ai/config', 'PUT', { baseUrl: base, model: 'new-model' }, admin);
+    assert.deepEqual(JSON.parse(result.text), { ok: true, saved: ['AI_MODEL'], store: 'file' });
+    const text = readFileSync(path.join(dir, 'ai.env'), 'utf8');
+    assert.match(text, /^# şərh$/m);
+    assert.match(text, /^AI_MODEL=new-model$/m);
+    assert.match(text, /^AI_API_KEY=old-secret-key-1234$/m);
+
+    result = await call(ai, '/dxf/api/ai/config', 'PUT', { baseUrl: base, model: 'new-model', apiKey: 'new-key-5678\nX=1' }, admin);
+    assert.equal(JSON.parse(result.text).error, 'bad_key');
+    result = await call(ai, '/dxf/api/ai/config', 'PUT', { baseUrl: base, model: 'new-model', apiKey: 'new-key-56789' }, admin);
+    assert.deepEqual(JSON.parse(result.text).saved, ['AI_API_KEY']);
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    result = await call(ai, '/dxf/api/ai/status', 'GET');
+    assert.equal(JSON.parse(result.text).model, 'new-model');
+  } finally {
+    model.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Worker AI ayarlarını Cloudflare secret-lərinə yazır', async () => {
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    calls.push({ url, method: init.method, auth: init.headers.Authorization, body: JSON.parse(init.body) });
+    return new Response('{"success":true}', { status: 200 });
+  };
+  const env = {
+    AI_BASE_URL: 'https://bedrock-runtime.us-east-1.amazonaws.com', AI_API_KEY: 'bedrock-key-0000', AI_MODEL: 'us.moonshotai.kimi-k3.1',
+    CF_API_TOKEN: 'cf-token', CF_ACCOUNT_ID: '2c70a60bc085fbfd87c84fb96be613da', CF_SCRIPT_NAME: 'ecolife-dxf-test',
+  };
+  const ai = createAi({ env, store: createCloudflareSecrets(env, { fetchImpl: fakeFetch }) });
+  const admin = { username: 'a', role: 'admin' };
+
+  let result = await call(ai, '/dxf/api/ai/config', 'GET', undefined, admin);
+  assert.deepEqual(JSON.parse(result.text).store, { kind: 'cloudflare', target: 'ecolife-dxf-test', ready: true });
+  assert.equal(JSON.parse(result.text).style, 'converse');
+
+  result = await call(ai, '/dxf/api/ai/config', 'PUT', { baseUrl: env.AI_BASE_URL, model: 'us.anthropic.claude-x', apiKey: 'new-bedrock-key-1' }, admin);
+  assert.equal(result.status, 200);
+  assert.deepEqual(JSON.parse(result.text).saved, ['AI_MODEL', 'AI_API_KEY']);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, 'https://api.cloudflare.com/client/v4/accounts/2c70a60bc085fbfd87c84fb96be613da/workers/scripts/ecolife-dxf-test/secrets');
+  assert.equal(calls[0].method, 'PUT');
+  assert.equal(calls[0].auth, 'Bearer cf-token');
+  assert.deepEqual(calls[0].body, { name: 'AI_MODEL', text: 'us.anthropic.claude-x', type: 'secret_text' });
+  assert.equal(calls[1].body.name, 'AI_API_KEY');
+
+  // Token yoxdursa yazılmır.
+  const bare = { ...env, CF_API_TOKEN: '' };
+  const ai2 = createAi({ env: bare, store: createCloudflareSecrets(bare, { fetchImpl: fakeFetch }) });
+  result = await call(ai2, '/dxf/api/ai/config', 'PUT', { baseUrl: env.AI_BASE_URL, model: 'x.y' }, admin);
+  assert.equal(result.status, 503);
+  assert.equal(JSON.parse(result.text).error, 'store_not_configured');
+
+  // Cloudflare tokeni rədd edir.
+  const denied = createCloudflareSecrets(env, { fetchImpl: async () => new Response('{"success":false}', { status: 403 }) });
+  assert.deepEqual(await denied.save({ AI_MODEL: 'x' }), { error: 'store_auth_failed', saved: [] });
 });
