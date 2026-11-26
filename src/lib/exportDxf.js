@@ -485,8 +485,17 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
           push(data, role, base, (layer, color) => ellipseEntity(axisPts, layer, color));
         } else if (c.points) {
           const basePts = (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
-          const pts = basePts.map((p) => dxfPt(p, t));
-          push(data, role, base, (layer, color) => contourEntity(pts, c.closed !== false, layer, color));
+          if (basePts.some((p) => p && p.tool)) {
+            // Рёбра со своими инструментами: каждый кусок — свой слой и цвет.
+            for (const run of splitByTool({ points: basePts, closed: c.closed !== false })) {
+              const pts = run.points.map((p) => dxfPt(p, t));
+              if (!run.tool) { push(data, role, base, (layer, color) => contourEntity(pts, run.closed, layer, color)); continue; }
+              parts.push({ tool: run.tool, role, text: contourEntity(pts, run.closed, cutToolLayer(run.tool, getToolPrefs().layers), cutTool(run.tool).aci) });
+            }
+          } else {
+            const pts = basePts.map((p) => dxfPt(p, t));
+            push(data, role, base, (layer, color) => contourEntity(pts, c.closed !== false, layer, color));
+          }
         }
       }
       // Активная фигура отдаёт отверстия из панели, остальные считаются по их настройкам.

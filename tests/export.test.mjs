@@ -188,3 +188,20 @@ test('DXF rejimi: fiqur konturlarının alətləri, laylar və kəsim ardıcıll
   const plain = buildDxf({ ...ring, cut_tools: undefined }, []);
   assert.ok(!/\n62\n/.test(plain));
 });
+
+test('DXF: fiqurun tilləri öz alətləri ilə — lay və rəng 62 (rəngli DXF)', () => {
+  const outer = [
+    { x: -50, y: -50, tool: 't1' }, { x: 50, y: -50, tool: 't2' }, { x: 50, y: 50, tool: 't2' }, { x: -50, y: 50, tool: 't1' },
+  ];
+  const fig = { data: { construction_type: 'custom', custom_contour: { polygons: [{ outer, holes: [] }] } }, transform: { offsetX: 0, offsetY: 0, angle: 0 }, exportState: {} };
+  const dxf = buildDxfMulti([fig], [], 0);
+  assert.match(dxf, /\n8\nCUT\n/, 'kəsim layı');
+  assert.match(dxf, /\n8\nENGRAVE\n/, 'qravüra layı');
+  assert.match(dxf, /\n62\n5\n/, 'qravüra rəngi 5');
+  // Tək fiqur (buildDxf) da rəngli yazılır.
+  const one = buildDxf(fig.data, []);
+  assert.match(one, /\n8\nENGRAVE\n/);
+  // PLT həmin DXF-dən qələmlə.
+  const plt = buildPlt(fig.data, []);
+  assert.match(plt, /SP2/);
+});

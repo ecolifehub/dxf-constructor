@@ -36,6 +36,7 @@ await build({
       export * as closeSmooth from '@/lib/drawCloseSmooth';
       export * as dedupe from '@/lib/drawDedupe';
       export * as nest from '@/lib/autoNest';
+      export * as link from '@/lib/dxfLink';
       export { fitCurve } from '@/lib/fitCurve';
       export { objectPolyline as polyOf } from '@/lib/drawObjects';
       export { importDxf } from '@/lib/importDxf';
@@ -855,4 +856,37 @@ test('hamarlama: bir dairənin qövsləri birləşir, qapalı dörd qövs — b�
   const m = g.closeSmooth.mergeSameArcs(open, false);
   assert.equal(m.length, 2);
   assert.ok(Math.abs(m[0].bulge - q) < 1e-6);
+});
+
+test('«Все DXF» rəsm alətləri: obyekt düzəlişi fiqura keçir, ayarlar qalır', () => {
+  let seq = 100;
+  const newFigure = (c, from) => ({ id: ++seq, data: { ...(from?.data || {}), construction_type: 'custom', custom_contour: c.custom_contour }, transform: c.transform, color: from?.color || null });
+  const fig = { ...rectFigure(1, 100, 50, 200, 300), color: '#ff0000' };
+  fig.data.cut_tools = { outer: 't1' };
+  fig.data.custom_contour.polygons[0].outer[1].bulge = 0.4; // qövs saxlanmalıdır
+  const objs = g.link.figureLinkObjects([fig]);
+  assert.equal(objs.length, 1);
+  assert.equal(objs[0].figId, 1);
+  // Dəyişiklik yoxdursa fiqurlar eyni qalır.
+  assert.equal(g.link.syncLinkedFigures([fig], objs, objs, { newFigure }).figures.length, 1);
+  // Bir tilə alət (rəngləmə).
+  const painted = objs.map((o) => ({ ...o, points: o.points.map((p, i) => (i === 0 ? { ...p, tool: 't2' } : p)) }));
+  const r1 = g.link.syncLinkedFigures([fig], objs, painted, { newFigure });
+  const f1 = r1.figures[0];
+  assert.equal(f1.id, 1);
+  assert.equal(f1.color, '#ff0000');
+  assert.deepEqual(f1.data.cut_tools, { outer: 't1' });
+  const outer = f1.data.custom_contour.polygons[0].outer;
+  assert.equal(outer[0].tool, 't2');
+  assert.ok(outer.some((p) => Math.abs((p.bulge || 0) - 0.4) < 1e-9), 'qövs (bulge) qalır');
+  assert.ok(Math.abs(f1.transform.offsetX - 200) < 15 && Math.abs(f1.transform.offsetY - 300) < 15, 'yer dəyişmir');
+  // Yeni qapalı obyekt — yeni fiqur, obyektə figId verilir.
+  const extra = { id: 'n1', closed: true, points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }] };
+  const r2 = g.link.syncLinkedFigures(r1.figures, painted, [...painted, extra], { newFigure, base: f1 });
+  assert.equal(r2.figures.length, 2);
+  assert.equal(r2.objects.find((o) => o.id === 'n1').figId, r2.figures[1].id);
+  // Obyekt silinəndə fiqur da silinir.
+  const r3 = g.link.syncLinkedFigures(r2.figures, r2.objects, r2.objects.filter((o) => o.figId !== 1), { newFigure });
+  assert.equal(r3.figures.length, 1);
+  assert.notEqual(r3.figures[0].id, 1);
 });

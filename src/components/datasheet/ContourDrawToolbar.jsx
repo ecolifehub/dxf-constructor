@@ -393,6 +393,8 @@ export default function ContourDrawToolbar({
   canRedo = false,
   // «Все DXF»: только фигуры (каждая сразу — новая фигура листа) и удаление.
   shapesOnly = false,
+  // «Все DXF»: открытие панели (выравнивание, масштаб…) включает правку контуров.
+  onPanel,
 }) {
   const [alignOpen, setAlignOpen] = useState(false);
   const [scaleOpen, setScaleOpen] = useState(false);
@@ -608,7 +610,7 @@ export default function ContourDrawToolbar({
         name={tr("Выравнивание")}
         label={tr("Выравнивание: выровнять и распределить выделенные, выпрямить перекошенные")}
         active={alignOpen}
-        onClick={() => { setAlignOpen((v) => !v); setScaleOpen(false); setCloseOpen(false); }}
+        onClick={() => { onPanel?.(); setAlignOpen((v) => !v); setScaleOpen(false); setCloseOpen(false); }}
       />
       {alignOpen && <AlignPanel onAlign={onAlign} onDistribute={onDistribute} onStraighten={onStraighten} onClose={() => setAlignOpen(false)} />}
       <ToolButton
@@ -616,7 +618,7 @@ export default function ContourDrawToolbar({
         name={tr("Масштаб")}
         label={tr("Масштаб: увеличить или уменьшить выделенные объекты (без выделения — весь рисунок) в заданное число раз или до нужного размера")}
         active={scaleOpen}
-        onClick={() => { setScaleOpen((v) => !v); setAlignOpen(false); setCloseOpen(false); }}
+        onClick={() => { onPanel?.(); setScaleOpen((v) => !v); setAlignOpen(false); setCloseOpen(false); }}
       />
       {scaleOpen && <ScalePanel box={scaleBox} count={scaleCount} onScale={onScale} onClose={() => setScaleOpen(false)} />}
       <ToolButton
@@ -624,7 +626,7 @@ export default function ContourDrawToolbar({
         name={tr("Объединить")}
         label={tr("Объединить: контуры в один или только убрать наложенные линии")}
         active={unionOpen}
-        onClick={() => { setUnionOpen((v) => !v); setAlignOpen(false); setScaleOpen(false); setCloseOpen(false); }}
+        onClick={() => { onPanel?.(); setUnionOpen((v) => !v); setAlignOpen(false); setScaleOpen(false); setCloseOpen(false); }}
       />
       {unionOpen && <UnionPanel count={closeCount} onUnion={onUnion} onRemoveOverlaps={onRemoveOverlaps} onClose={() => setUnionOpen(false)} />}
       {onCloseSmooth && (
@@ -633,7 +635,7 @@ export default function ContourDrawToolbar({
           name={tr("Замкнуть")}
           label={tr("Замкнуть и сгладить: сшить куски, замкнуть контур, мелкие отрезки на окружности — в цельные дуги")}
           active={closeOpen}
-          onClick={() => { setCloseOpen((v) => !v); setAlignOpen(false); setScaleOpen(false); setUnionOpen(false); }}
+          onClick={() => { onPanel?.(); setCloseOpen((v) => !v); setAlignOpen(false); setScaleOpen(false); setUnionOpen(false); }}
         />
       )}
       {closeOpen && <ClosePanel count={closeCount} openCount={openCount} onApply={onCloseSmooth} onClose={() => setCloseOpen(false)} />}
