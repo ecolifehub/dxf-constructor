@@ -637,7 +637,10 @@ export default function DatasheetConstructor() {
     const objs = figureLinkObjects(figures);
     linkSyncRef.current = { figures, objects: objs };
     drawHistoryRef.current = { past: [], future: [], last: null, skip: false };
-    setDrawSelectedIds([]);
+    // Выделенные фигуры остаются выделенными — к ним сразу применяются
+    // «Скруглить все», «Покрасить выделенные», масштаб и т.п.
+    const selIds = isEmptyProject ? [] : selectedFigureIdList;
+    setDrawSelectedIds(objs.filter((o) => selIds.includes(o.figId)).map((o) => o.id));
     setDrawSelectedVertex(null);
     linkedRef.current = true;
     setLinkObjects(objs);

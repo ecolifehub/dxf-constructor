@@ -890,3 +890,18 @@ test('«Все DXF» rəsm alətləri: obyekt düzəlişi fiqura keçir, ayarlar
   assert.equal(r3.figures.length, 1);
   assert.notEqual(r3.figures[0].id, 1);
 });
+
+test('skrugleniye: «Скруглить все» təkrar — radius dəyişir, köhnə qövslər silinir', () => {
+  const rect = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 60 }, { x: 0, y: 60 }];
+  const r10 = g.shapes.filletAll(rect, true, 10);
+  assert.equal(r10.length, 8);
+  const r20 = g.shapes.filletAll(r10, true, 20);
+  assert.equal(r20.length, 8, 'yenə 8 nöqtə (qövs üstünə qövs yox)');
+  assert.ok(r20.some((p) => Math.abs(p.x - 20) < 1e-6 && Math.abs(p.y) < 1e-6), 'toxunma nöqtəsi 20 mm-də');
+  const back = g.shapes.unfilletAll(r20, true);
+  assert.equal(back.length, 4);
+  assert.ok(back.some((p) => Math.abs(p.x - 100) < 1e-6 && Math.abs(p.y - 60) < 1e-6), 'künc bərpa olunur');
+  // Yarımdairəli paz (paralel tərəflər) toxunulmur.
+  const slot = [{ x: 0, y: 0 }, { x: 100, y: 0, bulge: 1 }, { x: 100, y: 40 }, { x: 0, y: 40, bulge: 1 }];
+  assert.equal(g.shapes.unfilletAll(slot, true).length, 4);
+});
