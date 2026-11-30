@@ -1,5 +1,5 @@
 // E-poçt göndərişi: Resend API (https://resend.com). Secret-lər: RESEND_API_KEY və
-// EMAIL_FROM (məs. "Ecolife DXF <dxf@ecolife.az>", domen Resend-də təsdiqlənməlidir).
+// EMAIL_FROM (məs. "Ecolife Game <game@ecolife.az>", domen Resend-də təsdiqlənməlidir).
 // Qurulmayıbsa status "configured: false" qaytarır və interfeys göndərişi bağlayır.
 
 const MAX_RECIPIENTS = 10;
@@ -30,7 +30,7 @@ export function createEmail(env = {}, fetchImpl = fetch) {
     }
     if (size > MAX_ATTACHMENT_BYTES) return json(413, { error: 'too_large' });
     const note = String(input.text || '').slice(0, 2000);
-    const html = `<p>${escapeHtml(note || subject)}</p><p style="color:#666">DXF Konstruktor · ${escapeHtml(user.username)}</p>`;
+    const html = `<p>${escapeHtml(note || subject)}</p><p style="color:#666">Ecolife Game · ${escapeHtml(user.username)}</p>`;
 
     const results = [];
     // Hər ünvana ayrıca məktub: alıcılar bir-birinin ünvanını görmür.

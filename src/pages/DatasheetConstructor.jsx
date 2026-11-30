@@ -254,7 +254,7 @@ function parseCarry(raw) {
 // (книга целиком — до ~90 МБ на сервере).
 const BG_SAVE_LIMIT = 30 * 1024 * 1024;
 // Метка в системном буфере: Ctrl+V вставляет скопированные здесь фигуры, а не картинку.
-const CLIP_MARK = "dxf-constructor:clipboard";
+const CLIP_MARK = "ecolifegame:clipboard";
 
 // Вкладки: каждая — отдельный проект. Неактивная вкладка хранит снимок
 // состояния (snap); активная живёт в обычных состояниях страницы.
@@ -3056,7 +3056,7 @@ export default function DatasheetConstructor() {
           <img src={appUrl("/ecolife-logo.png")} alt="Ecolife" className="h-8 w-auto" />
           <div className="border-l border-zinc-200 pl-3">
             <h1 className="flex items-center gap-1.5 text-base font-semibold leading-tight text-zinc-900">
-              {tr("DXF Конструктор")}
+              {tr("Ecolife Game")}
               {SITE.stage !== "live" && (
                 <span
                   className="rounded px-1.5 py-px text-[10px] font-bold uppercase tracking-wide text-white"

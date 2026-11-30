@@ -235,7 +235,7 @@ async function listModels(config) {
 const envLine = (value) => String(value).replace(/[\x00-\x1f\x7f]/g, '');
 
 function createFileConfig(dataDir) {
-  const dir = dataDir || process.env.DXF_DATA_DIR || fileURLToPath(new URL('../data', import.meta.url));
+  const dir = dataDir || process.env.APP_DATA_DIR || fileURLToPath(new URL('../data', import.meta.url));
   const envFile = path.join(dir, 'ai.env');
   mkdirSync(dir, { recursive: true });
   if (!existsSync(envFile)) writeFileSync(envFile, ENV_TEMPLATE, 'utf8');

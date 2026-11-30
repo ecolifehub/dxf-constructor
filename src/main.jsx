@@ -8,7 +8,7 @@ import { installCalcFields } from '@/lib/calcFields'
 import { applySiteFavicon, siteTitlePrefix } from '@/lib/siteStage'
 
 document.documentElement.lang = getLanguage()
-document.title = `${siteTitlePrefix()}${tr('DXF Конструктор')} - Ecolife`
+document.title = `${siteTitlePrefix()}Ecolife Game`
 applySiteFavicon()
 applyUiSettings(readUiSettings())
 installCalcFields()

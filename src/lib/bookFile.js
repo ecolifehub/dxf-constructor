@@ -2,7 +2,7 @@
 // передача коллеге. Внутри — те же проекты листов, что хранятся в «Книгах».
 import { tr } from "@/lib/i18n";
 
-export const BOOK_FILE_FORMAT = "dxf-constructor/book";
+export const BOOK_FILE_FORMAT = "ecolifegame/book";
 export const BOOK_FILE_EXT = ".dxfbook.json";
 export const BOOK_FILE_LIMIT = 30 * 1024 * 1024;
 
@@ -26,7 +26,7 @@ export function parseBookFile(text) {
   } catch {
     throw new Error(tr("Это не файл книги: файл повреждён или другого формата."));
   }
-  if (!data || data.format !== BOOK_FILE_FORMAT) throw new Error(tr("Это не файл книги DXF Конструктора."));
+  if (!data || data.format !== BOOK_FILE_FORMAT) throw new Error(tr("Это не файл книги Ecolife Game."));
   if (!(Number(data.version) >= 1)) throw new Error(tr("Неизвестная версия файла книги."));
   if (Number(data.version) > 1) throw new Error(tr("Файл книги из более новой версии программы. Обновите страницу (Ctrl+F5)."));
   const sheets = (Array.isArray(data.sheets) ? data.sheets : [])

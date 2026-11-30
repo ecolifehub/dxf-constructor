@@ -64,7 +64,7 @@ export default function DxfImportDialog({ workPlane, onImport, onImportImage, on
       // Файл книги без своего расширения (переименован) — узнаётся по содержимому.
       if (!DXF_EXT.test(file.name) && !PLT_EXT.test(file.name) && file.size < BOOK_FILE_LIMIT) {
         const head = await file.slice(0, 200).text();
-        if (head.trimStart().startsWith('{') && head.includes('dxf-constructor/book')) {
+        if (head.trimStart().startsWith('{') && head.includes('ecolifegame/book')) {
           onImportBook?.(parseBookFile(await file.text()));
           setOpen(false);
           reset();

@@ -668,7 +668,7 @@ test('kitab faylı: yazılır və geri oxunur, yad fayl rədd edilir', () => {
   assert.deepEqual(back.sheets[0].project, pages[0].project);
   assert.throws(() => g.bookFile.parseBookFile('{"a":1}'));
   assert.throws(() => g.bookFile.parseBookFile('pozuq'));
-  assert.throws(() => g.bookFile.parseBookFile(JSON.stringify({ format: 'dxf-constructor/book', version: 1, sheets: [] })));
+  assert.throws(() => g.bookFile.parseBookFile(JSON.stringify({ format: 'ecolifegame/book', version: 1, sheets: [] })));
   assert.ok(g.bookFile.isBookFileName('polarus.dxfbook.json'));
   assert.ok(!g.bookFile.isBookFileName('plan.dxf'));
 });

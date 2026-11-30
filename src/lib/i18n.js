@@ -9,8 +9,8 @@ export const LANGUAGES = [
   { value: "az", label: "Azərbaycan" },
 ];
 
-// Страница входа и приложение делят язык через cookie dxf_lang (её пишет и сервер).
-const COOKIE = "dxf_lang";
+// Страница входа и приложение делят язык через cookie app_lang (её пишет и сервер).
+const COOKIE = "app_lang";
 const known = (value) => LANGUAGES.some((l) => l.value === value);
 
 function readCookie() {
@@ -46,7 +46,7 @@ export function setLanguage(value) {
   } catch {
     // Останется cookie.
   }
-  document.cookie = `${COOKIE}=${value}; path=/dxf; max-age=31536000; samesite=lax`;
+  document.cookie = `${COOKIE}=${value}; path=${import.meta.env?.BASE_URL || "/"}; max-age=31536000; samesite=lax`;
   window.location.reload();
 }
 

@@ -6,8 +6,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGuard } from './guard.mjs';
 
-export const BASE_PATH = '/dxf';
-const COOKIE = 'dxf_session';
+// Tətbiq domenin kökündə işləyir (ecolifegame, 2026-11-30). Alt qovluğa keçmək lazım olsa, məs. '/app'.
+export const BASE_PATH = '';
+const COOKIE_PATH = BASE_PATH || '/';
+const COOKIE = 'app_session';
 const SESSION_SECONDS = 7 * 24 * 60 * 60;
 const MAX_BODY_BYTES = 4096;
 const MAX_FAILURES = 5;
@@ -16,7 +18,7 @@ const MAX_ACCOUNT_FAILURES = 20;
 // Giriş səhifəsinin özünə lazım olan fayllar.
 const PUBLIC_PATHS = new Set(['/ecolife-logo.png', '/ecolife-favicon.png']);
 
-const USERS_TEMPLATE = `# DXF Constructor istifadəçiləri
+const USERS_TEMPLATE = `# Ecolife Game istifadəçiləri
 # Hər sətir bir hesabdır:  istifadəçi:şifrə:rol
 # Rol admin və ya user ola bilər. Yazılmasa user sayılır.
 # Dəyişiklik dərhal qüvvəyə minir, serveri yenidən başlatmaq lazım deyil.
@@ -26,9 +28,10 @@ const USERS_TEMPLATE = `# DXF Constructor istifadəçiləri
 # aqil:GüclüŞifrə123:admin
 `;
 
-// /dxf/login -> /login. Tətbiqdən kənar ünvan üçün null qaytarır.
+// BASE_PATH + /login -> /login. Tətbiqdən kənar ünvan üçün null qaytarır.
 export function appPath(rawUrl) {
   const { pathname } = new URL(rawUrl, 'http://localhost');
+  if (!BASE_PATH) return pathname;
   if (pathname === BASE_PATH) return '/';
   return pathname.startsWith(`${BASE_PATH}/`) ? pathname.slice(BASE_PATH.length) : null;
 }
@@ -52,17 +55,17 @@ export function parseUsers(text) {
   return users;
 }
 
-// Giriş səhifəsinin dili: ?lang=az|ru, sonra dxf_lang cookie-si (tətbiq də onu yazır), susmaya görə az.
-const LANG_COOKIE = 'dxf_lang';
+// Giriş səhifəsinin dili: ?lang=az|ru, sonra app_lang cookie-si (tətbiq də onu yazır), susmaya görə az.
+const LANG_COOKIE = 'app_lang';
 const LOGIN_TEXT = {
   az: {
-    title: 'Giriş - DXF Konstruktor', heading: 'DXF Konstruktor', subtitle: 'Davam etmək üçün daxil olun',
+    title: 'Giriş - Ecolife Game', heading: 'Ecolife Game', subtitle: 'Davam etmək üçün daxil olun',
     username: 'İstifadəçi adı', password: 'Parol', submit: 'Daxil ol',
     tooLarge: 'Sorğu çox böyükdür.', locked: 'Çox sayda uğursuz cəhd. 15 dəqiqədən sonra təkrarlayın.',
     wrong: 'İstifadəçi adı və ya parol yanlışdır.', noUsers: 'Hələ istifadəçi yoxdur. data\\users.txt faylına hesab əlavə edin.',
   },
   ru: {
-    title: 'Вход - DXF Конструктор', heading: 'DXF Конструктор', subtitle: 'Войдите, чтобы продолжить',
+    title: 'Вход - Ecolife Game', heading: 'Ecolife Game', subtitle: 'Войдите, чтобы продолжить',
     username: 'Имя пользователя', password: 'Пароль', submit: 'Войти',
     tooLarge: 'Слишком большой запрос.', locked: 'Слишком много неудачных попыток. Повторите через 15 минут.',
     wrong: 'Неверное имя пользователя или пароль.', noUsers: 'Пользователей пока нет. Добавьте учётную запись в файл data\\users.txt.',
@@ -155,7 +158,7 @@ function readBody(req) {
 
 // Hesablar data\users.txt-dən oxunur, dəyişiklik dərhal qüvvəyə minir.
 function createFileSource(dataDir) {
-  const dir = dataDir || process.env.DXF_DATA_DIR || fileURLToPath(new URL('../data', import.meta.url));
+  const dir = dataDir || process.env.APP_DATA_DIR || fileURLToPath(new URL('../data', import.meta.url));
   const usersFile = path.join(dir, 'users.txt');
   const secretFile = path.join(dir, '.session-secret');
 
@@ -216,7 +219,7 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
     // Cookie yalnız dil düyməsi basılanda (?lang=) yazılır: giriş cavabları sessiya cookie-si qoymur.
     const chosen = new URL(req.url, 'http://localhost').searchParams.has('lang');
     res.writeHead(status, {
-      ...(chosen ? { 'Set-Cookie': `${LANG_COOKIE}=${lang}; Path=${BASE_PATH}; SameSite=Lax; Max-Age=31536000` } : {}),
+      ...(chosen ? { 'Set-Cookie': `${LANG_COOKIE}=${lang}; Path=${COOKIE_PATH}; SameSite=Lax; Max-Age=31536000` } : {}),
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
       'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
@@ -231,7 +234,7 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
 
   function cookieHeader(req, value, maxAge) {
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
-    return `${COOKIE}=${value}; Path=${BASE_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+    return `${COOKIE}=${value}; Path=${COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
   }
 
   async function handleLogin(req, res) {
@@ -269,7 +272,7 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
   async function handle(req, res) {
     const pathname = appPath(req.url);
     // Tətbiqdən kənar və ya sonunda / olmayan ünvan əsas səhifəyə yönləndirilir.
-    if (pathname === null || new URL(req.url, 'http://localhost').pathname === BASE_PATH) {
+    if (pathname === null || (BASE_PATH && new URL(req.url, 'http://localhost').pathname === BASE_PATH)) {
       redirect(res, `${BASE_PATH}/`);
       return true;
     }

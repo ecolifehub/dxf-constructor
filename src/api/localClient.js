@@ -1,5 +1,5 @@
 /**
- * Local Standalone Client for LightSpec DXF Constructor
+ * Local Standalone Client for Ecolife Game
  * Replaces Base44 cloud dependency with a fully functional local storage provider.
  * Entities live in localStorage; sign-in is handled by the server (server/auth.mjs).
  */

@@ -1,6 +1,8 @@
-# ecolifegame — iş qaydaları
+# Ecolife Game — iş qaydaları
 
 > **Bu layihə DXF Constructor-dan tam ayrıdır (2026-11-30).** Kod DXF Constructor-un (`ecolifehub/dxf-constructor`) 2026-11-30 tarixli `main`-indən surət kimi başlayıb, amma öz reposu (`ecolifehub/ecolifegame`), öz Worker-i (`ecolifegame-test`) və öz D1 bazası var. DXF Constructor-un Worker-lərinə (`ecolife-dxf`, `ecolife-dxf-test`), D1 bazalarına və `ecolife.az/dxf` route-larına bu repodan **toxunulmur**. Aşağıdakı «Görülmüş işlər» və köhnə PR nömrələri (#3…#24) DXF Constructor reposuna aiddir.
+>
+> **Ad:** layihənin adı **Ecolife Game**-dir; «DXF Konstruktor» adı işlədilmir. Sayt domenin **kökündə** işləyir (`BASE_PATH = ''`, `/dxf/` yoxdur). Cookie-lər `app_session`, `app_lang`; giriş siyahısı secret-i `APP_USERS`; lokal data qovluğu `APP_DATA_DIR`; skriptlərin mühit dəyişənləri `APP_URL`, `APP_USER`, `APP_PASS`, `APP_SHOTS`; kitab faylı formatı `ecolifegame/book`. «DXF» yalnız fayl formatı kimi qalır (ixrac/idxal, `exportDxf.js` və s.).
 
 ## Ünsiyyət
 - Dil hesaba görədir (2026-11-20):
@@ -12,20 +14,20 @@
 ## Dəyişiklik və deploy qaydası (məcburi)
 1. Hər dəyişiklik ayrıca branch-da edilir və PR açılır. `main`-ə birbaşa push edilmir.
 2. PR açılanda və ya yenilənəndə GitHub Actions (`.github/workflows/deploy.yml`) testləri işlədir və **sınaq saytını** yeniləyir:
-   https://ecolifegame-test.ecolife-lighting.workers.dev/dxf/
+   https://ecolifegame-test.ecolife-lighting.workers.dev/
 3. Sınaq saytında özün yoxla (Playwright ilə), sonra istifadəçiyə linki və nəyin dəyişdiyini təqdim et.
 4. **Canlı sayt hələ yoxdur.** PR yalnız istifadəçi "deploy et" (və ya "merge et") deyəndə `main`-ə merge olunur; `main`-də workflow yalnız testləri işlədir. Canlı sayt (Worker adı, domen) istifadəçi qərar verəndə əlavə ediləcək — `ecolife.az/dxf` route-ları heç vaxt bu repoya qoyulmur.
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 - **Repo:** `ecolifehub/ecolifegame` (private), DXF Constructor-dan ayrı. Sınaq: Worker `ecolifegame-test`, D1 `ecolifegame-test` (ilk deploy-da wrangler özü yaradır). Canlı sayt yoxdur.
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-30):** kod DXF Constructor PR #24 vəziyyətindədir; ayrılma PR-ı açıqdır. Sınaq Worker-inin secret-ləri (`DXF_USERS`, `SESSION_SECRET`, `AI_*`) istifadəçi tərəfindən yazılmalıdır. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-11-30):** kod DXF Constructor PR #24 vəziyyətindədir; ayrılma PR-ı açıqdır. Sınaq Worker-inin secret-ləri (`APP_USERS`, `SESSION_SECRET`, `AI_*`) istifadəçi tərəfindən yazılmalıdır. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
-- **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
+- **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `APP_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `APP_PASS` mühit dəyişəni kimi ver. Canlı sayt hələ yoxdur.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
   - GitHub: `ecolifehub/ecolifegame` reposuna giriş (PR, Actions logları, merge).
   - Cloudflare API token `api.cloudflare.com` üçün network credential kimi: `request_credential` ilə istə (dəyər çatda yox, formada daxil edilir). İcazələri: Workers Edit + **D1 Edit**; GitHub-dakı `CLOUDFLARE_API_TOKEN` ilə eyni tokendir. Wrangler-i `CLOUDFLARE_API_TOKEN=proxy-injected npx wrangler ...` ilə işlət (proksi əsl tokeni qoyur). Bu token diaqnostika üçündür: `wrangler tail ecolifegame-test --format json`, `wrangler versions list [--env test]`, `wrangler deployments list`, D1. Deploy yalnız GitHub Actions ilədir.
-- **Secret-lər:** Claude secret yazmır. İstifadəçiyə Cloudflare panelində dəqiq Name/Value cədvəli ver, "Deploy" (Save version yox) basmağı xatırlat, sonra yoxla: girişli `GET /dxf/api/ai/status` (`model`, `style`, `host`) və `wrangler versions list`.
+- **Secret-lər:** Claude secret yazmır. İstifadəçiyə Cloudflare panelində dəqiq Name/Value cədvəli ver, "Deploy" (Save version yox) basmağı xatırlat, sonra yoxla: girişli `GET /api/ai/status` (`model`, `style`, `host`) və `wrangler versions list`.
 - **Açıq qalan işlər:**
   1. E-poçt: Resend qurulmayıb. İstifadəçi `RESEND_API_KEY`, `EMAIL_FROM` secret-lərini yazıb `ecolife.az` domenini Resend-də təsdiqləyəndə işləyəcək; kod hazırdır.
   2. İxrac fayl adları (kirill hərfli) real Windows-da yoxlanmayıb; headless Chromium-da "download" kimi düşür.
@@ -34,11 +36,11 @@
 ## Layihə
 - Canlı Worker: hələ yoxdur (`wrangler.jsonc` üst səviyyəsi `ecolifegame`, route-suz; workflow onu deploy etmir).
 - Sınaq Worker-i: `ecolifegame-test` (`env.test`, workers.dev). Cloudflare hesabı: `2c70a60bc085fbfd87c84fb96be613da`.
-- Secret-lər: `DXF_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
+- Secret-lər: `APP_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
 - GitHub repo secret-i: `CLOUDFLARE_API_TOKEN` (workflow deploy üçün).
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
 - Testlər `tests/` qovluğundadır: `npm test` (146 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
-- Lokal işə salma: `npm run dev` → `http://localhost:5173/dxf/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
+- Lokal işə salma: `npm run dev` → `http://localhost:5173/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
 - Ofis Windows serveri (`deploy/windows`) silinib, sayt yalnız Cloudflare-dədir.
 - Ortaq saxlama: `server/storage.mjs` (D1, binding `DB`: sınaq `ecolifegame-test`, `wrangler.jsonc`-da `database_id`-siz — wrangler avtomatik yaradır). Binding yoxdursa brauzer `localStorage`-dan istifadə edir (`src/api/localClient.js`). E-poçt: `server/email.mjs` (Resend).
 - Saxlama həddi: bir obyekt ~90 MB-dək (`MAX_ITEM_BYTES`); 500 min simvoldan böyük obyekt `entity_chunks` cədvəlində hissələrlə saxlanır (D1 sətri ≤ 2 MB). Worker sorğusu ≤ 95 MB. İş yerinin böyük şəkilləri brauzerin IndexedDB-sindədir (`src/lib/imageStash.js`), localStorage-da yalnız işarə; şəkillər qayıdana qədər avtomatik saxlama gözləyir.
@@ -57,7 +59,7 @@
 - Yeni action əlavə edəndə dördünü birlikdə dəyiş: `cleanAction`, `describeAction`, `applyOne`, prompt. Test də yaz (`tests/ai.test.mjs`).
 - Model: canlı və sınaq Worker-lərində Amazon Bedrock **Kimi K3.1** (`AI_MODEL=us.moonshotai.kimi-k3.1`, `AI_BASE_URL` — `bedrock-runtime.us-east-1.amazonaws.com`, Bedrock API açarı). 12 tapşırıqlıq testdə 12/12 düzgün, cavab 3–6 s. Canlıya 2026-11-09-da keçirilib.
 - **Admin paneli «Настройки → AI модель»** (`src/components/datasheet/AiModelSettings.jsx`, yalnız `role=admin`): Base URL, API açarı (boş — köhnəsi qalır, amma yalnız eyni host üçün), model (+ «Список»: OpenAI `/models`, Bedrock `foundation-models` + `inference-profiles`), «Проверить» (`POST /api/ai/test`), «Сохранить» (`PUT /api/ai/config`). Worker-də dəyərlər Cloudflare API ilə həmin Worker-in **secret-lərinə** yazılır (`server/cfSecrets.mjs`, `PUT .../workers/scripts/{CF_SCRIPT_NAME}/secrets`) — Cloudflare yeni versiyanı özü yayır, panel statusu yenilənənə qədər gözləyir. `CF_API_TOKEN` secret-ini deploy workflow-u özü yükləyir (GitHub-dakı `CLOUDFLARE_API_TOKEN`, `wrangler deploy --secrets-file`; istifadəçi razılaşıb, 2026-11-20); `CF_ACCOUNT_ID`, `CF_SCRIPT_NAME` — `wrangler.jsonc` `vars`. Lokalda `data/ai.env`-ə yazılır. Açar heç vaxt cavabda qaytarılmır (yalnız son 4 simvol).
-- Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri administrator «AI модель» panelindəki «Список» ilə görür (`GET/POST /dxf/api/ai/models`); xəta mətni Worker loglarında (`wrangler tail`) görünür.
+- Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri administrator «AI модель» panelindəki «Список» ilə görür (`GET/POST /api/ai/models`); xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
 - **PR #24** (2026-11-20, canlıdadır): AI model idarəetməsi — «Настройки → AI модель» (admin): Base URL, açar, model, siyahı, yoxlama; saxlananda Worker-in Cloudflare secret-lərinə yazılır (`server/cfSecrets.mjs`); `CF_API_TOKEN` deploy ilə yüklənir. Ünsiyyət dili hesaba görə. Sınaq saytında «Saxla» real girişlə hələ yoxlanmayıb.

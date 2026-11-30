@@ -53,7 +53,7 @@ export default {
   fetch(request, env) {
     if (!env.SESSION_SECRET) return new Response('Server sazlanmayib', { status: 503 });
     const guard = env.GUARD.get(env.GUARD.idFromName('main'));
-    const users = parseUsers(env.DXF_USERS || '');
+    const users = parseUsers(env.APP_USERS || '');
     return handleRequest(request, {
       auth: createAuth({ source: { getUsers: () => users, secret: env.SESSION_SECRET }, guard }),
       // Administrator AI ayarlarını dəyişəndə onlar bu Worker-in secret-lərinə yazılır.

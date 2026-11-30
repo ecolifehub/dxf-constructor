@@ -3,21 +3,21 @@
 //   node scripts/sinaq-yoxlama.cjs            — UI: giriş, boş kart, layihə saxla/yüklə, rəsm qorunur, geri al
 //   node scripts/sinaq-yoxlama.cjs ai         — real AI ilə 12 tapşırıq (hər birini tətbiq edir)
 //   node scripts/sinaq-yoxlama.cjs ai "mətn1" "mətn2"   — öz tapşırıqlarınız
-// Ünvan/hesab: DXF_URL (susmaya görə sınaq saytı), DXF_USER, DXF_PASS — sınaq hesabı.
+// Ünvan/hesab: APP_URL (susmaya görə sınaq saytı), APP_USER, APP_PASS — sınaq hesabı.
 // Parol repoda saxlanmır: istifadəçidən soruşulur və yalnız mühit dəyişəni kimi verilir.
-// Ekran görüntüləri: DXF_SHOTS qovluğuna (susmaya görə ./sinaq-shots, git-ə düşmür).
+// Ekran görüntüləri: APP_SHOTS qovluğuna (susmaya görə ./sinaq-shots, git-ə düşmür).
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 
-const URL = process.env.DXF_URL || 'https://ecolifegame-test.ecolife-lighting.workers.dev';
-const USER = process.env.DXF_USER || 'sinaq';
-const PASS = process.env.DXF_PASS;
+const URL = process.env.APP_URL || 'https://ecolifegame-test.ecolife-lighting.workers.dev';
+const USER = process.env.APP_USER || 'sinaq';
+const PASS = process.env.APP_PASS;
 if (!PASS) {
-  console.error('DXF_PASS verilməyib: sınaq hesabının parolunu istifadəçidən soruşun (repoda saxlanmır).');
+  console.error('APP_PASS verilməyib: sınaq hesabının parolunu istifadəçidən soruşun (repoda saxlanmır).');
   process.exit(2);
 }
-const SHOTS = process.env.DXF_SHOTS || path.join(process.cwd(), 'sinaq-shots');
+const SHOTS = process.env.APP_SHOTS || path.join(process.cwd(), 'sinaq-shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 
 const AI_TASKS = [
@@ -41,7 +41,7 @@ async function open() {
   const log = { errors: [], dialogs: [] };
   page.on('pageerror', (e) => log.errors.push(e.message));
   page.on('dialog', (d) => { log.dialogs.push(d.message()); d.dismiss(); });
-  await page.goto(`${URL}/dxf/login`);
+  await page.goto(`${URL}/login`);
   await page.fill('input[name=username]', USER);
   await page.fill('input[name=password]', PASS);
   await page.click('button[type=submit]');
@@ -119,8 +119,8 @@ async function ui() {
   // Sınaq layihəsini sil: ortaq bazada zibil qalmasın.
   await view(page, /3D/);
   await page.evaluate(async (n) => {
-    const list = await (await fetch('/dxf/api/entities/Datasheet')).json().catch(() => []);
-    for (const t of Array.isArray(list) ? list : []) if (t.model === n) await fetch(`/dxf/api/entities/Datasheet/${t.id}`, { method: 'DELETE' });
+    const list = await (await fetch('/api/entities/Datasheet')).json().catch(() => []);
+    for (const t of Array.isArray(list) ? list : []) if (t.model === n) await fetch(`/api/entities/Datasheet/${t.id}`, { method: 'DELETE' });
   }, name);
   // Şəkil altlıq kimi idxal olunur: panel görünür, gizlətmək işləyir.
   const pic = path.join(SHOTS, 'altliq.png');
@@ -161,8 +161,8 @@ async function ui() {
   await page.waitForTimeout(1500);
   check('DXF hazır şablonlara saxlanır', await right.getByText(tplName).count() === 1);
   await page.evaluate(async (n) => {
-    const list = await (await fetch('/dxf/api/entities/DxfTemplate')).json().catch(() => []);
-    for (const t of Array.isArray(list) ? list : []) if (t.name === n) await fetch(`/dxf/api/entities/DxfTemplate/${t.id}`, { method: 'DELETE' });
+    const list = await (await fetch('/api/entities/DxfTemplate')).json().catch(() => []);
+    for (const t of Array.isArray(list) ? list : []) if (t.name === n) await fetch(`/api/entities/DxfTemplate/${t.id}`, { method: 'DELETE' });
   }, tplName);
 
   // Kitab PDF və Excel kimi ixrac olunur: «İxrac» menyusu → «Bütün kitab».
@@ -189,8 +189,8 @@ async function ui() {
   check('avtomatik saxlama işləyir', /Saxlanıldı|Сохранено/.test(autoText), autoText);
   // Bu yoxlamanın kitabları ortaq bazada qalmasın (avtomatik saxlama onları yenidən yarada bilər).
   await page.evaluate(async (prefix) => {
-    const list = await (await fetch('/dxf/api/entities/Datasheet')).json().catch(() => []);
-    for (const t of Array.isArray(list) ? list : []) if (t.book && String(t.model || '').startsWith(prefix)) await fetch(`/dxf/api/entities/Datasheet/${t.id}`, { method: 'DELETE' });
+    const list = await (await fetch('/api/entities/Datasheet')).json().catch(() => []);
+    for (const t of Array.isArray(list) ? list : []) if (t.book && String(t.model || '').startsWith(prefix)) await fetch(`/api/entities/Datasheet/${t.id}`, { method: 'DELETE' });
   }, name);
 
   check('brauzer xətaları yoxdur', !log.errors.length, log.errors.join(' | '));
@@ -199,7 +199,7 @@ async function ui() {
 
 async function ai(tasks) {
   const { browser, page, log } = await open();
-  const status = await page.evaluate(async () => (await fetch('/dxf/api/ai/status')).json());
+  const status = await page.evaluate(async () => (await fetch('/api/ai/status')).json());
   console.log('AI status:', JSON.stringify(status));
   const sec = () => page.locator('section[aria-label]').last();
   await page.getByRole('button', { name: /AI/ }).first().click();

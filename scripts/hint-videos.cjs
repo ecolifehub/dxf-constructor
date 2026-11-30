@@ -2,7 +2,7 @@
 // Скрипт работает инструментом в запущенном сайте (npm run dev), рисует поверх
 // курсор, затем ffmpeg обрезает ролик до холста и сжимает.
 //
-//   DXF_USER=demo DXF_PASS=... node scripts/hint-videos.cjs [rect circle ...]
+//   APP_USER=demo APP_PASS=... node scripts/hint-videos.cjs [rect circle ...]
 //
 // Нужны Playwright (есть в среде) и ffmpeg. Логин и пароль в репозитории не хранятся.
 const { chromium } = require("playwright");
@@ -11,16 +11,16 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const BASE = process.env.DXF_URL || "http://localhost:5173/dxf/";
-const USER = process.env.DXF_USER;
-const PASS = process.env.DXF_PASS;
+const BASE = process.env.APP_URL || "http://localhost:5173/";
+const USER = process.env.APP_USER;
+const PASS = process.env.APP_PASS;
 const OUT = path.join(__dirname, "..", "public", "hints");
 // Область холста в кадре 1440×900, 1:1 без уменьшения (тонкие линии остаются
 // видны); показывается в два раза меньше — чётко на любых экранах.
 const CROP = { x: 545, y: 240, w: 480, h: 368 };
 
 if (!USER || !PASS) {
-  console.error("Задайте DXF_USER и DXF_PASS.");
+  console.error("Задайте APP_USER и APP_PASS.");
   process.exit(1);
 }
 

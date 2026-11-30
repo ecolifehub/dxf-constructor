@@ -38,7 +38,7 @@ export default function Login() {
     <AuthLayout
       icon={LogIn}
       title="Sistemə Giriş"
-      subtitle="DXF Konstruktor profilinizə daxil olun"
+      subtitle="Ecolife Game profilinizə daxil olun"
       footer={
         <>
           Hesabınız yoxdur?{" "}

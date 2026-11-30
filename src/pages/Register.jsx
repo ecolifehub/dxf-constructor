@@ -75,7 +75,7 @@ export default function Register() {
     <AuthLayout
       icon={UserPlus}
       title="Yeni Hesab Yarat"
-      subtitle="DXF Konstruktordan istifadə üçün qeydiyyatdan keçin"
+      subtitle="Ecolife Game-dən istifadə üçün qeydiyyatdan keçin"
       footer={
         <>
           Artıq hesabınız var?{" "}
