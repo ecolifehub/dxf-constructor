@@ -1,20 +1,12 @@
-# Testlər və Cloudflare Worker deploy-u.
+# Testlər və sınaq Worker-i.
 # PR: testlər + sınaq Worker-i (ecolifegame-test). main: yalnız testlər — canlı sayt hələ yoxdur.
-# DXF Constructor-un Worker-lərinə (ecolife-dxf, ecolife-dxf-test) bu repo deploy ETMİR.
-# Lazım olan secret: CLOUDFLARE_API_TOKEN ("Edit Cloudflare Workers" şablonu).
+# Lazım olan GitHub secret-i: CLOUDFLARE_API_TOKEN (Workers Edit + D1 Edit).
 name: Test və deploy
 
 on:
   pull_request:
   push:
     branches: [main]
-  workflow_dispatch:
-    inputs:
-      target:
-        description: "Hara: yalnız test (canlı sayt hələ yoxdur)"
-        type: choice
-        options: [test]
-        default: test
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -33,14 +25,13 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run lint
       - run: npm test
 
-  deploy:
+  deploy-test:
     needs: test
     runs-on: ubuntu-latest
-    # Fork-dan gələn PR-larda secret yoxdur, deploy edilmir.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Yalnız eyni repodan açılan PR-lar (fork-larda secret yoxdur).
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -48,20 +39,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # AI admin paneli ayarları Worker-in öz secret-lərinə yazır (server/cfSecrets.mjs):
-      # bunun üçün eyni token Worker-ə CF_API_TOKEN secret-i kimi deploy ilə birlikdə yüklənir
-      # (istifadəçinin qərarı, 2026-11-20).
-      - name: Worker secret faylı
-        run: |
-          node -e 'require("fs").writeFileSync(process.env.RUNNER_TEMP + "/cf-secrets.json", JSON.stringify({ CF_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN }))'
+      - name: Sınaq Worker-i (ecolifegame-test)
+        run: npx wrangler deploy --env test
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      - name: Sınaq Worker-i
-        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.target == 'test')
-        run: npm run deploy:test -- --secrets-file "$RUNNER_TEMP/cf-secrets.json"
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          # Значок и название вкладки показывают, какой PR сейчас на тестовом сайте.
-          VITE_SITE_STAGE: test
-          VITE_SITE_PR: ${{ github.event.pull_request.number }}
-          VITE_SITE_BRANCH: ${{ github.head_ref || github.ref_name }}

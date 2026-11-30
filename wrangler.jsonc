@@ -1,46 +1,32 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  // ecolifegame — DXF Constructor-dan (ecolife-dxf) tam ayrı layihədir: öz Worker-ləri, öz D1 bazası.
-  // Canlı sayt hələ yoxdur (2026-11-30). Bu üst səviyyə yalnız gələcək canlı Worker üçündür,
-  // workflow onu deploy etmir. ecolife.az route-ları burada OLMAMALIDIR.
+  // Ecolife Game — "Sözü tap" prize game, served under /oyun.
+  // Top level = future live Worker "ecolifegame": no routes, not deployed by CI (live site not decided yet).
+  // ecolife.az will proxy /oyun/* to the live Worker through a service binding (set up in the ecolife.az repo).
   "name": "ecolifegame",
   "main": "worker/index.mjs",
   "compatibility_date": "2026-11-06",
-  "compatibility_flags": ["nodejs_compat"],
-  "upload_source_maps": true,
   "observability": { "enabled": true },
   "workers_dev": false,
   "routes": [],
+  // public/oyun/* is served at /oyun/*; the Worker runs first and controls everything.
   "assets": {
-    "directory": "./dist",
+    "directory": "./public",
     "binding": "ASSETS",
     "not_found_handling": "none",
-    "html_handling": "none",
     "run_worker_first": true
   },
-  "durable_objects": {
-    "bindings": [{ "name": "GUARD", "class_name": "LoginGuard" }]
-  },
-  // Ortaq şablonlar, maketlər və e-poçt ünvanları (server/storage.mjs). database_id yoxdursa,
-  // wrangler bazanı ilk deploy-da özü yaradır (avtomatik provisioning) və sonra onu işlədir.
-  "d1_databases": [
-    { "binding": "DB", "database_name": "ecolifegame" }
-  ],
-  // AI ayarları admin panelindən bu Worker-in secret-lərinə yazılır (server/cfSecrets.mjs; token — CF_API_TOKEN secret-i).
-  "vars": { "CF_ACCOUNT_ID": "2c70a60bc085fbfd87c84fb96be613da", "CF_SCRIPT_NAME": "ecolifegame" },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LoginGuard"] }],
+  // No database_id: wrangler creates the database on the first deploy.
+  "d1_databases": [{ "binding": "DB", "database_name": "ecolifegame" }],
+  // Secrets (Cloudflare dashboard, never in the repo): SESSION_SECRET, ADMIN_EMAILS, TEST_LOGIN_KEY (test only).
+  "vars": { "GOOGLE_CLIENT_ID": "789120395709-dg5d75gqeerbao2eolcoj8dprikec6gg.apps.googleusercontent.com", "BASE_PATH": "/oyun" },
   "env": {
     "test": {
       "name": "ecolifegame-test",
       "workers_dev": true,
       "routes": [],
-      "vars": { "CF_ACCOUNT_ID": "2c70a60bc085fbfd87c84fb96be613da", "CF_SCRIPT_NAME": "ecolifegame-test" },
-      "durable_objects": {
-        "bindings": [{ "name": "GUARD", "class_name": "LoginGuard" }]
-      },
-      "d1_databases": [
-        { "binding": "DB", "database_name": "ecolifegame-test" }
-      ]
+      "vars": { "GOOGLE_CLIENT_ID": "789120395709-dg5d75gqeerbao2eolcoj8dprikec6gg.apps.googleusercontent.com", "BASE_PATH": "/oyun" },
+      "d1_databases": [{ "binding": "DB", "database_name": "ecolifegame-test" }]
     }
   }
 }

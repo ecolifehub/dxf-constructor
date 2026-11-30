@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="az">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sözü tap · Ecolife</title>
+<meta name="description" content="Ecolife oyunu: sözü tap, bal topla, hədiyyə qazan.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700&family=Manrope:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="/oyun/app.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%81%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+
+<!-- Login screen: the only thing a visitor sees before signing in with Google -->
+<section class="login" id="login" hidden>
+  <div class="lang" role="group" aria-label="Dil / Язык"><button type="button" data-lang="az">AZ</button><button type="button" data-lang="ru">RU</button></div>
+  <div class="logo" aria-hidden="true">🎁</div>
+  <h1 data-i18n="title">Sözü tap</h1>
+  <p class="sub" data-i18n="sub"></p>
+  <p class="hint" data-i18n="loginRules"></p>
+  <div class="gbtn" id="gbtn"></div>
+  <p class="msg" id="loginMsg"></p>
+</section>
+
+<div class="wrap" id="app" hidden>
+  <div class="top">
+    <div>
+      <h1 data-i18n="title">Sözü tap</h1>
+      <p class="sub" data-i18n="sub"></p>
+    </div>
+    <div class="topbtns">
+      <div class="lang" role="group" aria-label="Dil / Язык"><button type="button" data-lang="az">AZ</button><button type="button" data-lang="ru">RU</button></div>
+      <button id="toggleHost" type="button" data-i18n="host" hidden>Aparıcı paneli</button>
+      <div class="me"><span class="ava" id="meAva" aria-hidden="true"></span><span class="nm" id="meName"></span><button type="button" id="logout" data-i18n="logout">Çıxış</button></div>
+    </div>
+  </div>
+
+  <nav class="tabs" id="tabs">
+    <a href="#game" data-view="game" data-i18n="tGame">Oyun</a>
+    <a href="#cabinet" data-view="cabinet"><span data-i18n="tCab">Kabinet</span> <b class="pts" id="ptsNav">0</b></a>
+    <a href="#shop" data-view="shop" data-i18n="tShop">Hədiyyə mağazası</a>
+    <a href="#admin" data-view="admin" id="tabAdmin" data-i18n="tAdmin" hidden>İdarəetmə</a>
+  </nav>
+
+  <div class="view" id="view-game">
+    <!-- Host panel (admins only): game settings saved on the server -->
+    <form class="host" id="host" autocomplete="off" novalidate hidden></form>
+
+    <div class="limits" id="limitBar"></div>
+
+    <div class="startbox" id="startBox" hidden>
+      <p class="cheer" id="startText"></p>
+      <button class="primary" type="button" id="startBtn" data-i18n="start">Oyuna başla</button>
+    </div>
+
+    <div id="gameArea" hidden>
+      <section class="hero">
+        <div class="row" id="slots"></div>
+      </section>
+
+      <div class="status">
+        <span class="chip" id="chipTries"><span data-i18n="left">Qalan gediş</span><b id="left">0</b></span>
+        <span class="chip"><span data-i18n="found">Tapılan hərf</span><b id="found">0 / 0</b></span>
+        <span class="chip" id="chipPts"><span data-i18n="ptsGame">Ballar</span><b id="ptsGame">0</b></span>
+        <button type="button" class="sound" id="sound" aria-pressed="true">🔊 Səs</button>
+      </div>
+
+      <section class="board" id="board">
+        <p class="rowlabel" id="boardLabel"></p>
+        <div class="row" id="cards"></div>
+      </section>
+
+      <div class="result" id="result" hidden></div>
+    </div>
+
+    <section class="gift">
+      <div class="giftrow">
+        <div class="giftpic" id="giftPic"><span>🎁</span></div>
+        <span class="plus" id="giftPlus" hidden>+</span>
+        <div class="giftpic small" id="jPic" hidden></div>
+      </div>
+      <div class="gifttext">
+        <span class="eyebrow" data-i18n="giftHead">Sözü tapana hədiyyə</span>
+        <strong id="giftName"></strong>
+        <span class="jline" id="jLine" hidden></span>
+      </div>
+    </section>
+  </div>
+
+  <div class="view" id="view-cabinet" hidden>
+    <section class="cab">
+      <div class="balance">
+        <span class="eyebrow" data-i18n="balance">Ballarım</span>
+        <strong id="balBig">0</strong>
+        <span class="hint" id="balSub"></span>
+      </div>
+      <div class="rules" data-i18n="rules"></div>
+      <h3 data-i18n="myCodes">Hədiyyələrim və promokodlarım</h3>
+      <div id="myCodes" class="codes"></div>
+      <h3 data-i18n="history">Oyun tarixçəsi</h3>
+      <div id="history" class="history"></div>
+    </section>
+  </div>
+
+  <div class="view" id="view-shop" hidden>
+    <section>
+      <div class="shophead"><h2 data-i18n="tShop">Hədiyyə mağazası</h2><span class="chip"><span data-i18n="balance">Ballarım</span><b id="balShop">0</b></span></div>
+      <p class="hint" data-i18n="shopSub"></p>
+      <div class="shop" id="shopGrid"></div>
+    </section>
+  </div>
+
+  <div class="view" id="view-admin" hidden>
+    <section class="adm">
+      <h2 data-a="shopH"></h2>
+      <p class="hint" data-a="shopHint"></p>
+      <div class="addrow">
+        <input id="catSearch" list="catList">
+        <datalist id="catList"></datalist>
+        <button type="button" class="primary" id="addGift"></button>
+        <button type="button" id="addPromo"></button>
+      </div>
+      <div id="admShop" class="admshop"></div>
+      <h2 data-a="playersH"></h2>
+      <div id="admWallets" class="admwallets"></div>
+    </section>
+  </div>
+</div>
+
+<div class="modal" id="confirmBox" hidden>
+  <div class="box" role="dialog" aria-modal="true" aria-labelledby="cfText">
+    <div class="cup" id="cfIcon">🎁</div>
+    <div class="qq" id="cfText"></div>
+    <p class="hint" id="cfSub"></p>
+    <div class="qopts"><button class="primary" type="button" id="cfYes"></button><button type="button" id="cfNo"></button></div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+<div class="mini" id="mini" role="status" hidden>
+  <div class="minipic" id="miniPic"></div>
+  <div class="minitext"><span class="eyebrow" data-i18n="joker">★ Joker!</span><strong id="miniGift"></strong><span id="miniBonus"></span></div>
+</div>
+<div class="modal" id="quiz" hidden>
+  <div class="box qbox" role="dialog" aria-modal="true" aria-labelledby="qQuestion">
+    <div class="eyebrow" id="qHead"></div>
+    <div class="qq" id="qQuestion"></div>
+    <div class="qopts" id="qOpts"></div>
+    <a class="qlink" id="qLink" href="https://ecolife.az/" target="_blank" rel="noopener"></a>
+    <p class="hint" id="qHint"></p>
+  </div>
+</div>
+<div class="modal" id="modal" hidden>
+  <div class="box" role="dialog" aria-modal="true" aria-labelledby="mName">
+    <div class="trophy" aria-hidden="true">
+      <svg viewBox="0 0 200 210" width="150" height="158">
+        <defs>
+          <linearGradient id="tgGold" x1="0" x2="1">
+            <stop offset="0" stop-color="#6b3f00"/><stop offset=".18" stop-color="#b8790f"/>
+            <stop offset=".38" stop-color="#ffe7a1"/><stop offset=".52" stop-color="#f6c443"/>
+            <stop offset=".78" stop-color="#c3870f"/><stop offset="1" stop-color="#6e4300"/>
+          </linearGradient>
+          <linearGradient id="tgGoldV" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#f2b632"/><stop offset="1" stop-color="#8a5600"/>
+          </linearGradient>
+          <radialGradient id="tgInside" cx=".5" cy=".3" r=".8">
+            <stop offset="0" stop-color="#7a4a00"/><stop offset="1" stop-color="#3d2400"/>
+          </radialGradient>
+          <linearGradient id="tgBase" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#4a505c"/><stop offset=".5" stop-color="#22262e"/><stop offset="1" stop-color="#0e1015"/>
+          </linearGradient>
+          <filter id="tgBlur"><feGaussianBlur stdDeviation="2.2"/></filter>
+          <filter id="tgShadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#000" flood-opacity=".35"/></filter>
+          <clipPath id="tgBowlClip"><path d="M44 30 H156 V52 C156 112 132 140 100 144 C68 140 44 112 44 52 Z"/></clipPath>
+        </defs>
+        <ellipse cx="100" cy="202" rx="62" ry="6" fill="#000" opacity=".18"/>
+        <g filter="url(#tgShadow)">
+          <path d="M48 46 C14 44 10 92 56 104" fill="none" stroke="#7a4a00" stroke-width="12" stroke-linecap="round"/>
+          <path d="M48 46 C14 44 10 92 56 104" fill="none" stroke="url(#tgGoldV)" stroke-width="8" stroke-linecap="round"/>
+          <path d="M152 46 C186 44 190 92 144 104" fill="none" stroke="#7a4a00" stroke-width="12" stroke-linecap="round"/>
+          <path d="M152 46 C186 44 190 92 144 104" fill="none" stroke="url(#tgGoldV)" stroke-width="8" stroke-linecap="round"/>
+          <path d="M44 30 H156 V52 C156 112 132 140 100 144 C68 140 44 112 44 52 Z" fill="url(#tgGold)"/>
+          <g clip-path="url(#tgBowlClip)">
+            <path d="M66 36 C62 80 72 116 92 136" stroke="#fff" stroke-width="9" fill="none" opacity=".55" filter="url(#tgBlur)"/>
+            <path d="M140 40 C142 86 132 114 116 132" stroke="#5a3500" stroke-width="10" fill="none" opacity=".35" filter="url(#tgBlur)"/>
+            <rect class="tgShine" x="-60" y="20" width="34" height="140" fill="#fff" opacity=".5" transform="skewX(-18)"/>
+          </g>
+          <path d="M100 66 l7.6 15.4 17 2.5 -12.3 12 2.9 16.9 -15.2 -8 -15.2 8 2.9 -16.9 -12.3 -12 17 -2.5 z" fill="url(#tgGoldV)" stroke="#8a5600" stroke-width="1.5"/>
+          <ellipse cx="100" cy="30" rx="56" ry="10" fill="url(#tgGold)"/>
+          <ellipse cx="100" cy="30" rx="49" ry="6.5" fill="url(#tgInside)"/>
+          <path d="M92 142 H108 L105 166 H95 Z" fill="url(#tgGold)"/>
+          <ellipse cx="100" cy="152" rx="13" ry="5" fill="url(#tgGold)" stroke="#8a5600" stroke-width="1"/>
+          <path d="M78 166 H122 L130 178 H70 Z" fill="url(#tgGold)"/>
+          <rect x="60" y="178" width="80" height="22" rx="3" fill="url(#tgBase)"/>
+          <rect x="60" y="178" width="80" height="3" fill="#fff" opacity=".18"/>
+          <rect x="80" y="184" width="40" height="11" rx="2" fill="url(#tgGold)"/>
+        </g>
+        <g class="tgSpark" fill="#fff">
+          <path d="M30 22 l2.5 7 7 2.5 -7 2.5 -2.5 7 -2.5 -7 -7 -2.5 7 -2.5z"/>
+          <path d="M172 70 l2 5.5 5.5 2 -5.5 2 -2 5.5 -2 -5.5 -5.5 -2 5.5 -2z"/>
+          <path d="M150 14 l1.6 4.4 4.4 1.6 -4.4 1.6 -1.6 4.4 -1.6 -4.4 -4.4 -1.6 4.4 -1.6z"/>
+        </g>
+      </svg>
+    </div>
+    <div class="eyebrow congrats" data-i18n="congrats">Qalibi təbrik edirik</div>
+    <div class="name" id="mName"></div>
+    <p class="hint" id="mWord"></p>
+    <div class="gifts" id="mGifts"></div>
+    <p class="hint" id="mCode"></p>
+    <button class="primary" type="button" id="mClose" data-i18n="great">Əla!</button>
+  </div>
+</div>
+<canvas class="confetti" id="confetti" hidden></canvas>
+<script type="module" src="/oyun/app.js"></script>
+</body>
+</html>
