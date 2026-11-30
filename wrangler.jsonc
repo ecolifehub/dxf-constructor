@@ -1,17 +1,16 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "ecolife-dxf",
+  // ecolifegame — DXF Constructor-dan (ecolife-dxf) tam ayrı layihədir: öz Worker-ləri, öz D1 bazası.
+  // Canlı sayt hələ yoxdur (2026-11-30). Bu üst səviyyə yalnız gələcək canlı Worker üçündür,
+  // workflow onu deploy etmir. ecolife.az route-ları burada OLMAMALIDIR.
+  "name": "ecolifegame",
   "main": "worker/index.mjs",
   "compatibility_date": "2026-11-06",
   "compatibility_flags": ["nodejs_compat"],
   "upload_source_maps": true,
   "observability": { "enabled": true },
   "workers_dev": false,
-  "routes": [
-    { "pattern": "ecolife.az/dxf*", "zone_name": "ecolife.az" },
-    { "pattern": "www.ecolife.az/dxf*", "zone_name": "ecolife.az" },
-    { "pattern": "dxf.ecolife.az/*", "zone_name": "ecolife.az" }
-  ],
+  "routes": [],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
@@ -22,24 +21,25 @@
   "durable_objects": {
     "bindings": [{ "name": "GUARD", "class_name": "LoginGuard" }]
   },
-  // Ortaq şablonlar, maketlər və e-poçt ünvanları (server/storage.mjs).
+  // Ortaq şablonlar, maketlər və e-poçt ünvanları (server/storage.mjs). database_id yoxdursa,
+  // wrangler bazanı ilk deploy-da özü yaradır (avtomatik provisioning) və sonra onu işlədir.
   "d1_databases": [
-    { "binding": "DB", "database_name": "ecolife-dxf", "database_id": "5e835f96-1aaf-4520-93c6-1d3f7e07389d" }
+    { "binding": "DB", "database_name": "ecolifegame" }
   ],
   // AI ayarları admin panelindən bu Worker-in secret-lərinə yazılır (server/cfSecrets.mjs; token — CF_API_TOKEN secret-i).
-  "vars": { "CF_ACCOUNT_ID": "2c70a60bc085fbfd87c84fb96be613da", "CF_SCRIPT_NAME": "ecolife-dxf" },
+  "vars": { "CF_ACCOUNT_ID": "2c70a60bc085fbfd87c84fb96be613da", "CF_SCRIPT_NAME": "ecolifegame" },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LoginGuard"] }],
   "env": {
     "test": {
-      "name": "ecolife-dxf-test",
+      "name": "ecolifegame-test",
       "workers_dev": true,
       "routes": [],
-      "vars": { "CF_ACCOUNT_ID": "2c70a60bc085fbfd87c84fb96be613da", "CF_SCRIPT_NAME": "ecolife-dxf-test" },
+      "vars": { "CF_ACCOUNT_ID": "2c70a60bc085fbfd87c84fb96be613da", "CF_SCRIPT_NAME": "ecolifegame-test" },
       "durable_objects": {
         "bindings": [{ "name": "GUARD", "class_name": "LoginGuard" }]
       },
       "d1_databases": [
-        { "binding": "DB", "database_name": "ecolife-dxf-test", "database_id": "d8bee399-be3a-4969-a096-6de32c154ae3" }
+        { "binding": "DB", "database_name": "ecolifegame-test" }
       ]
     }
   }

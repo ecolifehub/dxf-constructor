@@ -10,7 +10,7 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 
-const URL = process.env.DXF_URL || 'https://ecolife-dxf-test.ecolife-lighting.workers.dev';
+const URL = process.env.DXF_URL || 'https://ecolifegame-test.ecolife-lighting.workers.dev';
 const USER = process.env.DXF_USER || 'sinaq';
 const PASS = process.env.DXF_PASS;
 if (!PASS) {

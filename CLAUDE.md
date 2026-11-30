@@ -1,4 +1,6 @@
-# DXF Konstruktor — iş qaydaları
+# ecolifegame — iş qaydaları
+
+> **Bu layihə DXF Constructor-dan tam ayrıdır (2026-11-30).** Kod DXF Constructor-un (`ecolifehub/dxf-constructor`) 2026-11-30 tarixli `main`-indən surət kimi başlayıb, amma öz reposu (`ecolifehub/ecolifegame`), öz Worker-i (`ecolifegame-test`) və öz D1 bazası var. DXF Constructor-un Worker-lərinə (`ecolife-dxf`, `ecolife-dxf-test`), D1 bazalarına və `ecolife.az/dxf` route-larına bu repodan **toxunulmur**. Aşağıdakı «Görülmüş işlər» və köhnə PR nömrələri (#3…#24) DXF Constructor reposuna aiddir.
 
 ## Ünsiyyət
 - Dil hesaba görədir (2026-11-20):
@@ -10,20 +12,19 @@
 ## Dəyişiklik və deploy qaydası (məcburi)
 1. Hər dəyişiklik ayrıca branch-da edilir və PR açılır. `main`-ə birbaşa push edilmir.
 2. PR açılanda və ya yenilənəndə GitHub Actions (`.github/workflows/deploy.yml`) testləri işlədir və **sınaq saytını** yeniləyir:
-   https://ecolife-dxf-test.ecolife-lighting.workers.dev/dxf/
+   https://ecolifegame-test.ecolife-lighting.workers.dev/dxf/
 3. Sınaq saytında özün yoxla (Playwright ilə), sonra istifadəçiyə linki və nəyin dəyişdiyini təqdim et.
-4. **Canlı sayta yalnız istifadəçi "deploy et" deyəndə** göndərilir: PR `main`-ə merge olunur, workflow canlı saytı avtomatik yeniləyir. Bu sözü deməyibsə, PR merge edilmir.
-5. Merge-dən sonra canlı saytın açıldığını yoxla (`https://ecolife.az/dxf/login`, `https://dxf.ecolife.az/dxf/login`).
+4. **Canlı sayt hələ yoxdur.** PR yalnız istifadəçi "deploy et" (və ya "merge et") deyəndə `main`-ə merge olunur; `main`-də workflow yalnız testləri işlədir. Canlı sayt (Worker adı, domen) istifadəçi qərar verəndə əlavə ediləcək — `ecolife.az/dxf` route-ları heç vaxt bu repoya qoyulmur.
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
-- **Repo (2026-11-30-dan):** `ecolifehub/ecolifegame` (private). Köhnə `ecolifehub/dxf-constructor` bütün tarixçəsi ilə buraya köçürülüb; orada iş aparılmır. Yeni repoda PR nömrələri #1-dən başlayır — aşağıdakı «PR #3…#24» köhnə repoya aiddir.
+- **Repo:** `ecolifehub/ecolifegame` (private), DXF Constructor-dan ayrı. Sınaq: Worker `ecolifegame-test`, D1 `ecolifegame-test` (ilk deploy-da wrangler özü yaradır). Canlı sayt yoxdur.
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-11-20, PR #24-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19, #21, #22, #24). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-11-30):** kod DXF Constructor PR #24 vəziyyətindədir; ayrılma PR-ı açıqdır. Sınaq Worker-inin secret-ləri (`DXF_USERS`, `SESSION_SECRET`, `AI_*`) istifadəçi tərəfindən yazılmalıdır. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
   - GitHub: `ecolifehub/ecolifegame` reposuna giriş (PR, Actions logları, merge).
-  - Cloudflare API token `api.cloudflare.com` üçün network credential kimi: `request_credential` ilə istə (dəyər çatda yox, formada daxil edilir). İcazələri: Workers Edit + **D1 Edit**; GitHub-dakı `CLOUDFLARE_API_TOKEN` ilə eyni tokendir. Wrangler-i `CLOUDFLARE_API_TOKEN=proxy-injected npx wrangler ...` ilə işlət (proksi əsl tokeni qoyur). Bu token diaqnostika üçündür: `wrangler tail ecolife-dxf-test --format json`, `wrangler versions list [--env test]`, `wrangler deployments list`, D1. Deploy yalnız GitHub Actions ilədir.
+  - Cloudflare API token `api.cloudflare.com` üçün network credential kimi: `request_credential` ilə istə (dəyər çatda yox, formada daxil edilir). İcazələri: Workers Edit + **D1 Edit**; GitHub-dakı `CLOUDFLARE_API_TOKEN` ilə eyni tokendir. Wrangler-i `CLOUDFLARE_API_TOKEN=proxy-injected npx wrangler ...` ilə işlət (proksi əsl tokeni qoyur). Bu token diaqnostika üçündür: `wrangler tail ecolifegame-test --format json`, `wrangler versions list [--env test]`, `wrangler deployments list`, D1. Deploy yalnız GitHub Actions ilədir.
 - **Secret-lər:** Claude secret yazmır. İstifadəçiyə Cloudflare panelində dəqiq Name/Value cədvəli ver, "Deploy" (Save version yox) basmağı xatırlat, sonra yoxla: girişli `GET /dxf/api/ai/status` (`model`, `style`, `host`) və `wrangler versions list`.
 - **Açıq qalan işlər:**
   1. E-poçt: Resend qurulmayıb. İstifadəçi `RESEND_API_KEY`, `EMAIL_FROM` secret-lərini yazıb `ecolife.az` domenini Resend-də təsdiqləyəndə işləyəcək; kod hazırdır.
@@ -31,15 +32,15 @@
   3. `typecheck` xətaları və köhnə Supabase kodu (~130 KB: `src/lib/supabase.js`, `src/api/supabaseClient.js`, Login/Register/UserManagement səhifələri) — istifadəçi qərar verməyib.
 
 ## Layihə
-- Cloudflare Worker `ecolife-dxf`: `ecolife.az/dxf*`, `www.ecolife.az/dxf*`, `dxf.ecolife.az/*` (`wrangler.jsonc`, `worker/`).
-- Sınaq Worker-i: `ecolife-dxf-test` (`env.test`, workers.dev). Cloudflare hesabı: `2c70a60bc085fbfd87c84fb96be613da`.
+- Canlı Worker: hələ yoxdur (`wrangler.jsonc` üst səviyyəsi `ecolifegame`, route-suz; workflow onu deploy etmir).
+- Sınaq Worker-i: `ecolifegame-test` (`env.test`, workers.dev). Cloudflare hesabı: `2c70a60bc085fbfd87c84fb96be613da`.
 - Secret-lər: `DXF_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
 - GitHub repo secret-i: `CLOUDFLARE_API_TOKEN` (workflow deploy üçün).
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
 - Testlər `tests/` qovluğundadır: `npm test` (146 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
 - Lokal işə salma: `npm run dev` → `http://localhost:5173/dxf/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
 - Ofis Windows serveri (`deploy/windows`) silinib, sayt yalnız Cloudflare-dədir.
-- Ortaq saxlama: `server/storage.mjs` (D1, binding `DB`: canlı `ecolife-dxf`, sınaq `ecolife-dxf-test`, `wrangler.jsonc`-da). Binding yoxdursa brauzer `localStorage`-dan istifadə edir (`src/api/localClient.js`). E-poçt: `server/email.mjs` (Resend).
+- Ortaq saxlama: `server/storage.mjs` (D1, binding `DB`: sınaq `ecolifegame-test`, `wrangler.jsonc`-da `database_id`-siz — wrangler avtomatik yaradır). Binding yoxdursa brauzer `localStorage`-dan istifadə edir (`src/api/localClient.js`). E-poçt: `server/email.mjs` (Resend).
 - Saxlama həddi: bir obyekt ~90 MB-dək (`MAX_ITEM_BYTES`); 500 min simvoldan böyük obyekt `entity_chunks` cədvəlində hissələrlə saxlanır (D1 sətri ≤ 2 MB). Worker sorğusu ≤ 95 MB. İş yerinin böyük şəkilləri brauzerin IndexedDB-sindədir (`src/lib/imageStash.js`), localStorage-da yalnız işarə; şəkillər qayıdana qədər avtomatik saxlama gözləyir.
 - Sınaq saytının nişanı (`src/lib/siteStage.js`): favicon-da rəngli zolaq və PR nömrəsi, vərəqə adında `#N TEST`, başlıqda «Тест #N»; rəng `stageColor(N)` — emoji kvadratı ilə eynidir. PR açanda sessiyanın adını `<emoji> #N · <ad>` et (`set_session_title`), ki Claude siyahısı ilə sınaq saytı uyğun gəlsin.
 - Açıq konturlu DXF: `importDxf` açıq/budaqlı xətlərdə xəta vermir, `open: true, drawPaths` qaytarır (qövslər bulge ilə, `entityDrawPath`), çertyoj «Рисование»-də açılır. «Замкнуть и сгладить» aləti (`src/lib/drawCloseSmooth.js`: `joinPaths`, `smoothPoints`, `closeAndSmoothPaths`): dözüm daxilində ucları birləşdirir (qövs yerində qalır, düz xətt sürüşür), qalan boşluğu düz parça ilə qapadır, dairə üzərindəki nöqtələri bütöv qövsə çevirir. DWG hələ dəstəklənmir (GPL kitabxanası lazımdır).
