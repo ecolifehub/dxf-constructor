@@ -16,12 +16,13 @@
 5. Merge-dən sonra canlı saytın açıldığını yoxla (`https://ecolife.az/dxf/login`, `https://dxf.ecolife.az/dxf/login`).
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
+- **Repo (2026-11-30-dan):** `ecolifehub/ecolifegame` (private). Köhnə `ecolifehub/dxf-constructor` bütün tarixçəsi ilə buraya köçürülüb; orada iş aparılmır. Yeni repoda PR nömrələri #1-dən başlayır — aşağıdakı «PR #3…#24» köhnə repoya aiddir.
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
 - **İndiki vəziyyət (2026-11-20, PR #24-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19, #21, #22, #24). Açıq iş yoxdur. Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
-  - GitHub: `ecolifehub/dxf-constructor` reposuna giriş (PR, Actions logları, merge).
+  - GitHub: `ecolifehub/ecolifegame` reposuna giriş (PR, Actions logları, merge).
   - Cloudflare API token `api.cloudflare.com` üçün network credential kimi: `request_credential` ilə istə (dəyər çatda yox, formada daxil edilir). İcazələri: Workers Edit + **D1 Edit**; GitHub-dakı `CLOUDFLARE_API_TOKEN` ilə eyni tokendir. Wrangler-i `CLOUDFLARE_API_TOKEN=proxy-injected npx wrangler ...` ilə işlət (proksi əsl tokeni qoyur). Bu token diaqnostika üçündür: `wrangler tail ecolife-dxf-test --format json`, `wrangler versions list [--env test]`, `wrangler deployments list`, D1. Deploy yalnız GitHub Actions ilədir.
 - **Secret-lər:** Claude secret yazmır. İstifadəçiyə Cloudflare panelində dəqiq Name/Value cədvəli ver, "Deploy" (Save version yox) basmağı xatırlat, sonra yoxla: girişli `GET /dxf/api/ai/status` (`model`, `style`, `host`) və `wrangler versions list`.
 - **Açıq qalan işlər:**
