@@ -392,7 +392,7 @@ export function buildDxf(data, holes = [], splitOpts = null) {
   }
 
   if (holes && holes.length) {
-    for (const h of holes) entities += circle(h.cx, h.cy, h.r, 1);
+    for (const h of holes) entities += circle(h.cx, h.cy, h.r, HOLES_LAYER, HOLES_COLOR);
   }
 
   return dxfFile(entities);
@@ -431,9 +431,15 @@ function figureEntities(data, t, entities = "") {
 }
 
 // Слой и цвет контура фигуры: инструмент (режим DXF) или прежний слой.
+// Отверстия, расставленные программой (вдоль контура, у линий реза), — свой слой
+// и красный цвет, если им не назначен инструмент станка.
+export const HOLES_LAYER = "HOLES";
+export const HOLES_COLOR = 1;
+
 // colorLyr — слой цвета фигуры (многоцветная модель): без инструмента контур идёт в него.
 function cutLayer(data, role, baseLayer, colorLyr = null) {
   const tool = figureTool(data, role);
+  if (!tool && role === "holes") return { tool: null, layer: HOLES_LAYER, color: HOLES_COLOR };
   if (!tool) return colorLyr ? { tool: null, layer: colorLyr.name, color: colorLyr.aci } : { tool: null, layer: baseLayer, color: null };
   return { tool, layer: cutToolLayer(tool, getToolPrefs().layers), color: cutTool(tool).aci };
 }

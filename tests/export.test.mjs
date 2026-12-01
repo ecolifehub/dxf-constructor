@@ -230,3 +230,19 @@ test('DXF/PLT: çoxrəngli model — hər rəng öz layında və öz qələmi il
   const p2 = buildPltDraw([obj(0, '#ef4444'), obj(20, '#a855f7')]);
   assert.match(p2, /SP1;/); assert.match(p2, /SP2;/);
 });
+
+test('DXF: avtomatik deşiklər — ayrıca HOLES layı, qırmızı (62=1)', () => {
+  const rect = { construction_type: 'custom', custom_contour: { polygons: [{ outer: [{ x: -50, y: -50 }, { x: 50, y: -50 }, { x: 50, y: 50 }, { x: -50, y: 50 }], holes: [] }] } };
+  const holes = [{ cx: -40, cy: -40, r: 2 }, { cx: 40, cy: 40, r: 2 }];
+  const one = buildDxf(rect, holes);
+  const ents = one.split('ENTITIES')[1];
+  assert.equal((ents.match(/\n0\nCIRCLE\n8\nHOLES\n62\n1\n/g) || []).length, 2, 'iki deşik HOLES layında, qırmızı');
+  assert.match(one, /\n0\nLAYER\n2\nHOLES\n70\n0\n62\n1\n/, 'lay cədvəlində HOLES');
+  // Bir neçə fiqur (rəngli model) — deşiklər yenə HOLES-da, rəng layına düşmür.
+  const f = (x, color) => ({ data: rect, transform: { offsetX: x, offsetY: 0, angle: 0 }, exportState: {}, color });
+  const multi = buildDxfMulti([f(0, '#ef4444'), f(200, '#22c55e')], holes, 0).split('ENTITIES')[1];
+  assert.match(multi, /\n0\nCIRCLE\n8\nHOLES\n62\n1\n/);
+  // Deşiklərə alət verilibsə — alət layı üstündür.
+  const tooled = buildDxfMulti([{ ...f(0, null), data: { ...rect, cut_tools: { holes: 't2' } } }], holes, 0).split('ENTITIES')[1];
+  assert.match(tooled, /\n0\nCIRCLE\n8\nENGRAVE\n62\n5\n/);
+});
