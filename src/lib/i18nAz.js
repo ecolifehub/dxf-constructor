@@ -797,6 +797,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Круглые концы (D = W)": "Dairəvi uclar (D = W)",
+  "круглые концы": "dairəvi uclar",
   "Инструменты станка": "Dəzgah alətləri",
   "Выберите фигуру и задайте её размеры, нарисуйте контур или спросите AI (кнопка вверху). Импорт DXF/PLT — во вкладке «Работа».": "Fiquru seçib ölçülərini verin, kontur çəkin və ya AI-dan soruşun (yuxarıdakı düymə). DXF/PLT idxalı — «İş» bölməsində.",
   "Листы книги": "Kitabın vərəqləri",

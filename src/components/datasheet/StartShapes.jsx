@@ -51,7 +51,9 @@ function SizeForm({ shape, onCreate, onBack }) {
   const refs = useRef({});
   // Видимые поля по порядку: размеры, затем W (без заливки) и радиус (скругление).
   // Скругление углов: у фигур с углами и у усечённого круга (концы дуги).
-  const canRound = shape.canRound || (shape.canTrunc && opts.trunc);
+  // Дуга-кольцо (усечённый круг без заливки): круглые концы D = W — по умолчанию.
+  const ringArc = shape.canTrunc && opts.trunc && !opts.fill;
+  const canRound = shape.canRound || (shape.canTrunc && opts.trunc && !(ringArc && opts.cap));
   const rows = [
     ...shape.fields.map(([k, label, , o]) => ({ k, label, o: o || {}, opt: false })),
     ...(shape.canFrame && !opts.fill ? [{ k: "w", label: shape.circle ? "Ширина кольца (W)" : "Ширина рамки (W)", o: {}, opt: true }] : []),
@@ -84,7 +86,7 @@ function SizeForm({ shape, onCreate, onBack }) {
       }
       nums[r.k] = v;
     }
-    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, trunc: opts.trunc, part: opts.part });
+    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, trunc: opts.trunc, part: opts.part, cap: ringArc && opts.cap });
     onCreate(data, name);
   };
   const focusNext = (i) => {
@@ -140,6 +142,7 @@ function SizeForm({ shape, onCreate, onBack }) {
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-zinc-100 pt-2">
           {shape.canFrame && <Check2 on={opts.fill} label={tr("Залить")} onClick={() => toggle("fill")} />}
           {shape.canTrunc && <Check2 on={opts.trunc} label={tr("Усечённый")} onClick={() => toggle("trunc")} />}
+          {ringArc && <Check2 on={opts.cap} label={tr("Круглые концы (D = W)")} onClick={() => toggle("cap")} />}
           {canRound && <Check2 on={opts.round} label={tr("Скруглить углы")} onClick={() => toggle("round")} />}
         </div>
       )}
