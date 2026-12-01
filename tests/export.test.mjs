@@ -220,9 +220,15 @@ test('DXF/PLT: çoxrəngli model — hər rəng öz layında və öz qələmi il
   assert.match(dxf, /\n62\n1\n/); assert.match(dxf, /\n62\n3\n/);
   const plt = buildPltMulti([sq(0, '#ef4444'), sq(50, '#22c55e'), sq(100, null)], [], 0);
   assert.match(plt, /SP1;/); assert.match(plt, /SP2;/); assert.match(plt, /SP3;/);
-  // Bir rəng — əvvəlki kimi lay 0.
+  // Rənglənmiş fiqur bir rəngdə də öz layında; rəngsiz fiqurlar — lay 0.
   const one = buildDxfMulti([sq(0, '#ef4444'), sq(50, '#ef4444')], [], 0);
-  assert.doesNotMatch(one, /COL_/);
+  assert.match(one, /\n8\nCOL_RED\n62\n1\n/);
+  const plain = buildDxfMulti([sq(0, null), sq(50, null)], [], 0);
+  assert.doesNotMatch(plain, /COL_/);
+  // Tək fiqur (buildDxf): rəng splitOpts.color ilə gəlir.
+  const single = buildDxf(sq(0).data, [{ cx: 0, cy: 0, r: 2 }], { color: '#22c55e' }).split('ENTITIES')[1];
+  assert.match(single, /\n8\nCOL_GREEN\n62\n3\n/);
+  assert.match(single, /\n0\nCIRCLE\n8\nHOLES\n62\n1\n/, 'deşiklər yenə HOLES');
   // Rəsm: rəngli obyektlər.
   const obj = (x, color) => ({ id: String(x), closed: true, color, points: [{ x, y: 0 }, { x: x + 10, y: 0 }, { x: x + 10, y: 10 }, { x, y: 10 }] });
   const d2 = buildDrawDxf([obj(0, '#ef4444'), obj(20, '#a855f7')]);

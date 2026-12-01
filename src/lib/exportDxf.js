@@ -214,10 +214,13 @@ function contourEntity(points, closed = true, layer = 0, color = null) {
   return polylineR12(pts, closed, layer, color);
 }
 
+// splitOpts.color — цвет фигуры: покрашенная фигура уходит в свой слой (COL_…) с цветом.
 export function buildDxf(data, holes = [], splitOpts = null) {
   const split = splitOpts && Array.isArray(splitOpts.cutLines) && splitOpts.cutLines.length;
-  // Инструменты по контурам (режим DXF): контуры — как на экране, слои и порядок резки.
-  if (!split && hasFigureTools(data)) return buildDxfMulti([{ data, transform: {}, exportState: {} }], holes, 0);
+  const color = splitOpts?.color || null;
+  // Инструменты по контурам (режим DXF) или цвет фигуры: контуры — как на экране, слои и порядок резки.
+  if (!split && (hasFigureTools(data) || color)) return buildDxfMulti([{ data, transform: {}, exportState: {}, color }], holes, 0);
+  const colorLyr = color ? colorLayer(color) : null;
   if (split) {
     const allPieces = buildSplitPieces(data, splitOpts.cutLines, holes || [], Number(splitOpts.gap) || 0, splitOpts.jointOpts, splitOpts.optimizeOpts);
     if (allPieces && allPieces.length) {
@@ -231,7 +234,7 @@ export function buildDxf(data, holes = [], splitOpts = null) {
         const tp = t ? transformPiece(piece, t) : piece;
         const pts = tp.points || tp.outer;
         if (!pts || pts.length < 3) return;
-        const o = cutLayer(data, "outer", 0), n = cutLayer(data, "inner", 0), hl = cutLayer(data, "holes", 1);
+        const o = cutLayer(data, "outer", 0, colorLyr), n = cutLayer(data, "inner", 0, colorLyr), hl = cutLayer(data, "holes", 1);
         splitParts.push({ tool: o.tool, role: "outer", text: lwpolyline(pts, true, o.layer, o.color) });
         for (const ih of (tp.innerHoles || [])) splitParts.push({ tool: n.tool, role: "inner", text: lwpolyline(ih, true, n.layer, n.color) });
         for (const h of (tp.holes || [])) splitParts.push({ tool: hl.tool, role: "holes", text: circle(h.cx, h.cy, h.r, hl.layer, hl.color) });
@@ -447,8 +450,8 @@ function cutLayer(data, role, baseLayer, colorLyr = null) {
 export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
   // Записи собираются со своим инструментом: файл пишется в порядке резки.
   const parts = [];
-  // Многоцветная модель: каждый цвет — свой слой (COL_…) и цвет 62.
-  const multicolor = isMulticolor(figures.map((f) => f.color));
+  // Многоцветная модель или покрашенные фигуры: каждый цвет — свой слой (COL_…) и цвет 62.
+  const multicolor = isMulticolor(figures.map((f) => f.color)) || figures.some((f) => f.color);
   let curColor = null;
   const push = (data, role, baseLayer, make) => {
     const c = cutLayer(data, role, baseLayer, curColor);
@@ -548,8 +551,8 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
 // layers — свои имена слоёв инструментов { t1: "LASER" }; без раскраски — слой 0.
 export function buildDrawDxf(objects = [], { layers = {} } = {}) {
   let entities = "";
-  // Разноцветные объекты без инструмента — по слоям цветов (COL_…).
-  const multicolor = isMulticolor(objects.filter((o) => o && !o.hidden).map((o) => o.color));
+  // Разноцветные или покрашенные объекты без инструмента — по слоям цветов (COL_…).
+  const multicolor = isMulticolor(objects.filter((o) => o && !o.hidden).map((o) => o.color)) || objects.some((o) => o && !o.hidden && o.color);
   let cl = null;
   const layerOf = (tool) => (tool ? cutToolLayer(tool, layers) : cl ? cl.name : 0);
   const colorOf = (tool) => (tool ? cutTool(tool)?.aci : cl ? cl.aci : null);
