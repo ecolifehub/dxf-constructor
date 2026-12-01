@@ -1,5 +1,6 @@
 // Экспорт PLT (HPGL): тот же чертёж, что и DXF, записанный шагами плоттера.
 // Стандарт HPGL — 1 единица = 0,025 мм (40 единиц на 1 мм).
+import { COLOR_LAYER_PREFIX } from "./colorLayers";
 import { buildDrawDxf, buildDxf, buildDxfMulti } from "./exportDxf";
 import { CUT_TOOLS } from "./cutTools";
 
@@ -39,7 +40,7 @@ function parseDxfEntities(text) {
     if (!cur) continue;
     if (code === "62" && !cur.inVertex) { cur.color = parseInt(value, 10) || 0; continue; }
     if (cur.heavy && !cur.inVertex && code !== "8" && code !== "70") continue;
-    if (code === "8") { if (!cur.inVertex) cur.layer = parseInt(value, 10) || 0; }
+    if (code === "8") { if (!cur.inVertex) { cur.layer = parseInt(value, 10) || 0; cur.layerName = value; } }
     else if (code === "70") { if (!cur.inVertex) cur.closed = (parseInt(value, 10) & 1) === 1; }
     else if (code === "10") {
       cur.pendingX = parseFloat(value) || 0;
@@ -147,10 +148,22 @@ function clipSegment(a, b, box) {
 
 function dxfToHpgl(dxfText, { pens = "flat", cutSegments = [], penOf = null } = {}) {
   const paths = [];
-  for (const e of parseDxfEntities(dxfText)) {
+  const ents = parseDxfEntities(dxfText);
+  // Слои цветов (COL_…, многоцветная модель) — своё перо на каждый цвет, по порядку;
+  // если есть и инструменты станка — после их перьев.
+  const colorPens = new Map();
+  const isColor = (e) => String(e.layerName || "").startsWith(COLOR_LAYER_PREFIX);
+  const toolPens = ents.filter((e) => !isColor(e) && e.color).map((e) => CUT_TOOLS.find((t) => t.aci === e.color)?.pen || 0);
+  let nextPen = toolPens.length ? Math.max(...toolPens) + 1 : 1;
+  for (const e of ents) if (isColor(e) && !colorPens.has(e.layerName)) colorPens.set(e.layerName, nextPen++);
+  for (const e of ents) {
     // Контур с инструментом (цвет DXF) — перо инструмента; иначе как раньше.
     const toolPen = e.color ? CUT_TOOLS.find((t) => t.aci === e.color)?.pen : null;
-    const pen = penOf ? penOf(e) : (toolPen || (pens === "pens" && e.layer === 1 ? 3 : 1));
+    // Отверстия (слой HOLES, красные): перо 1, «перья» — 3, как раньше.
+    const isHole = e.layerName === "HOLES";
+    const pen = isColor(e) ? colorPens.get(e.layerName)
+      : isHole ? (pens === "pens" ? 3 : 1)
+      : penOf ? penOf(e) : (toolPen || (pens === "pens" && e.layer === 1 ? 3 : 1));
     if (e.type === "CIRCLE") {
       const pts = circlePoints(e.cx, e.cy, e.r);
       if (pts.length) paths.push({ pen, pts, closed: true });

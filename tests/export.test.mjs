@@ -29,7 +29,7 @@ await build({
   logLevel: 'error',
 });
 
-const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, buildPltDraw, importDxf, cutTools } = await import(pathToFileURL(outfile).href);
+const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, buildPltMulti, buildPltDraw, importDxf, cutTools } = await import(pathToFileURL(outfile).href);
 
 // R12 POLYLINE başlığındakı boş nöqtə (10/20/30 = 0) sayılmır — yalnız təpələr.
 const stripPolylineHeaders = (text) => text.replace(/\nPOLYLINE\n8\n[^\n]*\n66\n1\n10\n0\n20\n0\n30\n0\n/g, '\nPOLYLINE\n');
@@ -186,7 +186,12 @@ test('DXF rejimi: fiqur konturlarının alətləri, laylar və kəsim ardıcıll
   assert.deepEqual(order2, ['CUT', 'ENGRAVE']);
   // Alətsiz fiqur əvvəlki kimi (lay 0, rəng yoxdur).
   const plain = buildDxf({ ...ring, cut_tools: undefined }, []);
-  assert.ok(!/\n62\n/.test(plain));
+  assert.ok(!/\n62\n/.test(plain.split('ENTITIES')[1]));
+  // Lay cədvəli (TABLES → LAYER): istifadə olunan bütün laylar rəngi ilə — FastView laylar siyahısını buradan götürür.
+  assert.match(dxf, /\n2\nTABLES\n/);
+  assert.match(dxf, /\n0\nLAYER\n2\nCUT\n70\n0\n62\n1\n/);
+  assert.match(dxf, /\n0\nLAYER\n2\nENGRAVE\n70\n0\n62\n5\n/);
+  assert.match(plain, /\n0\nLAYER\n2\n0\n/);
 });
 
 test('DXF: fiqurun tilləri öz alətləri ilə — lay və rəng 62 (rəngli DXF)', () => {
@@ -204,4 +209,46 @@ test('DXF: fiqurun tilləri öz alətləri ilə — lay və rəng 62 (rəngli DX
   // PLT həmin DXF-dən qələmlə.
   const plt = buildPlt(fig.data, []);
   assert.match(plt, /SP2/);
+});
+
+test('DXF/PLT: çoxrəngli model — hər rəng öz layında və öz qələmi ilə', () => {
+  const sq = (x, color) => ({ data: { construction_type: 'custom', custom_contour: { polygons: [{ outer: [{ x: -10, y: -10 }, { x: 10, y: -10 }, { x: 10, y: 10 }, { x: -10, y: 10 }], holes: [] }] } }, transform: { offsetX: x, offsetY: 0, angle: 0 }, exportState: {}, color });
+  const dxf = buildDxfMulti([sq(0, '#ef4444'), sq(50, '#22c55e'), sq(100, null)], [], 0);
+  assert.match(dxf, /\n8\nCOL_RED\n/);
+  assert.match(dxf, /\n8\nCOL_GREEN\n/);
+  assert.match(dxf, /\n8\nCOL_BLUE\n/, 'rəngsiz — susmaya görə mavi');
+  assert.match(dxf, /\n62\n1\n/); assert.match(dxf, /\n62\n3\n/);
+  const plt = buildPltMulti([sq(0, '#ef4444'), sq(50, '#22c55e'), sq(100, null)], [], 0);
+  assert.match(plt, /SP1;/); assert.match(plt, /SP2;/); assert.match(plt, /SP3;/);
+  // Rənglənmiş fiqur bir rəngdə də öz layında; rəngsiz fiqurlar — lay 0.
+  const one = buildDxfMulti([sq(0, '#ef4444'), sq(50, '#ef4444')], [], 0);
+  assert.match(one, /\n8\nCOL_RED\n62\n1\n/);
+  const plain = buildDxfMulti([sq(0, null), sq(50, null)], [], 0);
+  assert.doesNotMatch(plain, /COL_/);
+  // Tək fiqur (buildDxf): rəng splitOpts.color ilə gəlir.
+  const single = buildDxf(sq(0).data, [{ cx: 0, cy: 0, r: 2 }], { color: '#22c55e' }).split('ENTITIES')[1];
+  assert.match(single, /\n8\nCOL_GREEN\n62\n3\n/);
+  assert.match(single, /\n0\nCIRCLE\n8\nHOLES\n62\n1\n/, 'deşiklər yenə HOLES');
+  // Rəsm: rəngli obyektlər.
+  const obj = (x, color) => ({ id: String(x), closed: true, color, points: [{ x, y: 0 }, { x: x + 10, y: 0 }, { x: x + 10, y: 10 }, { x, y: 10 }] });
+  const d2 = buildDrawDxf([obj(0, '#ef4444'), obj(20, '#a855f7')]);
+  assert.match(d2, /\n8\nCOL_RED\n/); assert.match(d2, /\n8\nCOL_PURPLE\n/);
+  const p2 = buildPltDraw([obj(0, '#ef4444'), obj(20, '#a855f7')]);
+  assert.match(p2, /SP1;/); assert.match(p2, /SP2;/);
+});
+
+test('DXF: avtomatik deşiklər — ayrıca HOLES layı, qırmızı (62=1)', () => {
+  const rect = { construction_type: 'custom', custom_contour: { polygons: [{ outer: [{ x: -50, y: -50 }, { x: 50, y: -50 }, { x: 50, y: 50 }, { x: -50, y: 50 }], holes: [] }] } };
+  const holes = [{ cx: -40, cy: -40, r: 2 }, { cx: 40, cy: 40, r: 2 }];
+  const one = buildDxf(rect, holes);
+  const ents = one.split('ENTITIES')[1];
+  assert.equal((ents.match(/\n0\nCIRCLE\n8\nHOLES\n62\n1\n/g) || []).length, 2, 'iki deşik HOLES layında, qırmızı');
+  assert.match(one, /\n0\nLAYER\n2\nHOLES\n70\n0\n62\n1\n/, 'lay cədvəlində HOLES');
+  // Bir neçə fiqur (rəngli model) — deşiklər yenə HOLES-da, rəng layına düşmür.
+  const f = (x, color) => ({ data: rect, transform: { offsetX: x, offsetY: 0, angle: 0 }, exportState: {}, color });
+  const multi = buildDxfMulti([f(0, '#ef4444'), f(200, '#22c55e')], holes, 0).split('ENTITIES')[1];
+  assert.match(multi, /\n0\nCIRCLE\n8\nHOLES\n62\n1\n/);
+  // Deşiklərə alət verilibsə — alət layı üstündür.
+  const tooled = buildDxfMulti([{ ...f(0, null), data: { ...rect, cut_tools: { holes: 't2' } } }], holes, 0).split('ENTITIES')[1];
+  assert.match(tooled, /\n0\nCIRCLE\n8\nENGRAVE\n62\n5\n/);
 });

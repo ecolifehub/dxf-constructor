@@ -1926,8 +1926,10 @@ export default function DatasheetConstructor() {
         if (want.plt) exportPltMulti(figures, `${baseName}.plt`, holes, activeIndex, pltOpts);
         if (want.pdf) await exportDimensionsPdfMulti(figures, holes, activeIndex, `${baseName}.pdf`, { notes });
       } else {
-        if (want.dxf) exportDxf(data, `${baseName}.dxf`, holes, splitOpts);
-        if (want.plt) exportPlt(data, `${baseName}.plt`, holes, splitOpts, pltOpts);
+        // Цвет фигуры — в DXF/PLT своим слоем и цветом.
+        const colored = activeFigure?.color ? { ...(splitOpts || {}), color: activeFigure.color } : splitOpts;
+        if (want.dxf) exportDxf(data, `${baseName}.dxf`, holes, colored);
+        if (want.plt) exportPlt(data, `${baseName}.plt`, holes, colored, pltOpts);
         if (want.pdf) await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color, { notes });
       }
       if (want.xlsx) await exportSheetsXlsx(false, baseName);
