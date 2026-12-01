@@ -932,3 +932,29 @@ test('kəsik dairə: 1/2 və 180° — yarımdairə bir qövslə; çərçivə �
   assert.match(dxf, /\n42\n1(\.0+)?\n/);
   assert.ok((dxf.match(/VERTEX/g) || []).length <= 4);
 });
+
+test('kəsik dairə: künclərin yumrulanması — qövs-halqa, dairəvi uclar, sektor', () => {
+  const circle = g.START_SHAPES.find((s) => s.id === 'circle');
+  const tess = (pts) => g.polyOf({ points: pts, closed: true });
+  const radii = (pts) => tess(pts).map((p) => Math.hypot(p.x, p.y));
+  // Qövs-halqa R300, W50, künc R10: 8 nöqtə, hamısı halqanın içində.
+  const r10 = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2', round: true, radius: 10 });
+  const o1 = r10.data.custom_contour.polygons[0].outer;
+  assert.equal(o1.length, 8);
+  const rr = radii(o1);
+  assert.ok(Math.min(...rr) >= 250 - 1e-3 && Math.max(...rr) <= 300 + 1e-3, 'halqanın içində');
+  assert.match(r10.name, /R10/);
+  // R ≥ W/2 — uclar tam dairəvi: 4 nöqtə, ucda yarımdairə (bulge 1).
+  const full = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2', round: true, radius: 40 });
+  const o2 = full.data.custom_contour.polygons[0].outer;
+  assert.equal(o2.length, 4);
+  assert.ok(Math.abs(o2[1].bulge - 1) < 1e-6 && Math.abs(o2[3].bulge - 1) < 1e-6, 'yarımdairə uclar');
+  // Sektor 1/4: mərkəz küncü də yumrulanır (6 nöqtə), radius ≤ R.
+  const sec = g.buildShape(circle, { d: 600 }, { fill: true, trunc: true, part: '1/4', round: true, radius: 20 });
+  const o3 = sec.data.custom_contour.polygons[0].outer;
+  assert.equal(o3.length, 6);
+  assert.ok(Math.max(...radii(o3)) <= 300 + 1e-3);
+  // Yarımdairə: 4 nöqtə (iki künc yumrulanır).
+  const half = g.buildShape(circle, { d: 600 }, { fill: true, trunc: true, part: '1/2', round: true, radius: 30 });
+  assert.equal(half.data.custom_contour.polygons[0].outer.length, 4);
+});

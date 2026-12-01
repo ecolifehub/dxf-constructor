@@ -6,6 +6,7 @@
 // Квадрат, скруглённый прямоугольник и рамка — это тот же прямоугольник,
 // кольцо — круг без заливки.
 import { tr } from "@/lib/i18n";
+import { filletVertex } from "@/lib/drawShapes";
 
 const rect = (length, width) => ({
   construction_type: "polygon",
@@ -136,17 +137,67 @@ export function parseCirclePart(text) {
 
 // Усечённый круг одной дугой (bulge), симметрично вверх: с заливкой — сектор
 // (у половины — полукруг без лишней точки в центре), с рамкой W — дуга-кольцо.
-export function truncatedCircle(R, sweepDeg, w = 0) {
+// round > 0 — скругление углов на концах (у кольца R ≥ W/2 — круглые торцы),
+// у сектора — и угол в центре. Всё дугами, без мелких отрезков.
+export function truncatedCircle(R, sweepDeg, w = 0, round = 0) {
   const r6 = (v) => Math.round(v * 1e6) / 1e6;
   const a0 = ((90 - sweepDeg / 2) * Math.PI) / 180, a1 = ((90 + sweepDeg / 2) * Math.PI) / 180;
   const b = r6(Math.tan((sweepDeg * Math.PI) / 180 / 4));
   const P = (r, a) => ({ x: r6(r * Math.cos(a)), y: r6(r * Math.sin(a)) });
   const Ri = R - w;
-  let outer;
-  if (w > 0 && Ri > 0) outer = [{ ...P(R, a0), bulge: b }, P(R, a1), { ...P(Ri, a1), bulge: -b }, P(Ri, a0)];
-  else if (Math.abs(sweepDeg - 180) < 1e-9) outer = [{ ...P(R, a0), bulge: b }, P(R, a1)];
-  else outer = [{ x: 0, y: 0 }, { ...P(R, a0), bulge: b }, P(R, a1)];
-  return { construction_type: "custom", custom_contour: { polygons: [{ outer, holes: [] }] }, side_lengths: [], angles: [], filled: true, width_mm: 0 };
+  const ring = w > 0 && Ri > 0;
+  const half = Math.abs(sweepDeg - 180) < 1e-9;
+  const data = (outer) => ({ construction_type: "custom", custom_contour: { polygons: [{ outer, holes: [] }] }, side_lengths: [], angles: [], filled: true, width_mm: 0 });
+  const r = Math.min(Number(round) || 0, ring ? w / 2 : R / 3);
+  if (!(r > 0.01)) {
+    if (ring) return data([{ ...P(R, a0), bulge: b }, P(R, a1), { ...P(Ri, a1), bulge: -b }, P(Ri, a0)]);
+    if (half) return data([{ ...P(R, a0), bulge: b }, P(R, a1)]);
+    return data([{ x: 0, y: 0 }, { ...P(R, a0), bulge: b }, P(R, a1)]);
+  }
+  // Скругление угла между концевой (радиальной) линией и дугой.
+  const ang = (p) => Math.atan2(p.y, p.x);
+  const norm = (a) => { let x = a % (2 * Math.PI); if (x <= 1e-12) x += 2 * Math.PI; return x; };
+  const sweepAbout = (c, p, q) => {
+    const u = { x: p.x - c.x, y: p.y - c.y }, v = { x: q.x - c.x, y: q.y - c.y };
+    const s = Math.abs(Math.atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y));
+    return s > Math.PI - 1e-9 ? Math.PI : s;
+  };
+  const end = (a, side) => {
+    const u = { x: Math.cos(a), y: Math.sin(a) };
+    const n = side > 0 ? { x: -u.y, y: u.x } : { x: u.y, y: -u.x }; // внутрь фигуры
+    const make = (dist, toArc) => {
+      const t = Math.sqrt(Math.max(dist * dist - r * r, 0));
+      const c = { x: t * u.x + r * n.x, y: t * u.y + r * n.y };
+      const k = toArc / dist;
+      return { c, line: { x: t * u.x, y: t * u.y }, arc: { x: c.x * k, y: c.y * k } };
+    };
+    return { outer: make(R - r, R), inner: ring ? make(Ri + r, Ri) : null };
+  };
+  const e0 = end(a0, 1), e1 = end(a1, -1);
+  const pt = (p, bulge) => (bulge ? { x: r6(p.x), y: r6(p.y), bulge: r6(bulge) } : { x: r6(p.x), y: r6(p.y) });
+  const fb = (c, p, q) => Math.tan(sweepAbout(c, p, q) / 4);
+  const same = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) < 1e-6;
+  const outerMain = Math.tan(norm(ang(e1.outer.arc) - ang(e0.outer.arc)) / 4);
+  const out = [];
+  if (ring) {
+    const innerMain = -Math.tan(norm(ang(e1.inner.arc) - ang(e0.inner.arc)) / 4);
+    // Конец a1: дуга → торец → внутренняя дуга (при R = W/2 — один полукруг).
+    out.push(pt(e0.outer.arc, outerMain));
+    if (same(e1.outer.line, e1.inner.line)) out.push(pt(e1.outer.arc, Math.tan((sweepAbout(e1.outer.c, e1.outer.arc, e1.outer.line) + sweepAbout(e1.inner.c, e1.inner.line, e1.inner.arc)) / 4)));
+    else { out.push(pt(e1.outer.arc, fb(e1.outer.c, e1.outer.arc, e1.outer.line))); out.push(pt(e1.outer.line)); out.push(pt(e1.inner.line, fb(e1.inner.c, e1.inner.line, e1.inner.arc))); }
+    out.push(pt(e1.inner.arc, innerMain));
+    if (same(e0.inner.line, e0.outer.line)) out.push(pt(e0.inner.arc, Math.tan((sweepAbout(e0.inner.c, e0.inner.arc, e0.inner.line) + sweepAbout(e0.outer.c, e0.outer.line, e0.outer.arc)) / 4)));
+    else { out.push(pt(e0.inner.arc, fb(e0.inner.c, e0.inner.arc, e0.inner.line))); out.push(pt(e0.inner.line)); out.push(pt(e0.outer.line, fb(e0.outer.c, e0.outer.line, e0.outer.arc))); }
+    return data(out);
+  }
+  // Сектор / полукруг: центр (кроме половины) → линия → скругление → дуга → скругление → линия.
+  if (!half) out.push({ x: 0, y: 0 });
+  out.push(pt(e0.outer.line, fb(e0.outer.c, e0.outer.line, e0.outer.arc)));
+  out.push(pt(e0.outer.arc, outerMain));
+  out.push(pt(e1.outer.arc, fb(e1.outer.c, e1.outer.arc, e1.outer.line)));
+  out.push(pt(e1.outer.line));
+  // Угол в центре сектора — обычным скруглением между прямыми.
+  return data(half ? out : filletVertex(out, true, 0, r) || out);
 }
 
 // Данные фигуры и название с вариантами: { fill, w, round, radius }.
@@ -170,8 +221,9 @@ export function buildShape(spec, values, options = {}) {
   const sweep = spec.canTrunc && o.trunc ? parseCirclePart(o.part) : null;
   if (sweep != null) {
     const R = (Number(data.ring_radius_mm) || 0);
-    data = truncatedCircle(R, sweep, Number(data.width_mm) || 0);
+    data = truncatedCircle(R, sweep, Number(data.width_mm) || 0, o.round ? Number(o.radius) || 0 : 0);
     name += ` ${String(o.part).includes("/") ? String(o.part).replace(/\s+/g, "") : `${Math.round(sweep * 100) / 100}°`}`;
+    if (o.round && Number(o.radius) > 0) name += ` R${o.radius}`;
   }
   return { data, name };
 }
