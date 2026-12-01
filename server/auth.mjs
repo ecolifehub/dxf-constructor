@@ -8,7 +8,9 @@ import { createGuard } from './guard.mjs';
 
 export const BASE_PATH = '/dxf';
 const COOKIE = 'dxf_session';
-const SESSION_SECONDS = 7 * 24 * 60 * 60;
+// «Yadda saxla» seçilməyibsə cookie brauzer bağlananda silinir və giriş 1 gün etibarlıdır.
+const SESSION_SECONDS = 24 * 60 * 60;
+const REMEMBER_SECONDS = 30 * 24 * 60 * 60;
 const MAX_BODY_BYTES = 4096;
 const MAX_FAILURES = 5;
 // Bir hesaba bütün ünvanlardan cəmi cəhd həddi: IP dəyişdirməklə parol seçməyə qarşı.
@@ -57,13 +59,13 @@ const LANG_COOKIE = 'dxf_lang';
 const LOGIN_TEXT = {
   az: {
     title: 'Giriş - DXF Konstruktor', heading: 'DXF Konstruktor', subtitle: 'Davam etmək üçün daxil olun',
-    username: 'İstifadəçi adı', password: 'Parol', submit: 'Daxil ol',
+    username: 'İstifadəçi adı', password: 'Parol', submit: 'Daxil ol', remember: 'Məni yadda saxla',
     tooLarge: 'Sorğu çox böyükdür.', locked: 'Çox sayda uğursuz cəhd. 15 dəqiqədən sonra təkrarlayın.',
     wrong: 'İstifadəçi adı və ya parol yanlışdır.', noUsers: 'Hələ istifadəçi yoxdur. data\\users.txt faylına hesab əlavə edin.',
   },
   ru: {
     title: 'Вход - DXF Конструктор', heading: 'DXF Конструктор', subtitle: 'Войдите, чтобы продолжить',
-    username: 'Имя пользователя', password: 'Пароль', submit: 'Войти',
+    username: 'Имя пользователя', password: 'Пароль', submit: 'Войти', remember: 'Запомнить меня',
     tooLarge: 'Слишком большой запрос.', locked: 'Слишком много неудачных попыток. Повторите через 15 минут.',
     wrong: 'Неверное имя пользователя или пароль.', noUsers: 'Пользователей пока нет. Добавьте учётную запись в файл data\\users.txt.',
   },
@@ -109,6 +111,8 @@ function loginPage({ error = '', notice = '', lang = 'az' }) {
   button { width: 100%; height: 42px; margin-top: 6px; font: inherit; font-weight: 600; color: #fff;
     background: #18181b; border: 0; border-radius: 8px; cursor: pointer; }
   button:hover { background: #3f3f46; }
+  label.remember { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-weight: 400; cursor: pointer; }
+  label.remember input { display: inline-block; width: 16px; height: 16px; margin: 0; accent-color: #18181b; }
   .message { margin-bottom: 16px; padding: 10px 12px; color: #b91c1c; background: #fef2f2; border-radius: 8px; }
   .lang { position: absolute; top: 28px; right: 28px; display: flex; gap: 2px; padding: 2px; border: 1px solid #e4e4e7; border-radius: 8px; font-size: 12px; font-weight: 600; }
   .lang a, .lang span { padding: 3px 8px; border-radius: 6px; text-decoration: none; color: #52525b; }
@@ -130,6 +134,7 @@ function loginPage({ error = '', notice = '', lang = 'az' }) {
     <label>${t.password}
       <input name="password" type="password" autocomplete="current-password" required>
     </label>
+    <label class="remember"><input type="checkbox" name="remember" value="1" checked> ${t.remember}</label>
     <button type="submit">${t.submit}</button>
   </form>
 </main>
@@ -187,8 +192,8 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
   const sign = (user, expires) =>
     createHmac('sha256', secret).update(`${user.username}\n${user.password}\n${expires}`).digest('base64url');
 
-  function createToken(user) {
-    const expires = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
+  function createToken(user, seconds) {
+    const expires = Math.floor(Date.now() / 1000) + seconds;
     const name = Buffer.from(user.username, 'utf8').toString('base64url');
     return `${name}.${expires}.${sign(user, expires)}`;
   }
@@ -229,9 +234,11 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
     res.end();
   }
 
+  // maxAge verilməsə sessiya cookie-si olur: brauzer bağlananda silinir.
   function cookieHeader(req, value, maxAge) {
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
-    return `${COOKIE}=${value}; Path=${BASE_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+    const age = maxAge === undefined ? '' : `; Max-Age=${maxAge}`;
+    return `${COOKIE}=${value}; Path=${BASE_PATH}; HttpOnly; SameSite=Strict${age}${secure}`;
   }
 
   async function handleLogin(req, res) {
@@ -244,6 +251,7 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
     }
     const username = (form.get('username') || '').trim().toLowerCase();
     const password = form.get('password') || '';
+    const remember = form.get('remember') === '1';
     const key = `${clientAddress(req)}|${username}`;
     const accountKey = `account|${username}`;
 
@@ -262,7 +270,9 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
     }
     await guard.clearFailure(key);
     await guard.clearFailure(accountKey);
-    redirect(res, `${BASE_PATH}/`, { 'Set-Cookie': cookieHeader(req, createToken(user), SESSION_SECONDS) });
+    redirect(res, `${BASE_PATH}/`, {
+      'Set-Cookie': cookieHeader(req, createToken(user, remember ? REMEMBER_SECONDS : SESSION_SECONDS), remember ? REMEMBER_SECONDS : undefined),
+    });
   }
 
   // Sorğunu özü cavablayıbsa true qaytarır; false isə istifadəçi daxil olub və sorğu davam edir.

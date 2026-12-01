@@ -37,6 +37,7 @@
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
 - Testlər `tests/` qovluğundadır: `npm test` (160 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
 - Lokal işə salma: `npm run dev` → `http://localhost:5173/dxf/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
+- Giriş səhifəsində «Məni yadda saxla» (`remember`, susmaya görə seçilib): seçiləndə sessiya cookie-si 30 gün (`REMEMBER_SECONDS`), seçilməyəndə brauzer bağlananda silinir və token 1 gün etibarlıdır (`server/auth.mjs`).
 - Ofis Windows serveri (`deploy/windows`) silinib, sayt yalnız Cloudflare-dədir.
 - Ortaq saxlama: `server/storage.mjs` (D1, binding `DB`: canlı `ecolife-dxf`, sınaq `ecolife-dxf-test`, `wrangler.jsonc`-da). Binding yoxdursa brauzer `localStorage`-dan istifadə edir (`src/api/localClient.js`). E-poçt: `server/email.mjs` (Resend).
 - Saxlama həddi: bir obyekt ~90 MB-dək (`MAX_ITEM_BYTES`); 500 min simvoldan böyük obyekt `entity_chunks` cədvəlində hissələrlə saxlanır (D1 sətri ≤ 2 MB). Worker sorğusu ≤ 95 MB. İş yerinin böyük şəkilləri brauzerin IndexedDB-sindədir (`src/lib/imageStash.js`), localStorage-da yalnız işarə; şəkillər qayıdana qədər avtomatik saxlama gözləyir.
