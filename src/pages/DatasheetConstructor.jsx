@@ -51,7 +51,7 @@ import BackgroundImagePanel from "@/components/datasheet/BackgroundImagePanel";
 import { alignObjects, distributeObjects, groupBox, scaleObjects, straightenObjects } from '@/lib/drawAlign';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
 import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
-import { figureLinkObjects, syncLinkedFigures, objectsToPolygons, polygonToContour } from '@/lib/dxfLink';
+import { figureLinkObjects, syncLinkedFigures, figureAsCustom, PARAM_ROUNDING } from '@/lib/dxfLink';
 import { objectsInfo } from '@/lib/objectInfo';
 import { computeFigureExport } from '@/lib/figureExport';
 import PropertiesPanel from '@/components/datasheet/PropertiesPanel';
@@ -3108,22 +3108,7 @@ export default function DatasheetConstructor() {
       if (!info || !(k > 0)) return;
       const c = { x: info.cx, y: info.cy };
       const ids = new Set(figs.map((f) => f.id));
-      setFigures((prev) => prev.map((f) => {
-        if (!ids.has(f.id)) return f;
-        const objs = figureLinkObjects([f]).map((o) => ({ ...o, points: o.points.map((p) => ({ ...p, x: c.x + (p.x - c.x) * k, y: c.y + (p.y - c.y) * k })) }));
-        const regions = objectsToPolygons(objs);
-        if (!regions.length) return f;
-        const cc = polygonToContour(regions[0]);
-        const polys = regions.map((r) => polygonToContour(r).custom_contour.polygons[0]).map((pg, i) => {
-          if (i === 0) return pg;
-          // Остальные области — в координатах первой.
-          const t = polygonToContour(regions[i]).transform;
-          const dx = t.offsetX - cc.transform.offsetX, dy = t.offsetY - cc.transform.offsetY;
-          const sh = (pts) => pts.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy }));
-          return { outer: sh(pg.outer), holes: pg.holes.map(sh) };
-        });
-        return { ...f, data: { ...f.data, construction_type: "custom", custom_contour: { polygons: polys }, side_lengths: [], angles: [] }, transform: cc.transform };
-      }));
+      setFigures((prev) => prev.map((f) => (ids.has(f.id) ? figureAsCustom(f, (p) => ({ x: c.x + (p.x - c.x) * k, y: c.y + (p.y - c.y) * k })) || f : f)));
     };
     return (
       <PropertiesPanel
@@ -3141,9 +3126,12 @@ export default function DatasheetConstructor() {
           const ring = (pts) => (r > 0 ? filletAll(pts, true, r) : unfilletAll(pts, true));
           setFigures((prev) => prev.map((f) => {
             if (!ids.has(f.id)) return f;
-            if (f.data?.construction_type !== "custom") return { ...f, data: { ...f.data, rounded_corners: r > 0, corner_radius_mm: r > 0 ? r : f.data.corner_radius_mm } };
-            const polys = (f.data.custom_contour?.polygons || []).map((pg) => ({ outer: ring(pg.outer || []), holes: (pg.holes || []).map(ring) }));
-            return { ...f, data: { ...f.data, custom_contour: { ...f.data.custom_contour, polygons: polys } } };
+            if (PARAM_ROUNDING(f.data)) return { ...f, data: { ...f.data, rounded_corners: r > 0, corner_radius_mm: r > 0 ? r : f.data.corner_radius_mm } };
+            // Зигзаг, змейка и т.п. — сначала в контур, потом дуги в углах.
+            const g = f.data?.construction_type === "custom" ? f : figureAsCustom(f);
+            if (!g) return f;
+            const polys = (g.data.custom_contour?.polygons || []).map((pg) => ({ outer: ring(pg.outer || []), holes: (pg.holes || []).map(ring) }));
+            return { ...g, data: { ...g.data, custom_contour: { ...g.data.custom_contour, polygons: polys } } };
           }));
         }}
         holes={one ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, count: es.addHoles ? (computeFigureExport(one.data, es).holes || []).length : 0 } : null}

@@ -1001,3 +1001,28 @@ test('çoxbucaqlı: «Вписать в окружность» — tərəf diame
   // Seçim söndürülüb — tərəf olduğu kimi.
   assert.equal(g.buildShape(poly, { n: 6, side: 300 }, { fill: true }).data.side_lengths[0], 300);
 });
+
+test('«Свойства» bütün fiqurlarda: sahə, perimetr, miqyas, yumrulanma', () => {
+  const cases = [];
+  for (const spec of g.START_SHAPES) {
+    const vals = Object.fromEntries(spec.fields.map(([k, , v]) => [k, v]));
+    const vs = [{ fill: true }];
+    if (spec.canFrame) vs.push({ fill: false, w: 50 });
+    if (spec.canRound) vs.push({ fill: true, round: true, radius: 30 });
+    if (spec.canTrunc) vs.push({ fill: true, trunc: true, part: '1/2' }, { fill: false, w: 50, trunc: true, part: '1/2' });
+    for (const v of vs) { const r = g.buildShape(spec, vals, v); cases.push([r.name, r.data]); }
+  }
+  for (const t of g.BUILTIN_TEMPLATES) cases.push([t.label, t.data]);
+  let id = 0;
+  for (const [name, data] of cases) {
+    const f = { id: ++id, data, transform: { offsetX: 0, offsetY: 0, angle: 0 } };
+    const info = g.info.objectsInfo(g.link.figureLinkObjects([f]));
+    assert.ok(info && info.area > 0 && info.perimeter > 0, `${name}: sahə/perimetr`);
+    const half = g.link.figureAsCustom(f, (p) => ({ x: info.cx + (p.x - info.cx) / 2, y: info.cy + (p.y - info.cy) / 2 }));
+    assert.ok(half, `${name}: miqyas`);
+    const hi = g.info.objectsInfo(g.link.figureLinkObjects([half]));
+    assert.ok(Math.abs(hi.width - info.width / 2) < 0.5 && Math.abs(hi.area - info.area / 4) < info.area * 0.01, `${name}: miqyas ×0.5`);
+    // Hamar əyrinin nöqtələri künc sayılmır.
+    assert.ok(info.angles.every((a) => Math.abs(a - 180) >= 5), `${name}: künclər`);
+  }
+});

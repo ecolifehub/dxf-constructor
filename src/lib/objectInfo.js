@@ -39,7 +39,8 @@ export function ringAngles(points) {
     if (!Math.hypot(ux, uy) || !Math.hypot(vx, vy)) continue;
     const turn = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy) * orient; // поворот налево > 0
     const interior = 180 - (turn * 180) / Math.PI;
-    if (Math.abs(interior - 180) < 0.05) continue; // точка на прямой — не угол
+    // Почти прямой стык (точки плавной кривой: яйцо, эллипс из DXF) — не угол.
+    if (Math.abs(interior - 180) < 5) continue;
     out.push(r2(interior));
   }
   return out;
