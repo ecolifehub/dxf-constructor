@@ -37,6 +37,7 @@ await build({
       export * as dedupe from '@/lib/drawDedupe';
       export * as nest from '@/lib/autoNest';
       export * as link from '@/lib/dxfLink';
+      export * as info from '@/lib/objectInfo';
       export { fitCurve } from '@/lib/fitCurve';
       export { objectPolyline as polyOf } from '@/lib/drawObjects';
       export { importDxf } from '@/lib/importDxf';
@@ -965,4 +966,22 @@ test('kəsik dairə: künclərin yumrulanması — qövs-halqa, dairəvi uclar, 
   // Yarımdairə: 4 nöqtə (iki künc yumrulanır).
   const half = g.buildShape(circle, { d: 600 }, { fill: true, trunc: true, part: '1/2', round: true, radius: 30 });
   assert.equal(half.data.custom_contour.polygons[0].outer.length, 4);
+});
+
+test('«Свойства»: sahə, perimetr, bucaqlar, qövs radiusları, kəsiklər', () => {
+  const rect = (x0, y0, w, h, id) => ({ id, closed: true, points: [{ x: x0, y: y0 }, { x: x0 + w, y: y0 }, { x: x0 + w, y: y0 + h }, { x: x0, y: y0 + h }] });
+  const a = g.info.objectsInfo([rect(0, 0, 100, 50, 'a')]);
+  assert.equal(a.width, 100); assert.equal(a.height, 50);
+  assert.ok(Math.abs(a.area - 5000) < 1e-6); assert.ok(Math.abs(a.perimeter - 300) < 1e-6);
+  assert.equal(g.info.summarizeAngles(a.angles), '90° ×4');
+  // Çərçivə: daxili kontur kəsikdir.
+  const f = g.info.objectsInfo([rect(0, 0, 100, 100, 'o'), rect(10, 10, 80, 80, 'i')]);
+  assert.equal(f.holes, 1); assert.ok(Math.abs(f.area - (10000 - 6400)) < 1e-6);
+  // Yarımdairə R50: qövs radiusu və sahə ≈ πR²/2.
+  const half = g.info.objectsInfo([{ id: 'h', closed: true, points: [{ x: 50, y: 0, bulge: 1 }, { x: -50, y: 0 }] }]);
+  assert.deepEqual(half.radii.map((r) => r.r), [50]);
+  assert.ok(Math.abs(half.area - Math.PI * 2500 / 2) / (Math.PI * 1250) < 0.01);
+  // Altıbucaqlı: 120° ×6.
+  const hex = Array.from({ length: 6 }, (_, i) => ({ x: Math.cos(i * Math.PI / 3) * 100, y: Math.sin(i * Math.PI / 3) * 100 }));
+  assert.equal(g.info.summarizeAngles(g.info.objectsInfo([{ id: 'x', closed: true, points: hex }]).angles), '120° ×6');
 });

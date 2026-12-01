@@ -51,7 +51,11 @@ import BackgroundImagePanel from "@/components/datasheet/BackgroundImagePanel";
 import { alignObjects, distributeObjects, groupBox, scaleObjects, straightenObjects } from '@/lib/drawAlign';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
 import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
-import { figureLinkObjects, syncLinkedFigures } from '@/lib/dxfLink';
+import { figureLinkObjects, syncLinkedFigures, objectsToPolygons, polygonToContour } from '@/lib/dxfLink';
+import { objectsInfo } from '@/lib/objectInfo';
+import { computeFigureExport } from '@/lib/figureExport';
+import PropertiesPanel from '@/components/datasheet/PropertiesPanel';
+import { scaleObjects as scaleDrawObjects } from '@/lib/drawAlign';
 import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
 import { closeAndSmoothPaths } from '@/lib/drawCloseSmooth';
@@ -631,6 +635,7 @@ export default function DatasheetConstructor() {
   // «Все DXF»: прямоугольник, круг, эллипс, многоугольник протяжкой — сразу новая
   // фигура листа (настройки профиля — как у активной), остальные не трогаются.
   const [dxfDrawTool, setDxfDrawTool] = useState(null);
+  const [propsOpen, setPropsOpen] = useState(false);
   const dxfDrawOn = viewMode === "all";
   useEffect(() => { if (!dxfDrawOn) setDxfDrawTool(null); }, [dxfDrawOn]);
 
@@ -3060,6 +3065,80 @@ export default function DatasheetConstructor() {
     return () => window.removeEventListener('keydown', handler);
   }, [drawMode, linked, drawSelectedVertex, handleDeleteVertex, drawSelectedIds, deleteSelectedObjects]);
 
+  // «Свойства»: сведения о выделенном и правка (фигуры — в модели и «Все DXF»,
+  // объекты — в рисунке и при правке контуров в «Все DXF»).
+  const propsPanel = (() => {
+    if (!propsOpen) return null;
+    const close = () => setPropsOpen(false);
+    // Координаты — как на линейках: от левого верхнего угла листа (центр листа — 0,0 плана).
+    const ox = (Number(workPlane?.width) || 0) / 2, oy = (Number(workPlane?.height) || 0) / 2;
+    const onSheet = (inf) => (inf ? { ...inf, cx: Math.round((inf.cx + ox) * 100) / 100, cy: Math.round((inf.cy + oy) * 100) / 100 } : inf);
+    if (drawMode || linked) {
+      const ids = drawSelectedIds;
+      const sel = drawObjects.filter((o) => ids.includes(o.id));
+      const figIds = [...new Set(sel.map((o) => o.figId).filter((x) => x != null))];
+      const fi = linked && figIds.length === 1 ? figures.findIndex((f) => f.id === figIds[0]) : -1;
+      const fig = fi >= 0 ? figures[fi] : null;
+      const es = fig ? { ...DEFAULT_EXPORT_STATE, ...(fig.exportState || {}) } : null;
+      return (
+        <PropertiesPanel
+          title={sel.length > 1 ? tr("Объектов: {0}", sel.length) : fig ? (fig.data?.model || fig.data?.name || tr("Фигура")) : tr("Объект")}
+          info={sel.length ? onSheet(objectsInfo(sel)) : null}
+          rotation={null}
+          onRotate={(deg) => rotateSelectedObjects(deg)}
+          onMove={(dx, dy) => moveDrawObjects(ids, dx, dy)}
+          onScale={(k) => setDrawObjects((prev) => scaleDrawObjects(prev, ids, k, "center"))}
+          holes={fig ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, count: es.addHoles ? (computeFigureExport(fig.data, es).holes || []).length : 0 } : null}
+          onHoles={(patch) => fi >= 0 && updateFigureExportState(fi, patch)}
+          onClose={close}
+        />
+      );
+    }
+    const idxs = isEmptyProject ? [] : selectedFigureIndices;
+    const figs = idxs.map((i) => figures[i]).filter(Boolean);
+    const one = figs.length === 1 ? figs[0] : null;
+    const oneIdx = one ? idxs[0] : -1;
+    const info = figs.length ? objectsInfo(figureLinkObjects(figs)) : null;
+    const es = one ? { ...DEFAULT_EXPORT_STATE, ...(one.exportState || {}) } : null;
+    // Масштаб фигур вокруг общего центра: контур — точками (дуги остаются дугами).
+    const scaleFigures = (k) => {
+      if (!info || !(k > 0)) return;
+      const c = { x: info.cx, y: info.cy };
+      const ids = new Set(figs.map((f) => f.id));
+      setFigures((prev) => prev.map((f) => {
+        if (!ids.has(f.id)) return f;
+        const objs = figureLinkObjects([f]).map((o) => ({ ...o, points: o.points.map((p) => ({ ...p, x: c.x + (p.x - c.x) * k, y: c.y + (p.y - c.y) * k })) }));
+        const regions = objectsToPolygons(objs);
+        if (!regions.length) return f;
+        const cc = polygonToContour(regions[0]);
+        const polys = regions.map((r) => polygonToContour(r).custom_contour.polygons[0]).map((pg, i) => {
+          if (i === 0) return pg;
+          // Остальные области — в координатах первой.
+          const t = polygonToContour(regions[i]).transform;
+          const dx = t.offsetX - cc.transform.offsetX, dy = t.offsetY - cc.transform.offsetY;
+          const sh = (pts) => pts.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy }));
+          return { outer: sh(pg.outer), holes: pg.holes.map(sh) };
+        });
+        return { ...f, data: { ...f.data, construction_type: "custom", custom_contour: { polygons: polys }, side_lengths: [], angles: [] }, transform: cc.transform };
+      }));
+    };
+    return (
+      <PropertiesPanel
+        title={one ? (one.data?.model || one.data?.name || tr("Фигура")) : figs.length ? tr("Фигур: {0}", figs.length) : tr("Свойства")}
+        info={onSheet(info)}
+        name={one ? (one.data?.model || one.data?.name || "") : null}
+        onName={one ? (v) => setFigures((prev) => prev.map((f) => (f.id === one.id ? { ...f, data: { ...f.data, model: v, name: v } } : f))) : null}
+        rotation={one ? Number(one.transform?.angle) || 0 : null}
+        onRotate={one ? (deg) => updateTransform(oneIdx, { angle: deg }) : null}
+        onMove={(dx, dy) => { const ids = new Set(figs.map((f) => f.id)); setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } } : f))); }}
+        onScale={scaleFigures}
+        holes={one ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, count: es.addHoles ? (computeFigureExport(one.data, es).holes || []).length : 0 } : null}
+        onHoles={(patch) => oneIdx >= 0 && updateFigureExportState(oneIdx, patch)}
+        onClose={close}
+      />
+    );
+  })();
+
   // Панель рисования (рисунок и «Все DXF») — общая для компьютера и телефона;
   // на телефоне компактная: одни значки, своя позиция, без видео-подсказки.
   const drawToolsBlock = (mobile) => (
@@ -3069,6 +3148,8 @@ export default function DatasheetConstructor() {
                 drawTool={drawMode ? drawTool : linked ? (drawTool || "select") : (dxfDrawTool || "select")}
                 onToolChange={drawMode ? handleSelectTool : dxfToolChange}
                 onPanel={drawMode ? undefined : enterLink}
+                propsOpen={propsOpen}
+                onProps={() => { setNestOpen(false); setCutPanelOpen(false); setPropsOpen((v) => !v); }}
                 onClear={clearDrawObjects}
                 onDeleteObject={deleteSelectedObjects}
                 hasSelection={drawSelectedIds.length > 0}
@@ -3250,6 +3331,7 @@ export default function DatasheetConstructor() {
           {isMobile && !activeTab && !drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && startOverlay}
           {isMobile && !activeTab && nestPanel}
           {isMobile && !activeTab && !nestOpen && cutPanel}
+          {isMobile && !activeTab && !nestOpen && !cutPanelOpen && propsPanel}
         </main>
         {!activeTab && !drawMode && !linked && (
           <MobileToolPanel
@@ -3807,6 +3889,7 @@ export default function DatasheetConstructor() {
           />
           {nestPanel}
           {!nestOpen && cutPanel}
+          {!nestOpen && !cutPanelOpen && propsPanel}
           {drawMode && templateEdit && templateEdit.sheetId === currentSheetId && (
             <div className="absolute left-1/2 top-2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-md border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs text-blue-900 shadow">
               <span>{tr("Редактирование шаблона «{0}»", templateEdit.name)}</span>
