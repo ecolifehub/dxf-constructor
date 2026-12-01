@@ -25,10 +25,10 @@ function createApp(env = {}) {
   return (url, init = {}) => handleRequest(new Request(`https://ecolife.az${url}`, { redirect: 'manual', ...init }), deps);
 }
 
-const form = (username, password, ip = '1.1.1.1') => ({
+const form = (username, password, ip = '1.1.1.1', remember = false) => ({
   method: 'POST',
   headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'CF-Connecting-IP': ip },
-  body: new URLSearchParams({ username, password }).toString(),
+  body: new URLSearchParams({ username, password, ...(remember ? { remember: '1' } : {}) }).toString(),
 });
 
 async function signIn(app) {
@@ -50,10 +50,22 @@ test('girişsiz səhifə login-ə, fayl sorğusu 401-ə gedir', async () => {
 test('düzgün parol https-də Secure cookie verir, səhv parol vermir', async () => {
   const app = createApp();
   const response = await app('/dxf/login', form('aqil', 'parol-1'));
-  assert.match(response.headers.get('Set-Cookie'), /Path=\/dxf; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure/);
+  assert.match(response.headers.get('Set-Cookie'), /Path=\/dxf; HttpOnly; SameSite=Strict; Secure/);
   const wrong = await app('/dxf/login', form('aqil', 'səhv'));
   assert.equal(wrong.status, 401);
   assert.equal(wrong.headers.get('Set-Cookie'), null);
+});
+
+test('«Yadda saxla» seçiləndə cookie 30 gün qalır, seçilməyəndə sessiya cookie-sidir', async () => {
+  const app = createApp();
+  const kept = (await app('/dxf/login', form('aqil', 'parol-1', '1.1.1.1', true))).headers.get('Set-Cookie');
+  assert.match(kept, /Max-Age=2592000/);
+  const session = (await app('/dxf/login', form('aqil', 'parol-1'))).headers.get('Set-Cookie');
+  assert.doesNotMatch(session, /Max-Age/);
+  const me = await app('/dxf/api/me', { headers: { Cookie: kept.split(';')[0] } });
+  assert.equal(me.status, 200);
+  const page = await (await app('/dxf/login')).text();
+  assert.match(page, /name="remember"/);
 });
 
 test('daxil olan istifadəçi faylları və SPA marşrutunu görür', async () => {
