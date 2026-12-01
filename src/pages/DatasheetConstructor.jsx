@@ -32,6 +32,7 @@ import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
 import { useIsMobile } from '@/hooks/use-mobile';
 import MobileBottomSheet from '@/components/datasheet/MobileBottomSheet';
 import MobileTopBar from '@/components/datasheet/MobileTopBar';
+import AddFigureMenu from '@/components/datasheet/AddFigureMenu';
 import MobileTabBar from '@/components/datasheet/MobileTabBar';
 import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
@@ -1664,14 +1665,28 @@ export default function DatasheetConstructor() {
   }, [bgCalibrating]);
 
   // «Новый» открывает новую вкладку; старая остаётся внизу. На телефоне вкладок нет.
-  const handleNew = () => {
-    if (!isMobile) {
-      addSheet();
-      return;
-    }
+  // «Новый»: новый лист (вкладка) или этот лист заново.
+  const handleNew = () => addSheet();
+  // «Этот лист заново»: фигуры и рисунок удаляются (Ctrl+Z вернёт фигуры);
+  // размер плоскости, примечания и картинки-подложки остаются.
+  const clearThisSheet = async () => {
+    const ok = await confirmDialog({
+      title: tr("Начать этот лист заново?"),
+      description: tr("Фигуры и рисунок этого листа будут удалены. Размер рабочей плоскости, примечания и картинки останутся."),
+      confirmText: tr("Очистить лист"),
+    });
+    if (!ok) return;
+    linkedRef.current = false;
+    setLinkObjects(null);
     setFigures([makeFigure(EMPTY_DATA)]);
     setActiveIndex(0);
+    setFigSelIds([]);
     setProjectTemplateId(null);
+    setRawDrawObjects([]);
+    setDrawSelectedIds([]);
+    setMeasurements([]);
+    setNestOpen(false);
+    setPropsOpen(false);
   };
 
   // Готовый шаблон (DXF) ложится на текущий лист отдельным объектом рядом с
@@ -3358,6 +3373,7 @@ export default function DatasheetConstructor() {
           viewMode={viewMode}
           setViewMode={handleViewMode}
           onNew={handleNew}
+          onClearSheet={clearThisSheet}
           onSave={handleSave}
           saving={saving}
         />
@@ -3554,7 +3570,7 @@ export default function DatasheetConstructor() {
         <div className="flex items-center gap-3">
           <img src={appUrl("/ecolife-logo.png")} alt="Ecolife" className="h-8 w-auto" />
           <div className="border-l border-zinc-200 pl-3">
-            <h1 className="flex items-center gap-1.5 text-base font-semibold leading-tight text-zinc-900">
+            <h1 className="flex items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight text-zinc-900">
               {tr("DXF Конструктор")}
               {SITE.stage !== "live" && (
                 <span
@@ -3566,7 +3582,7 @@ export default function DatasheetConstructor() {
                 </span>
               )}
             </h1>
-            <p className="text-[11px] text-zinc-500 leading-tight">{tr("Модель · механические параметры")}</p>
+            <p className="hidden whitespace-nowrap text-[11px] leading-tight text-zinc-500 2xl:block">{tr("Модель · механические параметры")}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -3611,10 +3627,32 @@ export default function DatasheetConstructor() {
           {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); if (nestOpen) setNestOpen(false); else openNest(); }} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
           {!drawMode && <Button variant={cutPanelOpen ? "default" : "outline"} className="gap-1.5" onClick={() => { setNestOpen(false); setCutPanelOpen((v) => !v); }} title={tr("Инструменты станка для контуров и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
-          <Button onClick={handleNew} variant="outline" className="gap-1.5" title={tr("Новая вкладка — текущая остаётся внизу")}>
-            <Plus className="w-4 h-4" />
-            {tr("Новый")}
-          </Button>
+          {!drawMode && (
+            <AddFigureMenu
+              onAddShape={addShapeFigure}
+              onDraw={() => handleViewMode("draw")}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null })}
+            />
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" className="gap-1.5" title={tr("Новый лист или этот лист заново")}>
+                <Plus className="w-4 h-4" />
+                {tr("Новый")}
+                <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-64">
+              <DropdownMenuItem onSelect={handleNew} className="flex-col items-start gap-0">
+                <span className="font-medium">{tr("Новый лист")}</span>
+                <span className="text-[11px] text-zinc-500">{tr("Новая вкладка в этой книге — текущая остаётся")}</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={clearThisSheet} className="flex-col items-start gap-0">
+                <span className="font-medium">{tr("Этот лист заново")}</span>
+                <span className="text-[11px] text-zinc-500">{tr("Очистить фигуры и рисунок текущего листа")}</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <span
             className={`hidden min-w-[92px] items-center gap-1 text-[11px] lg:flex ${autoState.status === "error" ? "text-red-600" : "text-zinc-500"}`}
             title={autoState.status === "error" ? tr("Автосохранение не удалось: {0}. Повтор при следующем изменении.", autoState.message || "") : tr("Всё сохраняется автоматически: в браузер сразу, книга — в «Книги» через пару секунд")}
