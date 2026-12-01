@@ -28,6 +28,19 @@ const ICONS = {
 
 export const START_SHAPES = START_SHAPE_SPECS.map((s) => ({ ...s, icon: ICONS[s.id] }));
 
+// Галочка варианта. Отдельный компонент (не внутри формы): иначе он
+// пересоздаётся при каждой перерисовке, и щелчок может потеряться.
+function Check2({ on, label, onClick }) {
+  return (
+    <button type="button" role="checkbox" aria-checked={on} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="flex items-center gap-1.5 py-0.5 text-xs text-zinc-700">
+      <span className={`flex h-4 w-4 items-center justify-center rounded border ${on ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white"}`}>
+        {on && <Check className="h-3 w-3" strokeWidth={3} />}
+      </span>
+      {label}
+    </button>
+  );
+}
+
 // Окно размеров: поля фигуры и варианты, как в левой панели — «Залить»
 // (снять — рамка с полем W) и «Скруглить углы» (поле радиуса).
 // Enter — следующее поле, на последнем — создать.
@@ -91,14 +104,6 @@ function SizeForm({ shape, onCreate, onBack }) {
       refs.current[k]?.select();
     }, 0);
   };
-  const Check2 = ({ on, label, onClick }) => (
-    <button type="button" role="checkbox" aria-checked={on} onClick={onClick} className="flex items-center gap-1.5 text-xs text-zinc-700">
-      <span className={`flex h-4 w-4 items-center justify-center rounded border ${on ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white"}`}>
-        {on && <Check className="h-3 w-3" strokeWidth={3} />}
-      </span>
-      {label}
-    </button>
-  );
   return (
     // Не <form>: браузер не отправит её сам по Enter.
     <div className="mt-3 space-y-2">
