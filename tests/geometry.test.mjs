@@ -28,13 +28,15 @@ await build({
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
       export * as dxft from '@/lib/dxfTemplates';
-      export { START_SHAPE_SPECS as START_SHAPES, buildShape } from '@/lib/startShapes';
+      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart } from '@/lib/startShapes';
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { getPreviewData } from '@/lib/dxfHoles';
       export * as calc from '@/lib/calc';
       export * as closeSmooth from '@/lib/drawCloseSmooth';
       export * as dedupe from '@/lib/drawDedupe';
+      export * as nest from '@/lib/autoNest';
+      export * as link from '@/lib/dxfLink';
       export { fitCurve } from '@/lib/fitCurve';
       export { objectPolyline as polyOf } from '@/lib/drawObjects';
       export { importDxf } from '@/lib/importDxf';
@@ -798,4 +800,135 @@ test('birləşdir → üst-üstə düşən xətləri sil: 2×2 düzbucaqlı şə
   const c2 = g.makeDrawObject(g.circleContour(0, 0, 50), { closed: true });
   const rc = g.dedupe.removeOverlaps([c, c2], []);
   assert.equal(rc.objects.length, 1);
+});
+
+const rectFigure = (id, w, h, x = 0, y = 0) => ({
+  id, data: { construction_type: 'custom', filled: true, custom_contour: { polygons: [{ outer: [{ x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 }, { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 }], holes: [] }] } },
+  transform: { offsetX: x, offsetY: y, angle: 0 },
+});
+
+test('doldurma: 500-dən çox detal xətasız yerləşir', () => {
+  const out = g.nest.autoNest(rectFigure('s', 10, 10), rectFigure('t', 1000, 300), 0);
+  assert.ok(out.length > 500, `detal: ${out.length}`);
+});
+
+test('doldurma (nestRegions): iki maket iki əsasa, saylar və həddsiz', () => {
+  const sq = (w, h, x = 0, y = 0) => [{ outer: [{ x: x - w / 2, y: y - h / 2 }, { x: x + w / 2, y: y - h / 2 }, { x: x + w / 2, y: y + h / 2 }, { x: x - w / 2, y: y + h / 2 }], holes: [] }];
+  const res = g.nest.nestRegions(
+    [{ key: 'a', regions: sq(100, 100), count: 5 }, { key: 'b', regions: sq(50, 50), count: null }],
+    [{ key: 'T1', regions: sq(400, 200, 0, 0) }, { key: 'T2', regions: sq(200, 200, 1000, 0) }],
+    0,
+  );
+  assert.equal(res.counts.a, 5, 'a — 5 ədəd');
+  // Ümumi sahə 80 000 + 40 000 = 120 000; a 5×10 000 = 50 000 → b 70 000 / 2500 = 28.
+  assert.equal(res.counts.b, 28, `b: ${res.counts.b}`);
+  assert.ok(res.placements.some((p) => p.targetKey === 'T2'), 'ikinci əsas da dolur');
+});
+
+test('doldurma: düzgün altıbucaqlı pətək kimi düzülür, dairələr şahmat', () => {
+  const ngon = (n, r, rot = 0) => [{ outer: Array.from({ length: n }, (_, i) => ({ x: r * Math.cos(rot + (2 * Math.PI * i) / n), y: r * Math.sin(rot + (2 * Math.PI * i) / n) })), holes: [] }];
+  const sq = (w, h) => [{ outer: [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }], holes: [] }];
+  // Altıbucaqlı r=50 (en 100, hündürlük 86.6), sahə 1000×600.
+  // Cərgə ilə: 10×6 = 60; pətəklə ≥ 72.
+  const t0 = Date.now();
+  const hex = g.nest.nestRegions([{ key: 'h', regions: ngon(6, 50) }], [{ key: 'T', regions: sq(1000, 600) }], 0);
+  assert.ok(hex.counts.h >= 72, `altıbucaqlı: ${hex.counts.h}`);
+  const hexGap = g.nest.nestRegions([{ key: 'h', regions: ngon(6, 50) }], [{ key: 'T', regions: sq(1000, 600) }], 2);
+  assert.ok(hexGap.counts.h >= 70, `altıbucaqlı (zazor 2): ${hexGap.counts.h}`);
+  // Dairə Ø100 (64 tərəf), sahə 1000×600: kvadrat tor (addım 102) 45, şahmat ≥ 50.
+  const circ = g.nest.nestRegions([{ key: 'c', regions: ngon(64, 50) }], [{ key: 'T', regions: sq(1000, 600) }], 2);
+  assert.ok(circ.counts.c >= 50, `dairə: ${circ.counts.c}`);
+  assert.ok(Date.now() - t0 < 20000, `vaxt: ${Date.now() - t0} ms`);
+  // Düzbucaqlı üçün tor dəyişmir.
+  const rect = g.nest.nestRegions([{ key: 'r', regions: sq(100, 50) }], [{ key: 'T', regions: sq(1000, 600) }], 0);
+  assert.equal(rect.counts.r, 120);
+});
+
+test('hamarlama: bir dairənin qövsləri birləşir, qapalı dörd qövs — bütöv dairə', () => {
+  const q = Math.tan(Math.PI / 8); // 90° qövs
+  const four = [{ x: 100, y: 0, bulge: q }, { x: 0, y: 100, bulge: q }, { x: -100, y: 0, bulge: q }, { x: 0, y: -100, bulge: q }];
+  const c = g.closeSmooth.mergeSameArcs(four, true);
+  assert.equal(c.length, 2);
+  assert.ok(Math.abs(Math.abs(c[0].bulge) - 1) < 1e-9 && Math.abs(Math.abs(c[1].bulge) - 1) < 1e-9, 'dairə — iki yarım (bütöv dairə kimi saxlanır)');
+  // Açıq: iki 45° qövs bir 90° qövs olur.
+  const h = Math.tan(Math.PI / 16);
+  const open = [{ x: 100, y: 0, bulge: h }, { x: 100 * Math.SQRT1_2, y: 100 * Math.SQRT1_2, bulge: h }, { x: 0, y: 100 }];
+  const m = g.closeSmooth.mergeSameArcs(open, false);
+  assert.equal(m.length, 2);
+  assert.ok(Math.abs(m[0].bulge - q) < 1e-6);
+});
+
+test('«Все DXF» rəsm alətləri: obyekt düzəlişi fiqura keçir, ayarlar qalır', () => {
+  let seq = 100;
+  const newFigure = (c, from) => ({ id: ++seq, data: { ...(from?.data || {}), construction_type: 'custom', custom_contour: c.custom_contour }, transform: c.transform, color: from?.color || null });
+  const fig = { ...rectFigure(1, 100, 50, 200, 300), color: '#ff0000' };
+  fig.data.cut_tools = { outer: 't1' };
+  fig.data.custom_contour.polygons[0].outer[1].bulge = 0.4; // qövs saxlanmalıdır
+  const objs = g.link.figureLinkObjects([fig]);
+  assert.equal(objs.length, 1);
+  assert.equal(objs[0].figId, 1);
+  // Dəyişiklik yoxdursa fiqurlar eyni qalır.
+  assert.equal(g.link.syncLinkedFigures([fig], objs, objs, { newFigure }).figures.length, 1);
+  // Bir tilə alət (rəngləmə).
+  const painted = objs.map((o) => ({ ...o, points: o.points.map((p, i) => (i === 0 ? { ...p, tool: 't2' } : p)) }));
+  const r1 = g.link.syncLinkedFigures([fig], objs, painted, { newFigure });
+  const f1 = r1.figures[0];
+  assert.equal(f1.id, 1);
+  assert.equal(f1.color, '#ff0000');
+  assert.deepEqual(f1.data.cut_tools, { outer: 't1' });
+  const outer = f1.data.custom_contour.polygons[0].outer;
+  assert.equal(outer[0].tool, 't2');
+  assert.ok(outer.some((p) => Math.abs((p.bulge || 0) - 0.4) < 1e-9), 'qövs (bulge) qalır');
+  assert.ok(Math.abs(f1.transform.offsetX - 200) < 15 && Math.abs(f1.transform.offsetY - 300) < 15, 'yer dəyişmir');
+  // Yeni qapalı obyekt — yeni fiqur, obyektə figId verilir.
+  const extra = { id: 'n1', closed: true, points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }] };
+  const r2 = g.link.syncLinkedFigures(r1.figures, painted, [...painted, extra], { newFigure, base: f1 });
+  assert.equal(r2.figures.length, 2);
+  assert.equal(r2.objects.find((o) => o.id === 'n1').figId, r2.figures[1].id);
+  // Obyekt silinəndə fiqur da silinir.
+  const r3 = g.link.syncLinkedFigures(r2.figures, r2.objects, r2.objects.filter((o) => o.figId !== 1), { newFigure });
+  assert.equal(r3.figures.length, 1);
+  assert.notEqual(r3.figures[0].id, 1);
+});
+
+test('skrugleniye: «Скруглить все» təkrar — radius dəyişir, köhnə qövslər silinir', () => {
+  const rect = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 60 }, { x: 0, y: 60 }];
+  const r10 = g.shapes.filletAll(rect, true, 10);
+  assert.equal(r10.length, 8);
+  const r20 = g.shapes.filletAll(r10, true, 20);
+  assert.equal(r20.length, 8, 'yenə 8 nöqtə (qövs üstünə qövs yox)');
+  assert.ok(r20.some((p) => Math.abs(p.x - 20) < 1e-6 && Math.abs(p.y) < 1e-6), 'toxunma nöqtəsi 20 mm-də');
+  const back = g.shapes.unfilletAll(r20, true);
+  assert.equal(back.length, 4);
+  assert.ok(back.some((p) => Math.abs(p.x - 100) < 1e-6 && Math.abs(p.y - 60) < 1e-6), 'künc bərpa olunur');
+  // Yarımdairəli paz (paralel tərəflər) toxunulmur.
+  const slot = [{ x: 0, y: 0 }, { x: 100, y: 0, bulge: 1 }, { x: 100, y: 40 }, { x: 0, y: 40, bulge: 1 }];
+  assert.equal(g.shapes.unfilletAll(slot, true).length, 4);
+});
+
+test('kəsik dairə: 1/2 və 180° — yarımdairə bir qövslə; çərçivə — qövs-halqa', () => {
+  assert.equal(g.parseCirclePart('1/2'), 180);
+  assert.equal(g.parseCirclePart('180°'), 180);
+  assert.equal(g.parseCirclePart('3/4'), 270);
+  assert.equal(g.parseCirclePart('0,25'), 90);
+  assert.equal(g.parseCirclePart('360'), null);
+  assert.equal(g.parseCirclePart('abc'), null);
+  const circle = g.START_SHAPES.find((s) => s.id === 'circle');
+  const half = g.buildShape(circle, { d: 600 }, { fill: true, trunc: true, part: '1/2' });
+  const outer = half.data.custom_contour.polygons[0].outer;
+  assert.equal(outer.length, 2, 'yarımdairə: iki nöqtə, bir qövs');
+  assert.ok(Math.abs(outer[0].bulge - 1) < 1e-6);
+  assert.match(half.name, /1\/2/);
+  const deg = g.buildShape(circle, { d: 600 }, { fill: true, trunc: true, part: '180' });
+  assert.deepEqual(deg.data.custom_contour, half.data.custom_contour, '180° = 1/2');
+  const quarter = g.buildShape(circle, { d: 600 }, { fill: true, trunc: true, part: '1/4' });
+  assert.equal(quarter.data.custom_contour.polygons[0].outer.length, 3, 'sektor: mərkəz + qövs');
+  const ring = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2' });
+  const ro = ring.data.custom_contour.polygons[0].outer;
+  assert.equal(ro.length, 4);
+  assert.ok(ro[0].bulge > 0 && ro[2].bulge < 0, 'xarici və daxili qövs');
+  // DXF-də qövslər bulge ilə (bir neçə yüz nöqtə yox).
+  const dxf = g.buildDxf(half.data, []);
+  assert.match(dxf, /\n42\n1(\.0+)?\n/);
+  assert.ok((dxf.match(/VERTEX/g) || []).length <= 4);
 });

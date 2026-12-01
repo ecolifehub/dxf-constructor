@@ -100,6 +100,19 @@ export function pointsCenter(points) {
   return { x: (minX + maxX) / 2, y: (minY + maxY) / 2, minX, maxX, minY, maxY };
 }
 
+// Размеры правильного n-угольника с радиусом описанной окружности 1 и плоским
+// низом: ширина, высота, грань, диаметр. Для связанных полей «Грань / Ширина /
+// Высота» — меняют одно, остальные пересчитываются, фигура не растягивается.
+export function polygonUnit(sides) {
+  const n = Math.max(3, Math.min(64, Math.round(sides) || 6));
+  const xs = [], ys = [];
+  for (let i = 0; i < n; i++) {
+    const a = -Math.PI / 2 + Math.PI / n + (2 * Math.PI * i) / n;
+    xs.push(Math.cos(a)); ys.push(Math.sin(a));
+  }
+  return { w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys), s: 2 * Math.sin(Math.PI / n), d: 2 };
+}
+
 // Правильный многоугольник. От центра: радиус описанной окружности — до курсора,
 // одна вершина смотрит на курсор (так фигуру сразу и поворачивают). От угла:
 // многоугольник вписан в рамку протяжки (square — без растяжения).
@@ -177,9 +190,42 @@ export function filletVertex(points, closed, index, r) {
   return out;
 }
 
-// Все острые углы объекта (между прямыми рёбрами) скругляются радиусом r.
-export function filletAll(points, closed, r) {
+// Убрать скругления: дуга между двумя прямыми рёбрами, касательная к обоим
+// (так её делает «Скругление»), заменяется острым углом на пересечении рёбер.
+// Полукруги у паза (рёбра параллельны) и дуги рядом с дугами остаются.
+export function unfilletAll(points, closed) {
   let pts = (points || []).map(copyContourPoint);
+  const dirOf = (a, b) => { const l = Math.hypot(b.x - a.x, b.y - a.y); return l > 1e-9 ? { x: (b.x - a.x) / l, y: (b.y - a.y) / l } : null; };
+  const rot = (v, t) => ({ x: v.x * Math.cos(t) - v.y * Math.sin(t), y: v.x * Math.sin(t) + v.y * Math.cos(t) });
+  const near = (u, v) => u && v && u.x * v.x + u.y * v.y > Math.cos((1.5 * Math.PI) / 180);
+  for (let i = 0; i < pts.length; i++) {
+    const n = pts.length;
+    if (n < 4) break;
+    if (!closed && (i < 1 || i + 2 > n - 1)) continue;
+    const P = pts[(i - 1 + n) % n], A = pts[i], B = pts[(i + 1) % n], C = pts[(i + 2) % n];
+    const b = Number(A.bulge);
+    if (!b || Number(P.bulge) || Number(B.bulge)) continue;
+    const d = dirOf(A, B), e1 = dirOf(P, A), e2 = dirOf(B, C);
+    if (!d || !e1 || !e2) continue;
+    const sweep = 4 * Math.atan(b);
+    if (!near(rot(d, -sweep / 2), e1) || !near(rot(d, sweep / 2), e2)) continue;
+    const den = e1.x * e2.y - e1.y * e2.x;
+    if (Math.abs(den) < 1e-9) continue; // рёбра параллельны — это не скругление угла
+    const t = ((B.x - A.x) * e2.y - (B.y - A.y) * e2.x) / den;
+    const corner = { ...copyContourPoint(A), x: round(A.x + e1.x * t), y: round(A.y + e1.y * t) };
+    delete corner.bulge;
+    if (B.tool) corner.tool = B.tool; else delete corner.tool;
+    const bi = (i + 1) % n;
+    if (bi === 0) { pts = [...pts.slice(1, i), corner]; i = pts.length; }
+    else pts = [...pts.slice(0, i), corner, ...pts.slice(bi + 1)];
+  }
+  return pts;
+}
+
+// Все острые углы объекта (между прямыми рёбрами) скругляются радиусом r.
+// Прежние скругления сначала убираются — повторный вызов меняет радиус.
+export function filletAll(points, closed, r) {
+  let pts = unfilletAll(points, closed);
   for (let i = 0; i < pts.length; i++) {
     const next = filletVertex(pts, closed, i, r);
     if (next) {

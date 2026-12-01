@@ -1,6 +1,7 @@
 // Экспорт PLT (HPGL): тот же чертёж, что и DXF, записанный шагами плоттера.
 // Стандарт HPGL — 1 единица = 0,025 мм (40 единиц на 1 мм).
 import { buildDrawDxf, buildDxf, buildDxfMulti } from "./exportDxf";
+import { CUT_TOOLS } from "./cutTools";
 
 const UNITS_PER_MM = 40;
 // Наибольшее отклонение хорды от кривой, мм.
@@ -36,6 +37,7 @@ function parseDxfEntities(text) {
       continue;
     }
     if (!cur) continue;
+    if (code === "62" && !cur.inVertex) { cur.color = parseInt(value, 10) || 0; continue; }
     if (cur.heavy && !cur.inVertex && code !== "8" && code !== "70") continue;
     if (code === "8") { if (!cur.inVertex) cur.layer = parseInt(value, 10) || 0; }
     else if (code === "70") { if (!cur.inVertex) cur.closed = (parseInt(value, 10) & 1) === 1; }
@@ -143,10 +145,12 @@ function clipSegment(a, b, box) {
 
 // --- HPGL ------------------------------------------------------------------
 
-function dxfToHpgl(dxfText, { pens = "flat", cutSegments = [] } = {}) {
+function dxfToHpgl(dxfText, { pens = "flat", cutSegments = [], penOf = null } = {}) {
   const paths = [];
   for (const e of parseDxfEntities(dxfText)) {
-    const pen = pens === "pens" && e.layer === 1 ? 3 : 1;
+    // Контур с инструментом (цвет DXF) — перо инструмента; иначе как раньше.
+    const toolPen = e.color ? CUT_TOOLS.find((t) => t.aci === e.color)?.pen : null;
+    const pen = penOf ? penOf(e) : (toolPen || (pens === "pens" && e.layer === 1 ? 3 : 1));
     if (e.type === "CIRCLE") {
       const pts = circlePoints(e.cx, e.cy, e.r);
       if (pts.length) paths.push({ pen, pts, closed: true });
@@ -214,8 +218,10 @@ export function buildPltMulti(figures, activeHoles = [], activeIndex = 0, opts =
 }
 
 // Рисунок (режим «Рисование»): те же объекты, что уходят в DXF рисунка.
+// Перо — по инструменту ребра (цвет DXF → номер пера), без раскраски — перо 1.
 export function buildPltDraw(objects, opts = {}) {
-  return dxfToHpgl(buildDrawDxf(objects), { pens: opts.pens });
+  const penOf = (e) => CUT_TOOLS.find((t) => t.aci === e.color)?.pen || 1;
+  return dxfToHpgl(buildDrawDxf(objects, { layers: opts.layers }), { pens: opts.pens, penOf });
 }
 
 export function savePltFile(content, filename = "datasheet.plt") {

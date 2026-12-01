@@ -1,10 +1,11 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush } from "lucide-react";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
 import { evalNumber } from "@/lib/calc";
+import { CUT_TOOLS, cleanLayer } from "@/lib/cutTools";
 
 // Кнопка инструмента: значок и (если включено) короткое название рядом.
 // Полное описание — во всплывающей подсказке.
@@ -224,6 +225,44 @@ function ScalePanel({ box, count, onScale, onClose }) {
   );
 }
 
+// «Раскраска»: инструмент станка для рёбер. Щелчок по ребру — покрасить ребро,
+// Shift+щелчок — весь контур. Слой DXF у каждого инструмента свой.
+function PaintPanel({ tool, onTool, layers = {}, onLayers, count, onPaintSelected }) {
+  return (
+    <div className="relative h-0 w-full">
+      <div className="absolute left-full bottom-[-40px] ml-3 z-40 w-72 space-y-2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-md">
+        <div className="font-semibold">{tr("Раскраска рёбер по инструментам")}</div>
+        <p className="text-[10px] leading-snug text-zinc-500">{tr("Щелчок по ребру — покрасить ребро, Shift+щелчок — весь контур. В DXF каждый инструмент — свой слой и цвет, в PLT — своё перо.")}</p>
+        <div className="space-y-1">
+          {[...CUT_TOOLS, { id: null, hex: null, label: "Без инструмента", layer: "0" }].map((t) => (
+            <div key={t.id || "none"} className={`flex items-center gap-1.5 rounded px-1 py-0.5 ${tool === t.id ? "bg-zinc-100 ring-1 ring-zinc-400" : "hover:bg-zinc-50"}`}>
+              <button type="button" onClick={() => onTool(t.id)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left" aria-pressed={tool === t.id}>
+                <span className="h-3.5 w-3.5 shrink-0 rounded-sm border border-zinc-300" style={{ background: t.hex || "#fff" }} />
+                <span className="truncate">{tr(t.label)}</span>
+                {t.pen && <span className="text-[10px] text-zinc-400">{tr("перо {0}", t.pen)}</span>}
+              </button>
+              {t.id ? (
+                <input
+                  aria-label={tr("Слой DXF: {0}", tr(t.label))}
+                  title={tr("Имя слоя в DXF (латиница)")}
+                  value={layers[t.id] ?? t.layer}
+                  onChange={(e) => onLayers?.({ ...layers, [t.id]: cleanLayer(e.target.value) || "" })}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  className="w-20 rounded border border-zinc-300 px-1 py-0.5 text-right font-mono text-[10px]"
+                />
+              ) : <span className="w-20 text-right font-mono text-[10px] text-zinc-400">0</span>}
+            </div>
+          ))}
+        </div>
+        <button type="button" disabled={!count} onClick={onPaintSelected}
+          className="w-full rounded bg-zinc-900 px-2 py-1 text-[11px] text-white hover:bg-zinc-800 disabled:opacity-40">
+          {count ? tr("Покрасить выделенные ({0})", count) : tr("Выделите объекты, чтобы покрасить их целиком")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // «Объединить»: слить контуры в один (внутренние линии удаляются) или только
 // убрать наложенные линии (внутренние остаются — для подготовки к резке).
 function UnionPanel({ count, onUnion, onRemoveOverlaps, onClose }) {
@@ -336,6 +375,11 @@ export default function ContourDrawToolbar({
   onOffsetScopeChange,
   onUnion,
   onRemoveOverlaps,
+  paintTool = "t1",
+  onPaintTool,
+  toolLayers = {},
+  onToolLayers,
+  onPaintSelected,
   onCloseSmooth,
   closeCount = 0,
   openCount = 0,
@@ -347,6 +391,10 @@ export default function ContourDrawToolbar({
   onRedo,
   canUndo = false,
   canRedo = false,
+  // «Все DXF»: только фигуры (каждая сразу — новая фигура листа) и удаление.
+  shapesOnly = false,
+  // «Все DXF»: открытие панели (выравнивание, масштаб…) включает правку контуров.
+  onPanel,
 }) {
   const [alignOpen, setAlignOpen] = useState(false);
   const [scaleOpen, setScaleOpen] = useState(false);
@@ -416,6 +464,7 @@ export default function ContourDrawToolbar({
         active={drawTool === "select"}
         onClick={() => onToolChange?.("select")}
       />
+      {!shapesOnly && (<>
       <ToolButton
         icon={Disc}
         name={tr("Вершины")}
@@ -457,6 +506,18 @@ export default function ContourDrawToolbar({
         active={drawTool === "cut"}
         onClick={() => onToolChange?.("cut")}
       />
+      {onPaintTool && (
+        <ToolButton
+          icon={Paintbrush}
+          name={tr("Раскраска")}
+          label={tr("Раскраска рёбер по инструментам станка (рез, гравировка, надрез…)")}
+          active={drawTool === "paint"}
+          onClick={() => onToolChange?.("paint")}
+        />
+      )}
+      {drawTool === "paint" && onPaintTool && (
+        <PaintPanel tool={paintTool} onTool={onPaintTool} layers={toolLayers} onLayers={onToolLayers} count={closeCount} onPaintSelected={onPaintSelected} />
+      )}
       <ToolButton
         icon={Divide}
         name={tr("Разделить")}
@@ -478,6 +539,7 @@ export default function ContourDrawToolbar({
         active={showDims}
         onClick={onToggleDims}
       />
+      </>)}
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
       <ToolButton
         icon={Square}
@@ -520,6 +582,7 @@ export default function ContourDrawToolbar({
           )}
         </ToolOptions>
       )}
+      {!shapesOnly && (<>
       <ToolButton
         icon={Spline}
         name={tr("Дуга")}
@@ -547,7 +610,7 @@ export default function ContourDrawToolbar({
         name={tr("Выравнивание")}
         label={tr("Выравнивание: выровнять и распределить выделенные, выпрямить перекошенные")}
         active={alignOpen}
-        onClick={() => { setAlignOpen((v) => !v); setScaleOpen(false); setCloseOpen(false); }}
+        onClick={() => { onPanel?.(); setAlignOpen((v) => !v); setScaleOpen(false); setCloseOpen(false); }}
       />
       {alignOpen && <AlignPanel onAlign={onAlign} onDistribute={onDistribute} onStraighten={onStraighten} onClose={() => setAlignOpen(false)} />}
       <ToolButton
@@ -555,7 +618,7 @@ export default function ContourDrawToolbar({
         name={tr("Масштаб")}
         label={tr("Масштаб: увеличить или уменьшить выделенные объекты (без выделения — весь рисунок) в заданное число раз или до нужного размера")}
         active={scaleOpen}
-        onClick={() => { setScaleOpen((v) => !v); setAlignOpen(false); setCloseOpen(false); }}
+        onClick={() => { onPanel?.(); setScaleOpen((v) => !v); setAlignOpen(false); setCloseOpen(false); }}
       />
       {scaleOpen && <ScalePanel box={scaleBox} count={scaleCount} onScale={onScale} onClose={() => setScaleOpen(false)} />}
       <ToolButton
@@ -563,7 +626,7 @@ export default function ContourDrawToolbar({
         name={tr("Объединить")}
         label={tr("Объединить: контуры в один или только убрать наложенные линии")}
         active={unionOpen}
-        onClick={() => { setUnionOpen((v) => !v); setAlignOpen(false); setScaleOpen(false); setCloseOpen(false); }}
+        onClick={() => { onPanel?.(); setUnionOpen((v) => !v); setAlignOpen(false); setScaleOpen(false); setCloseOpen(false); }}
       />
       {unionOpen && <UnionPanel count={closeCount} onUnion={onUnion} onRemoveOverlaps={onRemoveOverlaps} onClose={() => setUnionOpen(false)} />}
       {onCloseSmooth && (
@@ -572,13 +635,14 @@ export default function ContourDrawToolbar({
           name={tr("Замкнуть")}
           label={tr("Замкнуть и сгладить: сшить куски, замкнуть контур, мелкие отрезки на окружности — в цельные дуги")}
           active={closeOpen}
-          onClick={() => { setCloseOpen((v) => !v); setAlignOpen(false); setScaleOpen(false); setUnionOpen(false); }}
+          onClick={() => { onPanel?.(); setCloseOpen((v) => !v); setAlignOpen(false); setScaleOpen(false); setUnionOpen(false); }}
         />
       )}
       {closeOpen && <ClosePanel count={closeCount} openCount={openCount} onApply={onCloseSmooth} onClose={() => setCloseOpen(false)} />}
+      </>)}
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
-      <ToolButton icon={Trash2} name={tr("Удалить")} label={tr("Удалить выбранный объект")} onClick={onDeleteObject} disabled={!hasSelection} />
-      <ToolButton icon={Eraser} name={tr("Очистить всё")} label={tr("Очистить всё")} onClick={onClear} />
+      <ToolButton icon={Trash2} name={tr("Удалить")} label={shapesOnly ? tr("Удалить выделенные фигуры") : tr("Удалить выбранный объект")} onClick={onDeleteObject} disabled={!hasSelection} />
+      {!shapesOnly && <ToolButton icon={Eraser} name={tr("Очистить всё")} label={tr("Очистить всё")} onClick={onClear} />}
     </div>
     </ToolNamesContext.Provider>
   );

@@ -6,6 +6,7 @@ import { getContours, roundedContourPoints } from "./dxfHoles";
 import { getFullCircle } from "./contourArcs";
 import { ellipseAxes, ellipseAxisPoints, ellipsePolyline } from "./drawEllipse";
 import { fitCurve } from "./fitCurve";
+import { cutTool, cutToolLayer, figureTool, getToolPrefs, hasFigureTools, orderCutEntities, splitByTool } from "./cutTools";
 import { computeFigurePieces } from "./figurePieces";
 import { computeFigureExport } from "./figureExport";
 
@@ -100,8 +101,9 @@ const fmtExact = (n) => (Math.round(n * 1e9) / 1e9).toString();
 // Полилиния — POLYLINE + VERTEX (дуги — bulge, код 42) + SEQEND.
 export const DXF_HEADER = `0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
 
-function polylineR12(pts, closed = true, layer = 0) {
-  let s = `0\nPOLYLINE\n8\n${layer}\n66\n1\n10\n0\n20\n0\n30\n0\n70\n${closed ? 1 : 0}\n`;
+function polylineR12(pts, closed = true, layer = 0, color = null) {
+  const c = color ? `62\n${color}\n` : "";
+  let s = `0\nPOLYLINE\n8\n${layer}\n${c}66\n1\n10\n0\n20\n0\n30\n0\n70\n${closed ? 1 : 0}\n`;
   for (const p of pts) {
     s += `0\nVERTEX\n8\n${layer}\n10\n${fmt(p.x)}\n20\n${fmt(p.y)}\n30\n0\n`;
     const b = Number(p.bulge) || 0;
@@ -110,8 +112,8 @@ function polylineR12(pts, closed = true, layer = 0) {
   return s + `0\nSEQEND\n8\n${layer}\n`;
 }
 
-function lwpolyline(pts, closed = true, layer = 0) {
-  return polylineR12(pts.map((p) => ({ x: p.x, y: p.y })), closed, layer);
+function lwpolyline(pts, closed = true, layer = 0, color = null) {
+  return polylineR12(pts.map((p) => ({ x: p.x, y: p.y })), closed, layer, color);
 }
 
 function roundedLwpolyline(verts, radius, layer = 0) {
@@ -147,15 +149,15 @@ function roundedLwpolyline(verts, radius, layer = 0) {
   return polylineR12(pts.map((p, k) => ({ x: p.x, y: p.y, bulge: bulges[k] })), true, layer);
 }
 
-function circle(cx, cy, r, layer = 0) {
-  return `0\nCIRCLE\n8\n${layer}\n10\n${fmt(cx)}\n20\n${fmt(cy)}\n40\n${fmt(r)}\n`;
+function circle(cx, cy, r, layer = 0, color = null) {
+  return `0\nCIRCLE\n8\n${layer}\n${color ? `62\n${color}\n` : ""}10\n${fmt(cx)}\n20\n${fmt(cy)}\n40\n${fmt(r)}\n`;
 }
 
 // Эллипса в R12 нет: он уходит цельной кривой из нескольких дуг (точность
 // 0,01 мм), а не набором отрезков.
-function ellipseEntity(points, layer = 0) {
+function ellipseEntity(points, layer = 0, color = null) {
   const dense = ellipsePolyline(points, 720);
-  if (dense.length >= 8) return polylineR12(fitCurve(dense, { tol: 0.01, closed: true, cornerDeg: 179 }), true, layer);
+  if (dense.length >= 8) return polylineR12(fitCurve(dense, { tol: 0.01, closed: true, cornerDeg: 179 }), true, layer, color);
   return ellipseEntityR2000(points, layer);
 }
 
@@ -178,16 +180,18 @@ function bulgeLwpolyline(pts, closed = true, layer = 0) {
 
 // Контур произвольной формы: окружность уходит отдельной сущностью CIRCLE,
 // дуги сохраняются как дуги, прямые рёбра — обычной полилинией.
-function contourEntity(points, closed = true, layer = 0) {
+function contourEntity(points, closed = true, layer = 0, color = null) {
   const pts = points || [];
-  const full = getFullCircle(pts);
-  if (full) return circle(full.cx, full.cy, full.r, layer);
-  if (pts.some((p) => Number(p.bulge))) return bulgeLwpolyline(pts, closed, layer);
-  return lwpolyline(pts, closed, layer);
+  const full = closed ? getFullCircle(pts) : null;
+  if (full) return circle(full.cx, full.cy, full.r, layer, color);
+  return polylineR12(pts, closed, layer, color);
 }
 
 export function buildDxf(data, holes = [], splitOpts = null) {
-  if (splitOpts && Array.isArray(splitOpts.cutLines) && splitOpts.cutLines.length) {
+  const split = splitOpts && Array.isArray(splitOpts.cutLines) && splitOpts.cutLines.length;
+  // Инструменты по контурам (режим DXF): контуры — как на экране, слои и порядок резки.
+  if (!split && hasFigureTools(data)) return buildDxfMulti([{ data, transform: {}, exportState: {} }], holes, 0);
+  if (split) {
     const allPieces = buildSplitPieces(data, splitOpts.cutLines, holes || [], Number(splitOpts.gap) || 0, splitOpts.jointOpts, splitOpts.optimizeOpts);
     if (allPieces && allPieces.length) {
       const transforms = Array.isArray(splitOpts.pieceTransforms) ? splitOpts.pieceTransforms : [];
@@ -195,14 +199,15 @@ export function buildDxf(data, holes = [], splitOpts = null) {
         ? new Set(splitOpts.selectedIndices)
         : new Set(transforms.map((_, i) => i));
       const hidden = new Set(Array.isArray(splitOpts.hiddenPieces) ? splitOpts.hiddenPieces : []);
-      let splitEntities = "";
+      const splitParts = [];
       const emitPiece = (piece, t) => {
         const tp = t ? transformPiece(piece, t) : piece;
         const pts = tp.points || tp.outer;
         if (!pts || pts.length < 3) return;
-        splitEntities += lwpolyline(pts, true, 0);
-        for (const ih of (tp.innerHoles || [])) splitEntities += lwpolyline(ih, true, 0);
-        for (const h of (tp.holes || [])) splitEntities += circle(h.cx, h.cy, h.r, 1);
+        const o = cutLayer(data, "outer", 0), n = cutLayer(data, "inner", 0), hl = cutLayer(data, "holes", 1);
+        splitParts.push({ tool: o.tool, role: "outer", text: lwpolyline(pts, true, o.layer, o.color) });
+        for (const ih of (tp.innerHoles || [])) splitParts.push({ tool: n.tool, role: "inner", text: lwpolyline(ih, true, n.layer, n.color) });
+        for (const h of (tp.holes || [])) splitParts.push({ tool: hl.tool, role: "holes", text: circle(h.cx, h.cy, h.r, hl.layer, hl.color) });
       };
       // base pieces
       for (let i = 0; i < allPieces.length; i++) {
@@ -217,6 +222,7 @@ export function buildDxf(data, holes = [], splitOpts = null) {
         emitPiece(allPieces[ct.copyOf], ct);
       }
       const header = DXF_HEADER;
+      const splitEntities = orderCutEntities(splitParts).map((e) => e.text).join("");
       const body = `0\nSECTION\n2\nENTITIES\n${splitEntities}0\nENDSEC\n`;
       return header + body + `0\nEOF\n`;
     }
@@ -402,14 +408,40 @@ function figureEntities(data, t, entities = "") {
   return entities;
 }
 
+// Слой и цвет контура фигуры: инструмент (режим DXF) или прежний слой.
+function cutLayer(data, role, baseLayer) {
+  const tool = figureTool(data, role);
+  if (!tool) return { tool: null, layer: baseLayer, color: null };
+  return { tool, layer: cutToolLayer(tool, getToolPrefs().layers), color: cutTool(tool).aci };
+}
+
 export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
-  let entities = "";
+  // Записи собираются со своим инструментом: файл пишется в порядке резки.
+  const parts = [];
+  const push = (data, role, baseLayer, make) => {
+    const c = cutLayer(data, role, baseLayer);
+    parts.push({ tool: c.tool, role, text: make(c.layer, c.color) });
+  };
   // Экран и DXF оба с осью Y вверх, поэтому координаты идут без переворота.
   // Поворот и перенос направление дуги не меняют.
   const dxfPt = (p, t) => {
     const out = transformPt(p, t);
     if (Number(p.bulge)) out.bulge = Number(p.bulge);
     return out;
+  };
+  const emitPiece = (data, pt, t) => {
+    const pts = pt.points || pt.outer;
+    if (!pts || pts.length < 3) return;
+    const transformedPts = pts.map((p) => dxfPt(p, t));
+    push(data, "outer", 0, (layer, color) => lwpolyline(transformedPts, true, layer, color));
+    for (const ih of (pt.innerHoles || [])) {
+      const ring = ih.map((p) => dxfPt(p, t));
+      push(data, "inner", 0, (layer, color) => lwpolyline(ring, true, layer, color));
+    }
+    for (const h of (pt.holes || [])) {
+      const center = dxfPt({ x: h.cx, y: h.cy }, t);
+      push(data, "holes", 1, (layer, color) => circle(center.x, center.y, h.r, layer, color));
+    }
   };
   for (let fi = 0; fi < figures.length; fi++) {
     const f = figures[fi];
@@ -427,37 +459,14 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
         const figHidden = new Set(es.hiddenPieces || []);
         for (let i = 0; i < pieces.length; i++) {
           if (figHidden.has(i)) continue;
-          const piece = pieces[i];
           const pieceT = transforms[i] || null;
-          const pt = pieceT ? transformPiece(piece, pieceT) : piece;
-          const pts = pt.points || pt.outer;
-          if (!pts || pts.length < 3) continue;
-          const transformedPts = pts.map((p) => dxfPt(p, t));
-          entities += lwpolyline(transformedPts, true, 0);
-          for (const ih of (pt.innerHoles || [])) {
-            entities += lwpolyline(ih.map((p) => dxfPt(p, t)), true, 0);
-          }
-          for (const h of (pt.holes || [])) {
-            const center = dxfPt({ x: h.cx, y: h.cy }, t);
-            entities += circle(center.x, center.y, h.r, 1);
-          }
+          emitPiece(data, pieceT ? transformPiece(pieces[i], pieceT) : pieces[i], t);
         }
         // copies: transforms beyond pieces.length with copyOf field
         for (let i = pieces.length; i < transforms.length; i++) {
           const ct = transforms[i];
           if (!ct || ct.copyOf == null || ct.copyOf >= pieces.length) continue;
-          const pt = transformPiece(pieces[ct.copyOf], ct);
-          const pts = pt.points || pt.outer;
-          if (!pts || pts.length < 3) continue;
-          const transformedPts = pts.map((p) => dxfPt(p, t));
-          entities += lwpolyline(transformedPts, true, 0);
-          for (const ih of (pt.innerHoles || [])) {
-            entities += lwpolyline(ih.map((p) => dxfPt(p, t)), true, 0);
-          }
-          for (const h of (pt.holes || [])) {
-            const center = dxfPt({ x: h.cx, y: h.cy }, t);
-            entities += circle(center.x, center.y, h.r, 1);
-          }
+          emitPiece(data, transformPiece(pieces[ct.copyOf], ct), t);
         }
         drawn = true;
       }
@@ -466,27 +475,38 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
     if (!drawn) {
       const contours = getContours(data, true);
       for (const c of contours) {
-        const layer = c.role === "inner" ? 2 : 0;
+        const role = c.role === "inner" ? "inner" : "outer";
+        const base = c.role === "inner" ? 2 : 0;
         if (c.kind === "circle") {
           const center = dxfPt({ x: c.cx, y: c.cy }, t);
-          entities += circle(center.x, center.y, c.r, layer);
+          push(data, role, base, (layer, color) => circle(center.x, center.y, c.r, layer, color));
         } else if (c.ellipse) {
           const axisPts = ellipseAxisPoints(0, 0, c.ellipse.rx, c.ellipse.ry).map((p) => dxfPt(p, t));
-          entities += ellipseEntity(axisPts, layer);
+          push(data, role, base, (layer, color) => ellipseEntity(axisPts, layer, color));
         } else if (c.points) {
           const basePts = (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
-          const pts = basePts.map((p) => dxfPt(p, t));
-          entities += contourEntity(pts, c.closed !== false, layer);
+          if (basePts.some((p) => p && p.tool)) {
+            // Рёбра со своими инструментами: каждый кусок — свой слой и цвет.
+            for (const run of splitByTool({ points: basePts, closed: c.closed !== false })) {
+              const pts = run.points.map((p) => dxfPt(p, t));
+              if (!run.tool) { push(data, role, base, (layer, color) => contourEntity(pts, run.closed, layer, color)); continue; }
+              parts.push({ tool: run.tool, role, text: contourEntity(pts, run.closed, cutToolLayer(run.tool, getToolPrefs().layers), cutTool(run.tool).aci) });
+            }
+          } else {
+            const pts = basePts.map((p) => dxfPt(p, t));
+            push(data, role, base, (layer, color) => contourEntity(pts, c.closed !== false, layer, color));
+          }
         }
       }
       // Активная фигура отдаёт отверстия из панели, остальные считаются по их настройкам.
       const figureHoles = fi === activeIndex ? activeHoles : computeFigureExport(data, es).holes;
       for (const h of figureHoles || []) {
         const center = dxfPt({ x: h.cx, y: h.cy }, t);
-        entities += circle(center.x, center.y, h.r, 1);
+        push(data, "holes", 1, (layer, color) => circle(center.x, center.y, h.r, layer, color));
       }
     }
   }
+  const entities = orderCutEntities(parts).map((e) => e.text).join("");
   const header = DXF_HEADER;
   const body = `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n`;
   return header + body + `0\nEOF\n`;
@@ -494,26 +514,33 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
 
 // Режим рисования: DXF собирается из независимых контуров и отрезков — всё
 // видимое как есть, независимо от того, из какого макета объект пришёл.
-export function buildDrawDxf(objects = []) {
+// layers — свои имена слоёв инструментов { t1: "LASER" }; без раскраски — слой 0.
+export function buildDrawDxf(objects = [], { layers = {} } = {}) {
   let entities = "";
+  const layerOf = (tool) => (tool ? cutToolLayer(tool, layers) : 0);
+  const colorOf = (tool) => (tool ? cutTool(tool)?.aci : null);
   for (const o of objects) {
     if (!o || o.hidden) continue;
-    // Эллипс уходит настоящей кривой, а не ломаной из отрезков.
+    // Эллипс — несколько дуг; инструмент — как у первой точки.
     if (o.ellipse) {
-      entities += ellipseEntity(o.points || [], 0);
+      const tool = (o.points || [])[0]?.tool || null;
+      entities += ellipseEntity(o.points || [], layerOf(tool), colorOf(tool));
       continue;
     }
     const pts = o.points || [];
     if (pts.length < 2) continue;
-    entities += contourEntity(pts, o.closed !== false, 0);
+    // Рёбра разных инструментов — отдельными кусками в своих слоях.
+    for (const run of splitByTool({ ...o, closed: o.closed !== false })) {
+      entities += contourEntity(run.points, run.closed, layerOf(run.tool), colorOf(run.tool));
+    }
   }
   const header = DXF_HEADER;
   const body = `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n`;
   return header + body + `0\nEOF\n`;
 }
 
-export function exportDrawObjects(objects = [], filename = "datasheet.dxf") {
-  const blob = new Blob([buildDrawDxf(objects)], { type: "application/dxf" });
+export function exportDrawObjects(objects = [], filename = "datasheet.dxf", opts = {}) {
+  const blob = new Blob([buildDrawDxf(objects, opts)], { type: "application/dxf" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

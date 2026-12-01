@@ -127,7 +127,8 @@ export function getContours(data, raw = false) {
     // окружностью — и в 3D-модели, и в рисовании, и в экспорте она остаётся
     // одной сплошной линией без вершин и отрезков.
     const ring = (points, role, regionIndex) => {
-      const circle = detectCircle(points);
+      // Покрашенные рёбра (свои инструменты) — контуром, иначе цвет потерялся бы.
+      const circle = (points || []).some((q) => q && q.tool) ? null : detectCircle(points);
       if (circle) return { kind: 'circle', cx: circle.cx, cy: circle.cy, r: circle.r, closed: true, role, regionIndex };
       return { kind: 'polyline', points: raw ? (points || []) : tessellateContour(points || []), closed: true, role, regionIndex };
     };

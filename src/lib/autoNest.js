@@ -7,7 +7,6 @@ const edges = (ring) => ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length] 
 const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 const intersects = (e1, e2) => cross(e1.a, e1.b, e2.a) * cross(e1.a, e1.b, e2.b) < -EPS && cross(e2.a, e2.b, e1.a) * cross(e2.a, e2.b, e1.b) < -EPS;
 const onRing = (p, ring) => edges(ring).some((e) => segmentDistance(p, e.a, e.b) <= EPS);
-const inMaterial = (p, regions) => regions.some((r) => (contains(p, r.outer) || onRing(p, r.outer)) && !(r.holes || []).some((h) => contains(p, h) && !onRing(p, h)));
 const targetEdges = (regions) => regions.flatMap((r) => [r.outer, ...(r.holes || [])].flatMap(edges));
 const rotate = (p, angle) => {
   const a = angle * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
@@ -18,60 +17,299 @@ const bounds = (regions) => {
   const points = regions.flatMap((r) => r.outer);
   return points.reduce((b, p) => ({ minX: Math.min(b.minX, p.x), maxX: Math.max(b.maxX, p.x), minY: Math.min(b.minY, p.y), maxY: Math.max(b.maxY, p.y) }), { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity });
 };
-function fits(candidate, target, boundaries) {
+const ringBox = (ring) => ring.reduce((b, p) => ({ minX: Math.min(b.minX, p.x), maxX: Math.max(b.maxX, p.x), minY: Math.min(b.minY, p.y), maxY: Math.max(b.maxY, p.y) }), { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity });
+const inBox = (p, b) => p.x >= b.minX - EPS && p.x <= b.maxX + EPS && p.y >= b.minY - EPS && p.y <= b.maxY + EPS;
+
+// Основа, подготовленная к быстрым проверкам: у вырезов (в т.ч. уже
+// разложенных деталей) — габариты, рёбра — в сетке. При раскладке «по очереди»
+// вырезов сотни, а проверять нужно только соседние.
+export function prepTarget(regions) {
+  const regs = regions.map((r) => ({
+    outer: r.outer,
+    box: ringBox(r.outer),
+    holes: (r.holes || []).map((h) => ({ ring: h, box: ringBox(h) })),
+  }));
+  const all = targetEdges(regions);
+  const tb = ringBox(regions.flatMap((r) => r.outer));
+  const cell = Math.max((tb.maxX - tb.minX) / 64, (tb.maxY - tb.minY) / 64, 1);
+  const grid = new Map();
+  const keysOf = (b) => {
+    const out = [];
+    for (let i = Math.floor(b.minX / cell); i <= Math.floor(b.maxX / cell); i++) {
+      for (let j = Math.floor(b.minY / cell); j <= Math.floor(b.maxY / cell); j++) out.push(`${i},${j}`);
+    }
+    return out;
+  };
+  for (const e of all) {
+    const b = { minX: Math.min(e.a.x, e.b.x), maxX: Math.max(e.a.x, e.b.x), minY: Math.min(e.a.y, e.b.y), maxY: Math.max(e.a.y, e.b.y) };
+    for (const k of keysOf(b)) (grid.get(k) || grid.set(k, []).get(k)).push(e);
+  }
+  return {
+    regions: regs,
+    near(b) {
+      const set = new Set();
+      for (const k of keysOf(b)) for (const e of grid.get(k) || []) set.add(e);
+      return set;
+    },
+  };
+}
+const inMaterialP = (p, prep) => prep.regions.some((r) => inBox(p, r.box) && (contains(p, r.outer) || onRing(p, r.outer))
+  && !r.holes.some((h) => inBox(p, h.box) && contains(p, h.ring) && !onRing(p, h.ring)));
+
+function fits(candidate, prep, gap = 0) {
+  const cb = bounds(candidate);
+  const nearEdges = [...prep.near(gap > 0 ? { minX: cb.minX - gap, maxX: cb.maxX + gap, minY: cb.minY - gap, maxY: cb.maxY + gap } : cb)];
   for (const region of candidate) {
-    for (const p of region.outer) if (!inMaterial(p, target)) return false;
+    for (const p of region.outer) if (!inMaterialP(p, prep)) return false;
     for (const edge of edges(region.outer)) {
       const mid = { x: (edge.a.x + edge.b.x) / 2, y: (edge.a.y + edge.b.y) / 2 };
-      if (!inMaterial(mid, target) || boundaries.some((boundary) => intersects(edge, boundary))) return false;
+      if (!inMaterialP(mid, prep) || nearEdges.some((boundary) => intersects(edge, boundary))) return false;
+    }
+    // Зазор до краёв основы и вырезов (в т.ч. уже разложенных деталей).
+    if (gap > 0) {
+      const lim = gap - SLACK;
+      for (const e of edges(region.outer)) for (const t of nearEdges) {
+        if (!boxesMeet(edgeBox(e), edgeBox(t), gap)) continue;
+        if (segmentDistance(e.a, t.a, t.b) < lim || segmentDistance(e.b, t.a, t.b) < lim
+          || segmentDistance(t.a, e.a, e.b) < lim || segmentDistance(t.b, e.a, e.b) < lim) return false;
+      }
+    }
+    // Вырез основы целиком внутри детали (рёбра не пересекаются) — тоже нельзя.
+    for (const r of prep.regions) for (const h of r.holes) {
+      if (h.box.minX >= cb.minX && h.box.maxX <= cb.maxX && h.box.minY >= cb.minY && h.box.maxY <= cb.maxY && contains(h.ring[0], region.outer)) return false;
+    }
+  }
+  return true;
+}
+// Уже размещённые детали: сетка по габаритам — проверка соседей, а не всех.
+function makePlaced(cell) {
+  const grid = new Map();
+  const items = [];
+  const keys = (b) => {
+    const out = [];
+    for (let i = Math.floor(b.minX / cell); i <= Math.floor(b.maxX / cell); i++) {
+      for (let j = Math.floor(b.minY / cell); j <= Math.floor(b.maxY / cell); j++) out.push(`${i},${j}`);
+    }
+    return out;
+  };
+  return {
+    items,
+    add(item) {
+      items.push(item);
+      for (const k of keys(item.bounds)) (grid.get(k) || grid.set(k, []).get(k)).push(item);
+    },
+    near(b, pad) {
+      const seen = new Set();
+      for (const k of keys({ minX: b.minX - pad, maxX: b.maxX + pad, minY: b.minY - pad, maxY: b.maxY + pad })) {
+        for (const it of grid.get(k) || []) seen.add(it);
+      }
+      return [...seen];
+    },
+  };
+}
+
+const center = (ring) => ({ x: ring.reduce((t, p) => t + p.x, 0) / ring.length, y: ring.reduce((t, p) => t + p.y, 0) / ring.length });
+const edgeBox = (e) => ({ minX: Math.min(e.a.x, e.b.x), maxX: Math.max(e.a.x, e.b.x), minY: Math.min(e.a.y, e.b.y), maxY: Math.max(e.a.y, e.b.y) });
+const boxesMeet = (a, b, pad) => !(a.maxX + pad < b.minX || b.maxX + pad < a.minX || a.maxY + pad < b.minY || b.maxY + pad < a.minY);
+// Зазор: детали ближе на эту долю мм — уже касание (погрешность сдвигов).
+const SLACK = 1e-4;
+// Два контура не пересекаются, не вложены и (gap > 0) стоят не ближе gap.
+// Проверяются только рёбра в зоне встречи — у соседей это одна сторона.
+function ringsClear(A, B, gap) {
+  const ab = ringBox(A), bb = ringBox(B);
+  if (!boxesMeet(ab, bb, gap)) return true;
+  const zone = { minX: Math.max(ab.minX, bb.minX) - gap, maxX: Math.min(ab.maxX, bb.maxX) + gap, minY: Math.max(ab.minY, bb.minY) - gap, maxY: Math.min(ab.maxY, bb.maxY) + gap };
+  const ea = edges(A).filter((e) => boxesMeet(edgeBox(e), zone, gap));
+  const eb = edges(B).filter((e) => boxesMeet(edgeBox(e), zone, gap));
+  if (ea.some((x) => eb.some((y) => intersects(x, y)))) return false;
+  if (contains(A[0], B) || contains(B[0], A)) return false;
+  // Общие углы и рёбра (зазор 0): деталь внутри другой видна по центру.
+  const ca = center(A), cb = center(B);
+  if ((contains(ca, B) && !onRing(ca, B)) || (contains(cb, A) && !onRing(cb, A))) return false;
+  if (gap > 0) {
+    const lim = gap - SLACK;
+    for (const x of ea) for (const y of eb) {
+      if (!boxesMeet(edgeBox(x), edgeBox(y), gap)) continue;
+      if (segmentDistance(x.a, y.a, y.b) < lim || segmentDistance(x.b, y.a, y.b) < lim
+        || segmentDistance(y.a, x.a, x.b) < lim || segmentDistance(y.b, x.a, x.b) < lim) return false;
     }
   }
   return true;
 }
 function overlaps(candidate, placed, clearance) {
   const cb = bounds(candidate);
-  return placed.some((item) => {
-    const b = item.bounds;
-    if (cb.maxX + clearance <= b.minX || b.maxX + clearance <= cb.minX || cb.maxY + clearance <= b.minY || b.maxY + clearance <= cb.minY) return false;
-    for (const a of candidate) for (const p of item.regions) {
-      if (edges(a.outer).some((ea) => edges(p.outer).some((eb) => intersects(ea, eb)))) return true;
-      if (contains(a.outer[0], p.outer) || contains(p.outer[0], a.outer)) return true;
-    }
-    return clearance > 0;
+  return placed.near(cb, clearance).some((item) => {
+    if (!boxesMeet(cb, item.bounds, clearance)) return false;
+    return candidate.some((a) => item.regions.some((p) => !ringsClear(a.outer, p.outer, clearance)));
   });
 }
-function candidatesFor(source, targetBounds, gap, angles) {
+const shiftRing = (ring, dx, dy) => ring.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+// Решётка для плотной раскладки (соты для шестигранника, «шахматка» для
+// кругов): ряд с шагом dx, следующий ряд сдвинут на sx и поднят на dy.
+// Ищется решётка с наименьшей площадью на деталь dx·dy.
+const latticeCache = new WeakMap();
+function latticeFor(source, angle, gap) {
+  let byKey = latticeCache.get(source);
+  if (!byKey) latticeCache.set(source, (byKey = new Map()));
+  const key = `${angle}|${gap}`;
+  if (byKey.has(key)) return byKey.get(key);
+  const rings = transformed(source, angle).map((r) => r.outer);
+  const b = bounds(transformed(source, angle));
+  const W = b.maxX - b.minX, H = b.maxY - b.minY;
+  const clearAt = (dx, dy) => rings.every((a) => rings.every((c) => ringsClear(a, shiftRing(c, dx, dy), gap)));
+  const latticeClear = (dx, sx, dy) => {
+    for (let j = -2; j <= 2; j++) for (let k = -3; k <= 3; k++) {
+      if (j === 0 && k === 0) continue;
+      const ox = k * dx + j * sx, oy = j * dy;
+      if (Math.abs(ox) >= W + gap || Math.abs(oy) >= H + gap) continue;
+      if (!clearAt(ox, oy)) return false;
+    }
+    return true;
+  };
+  // Наименьшее t в [lo, hi], при котором ok(t) (hi — заведомо подходит).
+  const least = (ok, lo, hi) => {
+    if (ok(lo)) return lo;
+    for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; if (ok(m)) hi = m; else lo = m; }
+    return hi + 1e-3;
+  };
+  const grid = { dx: W + gap, sx: 0, dy: H + gap };
+  let best = grid;
+  const tryShift = (sx) => {
+    const dy = least((t) => clearAt(sx, t), 0, H + gap);
+    if (!(dy > 1e-6)) return;
+    const dx = least((t) => latticeClear(t, sx, dy), Math.max(sx, dy > H + gap - 1e-6 ? 0 : sx), Math.max(W + gap, sx + W + gap));
+    if (!latticeClear(dx, sx, dy)) return;
+    if (dx * dy < best.dx * best.dy - 1e-6) best = { dx, sx: sx % dx, dy };
+  };
+  const span = W + gap, N = 16;
+  if (W > 0 && H > 0) {
+    for (let i = 1; i < N; i++) tryShift((span * i) / N);
+    // Уточнение около лучшего сдвига.
+    if (best !== grid) {
+      const s0 = best.sx;
+      for (let i = -4; i <= 4; i++) if (i) { const sx = s0 + (span * i) / (N * 4); if (sx > 0) tryShift(sx); }
+    }
+  }
+  const out = best.dx * best.dy < grid.dx * grid.dy * 0.995 ? best : null;
+  byKey.set(key, out);
+  return out;
+}
+const hasLattice = (source, angles, gap) => angles.some((a) => latticeFor(source, a, gap));
+// Позиций-кандидатов не больше этого числа на одну деталь (защита от зависания).
+const MAX_CANDIDATES = 400000;
+function candidatesFor(source, targetBounds, gap, angles, lattice = false) {
   const candidates = [];
   for (const angle of angles) {
     const shape = transformed(source, angle), b = bounds(shape);
     const width = b.maxX - b.minX, height = b.maxY - b.minY;
     if (!(width > 0 && height > 0)) continue;
-    const stepX = width + gap, stepY = height + gap;
-    for (let y = targetBounds.minY - b.minY + gap; y <= targetBounds.maxY - b.maxY - gap + EPS; y += stepY) {
-      for (let x = targetBounds.minX - b.minX + gap; x <= targetBounds.maxX - b.maxX - gap + EPS; x += stepX) {
-        if (candidates.length >= 10000) throw new Error(tr("Возможных позиций больше 10 000. Увеличьте зазор или используйте более крупную фигуру."));
-        candidates.push({ x, y, angle, regions: transformed(source, angle, x, y) });
+    const L = (lattice && latticeFor(source, angle, gap)) || { dx: width + gap, sx: 0, dy: height + gap };
+    const x0 = targetBounds.minX - b.minX + gap, x1 = targetBounds.maxX - b.maxX - gap + EPS;
+    for (let j = 0, y = targetBounds.minY - b.minY + gap; y <= targetBounds.maxY - b.maxY - gap + EPS; j++, y = targetBounds.minY - b.minY + gap + j * L.dy) {
+      const off = (j * L.sx) % L.dx;
+      for (let i = 0, x = x0 + off; x <= x1; i++, x = x0 + off + i * L.dx) {
+        if (candidates.length >= MAX_CANDIDATES) throw new Error(tr("Возможных позиций больше {0}. Увеличьте зазор или используйте более крупную фигуру.", MAX_CANDIDATES));
+        candidates.push({ x, y, angle });
       }
     }
   }
   return candidates.sort((a, b) => a.y - b.y || a.x - b.x || a.angle - b.angle);
 }
-function pack(source, target, gap, angles) {
-  const boundary = targetEdges(target), tb = bounds(target), placed = [];
-  for (const candidate of candidatesFor(source, tb, gap, angles)) {
-    if (fits(candidate.regions, target, boundary) && !overlaps(candidate.regions, placed, gap)) placed.push({ ...candidate, bounds: bounds(candidate.regions) });
+const cellFor = (source, gap) => {
+  const b = bounds(source);
+  return Math.max(b.maxX - b.minX, b.maxY - b.minY, 1) + gap;
+};
+// Раскладка одной детали в основу; placed — общий список уже лежащих деталей.
+function packInto(source, target, gap, angles, placed, limit = Infinity, prep = null, lattice = false) {
+  const p = prep || prepTarget(target);
+  const tb = bounds(target), out = [];
+  for (const c of candidatesFor(source, tb, gap, angles, lattice)) {
+    if (out.length >= limit) break;
+    const regions = transformed(source, c.angle, c.x, c.y);
+    if (fits(regions, p, gap) && !overlaps(regions, placed, gap)) {
+      const item = { ...c, regions, bounds: bounds(regions) };
+      placed.add(item);
+      out.push(item);
+    }
   }
-  return placed;
+  return out;
 }
+const toTransforms = (list) => list.map(({ x, y, angle }) => ({ offsetX: Math.round(x * 100) / 100, offsetY: Math.round(y * 100) / 100, angle }));
+const sourceRegions = (figure) => figureRegions({ ...figure, transform: { offsetX: 0, offsetY: 0, angle: 0 } });
+const areaOf = (regions) => { const b = bounds(regions); return (b.maxX - b.minX) * (b.maxY - b.minY); };
+
+// Много деталей больше не запрещено — предупреждение показывает окно.
+export const NEST_WARN_COUNT = 500;
+
 export function autoNest(sourceFigure, targetFigure, gap = 2) {
   if (!sourceFigure || !targetFigure || sourceFigure.id === targetFigure.id) throw new Error(tr("Выберите разные фигуры."));
-  const source = figureRegions({ ...sourceFigure, transform: { offsetX: 0, offsetY: 0, angle: 0 } });
+  const source = sourceRegions(sourceFigure);
   const target = figureRegions(targetFigure);
   if (!source.length || !target.length) throw new Error(tr("Для раскладки нужны замкнутые контуры."));
   const clearance = Math.max(0, Number(gap) || 0);
-  const variants = [pack(source, target, clearance, [0]), pack(source, target, clearance, [90]), pack(source, target, clearance, [0, 90])];
+  const cell = cellFor(source, clearance);
+  const prep = prepTarget(target);
+  const variants = [];
+  for (const angles of [[0], [90], [0, 90]]) {
+    variants.push(packInto(source, target, clearance, angles, makePlaced(cell), Infinity, prep));
+    if (hasLattice(source, angles, clearance)) variants.push(packInto(source, target, clearance, angles, makePlaced(cell), Infinity, prep, true));
+  }
   const result = variants.sort((a, b) => b.length - a.length)[0];
-  if (result.length > 500) throw new Error(tr("Найдено {0} деталей. Для стабильной работы увеличьте зазор, чтобы разместить не более 500.", result.length));
   if (!result.length) throw new Error(tr("Выбранная фигура не помещается в доступную область основы."));
-  return result.map(({ x, y, angle }) => ({ offsetX: Math.round(x * 100) / 100, offsetY: Math.round(y * 100) / 100, angle }));
+  return toTransforms(result);
 }
+
+const ringArea = (ring) => Math.abs(ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length]; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
+const regionsArea = (regions) => regions.reduce((s, r) => s + ringArea(r.outer) - (r.holes || []).reduce((h, x) => h + ringArea(x), 0), 0);
+
+// Общее ядро «Заполнить»: несколько макетов в несколько основ.
+// items   — [{ key, regions, count }]: regions в своих координатах (копия =
+//           поворот на angle вокруг 0,0 и сдвиг на x,y); count пусто — сколько поместится.
+// targets — [{ key, regions }] в координатах листа; заполняются по очереди.
+// Перебираются варианты (повороты 0°/90°, сетка или решётка-соты, порядок
+// крупные/мелкие первыми),
+// берётся тот, где занято больше площади.
+// → { placements: [{ itemKey, targetKey, x, y, angle }], counts: { key: n } }
+export function nestRegions(items, targets, gap = 2) {
+  const clearance = Math.max(0, Number(gap) || 0);
+  const list = items.filter((it) => it.regions && it.regions.length).map((it) => ({ ...it, area: regionsArea(it.regions), limit: Number(it.count) > 0 ? Math.floor(Number(it.count)) : Infinity }));
+  const bases = targets.filter((t) => t.regions && t.regions.length);
+  if (!list.length || !bases.length) throw new Error(tr("Для раскладки нужны замкнутые контуры."));
+  const cell = Math.max(...list.map((it) => cellFor(it.regions, clearance)));
+  const variants = [];
+  for (const angles of [[0, 90], [0], [90]]) {
+    // Решётка (соты, шахматка) — если хоть одна деталь от неё выигрывает.
+    const lattice = list.some((it) => hasLattice(it.regions, angles, clearance));
+    for (const mode of lattice ? [true, false] : [false]) {
+      for (const order of ["big", "small"]) variants.push({ angles, order, lattice: mode });
+    }
+  }
+  const preps = new Map(bases.map((t) => [t.key, prepTarget(t.regions)]));
+  let best = null;
+  for (const v of variants) {
+    const left = new Map(list.map((it) => [it.key, it.limit]));
+    const placements = [];
+    let area = 0;
+    const order = [...list].sort((a, b) => (v.order === "big" ? b.area - a.area : a.area - b.area));
+    for (const t of bases) {
+      const placed = makePlaced(cell);
+      for (const it of order) {
+        const limit = left.get(it.key);
+        if (!(limit > 0)) continue;
+        const got = packInto(it.regions, t.regions, clearance, v.angles, placed, limit, preps.get(t.key), v.lattice);
+        left.set(it.key, limit - got.length);
+        area += got.length * it.area;
+        for (const g of got) placements.push({ itemKey: it.key, targetKey: t.key, x: Math.round(g.x * 100) / 100, y: Math.round(g.y * 100) / 100, angle: g.angle });
+      }
+    }
+    if (!best || area > best.area + 1e-6) best = { area, placements };
+    // Все заказанные количества уже разложены — дальше искать незачем.
+    if (list.every((it) => Number.isFinite(it.limit)) && [...left.values()].every((n) => n <= 0)) break;
+  }
+  const counts = {};
+  for (const p of best.placements) counts[p.itemKey] = (counts[p.itemKey] || 0) + 1;
+  return { placements: best.placements, counts };
+}
+
+// Фигура модели → контуры в своих координатах (для копии нужен transform).
+export const figureLocalRegions = (figure) => sourceRegions(figure);
