@@ -28,7 +28,7 @@ await build({
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
       export * as dxft from '@/lib/dxfTemplates';
-      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart } from '@/lib/startShapes';
+      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide } from '@/lib/startShapes';
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { getPreviewData } from '@/lib/dxfHoles';
@@ -984,4 +984,15 @@ test('«Свойства»: sahə, perimetr, bucaqlar, qövs radiusları, kəsik
   // Altıbucaqlı: 120° ×6.
   const hex = Array.from({ length: 6 }, (_, i) => ({ x: Math.cos(i * Math.PI / 3) * 100, y: Math.sin(i * Math.PI / 3) * 100 }));
   assert.equal(g.info.summarizeAngles(g.info.objectsInfo([{ id: 'x', closed: true, points: hex }]).angles), '120° ×6');
+});
+
+test('çoxbucaqlı: «Вписать в окружность» — tərəf diametrdən hesablanır', () => {
+  const poly = g.START_SHAPES.find((s) => s.id === 'polygon');
+  const r = g.buildShape(poly, { n: 6, side: 400 }, { fill: true, inscribe: true, cd: 800 });
+  assert.ok(Math.abs(r.data.side_lengths[0] - 400) < 1e-6, 'altıbucaqlı Ø800 — tərəf 400');
+  const sq = g.buildShape(poly, { n: 4, side: 1 }, { fill: true, inscribe: true, cd: 100 });
+  assert.ok(Math.abs(sq.data.side_lengths[0] - 100 * Math.SQRT1_2) < 1e-3, 'kvadrat Ø100 — tərəf 70,71');
+  assert.match(r.name, /Ø800/);
+  // Seçim söndürülüb — tərəf olduğu kimi.
+  assert.equal(g.buildShape(poly, { n: 6, side: 300 }, { fill: true }).data.side_lengths[0], 300);
 });

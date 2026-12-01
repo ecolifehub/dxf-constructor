@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
-import { DEFAULT_SHAPE_OPTIONS, START_SHAPE_SPECS, buildShape, parseCirclePart } from "@/lib/startShapes";
+import { DEFAULT_SHAPE_OPTIONS, START_SHAPE_SPECS, buildShape, parseCirclePart, inscribedSide } from "@/lib/startShapes";
 import { evalNumber } from "@/lib/calc";
 
 // «С чего начать»: фигуры вместо готовых шаблонов. Выбрали фигуру — задаёте
@@ -46,7 +46,7 @@ function Check2({ on, label, onClick }) {
 // Enter — следующее поле, на последнем — создать.
 function SizeForm({ shape, onCreate, onBack }) {
   const [values, setValues] = useState(() => Object.fromEntries(shape.fields.map(([k, , v]) => [k, String(v)])));
-  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius) });
+  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius), cd: String(DEFAULT_SHAPE_OPTIONS.cd) });
   const [error, setError] = useState("");
   const refs = useRef({});
   // Видимые поля по порядку: размеры, затем W (без заливки) и радиус (скругление).
@@ -55,7 +55,10 @@ function SizeForm({ shape, onCreate, onBack }) {
   const ringArc = shape.canTrunc && opts.trunc && !opts.fill;
   const canRound = shape.canRound || (shape.canTrunc && opts.trunc && !(ringArc && opts.cap));
   const rows = [
-    ...shape.fields.map(([k, label, , o]) => ({ k, label, o: o || {}, opt: false })),
+    // «Вписать в окружность»: поле стороны заменяет диаметр окружности.
+    ...shape.fields.flatMap(([k, label, , o]) => (shape.canInscribe && opts.inscribe && k === "side"
+      ? [{ k: "cd", label: "Диаметр окружности", o: {}, opt: true }]
+      : [{ k, label, o: o || {}, opt: false }])),
     ...(shape.canFrame && !opts.fill ? [{ k: "w", label: shape.circle ? "Ширина кольца (W)" : "Ширина рамки (W)", o: {}, opt: true }] : []),
     ...(shape.canTrunc && opts.trunc ? [{ k: "part", label: "Часть (1/2 или 180°)", o: {}, opt: true, text: true }] : []),
     ...(canRound && opts.round ? [{ k: "radius", label: "Радиус углов", o: {}, opt: true }] : []),
@@ -86,7 +89,7 @@ function SizeForm({ shape, onCreate, onBack }) {
       }
       nums[r.k] = v;
     }
-    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, trunc: opts.trunc, part: opts.part, cap: ringArc && opts.cap });
+    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, trunc: opts.trunc, part: opts.part, cap: ringArc && opts.cap, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
     onCreate(data, name);
   };
   const focusNext = (i) => {
@@ -101,7 +104,7 @@ function SizeForm({ shape, onCreate, onBack }) {
     setError("");
     // Появившееся поле (W или радиус) — сразу под курсор.
     setTimeout(() => {
-      const k = key === "fill" ? "w" : key === "trunc" ? "part" : "radius";
+      const k = key === "fill" ? "w" : key === "trunc" ? "part" : key === "inscribe" ? (opts.inscribe ? "side" : "cd") : "radius";
       refs.current[k]?.focus();
       refs.current[k]?.select();
     }, 0);
@@ -138,9 +141,14 @@ function SizeForm({ shape, onCreate, onBack }) {
           </span>
         </label>
       ))}
-      {(shape.canFrame || shape.canRound || shape.canTrunc) && (
+      {shape.canInscribe && opts.inscribe && (() => {
+        const n = evalNumber(values.n), d = evalNumber(opts.cd);
+        return n >= 3 && d > 0 ? <p className="text-[11px] text-zinc-500">{tr("Сторона: {0} мм (окружность не создаётся)", Math.round(inscribedSide(n, d) * 100) / 100)}</p> : null;
+      })()}
+      {(shape.canFrame || shape.canRound || shape.canTrunc || shape.canInscribe) && (
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-zinc-100 pt-2">
           {shape.canFrame && <Check2 on={opts.fill} label={tr("Залить")} onClick={() => toggle("fill")} />}
+          {shape.canInscribe && <Check2 on={opts.inscribe} label={tr("Вписать в окружность")} onClick={() => toggle("inscribe")} />}
           {shape.canTrunc && <Check2 on={opts.trunc} label={tr("Усечённый")} onClick={() => toggle("trunc")} />}
           {ringArc && <Check2 on={opts.cap} label={tr("Круглые концы (D = W)")} onClick={() => toggle("cap")} />}
           {canRound && <Check2 on={opts.round} label={tr("Скруглить углы")} onClick={() => toggle("round")} />}
