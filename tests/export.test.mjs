@@ -29,7 +29,7 @@ await build({
   logLevel: 'error',
 });
 
-const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, buildPltDraw, importDxf, cutTools } = await import(pathToFileURL(outfile).href);
+const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, buildPltMulti, buildPltDraw, importDxf, cutTools } = await import(pathToFileURL(outfile).href);
 
 // R12 POLYLINE başlığındakı boş nöqtə (10/20/30 = 0) sayılmır — yalnız təpələr.
 const stripPolylineHeaders = (text) => text.replace(/\nPOLYLINE\n8\n[^\n]*\n66\n1\n10\n0\n20\n0\n30\n0\n/g, '\nPOLYLINE\n');
@@ -204,4 +204,24 @@ test('DXF: fiqurun tilləri öz alətləri ilə — lay və rəng 62 (rəngli DX
   // PLT həmin DXF-dən qələmlə.
   const plt = buildPlt(fig.data, []);
   assert.match(plt, /SP2/);
+});
+
+test('DXF/PLT: çoxrəngli model — hər rəng öz layında və öz qələmi ilə', () => {
+  const sq = (x, color) => ({ data: { construction_type: 'custom', custom_contour: { polygons: [{ outer: [{ x: -10, y: -10 }, { x: 10, y: -10 }, { x: 10, y: 10 }, { x: -10, y: 10 }], holes: [] }] } }, transform: { offsetX: x, offsetY: 0, angle: 0 }, exportState: {}, color });
+  const dxf = buildDxfMulti([sq(0, '#ef4444'), sq(50, '#22c55e'), sq(100, null)], [], 0);
+  assert.match(dxf, /\n8\nCOL_RED\n/);
+  assert.match(dxf, /\n8\nCOL_GREEN\n/);
+  assert.match(dxf, /\n8\nCOL_BLUE\n/, 'rəngsiz — susmaya görə mavi');
+  assert.match(dxf, /\n62\n1\n/); assert.match(dxf, /\n62\n3\n/);
+  const plt = buildPltMulti([sq(0, '#ef4444'), sq(50, '#22c55e'), sq(100, null)], [], 0);
+  assert.match(plt, /SP1;/); assert.match(plt, /SP2;/); assert.match(plt, /SP3;/);
+  // Bir rəng — əvvəlki kimi lay 0.
+  const one = buildDxfMulti([sq(0, '#ef4444'), sq(50, '#ef4444')], [], 0);
+  assert.doesNotMatch(one, /COL_/);
+  // Rəsm: rəngli obyektlər.
+  const obj = (x, color) => ({ id: String(x), closed: true, color, points: [{ x, y: 0 }, { x: x + 10, y: 0 }, { x: x + 10, y: 10 }, { x, y: 10 }] });
+  const d2 = buildDrawDxf([obj(0, '#ef4444'), obj(20, '#a855f7')]);
+  assert.match(d2, /\n8\nCOL_RED\n/); assert.match(d2, /\n8\nCOL_PURPLE\n/);
+  const p2 = buildPltDraw([obj(0, '#ef4444'), obj(20, '#a855f7')]);
+  assert.match(p2, /SP1;/); assert.match(p2, /SP2;/);
 });

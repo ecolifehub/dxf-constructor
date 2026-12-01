@@ -9,6 +9,7 @@ import { fitCurve } from "./fitCurve";
 import { cutTool, cutToolLayer, figureTool, getToolPrefs, hasFigureTools, orderCutEntities, splitByTool } from "./cutTools";
 import { computeFigurePieces } from "./figurePieces";
 import { computeFigureExport } from "./figureExport";
+import { colorLayer, isMulticolor } from "./colorLayers";
 
 function transformPt(p, t) {
   if (!t) return { x: p.x, y: p.y };
@@ -409,17 +410,21 @@ function figureEntities(data, t, entities = "") {
 }
 
 // Слой и цвет контура фигуры: инструмент (режим DXF) или прежний слой.
-function cutLayer(data, role, baseLayer) {
+// colorLyr — слой цвета фигуры (многоцветная модель): без инструмента контур идёт в него.
+function cutLayer(data, role, baseLayer, colorLyr = null) {
   const tool = figureTool(data, role);
-  if (!tool) return { tool: null, layer: baseLayer, color: null };
+  if (!tool) return colorLyr ? { tool: null, layer: colorLyr.name, color: colorLyr.aci } : { tool: null, layer: baseLayer, color: null };
   return { tool, layer: cutToolLayer(tool, getToolPrefs().layers), color: cutTool(tool).aci };
 }
 
 export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
   // Записи собираются со своим инструментом: файл пишется в порядке резки.
   const parts = [];
+  // Многоцветная модель: каждый цвет — свой слой (COL_…) и цвет 62.
+  const multicolor = isMulticolor(figures.map((f) => f.color));
+  let curColor = null;
   const push = (data, role, baseLayer, make) => {
-    const c = cutLayer(data, role, baseLayer);
+    const c = cutLayer(data, role, baseLayer, curColor);
     parts.push({ tool: c.tool, role, text: make(c.layer, c.color) });
   };
   // Экран и DXF оба с осью Y вверх, поэтому координаты идут без переворота.
@@ -448,6 +453,7 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
     const data = f.data;
     const t = f.transform || {};
     const es = f.exportState || {};
+    curColor = multicolor ? colorLayer(f.color) : null;
 
     const hasSplit = es.split && es.cutLines && es.cutLines.length > 0;
     let drawn = false;
@@ -517,10 +523,14 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
 // layers — свои имена слоёв инструментов { t1: "LASER" }; без раскраски — слой 0.
 export function buildDrawDxf(objects = [], { layers = {} } = {}) {
   let entities = "";
-  const layerOf = (tool) => (tool ? cutToolLayer(tool, layers) : 0);
-  const colorOf = (tool) => (tool ? cutTool(tool)?.aci : null);
+  // Разноцветные объекты без инструмента — по слоям цветов (COL_…).
+  const multicolor = isMulticolor(objects.filter((o) => o && !o.hidden).map((o) => o.color));
+  let cl = null;
+  const layerOf = (tool) => (tool ? cutToolLayer(tool, layers) : cl ? cl.name : 0);
+  const colorOf = (tool) => (tool ? cutTool(tool)?.aci : cl ? cl.aci : null);
   for (const o of objects) {
     if (!o || o.hidden) continue;
+    cl = multicolor ? colorLayer(o.color) : null;
     // Эллипс — несколько дуг; инструмент — как у первой точки.
     if (o.ellipse) {
       const tool = (o.points || [])[0]?.tool || null;
