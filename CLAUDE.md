@@ -17,7 +17,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-12-02, PR #30-dan sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19, #21, #22, #23, #24, #26, #27, #28, #29, #30). Açıq PR: #25 (helper agents, başqa sessiya). Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-12-02, PR #31-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19, #21, #22, #23, #24, #26, #27, #28, #29, #30, #31). Açıq PR: #25 (helper agents, başqa sessiya). Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -74,6 +74,7 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri administrator «AI модель» panelindəki «Список» ilə görür (`GET/POST /dxf/api/ai/models`); xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #31** (2026-12-02, canlıdadır): başlıqda «+ Фигура» menyusu (fiqurlar + «Нарисовать контур» + «Форма из панелей (3D)»), «+ Новый» menyusu («Новый лист» / «Этот лист заново»), başlıq bir sətirdə.
 - **PR #30** (2026-12-02, canlıdadır): DXF layları — rənglənmiş/çoxrəngli fiqurlar öz rəng layında (`COL_…`, ACI 62), lay cədvəli (TABLES → LAYER, FastView üçün), avtomatik deşiklər `HOLES` layında qırmızı; PLT-də rənglər öz qələmlərində. FastView-da istifadəçi hələ yoxlamayıb.
 - **PR #29** (2026-12-02, canlıdadır):
   - Kəsik dairə: qövs-halqanın ucları susmaya görə dairəvi («Круглые концы (D = W)»).
