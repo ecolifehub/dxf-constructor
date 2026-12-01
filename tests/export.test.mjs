@@ -186,7 +186,12 @@ test('DXF rejimi: fiqur konturlarının alətləri, laylar və kəsim ardıcıll
   assert.deepEqual(order2, ['CUT', 'ENGRAVE']);
   // Alətsiz fiqur əvvəlki kimi (lay 0, rəng yoxdur).
   const plain = buildDxf({ ...ring, cut_tools: undefined }, []);
-  assert.ok(!/\n62\n/.test(plain));
+  assert.ok(!/\n62\n/.test(plain.split('ENTITIES')[1]));
+  // Lay cədvəli (TABLES → LAYER): istifadə olunan bütün laylar rəngi ilə — FastView laylar siyahısını buradan götürür.
+  assert.match(dxf, /\n2\nTABLES\n/);
+  assert.match(dxf, /\n0\nLAYER\n2\nCUT\n70\n0\n62\n1\n/);
+  assert.match(dxf, /\n0\nLAYER\n2\nENGRAVE\n70\n0\n62\n5\n/);
+  assert.match(plain, /\n0\nLAYER\n2\n0\n/);
 });
 
 test('DXF: fiqurun tilləri öz alətləri ilə — lay və rəng 62 (rəngli DXF)', () => {

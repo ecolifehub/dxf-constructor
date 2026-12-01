@@ -102,6 +102,32 @@ const fmtExact = (n) => (Math.round(n * 1e9) / 1e9).toString();
 // Полилиния — POLYLINE + VERTEX (дуги — bulge, код 42) + SEQEND.
 export const DXF_HEADER = `0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n`;
 
+// Таблица слоёв (TABLES → LTYPE, LAYER): все слои, на которые ссылаются объекты,
+// с цветом (62) первого объекта слоя. Без неё FastView и другие просмотрщики
+// не показывают слои (CUT, ENGRAVE, COL_…) в списке — AutoCAD создаёт их сам.
+export function dxfLayerTable(entities) {
+  const layers = new Map([["0", 7]]);
+  const lines = String(entities).split("\n");
+  let layer = null;
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = lines[i].trim(), value = lines[i + 1];
+    if (code === "0") layer = null;
+    else if (code === "8") { layer = value; if (!layers.has(value)) layers.set(value, null); }
+    else if (code === "62" && layer != null && layers.get(layer) == null) layers.set(layer, Math.abs(parseInt(value, 10)) || 7);
+  }
+  let out = "0\nSECTION\n2\nTABLES\n";
+  out += "0\nTABLE\n2\nLTYPE\n70\n1\n0\nLTYPE\n2\nCONTINUOUS\n70\n0\n3\nSolid line\n72\n65\n73\n0\n40\n0.0\n0\nENDTAB\n";
+  out += `0\nTABLE\n2\nLAYER\n70\n${layers.size}\n`;
+  for (const [name, color] of layers) out += `0\nLAYER\n2\n${name}\n70\n0\n62\n${color || 7}\n6\nCONTINUOUS\n`;
+  out += "0\nENDTAB\n0\nENDSEC\n";
+  return out;
+}
+
+// Готовый файл R12: заголовок, таблица слоёв, объекты.
+export function dxfFile(entities) {
+  return DXF_HEADER + dxfLayerTable(entities) + `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n0\nEOF\n`;
+}
+
 function polylineR12(pts, closed = true, layer = 0, color = null) {
   const c = color ? `62\n${color}\n` : "";
   let s = `0\nPOLYLINE\n8\n${layer}\n${c}66\n1\n10\n0\n20\n0\n30\n0\n70\n${closed ? 1 : 0}\n`;
@@ -222,10 +248,7 @@ export function buildDxf(data, holes = [], splitOpts = null) {
         if (!ct || ct.copyOf == null || ct.copyOf >= allPieces.length) continue;
         emitPiece(allPieces[ct.copyOf], ct);
       }
-      const header = DXF_HEADER;
-      const splitEntities = orderCutEntities(splitParts).map((e) => e.text).join("");
-      const body = `0\nSECTION\n2\nENTITIES\n${splitEntities}0\nENDSEC\n`;
-      return header + body + `0\nEOF\n`;
+      return dxfFile(orderCutEntities(splitParts).map((e) => e.text).join(""));
     }
   }
   const type = data.construction_type || "linear";
@@ -372,9 +395,7 @@ export function buildDxf(data, holes = [], splitOpts = null) {
     for (const h of holes) entities += circle(h.cx, h.cy, h.r, 1);
   }
 
-  const header = DXF_HEADER;
-  const body = `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n`;
-  return header + body + `0\nEOF\n`;
+  return dxfFile(entities);
 }
 
 export function getDxfBlob(data, holes = [], splitOpts = null) {
@@ -513,9 +534,7 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
     }
   }
   const entities = orderCutEntities(parts).map((e) => e.text).join("");
-  const header = DXF_HEADER;
-  const body = `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n`;
-  return header + body + `0\nEOF\n`;
+  return dxfFile(entities);
 }
 
 // Режим рисования: DXF собирается из независимых контуров и отрезков — всё
@@ -544,9 +563,7 @@ export function buildDrawDxf(objects = [], { layers = {} } = {}) {
       entities += contourEntity(run.points, run.closed, layerOf(run.tool), colorOf(run.tool));
     }
   }
-  const header = DXF_HEADER;
-  const body = `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n`;
-  return header + body + `0\nEOF\n`;
+  return dxfFile(entities);
 }
 
 export function exportDrawObjects(objects = [], filename = "datasheet.dxf", opts = {}) {
