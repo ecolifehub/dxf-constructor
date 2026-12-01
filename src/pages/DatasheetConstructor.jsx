@@ -32,6 +32,7 @@ import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
 import { useIsMobile } from '@/hooks/use-mobile';
 import MobileBottomSheet from '@/components/datasheet/MobileBottomSheet';
 import MobileTopBar from '@/components/datasheet/MobileTopBar';
+import AddFigureMenu from '@/components/datasheet/AddFigureMenu';
 import MobileTabBar from '@/components/datasheet/MobileTabBar';
 import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
@@ -3569,7 +3570,7 @@ export default function DatasheetConstructor() {
         <div className="flex items-center gap-3">
           <img src={appUrl("/ecolife-logo.png")} alt="Ecolife" className="h-8 w-auto" />
           <div className="border-l border-zinc-200 pl-3">
-            <h1 className="flex items-center gap-1.5 text-base font-semibold leading-tight text-zinc-900">
+            <h1 className="flex items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight text-zinc-900">
               {tr("DXF Конструктор")}
               {SITE.stage !== "live" && (
                 <span
@@ -3581,7 +3582,7 @@ export default function DatasheetConstructor() {
                 </span>
               )}
             </h1>
-            <p className="text-[11px] text-zinc-500 leading-tight">{tr("Модель · механические параметры")}</p>
+            <p className="hidden whitespace-nowrap text-[11px] leading-tight text-zinc-500 2xl:block">{tr("Модель · механические параметры")}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -3626,6 +3627,13 @@ export default function DatasheetConstructor() {
           {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); if (nestOpen) setNestOpen(false); else openNest(); }} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
           {!drawMode && <Button variant={cutPanelOpen ? "default" : "outline"} className="gap-1.5" onClick={() => { setNestOpen(false); setCutPanelOpen((v) => !v); }} title={tr("Инструменты станка для контуров и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
+          {!drawMode && (
+            <AddFigureMenu
+              onAddShape={addShapeFigure}
+              onDraw={() => handleViewMode("draw")}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null })}
+            />
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" className="gap-1.5" title={tr("Новый лист или этот лист заново")}>
