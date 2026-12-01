@@ -28,6 +28,19 @@ const ICONS = {
 
 export const START_SHAPES = START_SHAPE_SPECS.map((s) => ({ ...s, icon: ICONS[s.id] }));
 
+// Галочка варианта. Отдельный компонент (не внутри формы): иначе он
+// пересоздаётся при каждой перерисовке, и щелчок может потеряться.
+function Check2({ on, label, onClick }) {
+  return (
+    <button type="button" role="checkbox" aria-checked={on} onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="flex items-center gap-1.5 py-0.5 text-xs text-zinc-700">
+      <span className={`flex h-4 w-4 items-center justify-center rounded border ${on ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white"}`}>
+        {on && <Check className="h-3 w-3" strokeWidth={3} />}
+      </span>
+      {label}
+    </button>
+  );
+}
+
 // Окно размеров: поля фигуры и варианты, как в левой панели — «Залить»
 // (снять — рамка с полем W) и «Скруглить углы» (поле радиуса).
 // Enter — следующее поле, на последнем — создать.
@@ -37,11 +50,13 @@ function SizeForm({ shape, onCreate, onBack }) {
   const [error, setError] = useState("");
   const refs = useRef({});
   // Видимые поля по порядку: размеры, затем W (без заливки) и радиус (скругление).
+  // Скругление углов: у фигур с углами и у усечённого круга (концы дуги).
+  const canRound = shape.canRound || (shape.canTrunc && opts.trunc);
   const rows = [
     ...shape.fields.map(([k, label, , o]) => ({ k, label, o: o || {}, opt: false })),
     ...(shape.canFrame && !opts.fill ? [{ k: "w", label: shape.circle ? "Ширина кольца (W)" : "Ширина рамки (W)", o: {}, opt: true }] : []),
-    ...(shape.canRound && opts.round ? [{ k: "radius", label: "Радиус углов", o: {}, opt: true }] : []),
     ...(shape.canTrunc && opts.trunc ? [{ k: "part", label: "Часть (1/2 или 180°)", o: {}, opt: true, text: true }] : []),
+    ...(canRound && opts.round ? [{ k: "radius", label: "Радиус углов", o: {}, opt: true }] : []),
   ];
   useEffect(() => {
     refs.current[rows[0].k]?.focus();
@@ -69,7 +84,7 @@ function SizeForm({ shape, onCreate, onBack }) {
       }
       nums[r.k] = v;
     }
-    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: opts.round, radius: nums.radius, trunc: opts.trunc, part: opts.part });
+    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, trunc: opts.trunc, part: opts.part });
     onCreate(data, name);
   };
   const focusNext = (i) => {
@@ -89,14 +104,6 @@ function SizeForm({ shape, onCreate, onBack }) {
       refs.current[k]?.select();
     }, 0);
   };
-  const Check2 = ({ on, label, onClick }) => (
-    <button type="button" role="checkbox" aria-checked={on} onClick={onClick} className="flex items-center gap-1.5 text-xs text-zinc-700">
-      <span className={`flex h-4 w-4 items-center justify-center rounded border ${on ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white"}`}>
-        {on && <Check className="h-3 w-3" strokeWidth={3} />}
-      </span>
-      {label}
-    </button>
-  );
   return (
     // Не <form>: браузер не отправит её сам по Enter.
     <div className="mt-3 space-y-2">
@@ -132,8 +139,8 @@ function SizeForm({ shape, onCreate, onBack }) {
       {(shape.canFrame || shape.canRound || shape.canTrunc) && (
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-zinc-100 pt-2">
           {shape.canFrame && <Check2 on={opts.fill} label={tr("Залить")} onClick={() => toggle("fill")} />}
-          {shape.canRound && <Check2 on={opts.round} label={tr("Скруглить углы")} onClick={() => toggle("round")} />}
           {shape.canTrunc && <Check2 on={opts.trunc} label={tr("Усечённый")} onClick={() => toggle("trunc")} />}
+          {canRound && <Check2 on={opts.round} label={tr("Скруглить углы")} onClick={() => toggle("round")} />}
         </div>
       )}
       {shape.canFrame && !opts.fill && (
