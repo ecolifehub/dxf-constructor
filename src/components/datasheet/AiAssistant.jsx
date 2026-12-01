@@ -102,8 +102,11 @@ function AssistantMessage({ message, onApply, onUndo, onChoose, onRetry, busy })
 
 // docked: кнопка стоит в левой панели, чат занимает ровно эту панель (не выходит за её край,
 // поэтому не закрывает рабочую область); ширину панели можно менять перетаскиванием.
-export default function AiAssistant({ getContext, onApply, onUndo, docked = false, requestRef = null }) {
+// openRef — внешняя кнопка открывает помощника (телефон: значок в верхней
+// панели); тогда плавающая кнопка не рисуется и не закрывает поля.
+export default function AiAssistant({ getContext, onApply, onUndo, docked = false, requestRef = null, openRef = null }) {
   const [open, setOpen] = useState(false);
+  if (openRef) openRef.current = () => setOpen(true);
   const [status, setStatus] = useState(null);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
@@ -281,6 +284,7 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
     );
   }
 
+  if (!open && openRef) return null;
   if (!open) {
     return (
       <button

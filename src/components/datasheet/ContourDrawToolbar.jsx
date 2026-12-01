@@ -395,13 +395,16 @@ export default function ContourDrawToolbar({
   shapesOnly = false,
   // «Все DXF»: открытие панели (выравнивание, масштаб…) включает правку контуров.
   onPanel,
+  // Телефон: одни значки, панель прокручивается по высоте экрана.
+  compact = false,
 }) {
   const [alignOpen, setAlignOpen] = useState(false);
   const [scaleOpen, setScaleOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
   const [unionOpen, setUnionOpen] = useState(false);
   // Названия инструментов можно скрыть — остаются одни значки (выбор запоминается).
-  const [showNames, setShowNames] = useStoredState("dxf.toolNames", true, (v) => typeof v === "boolean");
+  const [storedNames, setShowNames] = useStoredState("dxf.toolNames", true, (v) => typeof v === "boolean");
+  const showNames = compact ? false : storedNames;
   const boxRef = useRef(null);
 
   // Панель перетаскивается за ручку сверху и не выходит за пределы рабочей области.
@@ -432,8 +435,8 @@ export default function ContourDrawToolbar({
     <ToolNamesContext.Provider value={showNames}>
     <div
       ref={boxRef}
-      style={{ left: position.x, top: position.y }}
-      className={`absolute z-30 flex flex-col items-center gap-1.5 bg-white border border-zinc-300 rounded-lg shadow-lg p-2 ${showNames ? "w-[150px]" : ""}`}
+      style={compact ? { left: position.x, top: position.y, maxHeight: `calc(100% - ${position.y + 8}px)` } : { left: position.x, top: position.y }}
+      className={`absolute z-30 flex flex-col items-center gap-1.5 bg-white border border-zinc-300 rounded-lg shadow-lg ${compact ? "overflow-y-auto overscroll-contain p-1.5" : "p-2"} ${showNames ? "w-[150px]" : ""}`}
     >
       <div
         onPointerDown={startDrag}
@@ -446,6 +449,7 @@ export default function ContourDrawToolbar({
       <div className={`flex gap-1 ${showNames ? "w-full items-center" : ""}`}>
         <IconMini icon={Undo2} label={tr("Отменить (Ctrl+Z)")} onClick={onUndo} disabled={!canUndo} />
         <IconMini icon={Redo2} label={tr("Вернуть (Ctrl+Shift+Z)")} onClick={onRedo} disabled={!canRedo} />
+        {!compact && (
         <button
           type="button"
           onClick={() => setShowNames(!showNames)}
@@ -456,6 +460,7 @@ export default function ContourDrawToolbar({
         >
           {showNames ? <><ChevronsLeft className="h-3.5 w-3.5" />{tr("Значки")}</> : <ChevronsRight className="h-3.5 w-3.5" />}
         </button>
+        )}
       </div>
       <ToolButton
         icon={PenLine}

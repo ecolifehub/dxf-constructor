@@ -31,6 +31,7 @@ import { NEST_WARN_COUNT } from '@/lib/autoNest';
 import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
 import { useIsMobile } from '@/hooks/use-mobile';
 import MobileBottomSheet from '@/components/datasheet/MobileBottomSheet';
+import MobileTopBar from '@/components/datasheet/MobileTopBar';
 import MobileTabBar from '@/components/datasheet/MobileTabBar';
 import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
@@ -459,6 +460,9 @@ export default function DatasheetConstructor() {
   const [polygonSides, setPolygonSides] = useStoredState("dxf.polygonSides", 6, (v) => Number.isInteger(v) && v >= 3 && v <= 64);
   const [filletRadius, setFilletRadius] = useStoredState("dxf.filletRadius", 20, (v) => typeof v === "number" && v > 0);
   const drawShapeOptions = useMemo(() => ({ from: shapeFrom, sides: polygonSides }), [shapeFrom, polygonSides]);
+  const [mobileToolbarPos, setMobileToolbarPos] = useStoredState("dxf.drawToolbarPosMobile", { x: 6, y: 6 },
+    (v) => v && Number.isFinite(v.x) && Number.isFinite(v.y));
+  const aiOpenRef = useRef(null);
   const [toolbarPos, setToolbarPos] = useStoredState("dxf.drawToolbarPos", { x: 12, y: 12 },
     (v) => v && Number.isFinite(v.x) && Number.isFinite(v.y));
   const [leftWidth, setLeftWidth] = useStoredState("dxf.leftPanelWidth", null,
@@ -3056,11 +3060,107 @@ export default function DatasheetConstructor() {
     return () => window.removeEventListener('keydown', handler);
   }, [drawMode, linked, drawSelectedVertex, handleDeleteVertex, drawSelectedIds, deleteSelectedObjects]);
 
+  // Панель рисования (рисунок и «Все DXF») — общая для компьютера и телефона;
+  // на телефоне компактная: одни значки, своя позиция, без видео-подсказки.
+  const drawToolsBlock = (mobile) => (
+            <>
+              {!mobile && (drawMode || linked) && <ToolHint tool={drawTool} />}
+              <ContourDrawToolbar
+                drawTool={drawMode ? drawTool : linked ? (drawTool || "select") : (dxfDrawTool || "select")}
+                onToolChange={drawMode ? handleSelectTool : dxfToolChange}
+                onPanel={drawMode ? undefined : enterLink}
+                onClear={clearDrawObjects}
+                onDeleteObject={deleteSelectedObjects}
+                hasSelection={drawSelectedIds.length > 0}
+                shapeFrom={shapeFrom}
+                onShapeFromChange={setShapeFrom}
+                polygonSides={polygonSides}
+                onPolygonSidesChange={setPolygonSides}
+                filletRadius={filletRadius}
+                onFilletRadiusChange={setFilletRadius}
+                onFilletAll={handleFilletAll}
+                onAlign={handleAlign}
+                onDistribute={handleDistribute}
+                onStraighten={handleStraighten}
+                onScale={handleScale}
+                scaleBox={scaleBox}
+                scaleCount={drawSelectedIds.length}
+                drawOffsetScope={drawOffsetScope}
+                onOffsetScopeChange={changeOffsetScope}
+                onUnion={handleUnionObjects}
+                onRemoveOverlaps={handleRemoveOverlaps}
+                paintTool={paintTool}
+                onPaintTool={setPaintTool}
+                toolLayers={toolLayers}
+                onToolLayers={setToolLayers}
+                onPaintSelected={handlePaintSelected}
+                onCloseSmooth={handleCloseSmooth}
+                closeCount={drawSelectedIds.length}
+                openCount={drawObjects.filter((o) => !o.closed).length}
+                onUndo={undoDraw}
+                onRedo={redoDraw}
+                canUndo={canUndoDraw}
+                canRedo={canRedoDraw}
+                position={mobile ? mobileToolbarPos : toolbarPos}
+                onMove={mobile ? setMobileToolbarPos : setToolbarPos}
+                compact={mobile}
+                showDims={showDims}
+                onToggleDims={() => setShowDims((v) => !v)}
+              />
+              {splitPanelOpen && (
+                <DrawSplitPanel
+                  anchor={mobile ? mobileToolbarPos : toolbarPos}
+                  onClose={() => handleSelectTool("split")}
+                  vertexCount={splitVertexCount}
+                  onAddLine={handleSplitAddLine}
+                  onApplySymmetric={handleSplitSymmetric}
+                />
+              )}
+              {(drawTool === "measure" || measurements.length > 0) && (
+                <MeasurePanel
+                  measurements={measurements}
+                  onDelete={deleteMeasurement}
+                  onClear={clearMeasurements}
+                />
+              )}
+            </>);
+  // «С чего начать» на пустом листе.
+  const startOverlay = (
+            <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
+              <div className="pointer-events-auto w-[380px] max-w-[calc(100%-32px)] rounded-xl border border-zinc-200 bg-white/95 p-5 shadow-lg backdrop-blur">
+                <h2 className="text-base font-semibold text-zinc-900">{tr("С чего начать")}</h2>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                  {isMobile
+                    ? tr("Выберите фигуру и задайте её размеры, нарисуйте контур или спросите AI (кнопка вверху). Импорт DXF/PLT — во вкладке «Работа».")
+                    : tr("Выберите фигуру и задайте её размеры, нарисуйте контур или попросите AI-помощника слева. Импорт DXF/PLT — кнопка вверху.")}
+                </p>
+                <StartShapes onCreate={(data, name) => { nameCurrentSheet(name); handleLoadTemplate({ ...DEFAULT_DATA, ...data, name, model: name }); }} />
+                <Button className="mt-2 w-full gap-1.5" size="sm" onClick={() => handleViewMode("draw")}>
+                  <Pencil className="h-3.5 w-3.5" /> {tr("Нарисовать контур")}
+                </Button>
+              </div>
+            </div>
+          );
+
   const can = { delete: true, rename: true };
 
   return (
     <>
-      <div className={isMobile ? "h-screen w-screen flex flex-col bg-zinc-100 overflow-hidden" : "hidden"}>
+      <div className={isMobile ? "h-[100dvh] w-screen flex flex-col bg-zinc-100 overflow-hidden" : "hidden"}>
+        {isMobile && (
+          <MobileTopBar
+            sheets={sheets.filter((x) => x.bookId === currentBookId)}
+            activeId={currentSheetId}
+            onActivate={activateSheet}
+            onAddSheet={addSheet}
+            onUndo={undoAny}
+            onRedo={redoAny}
+            canUndo={canUndoAny}
+            canRedo={canRedoAny}
+            onAi={() => aiOpenRef.current?.()}
+            autoState={autoState}
+          />
+        )}
         <main className="flex-1 min-h-0 relative overflow-hidden bg-zinc-100">
           {reverseError && <div role="alert" className="absolute top-3 left-3 right-3 z-20 rounded-md border border-destructive bg-background p-3 text-xs text-destructive">{reverseError}</div>}
           {isMobile && activeTab ? (
@@ -3131,7 +3231,7 @@ export default function DatasheetConstructor() {
               onEditDimension={handleEditDimensionLabel}
             />
           )}
-          {!activeTab && (
+          {!activeTab && !drawMode && !linked && (
             <MobileToolRail
               activeTool={activeTool} setActiveTool={setActiveTool}
               interactionMode={interactionMode} setInteractionMode={setInteractionMode}
@@ -3146,11 +3246,12 @@ export default function DatasheetConstructor() {
               interactionRef={interactionRef}
             />
           )}
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 text-[11px] text-zinc-500 pointer-events-none whitespace-nowrap">
-            {(hideModel || data.view_angle === "top") ? tr("Перетащить фигуру · линии/детали") : tr("Поверните для вращения")}
-          </div>
+          {isMobile && !activeTab && (drawMode || dxfDrawOn) && drawToolsBlock(true)}
+          {isMobile && !activeTab && !drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && startOverlay}
+          {isMobile && !activeTab && nestPanel}
+          {isMobile && !activeTab && !nestOpen && cutPanel}
         </main>
-        {!activeTab && (
+        {!activeTab && !drawMode && !linked && (
           <MobileToolPanel
             activeTool={activeTool} setActiveTool={setActiveTool}
             interactionMode={interactionMode} setInteractionMode={setInteractionMode}
@@ -3255,7 +3356,8 @@ export default function DatasheetConstructor() {
               </Button>
               <div className="grid grid-cols-2 gap-2 mt-2">
                 <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
-                <Button variant="outline" className="gap-1.5" disabled={nestButtonDisabled} onClick={() => (nestOpen ? setNestOpen(false) : openNest())}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>
+                <Button variant="outline" className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); if (nestOpen) setNestOpen(false); else { openNest(); setActiveTab(null); } }}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>
+                <Button variant="outline" className="col-span-2 gap-1.5" onClick={() => { setNestOpen(false); setCutPanelOpen(true); setActiveTab(null); }}><Paintbrush className="w-4 h-4" />{tr("Инструменты станка")}</Button>
               </div>
             </div>
             <MechanicalParameterForm
@@ -3656,20 +3758,7 @@ export default function DatasheetConstructor() {
               onEditDimension={handleEditDimensionLabel}
             />
           )}
-          {!drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && (
-            <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
-              <div className="pointer-events-auto w-[380px] max-w-[calc(100%-32px)] rounded-xl border border-zinc-200 bg-white/95 p-5 shadow-lg backdrop-blur">
-                <h2 className="text-base font-semibold text-zinc-900">{tr("С чего начать")}</h2>
-                <p className="mt-1 text-xs leading-relaxed text-zinc-500">
-                  {tr("Выберите фигуру и задайте её размеры, нарисуйте контур или попросите AI-помощника слева. Импорт DXF/PLT — кнопка вверху.")}
-                </p>
-                <StartShapes onCreate={(data, name) => { nameCurrentSheet(name); handleLoadTemplate({ ...DEFAULT_DATA, ...data, name, model: name }); }} />
-                <Button className="mt-2 w-full gap-1.5" size="sm" onClick={() => handleViewMode("draw")}>
-                  <Pencil className="h-3.5 w-3.5" /> {tr("Нарисовать контур")}
-                </Button>
-              </div>
-            </div>
-          )}
+          {!drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && startOverlay}
           <SheetNotes notes={notes} onChange={setNotes} />
           <CanvasContextMenu
             menu={ctxMenu}
@@ -3705,68 +3794,7 @@ export default function DatasheetConstructor() {
               <button type="button" onClick={() => setTemplateEdit(null)} className="rounded px-2 py-1 hover:bg-blue-100">{tr("Отмена")}</button>
             </div>
           )}
-          {(drawMode || dxfDrawOn) && (
-            <>
-              {(drawMode || linked) && <ToolHint tool={drawTool} />}
-              <ContourDrawToolbar
-                drawTool={drawMode ? drawTool : linked ? (drawTool || "select") : (dxfDrawTool || "select")}
-                onToolChange={drawMode ? handleSelectTool : dxfToolChange}
-                onPanel={drawMode ? undefined : enterLink}
-                onClear={clearDrawObjects}
-                onDeleteObject={deleteSelectedObjects}
-                hasSelection={drawSelectedIds.length > 0}
-                shapeFrom={shapeFrom}
-                onShapeFromChange={setShapeFrom}
-                polygonSides={polygonSides}
-                onPolygonSidesChange={setPolygonSides}
-                filletRadius={filletRadius}
-                onFilletRadiusChange={setFilletRadius}
-                onFilletAll={handleFilletAll}
-                onAlign={handleAlign}
-                onDistribute={handleDistribute}
-                onStraighten={handleStraighten}
-                onScale={handleScale}
-                scaleBox={scaleBox}
-                scaleCount={drawSelectedIds.length}
-                drawOffsetScope={drawOffsetScope}
-                onOffsetScopeChange={changeOffsetScope}
-                onUnion={handleUnionObjects}
-                onRemoveOverlaps={handleRemoveOverlaps}
-                paintTool={paintTool}
-                onPaintTool={setPaintTool}
-                toolLayers={toolLayers}
-                onToolLayers={setToolLayers}
-                onPaintSelected={handlePaintSelected}
-                onCloseSmooth={handleCloseSmooth}
-                closeCount={drawSelectedIds.length}
-                openCount={drawObjects.filter((o) => !o.closed).length}
-                onUndo={undoDraw}
-                onRedo={redoDraw}
-                canUndo={canUndoDraw}
-                canRedo={canRedoDraw}
-                position={toolbarPos}
-                onMove={setToolbarPos}
-                showDims={showDims}
-                onToggleDims={() => setShowDims((v) => !v)}
-              />
-              {splitPanelOpen && (
-                <DrawSplitPanel
-                  anchor={toolbarPos}
-                  onClose={() => handleSelectTool("split")}
-                  vertexCount={splitVertexCount}
-                  onAddLine={handleSplitAddLine}
-                  onApplySymmetric={handleSplitSymmetric}
-                />
-              )}
-              {(drawTool === "measure" || measurements.length > 0) && (
-                <MeasurePanel
-                  measurements={measurements}
-                  onDelete={deleteMeasurement}
-                  onClear={clearMeasurements}
-                />
-              )}
-            </>
-          )}
+          {(drawMode || dxfDrawOn) && drawToolsBlock(false)}
           <div className="absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-zinc-500 pointer-events-none">
             {drawMode
               ? tr("Вид сверху · ЛКМ — выделить или изменить · нажатое колесо — сдвиг листа")
@@ -3904,7 +3932,7 @@ export default function DatasheetConstructor() {
     </div>
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} isAdmin={user?.role === "admin"} />
     <RibFormDialog workPlane={workPlane} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
-    {isMobile && <AiAssistant getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
+    {isMobile && <AiAssistant openRef={aiOpenRef} getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
   );
 }
