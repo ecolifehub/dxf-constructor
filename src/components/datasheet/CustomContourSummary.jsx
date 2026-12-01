@@ -2,10 +2,12 @@ import React from 'react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { tr } from "@/lib/i18n";
+import { tessellateContour } from "@/lib/contourArcs";
 
 export default function CustomContourSummary({ data, onChange }) {
   const polygons = data.custom_contour?.polygons || [];
-  const pts = polygons.flatMap((p) => p.outer);
+  // Дуги (bulge) учитываются: у полукруга высота — радиус, а не ноль.
+  const pts = polygons.flatMap((p) => tessellateContour(p.outer || []));
   const bounds = pts.reduce((b, p) => ({ minX: Math.min(b.minX, p.x), maxX: Math.max(b.maxX, p.x), minY: Math.min(b.minY, p.y), maxY: Math.max(b.maxY, p.y) }), { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity });
   const size = pts.length ? tr("{0} × {1} мм", (bounds.maxX - bounds.minX).toFixed(1), (bounds.maxY - bounds.minY).toFixed(1)) : '—';
   return <div className="space-y-3">

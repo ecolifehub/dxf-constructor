@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
-import { DEFAULT_SHAPE_OPTIONS, START_SHAPE_SPECS, buildShape } from "@/lib/startShapes";
+import { DEFAULT_SHAPE_OPTIONS, START_SHAPE_SPECS, buildShape, parseCirclePart } from "@/lib/startShapes";
 import { evalNumber } from "@/lib/calc";
 
 // «С чего начать»: фигуры вместо готовых шаблонов. Выбрали фигуру — задаёте
@@ -41,6 +41,7 @@ function SizeForm({ shape, onCreate, onBack }) {
     ...shape.fields.map(([k, label, , o]) => ({ k, label, o: o || {}, opt: false })),
     ...(shape.canFrame && !opts.fill ? [{ k: "w", label: shape.circle ? "Ширина кольца (W)" : "Ширина рамки (W)", o: {}, opt: true }] : []),
     ...(shape.canRound && opts.round ? [{ k: "radius", label: "Радиус углов", o: {}, opt: true }] : []),
+    ...(shape.canTrunc && opts.trunc ? [{ k: "part", label: "Часть (1/2 или 180°)", o: {}, opt: true, text: true }] : []),
   ];
   useEffect(() => {
     refs.current[rows[0].k]?.focus();
@@ -51,6 +52,14 @@ function SizeForm({ shape, onCreate, onBack }) {
   const submit = () => {
     const nums = {};
     for (const r of rows) {
+      if (r.text) {
+        if (parseCirclePart(opts[r.k]) == null) {
+          setError(tr("Часть круга: дробь (1/2, 3/4) или угол от 1 до 359°"));
+          refs.current[r.k]?.focus();
+          return;
+        }
+        continue;
+      }
       const v = num(r.opt ? opts[r.k] : values[r.k]);
       const min = r.o.min ?? 0.1, max = r.o.max ?? 100000;
       if (!Number.isFinite(v) || v < min || v > max || (r.o.integer && !Number.isInteger(v))) {
@@ -60,7 +69,7 @@ function SizeForm({ shape, onCreate, onBack }) {
       }
       nums[r.k] = v;
     }
-    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: opts.round, radius: nums.radius });
+    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: opts.round, radius: nums.radius, trunc: opts.trunc, part: opts.part });
     onCreate(data, name);
   };
   const focusNext = (i) => {
@@ -69,13 +78,13 @@ function SizeForm({ shape, onCreate, onBack }) {
     refs.current[next.k]?.focus();
     refs.current[next.k]?.select();
   };
-  const unit = (k) => (k === "n" ? "" : k === "angle" ? "°" : tr("мм"));
+  const unit = (k) => (k === "n" || k === "part" ? "" : k === "angle" ? "°" : tr("мм"));
   const toggle = (key) => {
     setOpts((o) => ({ ...o, [key]: !o[key] }));
     setError("");
     // Появившееся поле (W или радиус) — сразу под курсор.
     setTimeout(() => {
-      const k = key === "fill" ? "w" : "radius";
+      const k = key === "fill" ? "w" : key === "trunc" ? "part" : "radius";
       refs.current[k]?.focus();
       refs.current[k]?.select();
     }, 0);
@@ -102,7 +111,7 @@ function SizeForm({ shape, onCreate, onBack }) {
             <input
               ref={(el) => { refs.current[r.k] = el; }}
               value={r.opt ? opts[r.k] : values[r.k]}
-              inputMode="decimal"
+              inputMode={r.text ? "text" : "decimal"}
               onChange={(e) => {
                 if (r.opt) setOpts({ ...opts, [r.k]: e.target.value });
                 else setValues({ ...values, [r.k]: e.target.value });
@@ -120,10 +129,11 @@ function SizeForm({ shape, onCreate, onBack }) {
           </span>
         </label>
       ))}
-      {(shape.canFrame || shape.canRound) && (
+      {(shape.canFrame || shape.canRound || shape.canTrunc) && (
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-zinc-100 pt-2">
           {shape.canFrame && <Check2 on={opts.fill} label={tr("Залить")} onClick={() => toggle("fill")} />}
           {shape.canRound && <Check2 on={opts.round} label={tr("Скруглить углы")} onClick={() => toggle("round")} />}
+          {shape.canTrunc && <Check2 on={opts.trunc} label={tr("Усечённый")} onClick={() => toggle("trunc")} />}
         </div>
       )}
       {shape.canFrame && !opts.fill && (

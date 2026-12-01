@@ -49,6 +49,7 @@ export const START_SHAPE_SPECS = [
     canFrame: true,
     // У круга рамка — ширина кольца; без рамки — сплошной диск.
     circle: true,
+    canTrunc: true,
     limit: ({ d }) => d / 2 - 1,
     build: ({ d }) => ({ construction_type: "circle", ring_radius_mm: d / 2, width_mm: 0, side_lengths: [], angles: [] }),
     name: (v) => `${tr("Круг")} Ø${v.d}`,
@@ -115,7 +116,38 @@ export const START_SHAPE_SPECS = [
   },
 ];
 
-export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50 };
+export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, trunc: false, part: "1/2" };
+
+// «Часть» усечённого круга: дробь (1/2, 3/4) или угол в градусах (180, 120°).
+// Число ≤ 1 — доля круга. → угол дуги в градусах (0 < угол < 360) или null.
+export function parseCirclePart(text) {
+  const t = String(text ?? "").replace(/°/g, "").replace(/,/g, ".").trim();
+  if (!t) return null;
+  let deg;
+  const m = t.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+  if (m) deg = (360 * Number(m[1])) / Number(m[2]);
+  else {
+    const v = Number(t);
+    if (!Number.isFinite(v)) return null;
+    deg = v <= 1 ? v * 360 : v;
+  }
+  return deg > 0.01 && deg < 359.99 ? deg : null;
+}
+
+// Усечённый круг одной дугой (bulge), симметрично вверх: с заливкой — сектор
+// (у половины — полукруг без лишней точки в центре), с рамкой W — дуга-кольцо.
+export function truncatedCircle(R, sweepDeg, w = 0) {
+  const r6 = (v) => Math.round(v * 1e6) / 1e6;
+  const a0 = ((90 - sweepDeg / 2) * Math.PI) / 180, a1 = ((90 + sweepDeg / 2) * Math.PI) / 180;
+  const b = r6(Math.tan((sweepDeg * Math.PI) / 180 / 4));
+  const P = (r, a) => ({ x: r6(r * Math.cos(a)), y: r6(r * Math.sin(a)) });
+  const Ri = R - w;
+  let outer;
+  if (w > 0 && Ri > 0) outer = [{ ...P(R, a0), bulge: b }, P(R, a1), { ...P(Ri, a1), bulge: -b }, P(Ri, a0)];
+  else if (Math.abs(sweepDeg - 180) < 1e-9) outer = [{ ...P(R, a0), bulge: b }, P(R, a1)];
+  else outer = [{ x: 0, y: 0 }, { ...P(R, a0), bulge: b }, P(R, a1)];
+  return { construction_type: "custom", custom_contour: { polygons: [{ outer, holes: [] }] }, side_lengths: [], angles: [], filled: true, width_mm: 0 };
+}
 
 // Данные фигуры и название с вариантами: { fill, w, round, radius }.
 export function buildShape(spec, values, options = {}) {
@@ -133,6 +165,13 @@ export function buildShape(spec, values, options = {}) {
     if (spec.circle) data = { ...data, width_mm: frame ? w : 0 };
     else data = frame ? { ...data, filled: false, width_mm: w } : { ...data, filled: true };
     if (frame) name += ` ${tr("рамка")} ${o.w}`;
+  }
+  // Усечённый круг: часть дуги (1/2, 180°…).
+  const sweep = spec.canTrunc && o.trunc ? parseCirclePart(o.part) : null;
+  if (sweep != null) {
+    const R = (Number(data.ring_radius_mm) || 0);
+    data = truncatedCircle(R, sweep, Number(data.width_mm) || 0);
+    name += ` ${String(o.part).includes("/") ? String(o.part).replace(/\s+/g, "") : `${Math.round(sweep * 100) / 100}°`}`;
   }
   return { data, name };
 }

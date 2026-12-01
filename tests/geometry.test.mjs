@@ -28,7 +28,7 @@ await build({
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
       export * as dxft from '@/lib/dxfTemplates';
-      export { START_SHAPE_SPECS as START_SHAPES, buildShape } from '@/lib/startShapes';
+      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart } from '@/lib/startShapes';
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { getPreviewData } from '@/lib/dxfHoles';
@@ -904,4 +904,31 @@ test('skrugleniye: «Скруглить все» təkrar — radius dəyişir, k
   // Yarımdairəli paz (paralel tərəflər) toxunulmur.
   const slot = [{ x: 0, y: 0 }, { x: 100, y: 0, bulge: 1 }, { x: 100, y: 40 }, { x: 0, y: 40, bulge: 1 }];
   assert.equal(g.shapes.unfilletAll(slot, true).length, 4);
+});
+
+test('kəsik dairə: 1/2 və 180° — yarımdairə bir qövslə; çərçivə — qövs-halqa', () => {
+  assert.equal(g.parseCirclePart('1/2'), 180);
+  assert.equal(g.parseCirclePart('180°'), 180);
+  assert.equal(g.parseCirclePart('3/4'), 270);
+  assert.equal(g.parseCirclePart('0,25'), 90);
+  assert.equal(g.parseCirclePart('360'), null);
+  assert.equal(g.parseCirclePart('abc'), null);
+  const circle = g.START_SHAPES.find((s) => s.id === 'circle');
+  const half = g.buildShape(circle, { d: 600 }, { fill: true, trunc: true, part: '1/2' });
+  const outer = half.data.custom_contour.polygons[0].outer;
+  assert.equal(outer.length, 2, 'yarımdairə: iki nöqtə, bir qövs');
+  assert.ok(Math.abs(outer[0].bulge - 1) < 1e-6);
+  assert.match(half.name, /1\/2/);
+  const deg = g.buildShape(circle, { d: 600 }, { fill: true, trunc: true, part: '180' });
+  assert.deepEqual(deg.data.custom_contour, half.data.custom_contour, '180° = 1/2');
+  const quarter = g.buildShape(circle, { d: 600 }, { fill: true, trunc: true, part: '1/4' });
+  assert.equal(quarter.data.custom_contour.polygons[0].outer.length, 3, 'sektor: mərkəz + qövs');
+  const ring = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2' });
+  const ro = ring.data.custom_contour.polygons[0].outer;
+  assert.equal(ro.length, 4);
+  assert.ok(ro[0].bulge > 0 && ro[2].bulge < 0, 'xarici və daxili qövs');
+  // DXF-də qövslər bulge ilə (bir neçə yüz nöqtə yox).
+  const dxf = g.buildDxf(half.data, []);
+  assert.match(dxf, /\n42\n1(\.0+)?\n/);
+  assert.ok((dxf.match(/VERTEX/g) || []).length <= 4);
 });
