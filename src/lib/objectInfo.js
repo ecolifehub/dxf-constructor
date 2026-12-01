@@ -4,6 +4,7 @@
 // внутри контура — вырез.
 import { objectPolyline } from "./drawObjects";
 import { pointInPolygon } from "./dxfSplit";
+import { unfilletAll } from "./drawShapes";
 
 const shoelace = (pts) => {
   let a = 0;
@@ -47,7 +48,8 @@ export function ringAngles(points) {
 export function objectsInfo(objects = []) {
   const objs = objects.filter((o) => o && !o.hidden && (o.points || []).length >= 2);
   if (!objs.length) return null;
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, perimeter = 0, vertices = 0;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, perimeter = 0, vertices = 0, rounded = 0;
+  const filletRadii = new Map();
   const rings = [];
   const angles = [];
   const radii = new Map();
@@ -62,11 +64,23 @@ export function objectsInfo(objects = []) {
     if (o.ellipse) continue;
     const pts = o.points;
     vertices += pts.length;
-    if (o.closed) angles.push(...ringAngles(pts));
+    if (o.closed) {
+      // Углы считаются и скруглённые: скругление убирается, угол — между прямыми рёбрами.
+      const base = unfilletAll(pts, true);
+      angles.push(...ringAngles(base));
+      rounded += pts.length - base.length;
+      const n = pts.length;
+      for (let i = 0; i < n; i++) {
+        const prev = pts[(i - 1 + n) % n], cur = pts[i], next = pts[(i + 1) % n];
+        if (!Number(cur.bulge) || Number(prev.bulge) || Number(next.bulge)) continue;
+        const k = Math.round(arcRadius(cur, next) * 10) / 10;
+        filletRadii.set(k, (filletRadii.get(k) || 0) + 1);
+      }
+    }
     const count = o.closed ? pts.length : pts.length - 1;
     for (let i = 0; i < count; i++) {
       const R = arcRadius(pts[i], pts[(i + 1) % pts.length]);
-      if (R > 0) { const k = r2(R); radii.set(k, (radii.get(k) || 0) + 1); }
+      if (R > 0) { const k = Math.round(R * 10) / 10; radii.set(k, (radii.get(k) || 0) + 1); }
     }
   }
   // Площадь материала: чётная вложенность — плюс, нечётная — вырез.
@@ -90,6 +104,10 @@ export function objectsInfo(objects = []) {
     area: Math.max(0, area),
     perimeter: r2(perimeter),
     vertices,
+    corners: angles.length,
+    rounded,
+    // Радиус скругления углов (самый частый) — для правки.
+    filletR: rounded ? [...filletRadii.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0 : 0,
     angles,
     radii: [...radii.entries()].sort((a, b) => a[0] - b[0]).map(([r, n]) => ({ r, n })),
   };

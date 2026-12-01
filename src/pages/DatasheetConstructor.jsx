@@ -38,7 +38,7 @@ import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileTo
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle, edgePathPoints } from '@/lib/contourArcs';
 import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
-import { editDimension, filletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
+import { editDimension, filletAll, unfilletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
 import SheetNotes from "@/components/datasheet/SheetNotes";
@@ -3088,6 +3088,9 @@ export default function DatasheetConstructor() {
           onRotate={(deg) => rotateSelectedObjects(deg)}
           onMove={(dx, dy) => moveDrawObjects(ids, dx, dy)}
           onScale={(k) => setDrawObjects((prev) => scaleDrawObjects(prev, ids, k, "center"))}
+          onFillet={(r) => setDrawObjects((prev) => prev.map((o) => (ids.includes(o.id) && o.closed && !o.ellipse
+            ? { ...o, points: r > 0 ? filletAll(o.points, true, r) : unfilletAll(o.points, true) }
+            : o)))}
           holes={fig ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, count: es.addHoles ? (computeFigureExport(fig.data, es).holes || []).length : 0 } : null}
           onHoles={(patch) => fi >= 0 && updateFigureExportState(fi, patch)}
           onClose={close}
@@ -3132,6 +3135,17 @@ export default function DatasheetConstructor() {
         onRotate={one ? (deg) => updateTransform(oneIdx, { angle: deg }) : null}
         onMove={(dx, dy) => { const ids = new Set(figs.map((f) => f.id)); setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } } : f))); }}
         onScale={scaleFigures}
+        onFillet={(r) => {
+          // Параметрическая фигура — её «Скругление углов»; произвольный контур — дугами в углах.
+          const ids = new Set(figs.map((f) => f.id));
+          const ring = (pts) => (r > 0 ? filletAll(pts, true, r) : unfilletAll(pts, true));
+          setFigures((prev) => prev.map((f) => {
+            if (!ids.has(f.id)) return f;
+            if (f.data?.construction_type !== "custom") return { ...f, data: { ...f.data, rounded_corners: r > 0, corner_radius_mm: r > 0 ? r : f.data.corner_radius_mm } };
+            const polys = (f.data.custom_contour?.polygons || []).map((pg) => ({ outer: ring(pg.outer || []), holes: (pg.holes || []).map(ring) }));
+            return { ...f, data: { ...f.data, custom_contour: { ...f.data.custom_contour, polygons: polys } } };
+          }));
+        }}
         holes={one ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, count: es.addHoles ? (computeFigureExport(one.data, es).holes || []).length : 0 } : null}
         onHoles={(patch) => oneIdx >= 0 && updateFigureExportState(oneIdx, patch)}
         onClose={close}

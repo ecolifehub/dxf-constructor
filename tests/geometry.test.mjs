@@ -984,6 +984,11 @@ test('«Свойства»: sahə, perimetr, bucaqlar, qövs radiusları, kəsik
   // Altıbucaqlı: 120° ×6.
   const hex = Array.from({ length: 6 }, (_, i) => ({ x: Math.cos(i * Math.PI / 3) * 100, y: Math.sin(i * Math.PI / 3) * 100 }));
   assert.equal(g.info.summarizeAngles(g.info.objectsInfo([{ id: 'x', closed: true, points: hex }]).angles), '120° ×6');
+  // Yumrulanmış künclər də künc sayılır; radius tapılır.
+  const rounded = g.shapes.filletAll(hex, true, 20);
+  const ri = g.info.objectsInfo([{ id: 'r', closed: true, points: rounded }]);
+  assert.equal(ri.corners, 6); assert.equal(ri.rounded, 6); assert.equal(ri.filletR, 20);
+  assert.equal(g.info.summarizeAngles(ri.angles), '120° ×6');
 });
 
 test('çoxbucaqlı: «Вписать в окружность» — tərəf diametrdən hesablanır', () => {
