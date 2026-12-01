@@ -9,7 +9,7 @@ const TABS = [
   { id: "export", label: tr("Экспорт"), icon: Download },
 ];
 
-export default function MobileTabBar({ activeTab, onTabChange, viewMode, setViewMode, onNew, onSave, saving }) {
+export default function MobileTabBar({ activeTab, onTabChange, viewMode, setViewMode, onNew, onClearSheet, onSave, saving }) {
   return (
     <nav className="shrink-0 bg-white border-t border-zinc-200 flex items-stretch relative z-30">
       {TABS.map((t) => {
@@ -47,14 +47,19 @@ export default function MobileTabBar({ activeTab, onTabChange, viewMode, setView
           <DropdownMenuItem onClick={() => setViewMode("draw")} className="gap-2"><Pencil className="w-4 h-4" /> {tr("Рисование")}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <button
-        onClick={onNew}
-        className="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 text-zinc-500"
-        title={tr("Новый")}
-      >
-        <Plus className="w-5 h-5" />
-        <span className="text-[10px] font-medium">{tr("Новый")}</span>
-      </button>
+      {/* «Новый»: новый лист или этот лист заново. */}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button className="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 text-zinc-500" title={tr("Новый")}>
+            <Plus className="w-5 h-5" />
+            <span className="text-[10px] font-medium">{tr("Новый")}</span>
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" side="top">
+          <DropdownMenuItem onClick={onNew}>{tr("Новый лист")}</DropdownMenuItem>
+          {onClearSheet && <DropdownMenuItem onClick={onClearSheet}>{tr("Этот лист заново")}</DropdownMenuItem>}
+        </DropdownMenuContent>
+      </DropdownMenu>
       <button
         onClick={onSave}
         disabled={saving}
