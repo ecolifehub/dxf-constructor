@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info } from "lucide-react";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
@@ -397,6 +397,9 @@ export default function ContourDrawToolbar({
   onPanel,
   // Телефон: одни значки, панель прокручивается по высоте экрана.
   compact = false,
+  // «Свойства»: панель сведений и правки выделенного.
+  propsOpen = false,
+  onProps,
 }) {
   const [alignOpen, setAlignOpen] = useState(false);
   const [scaleOpen, setScaleOpen] = useState(false);
@@ -469,6 +472,15 @@ export default function ContourDrawToolbar({
         active={drawTool === "select"}
         onClick={() => onToolChange?.("select")}
       />
+      {onProps && (
+        <ToolButton
+          icon={Info}
+          name={tr("Свойства")}
+          label={tr("Свойства: размеры, площадь, углы, радиусы и правка выделенного")}
+          active={propsOpen}
+          onClick={onProps}
+        />
+      )}
       {!shapesOnly && (<>
       <ToolButton
         icon={Disc}

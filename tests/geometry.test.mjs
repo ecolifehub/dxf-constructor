@@ -28,7 +28,7 @@ await build({
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
       export * as dxft from '@/lib/dxfTemplates';
-      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart } from '@/lib/startShapes';
+      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide } from '@/lib/startShapes';
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { getPreviewData } from '@/lib/dxfHoles';
@@ -37,6 +37,7 @@ await build({
       export * as dedupe from '@/lib/drawDedupe';
       export * as nest from '@/lib/autoNest';
       export * as link from '@/lib/dxfLink';
+      export * as info from '@/lib/objectInfo';
       export { fitCurve } from '@/lib/fitCurve';
       export { objectPolyline as polyOf } from '@/lib/drawObjects';
       export { importDxf } from '@/lib/importDxf';
@@ -938,18 +939,26 @@ test('kəsik dairə: künclərin yumrulanması — qövs-halqa, dairəvi uclar, 
   const tess = (pts) => g.polyOf({ points: pts, closed: true });
   const radii = (pts) => tess(pts).map((p) => Math.hypot(p.x, p.y));
   // Qövs-halqa R300, W50, künc R10: 8 nöqtə, hamısı halqanın içində.
-  const r10 = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2', round: true, radius: 10 });
+  const r10 = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2', round: true, radius: 10, cap: false });
   const o1 = r10.data.custom_contour.polygons[0].outer;
   assert.equal(o1.length, 8);
   const rr = radii(o1);
   assert.ok(Math.min(...rr) >= 250 - 1e-3 && Math.max(...rr) <= 300 + 1e-3, 'halqanın içində');
   assert.match(r10.name, /R10/);
   // R ≥ W/2 — uclar tam dairəvi: 4 nöqtə, ucda yarımdairə (bulge 1).
-  const full = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2', round: true, radius: 40 });
+  const full = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2', round: true, radius: 40, cap: false });
   const o2 = full.data.custom_contour.polygons[0].outer;
   assert.equal(o2.length, 4);
   assert.ok(Math.abs(o2[1].bulge - 1) < 1e-6 && Math.abs(o2[3].bulge - 1) < 1e-6, 'yarımdairə uclar');
-  // Sektor 1/4: mərkəz küncü də yumrulanır (6 nöqtə), radius ≤ R.
+  // Susmaya görə qövs-halqanın ucları dairəvidir (D = W).
+  const def = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2' });
+  const od = def.data.custom_contour.polygons[0].outer;
+  assert.equal(od.length, 4);
+  assert.ok(Math.abs(od[1].bulge - 1) < 1e-6 && Math.abs(od[3].bulge - 1) < 1e-6, 'dairəvi uclar susmaya görə');
+  // cap: false — düz uclar.
+  const flat = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2', cap: false });
+  assert.ok(!flat.data.custom_contour.polygons[0].outer[1].bulge);
+    // Sektor 1/4: mərkəz küncü də yumrulanır (6 nöqtə), radius ≤ R.
   const sec = g.buildShape(circle, { d: 600 }, { fill: true, trunc: true, part: '1/4', round: true, radius: 20 });
   const o3 = sec.data.custom_contour.polygons[0].outer;
   assert.equal(o3.length, 6);
@@ -957,4 +966,63 @@ test('kəsik dairə: künclərin yumrulanması — qövs-halqa, dairəvi uclar, 
   // Yarımdairə: 4 nöqtə (iki künc yumrulanır).
   const half = g.buildShape(circle, { d: 600 }, { fill: true, trunc: true, part: '1/2', round: true, radius: 30 });
   assert.equal(half.data.custom_contour.polygons[0].outer.length, 4);
+});
+
+test('«Свойства»: sahə, perimetr, bucaqlar, qövs radiusları, kəsiklər', () => {
+  const rect = (x0, y0, w, h, id) => ({ id, closed: true, points: [{ x: x0, y: y0 }, { x: x0 + w, y: y0 }, { x: x0 + w, y: y0 + h }, { x: x0, y: y0 + h }] });
+  const a = g.info.objectsInfo([rect(0, 0, 100, 50, 'a')]);
+  assert.equal(a.width, 100); assert.equal(a.height, 50);
+  assert.ok(Math.abs(a.area - 5000) < 1e-6); assert.ok(Math.abs(a.perimeter - 300) < 1e-6);
+  assert.equal(g.info.summarizeAngles(a.angles), '90° ×4');
+  // Çərçivə: daxili kontur kəsikdir.
+  const f = g.info.objectsInfo([rect(0, 0, 100, 100, 'o'), rect(10, 10, 80, 80, 'i')]);
+  assert.equal(f.holes, 1); assert.ok(Math.abs(f.area - (10000 - 6400)) < 1e-6);
+  // Yarımdairə R50: qövs radiusu və sahə ≈ πR²/2.
+  const half = g.info.objectsInfo([{ id: 'h', closed: true, points: [{ x: 50, y: 0, bulge: 1 }, { x: -50, y: 0 }] }]);
+  assert.deepEqual(half.radii.map((r) => r.r), [50]);
+  assert.ok(Math.abs(half.area - Math.PI * 2500 / 2) / (Math.PI * 1250) < 0.01);
+  // Altıbucaqlı: 120° ×6.
+  const hex = Array.from({ length: 6 }, (_, i) => ({ x: Math.cos(i * Math.PI / 3) * 100, y: Math.sin(i * Math.PI / 3) * 100 }));
+  assert.equal(g.info.summarizeAngles(g.info.objectsInfo([{ id: 'x', closed: true, points: hex }]).angles), '120° ×6');
+  // Yumrulanmış künclər də künc sayılır; radius tapılır.
+  const rounded = g.shapes.filletAll(hex, true, 20);
+  const ri = g.info.objectsInfo([{ id: 'r', closed: true, points: rounded }]);
+  assert.equal(ri.corners, 6); assert.equal(ri.rounded, 6); assert.equal(ri.filletR, 20);
+  assert.equal(g.info.summarizeAngles(ri.angles), '120° ×6');
+});
+
+test('çoxbucaqlı: «Вписать в окружность» — tərəf diametrdən hesablanır', () => {
+  const poly = g.START_SHAPES.find((s) => s.id === 'polygon');
+  const r = g.buildShape(poly, { n: 6, side: 400 }, { fill: true, inscribe: true, cd: 800 });
+  assert.ok(Math.abs(r.data.side_lengths[0] - 400) < 1e-6, 'altıbucaqlı Ø800 — tərəf 400');
+  const sq = g.buildShape(poly, { n: 4, side: 1 }, { fill: true, inscribe: true, cd: 100 });
+  assert.ok(Math.abs(sq.data.side_lengths[0] - 100 * Math.SQRT1_2) < 1e-3, 'kvadrat Ø100 — tərəf 70,71');
+  assert.match(r.name, /Ø800/);
+  // Seçim söndürülüb — tərəf olduğu kimi.
+  assert.equal(g.buildShape(poly, { n: 6, side: 300 }, { fill: true }).data.side_lengths[0], 300);
+});
+
+test('«Свойства» bütün fiqurlarda: sahə, perimetr, miqyas, yumrulanma', () => {
+  const cases = [];
+  for (const spec of g.START_SHAPES) {
+    const vals = Object.fromEntries(spec.fields.map(([k, , v]) => [k, v]));
+    const vs = [{ fill: true }];
+    if (spec.canFrame) vs.push({ fill: false, w: 50 });
+    if (spec.canRound) vs.push({ fill: true, round: true, radius: 30 });
+    if (spec.canTrunc) vs.push({ fill: true, trunc: true, part: '1/2' }, { fill: false, w: 50, trunc: true, part: '1/2' });
+    for (const v of vs) { const r = g.buildShape(spec, vals, v); cases.push([r.name, r.data]); }
+  }
+  for (const t of g.BUILTIN_TEMPLATES) cases.push([t.label, t.data]);
+  let id = 0;
+  for (const [name, data] of cases) {
+    const f = { id: ++id, data, transform: { offsetX: 0, offsetY: 0, angle: 0 } };
+    const info = g.info.objectsInfo(g.link.figureLinkObjects([f]));
+    assert.ok(info && info.area > 0 && info.perimeter > 0, `${name}: sahə/perimetr`);
+    const half = g.link.figureAsCustom(f, (p) => ({ x: info.cx + (p.x - info.cx) / 2, y: info.cy + (p.y - info.cy) / 2 }));
+    assert.ok(half, `${name}: miqyas`);
+    const hi = g.info.objectsInfo(g.link.figureLinkObjects([half]));
+    assert.ok(Math.abs(hi.width - info.width / 2) < 0.5 && Math.abs(hi.area - info.area / 4) < info.area * 0.01, `${name}: miqyas ×0.5`);
+    // Hamar əyrinin nöqtələri künc sayılmır.
+    assert.ok(info.angles.every((a) => Math.abs(a - 180) >= 5), `${name}: künclər`);
+  }
 });

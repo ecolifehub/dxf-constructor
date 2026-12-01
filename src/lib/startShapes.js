@@ -70,6 +70,8 @@ export const START_SHAPE_SPECS = [
     fields: [["n", "Число сторон", 6, { min: 3, max: 64, integer: true }], ["side", "Сторона", 400]],
     canFrame: true,
     canRound: true,
+    // «Вписать в окружность»: вместо стороны — диаметр, сторона считается.
+    canInscribe: true,
     limit: ({ side }) => side / 2,
     build: ({ n, side }) => ({
       construction_type: "polygon",
@@ -117,7 +119,10 @@ export const START_SHAPE_SPECS = [
   },
 ];
 
-export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, trunc: false, part: "1/2" };
+export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, trunc: false, part: "1/2", cap: true, inscribe: false, cd: 800 };
+
+// Сторона правильного n-угольника, вписанного в окружность диаметра d.
+export const inscribedSide = (n, d) => d * Math.sin(Math.PI / Math.max(3, Math.round(n) || 3));
 
 // «Часть» усечённого круга: дробь (1/2, 3/4) или угол в градусах (180, 120°).
 // Число ≤ 1 — доля круга. → угол дуги в градусах (0 < угол < 360) или null.
@@ -203,9 +208,14 @@ export function truncatedCircle(R, sweepDeg, w = 0, round = 0) {
 // Данные фигуры и название с вариантами: { fill, w, round, radius }.
 export function buildShape(spec, values, options = {}) {
   const o = { ...DEFAULT_SHAPE_OPTIONS, ...options };
+  // Многоугольник, вписанный в окружность: сторона из диаметра (сама окружность не создаётся).
+  if (spec.canInscribe && o.inscribe && Number(o.cd) > 0) {
+    values = { ...values, side: Math.round(inscribedSide(values.n, Number(o.cd)) * 1000) / 1000 };
+  }
   const limit = spec.limit ? Math.max(0.5, spec.limit(values)) : Infinity;
   let data = spec.build(values);
   let name = spec.name(values);
+  if (spec.canInscribe && o.inscribe && Number(o.cd) > 0) name += ` ${tr("в Ø{0}", o.cd)}`;
   if (spec.canRound && o.round && o.radius > 0) {
     data = { ...data, rounded_corners: true, corner_radius_mm: Math.min(o.radius, limit) };
     name += ` R${o.radius}`;
@@ -221,9 +231,13 @@ export function buildShape(spec, values, options = {}) {
   const sweep = spec.canTrunc && o.trunc ? parseCirclePart(o.part) : null;
   if (sweep != null) {
     const R = (Number(data.ring_radius_mm) || 0);
-    data = truncatedCircle(R, sweep, Number(data.width_mm) || 0, o.round ? Number(o.radius) || 0 : 0);
+    const w = Number(data.width_mm) || 0;
+    // Дуга-кольцо: по умолчанию круглые концы, диаметр закругления = W.
+    const capRound = w > 0 && o.cap;
+    data = truncatedCircle(R, sweep, w, capRound ? w / 2 : o.round ? Number(o.radius) || 0 : 0);
     name += ` ${String(o.part).includes("/") ? String(o.part).replace(/\s+/g, "") : `${Math.round(sweep * 100) / 100}°`}`;
-    if (o.round && Number(o.radius) > 0) name += ` R${o.radius}`;
+    if (capRound) name += ` ${tr("круглые концы")}`;
+    else if (o.round && Number(o.radius) > 0) name += ` R${o.radius}`;
   }
   return { data, name };
 }

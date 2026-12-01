@@ -18,8 +18,19 @@ const signedArea = (pts) => {
 };
 
 // Фигуры → объекты рисунка с figId.
+// Лента (зигзаг, змейка) приходит двумя открытыми краями — собираем их в один
+// замкнутый контур с торцами, как в DXF: есть площадь, правка и масштаб.
+function closeBand(objs) {
+  if (objs.length !== 2 || objs.some((o) => o.closed)) return objs;
+  const [a, b] = objs;
+  const pts = [...a.points.map((p) => ({ ...p })), ...b.points.map((p) => ({ ...p }))];
+  delete pts[a.points.length - 1].bulge;
+  delete pts[pts.length - 1].bulge;
+  return [{ ...a, points: pts, closed: true }];
+}
+
 export function figureLinkObjects(figures = []) {
-  return figures.flatMap((f) => figuresToObjects([f]).map((o) => ({ ...o, figId: f.id })));
+  return figures.flatMap((f) => closeBand(figuresToObjects([f])).map((o) => ({ ...o, figId: f.id })));
 }
 
 // Точки объекта для контура фигуры: эллипс — ломаной, остальное — как есть
@@ -32,7 +43,8 @@ const ringPoints = (o) => (o.ellipse
 // отверстие ближайшего внешнего. ids — объекты, из которых собрана область.
 export function objectsToPolygons(objects = []) {
   const rings = objects
-    .filter((o) => o && o.closed && !o.hidden && (o.points || []).length >= (o.ellipse ? 2 : 3))
+    // Окружность — две точки с дугами: тоже замкнутый контур.
+    .filter((o) => o && o.closed && !o.hidden && (o.points || []).length >= (o.ellipse || (o.points || []).some((p) => Number(p.bulge)) ? 2 : 3))
     .map((o) => {
       const poly = objectPolyline(o);
       return { o, poly, area: Math.abs(signedArea(poly)) };
@@ -132,3 +144,26 @@ export function syncLinkedFigures(figures, prevObjects, objects, { newFigure, ba
   const outObjects = retag.size ? objects.map((o) => (retag.has(o.id) ? { ...o, figId: retag.get(o.id) } : o)) : objects;
   return { figures: outFigures, objects: outObjects };
 }
+
+// Фигура → та же фигура с произвольным контуром (дуги и инструменты рёбер
+// сохраняются). mapPoint — преобразование точек листа (масштаб и т.п.).
+// Остальные области — в координатах первой. null — замкнутого контура нет.
+export function figureAsCustom(figure, mapPoint = (p) => p) {
+  const objs = figureLinkObjects([figure]).map((o) => ({ ...o, points: o.points.map((p) => ({ ...p, ...mapPoint(p) })) }));
+  const regions = objectsToPolygons(objs);
+  if (!regions.length) return null;
+  const first = polygonToContour(regions[0]);
+  const polygons = regions.map((r, i) => {
+    const c = polygonToContour(r);
+    const pg = c.custom_contour.polygons[0];
+    if (!i) return pg;
+    const dx = c.transform.offsetX - first.transform.offsetX, dy = c.transform.offsetY - first.transform.offsetY;
+    const sh = (pts) => pts.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy }));
+    return { outer: sh(pg.outer), holes: pg.holes.map(sh) };
+  });
+  return { ...figure, data: { ...figure.data, construction_type: "custom", custom_contour: { polygons }, side_lengths: [], angles: [] }, transform: first.transform };
+}
+
+// Типы фигур со своим параметром «Скругление углов» (rounded_corners).
+export const PARAM_ROUNDING = (data) => data?.construction_type !== "custom"
+  && !["zigzag", "snake", "double_sided", "ovoid", "circle", "ring", "ellipse"].includes(data?.construction_type);

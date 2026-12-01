@@ -1,11 +1,12 @@
 import React from "react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { Wrench, FileText, Save, Plus, Eye, EyeOff, Pencil } from "lucide-react";
+import { Wrench, FileText, Save, Plus, Eye, EyeOff, Pencil, Download } from "lucide-react";
 import { tr } from "@/lib/i18n";
 
 const TABS = [
   { id: "work", label: tr("Работа"), icon: Wrench },
   { id: "templates", label: tr("Шаблоны"), icon: FileText },
+  { id: "export", label: tr("Экспорт"), icon: Download },
 ];
 
 export default function MobileTabBar({ activeTab, onTabChange, viewMode, setViewMode, onNew, onSave, saving }) {
