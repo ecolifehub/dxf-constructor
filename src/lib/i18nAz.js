@@ -797,6 +797,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Выгружается текущий вид листа: фигуры, отверстия и деление на части.": "Vərəqin cari görünüşü ixrac olunur: fiqurlar, deşiklər və hissələrə bölmə.",
   "Круглые концы (D = W)": "Dairəvi uclar (D = W)",
   "круглые концы": "dairəvi uclar",
   "Инструменты станка": "Dəzgah alətləri",

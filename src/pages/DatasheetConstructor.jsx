@@ -3409,6 +3409,26 @@ export default function DatasheetConstructor() {
           </div>
         </MobileBottomSheet>
 
+        {/* Экспорт на телефоне: галочки форматов (DXF, PLT, PDF…) и «Скачать». */}
+        <MobileBottomSheet open={activeTab === 'export'} onClose={() => setActiveTab(null)} title={tr("Экспорт")}>
+          <ExportMenu
+            inline
+            formats={["dxf", "plt", "pdf", "xlsx", "book"]}
+            bookSheets={bookSheetCount}
+            pltPens={drawMode ? undefined : activeFigure?.exportState?.pltPens}
+            onPltPensChange={drawMode ? undefined : (v) => updateFigureExportState(activeIndex, { pltPens: v })}
+            onExport={async (req) => {
+              setActiveTab(null);
+              if (drawMode) await handleDrawExport(req);
+              else if (req.scope === "book") await handleExportBook(req.formats);
+              else await handleConfirmExport(exportReadyRef.current.holes, exportReadyRef.current.splitOpts, req.formats);
+            }}
+          />
+          <p className="mt-3 text-[11px] leading-snug text-zinc-500">
+            {drawMode ? tr("В файл уходят все видимые контуры и отрезки как независимые объекты.") : tr("Выгружается текущий вид листа: фигуры, отверстия и деление на части.")}
+          </p>
+        </MobileBottomSheet>
+
         <MobileBottomSheet open={activeTab === 'templates'} onClose={() => setActiveTab(null)} title={tr("Шаблоны")}>
           <div className="mb-4 flex items-center gap-2">
             <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setSettingsOpen(true)}>

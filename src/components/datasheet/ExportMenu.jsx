@@ -16,7 +16,8 @@ const validChoice = (v) => v && typeof v === "object" && (v.scope === "sheet" ||
 
 // Меню экспорта: что выгружать (лист или вся книга) и в каких форматах.
 // formats — форматы, доступные для листа; выбор запоминается в браузере.
-export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheets = 0, pltPens, onPltPensChange, disabled, onExport }) {
+// inline — без всплывающего окна: галочки и «Скачать» прямо на месте (телефон).
+export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheets = 0, pltPens, onPltPensChange, disabled, onExport, inline = false }) {
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useStoredState("dxf.exportChoice", DEFAULT_CHOICE, validChoice);
   const scope = bookSheets > 0 ? choice.scope : "sheet";
@@ -38,16 +39,8 @@ export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheet
     </button>
   );
 
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button className="w-full gap-1.5" disabled={disabled}>
-          {tr("Экспорт")}
-          <span className="truncate text-[11px] font-normal opacity-70">{picked.map((f) => LABELS[f]).join(" + ")}</span>
-          <ChevronDown className="h-3.5 w-3.5" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-64 space-y-3 p-3">
+  const body = (
+    <>
         {bookSheets > 0 && (
           <div className="flex gap-1 rounded-md bg-zinc-100 p-0.5" role="group" aria-label={tr("Что выгружать")}>
             {seg("sheet", tr("Текущий лист"))}
@@ -96,6 +89,20 @@ export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheet
           <Download className="h-4 w-4" />
           {picked.length ? tr("Скачать") : tr("Выберите формат")}
         </Button>
+    </>
+  );
+  if (inline) return <div className={`space-y-4 ${disabled ? "pointer-events-none opacity-50" : ""}`}>{body}</div>;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button className="w-full gap-1.5" disabled={disabled}>
+          {tr("Экспорт")}
+          <span className="truncate text-[11px] font-normal opacity-70">{picked.map((f) => LABELS[f]).join(" + ")}</span>
+          <ChevronDown className="h-3.5 w-3.5" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-64 space-y-3 p-3">
+        {body}
       </PopoverContent>
     </Popover>
   );
