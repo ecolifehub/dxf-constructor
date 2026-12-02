@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState, useCallback } from "react";
 import { Ruler, StickyNote, Crosshair } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
-import { generateHoles, getContours, roundedContourPoints } from "@/lib/dxfHoles";
+import { generateHoles, getContours, holeParams, roundedContourPoints } from "@/lib/dxfHoles";
 import { figureBounds } from "@/lib/placement";
 import { computeFigurePieces } from "@/lib/figurePieces";
 import { transformPiece } from "@/lib/pieceTransform";
@@ -3156,8 +3156,7 @@ export default function ModelViewer3D({
       const figureHoles = (fig, isActive) => {
         if (isActive) return vizHoles;
         const es = fig.exportState || {};
-        if (!es.addHoles) return [];
-        return generateHoles(fig.data, { edgeOffset: Number(es.edgeOffset) || 0, step: Number(es.step) || 0, diameter: Number(es.diameter) || 0 });
+        return generateHoles(fig.data, holeParams(es));
       };
       if (dxfScope === "all") {
         const drawPiecesFor = (fig, figMmToScene, figColor, selIndices) => {

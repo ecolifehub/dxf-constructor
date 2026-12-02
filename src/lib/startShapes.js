@@ -119,7 +119,7 @@ export const START_SHAPE_SPECS = [
   },
 ];
 
-export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, trunc: false, part: "1/2", cap: true, inscribe: false, cd: 800 };
+export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, trunc: false, part: "1/2", cap: false, inscribe: false, cd: 800 };
 
 // Сторона правильного n-угольника, вписанного в окружность диаметра d.
 export const inscribedSide = (n, d) => d * Math.sin(Math.PI / Math.max(3, Math.round(n) || 3));
@@ -232,7 +232,7 @@ export function buildShape(spec, values, options = {}) {
   if (sweep != null) {
     const R = (Number(data.ring_radius_mm) || 0);
     const w = Number(data.width_mm) || 0;
-    // Дуга-кольцо: по умолчанию круглые концы, диаметр закругления = W.
+    // Дуга-кольцо: круглые концы (D = W) только по явному cap; иначе — радиус «Скруглить углы».
     const capRound = w > 0 && o.cap;
     data = truncatedCircle(R, sweep, w, capRound ? w / 2 : o.round ? Number(o.radius) || 0 : 0);
     name += ` ${String(o.part).includes("/") ? String(o.part).replace(/\s+/g, "") : `${Math.round(sweep * 100) / 100}°`}`;

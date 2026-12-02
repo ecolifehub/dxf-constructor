@@ -6,7 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Trash2, Scissors, Move, Undo2, Redo2, Copy, MousePointer } from "lucide-react";
 import HoleSettings from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
-import { getPreviewData, generateHoles } from "@/lib/dxfHoles";
+import { getPreviewData, generateHoles, holeParams } from "@/lib/dxfHoles";
 import SplitLineButtons from "./SplitLineButtons";
 import EmailSendPanel from "./EmailSendPanel";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon } from "@/lib/dxfSplit";
@@ -79,9 +79,6 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
   const set = useCallback((patch) => onChange?.(patch), [onChange]);
 
-  const addHoles = es.addHoles;
-  const edgeOffset = es.edgeOffset;
-  const step = es.step;
   const diameter = es.diameter;
   const split = es.split;
   const cutLines = es.cutLines || [];
@@ -205,9 +202,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
      
   }, [figureId]);
 
-  const params = useMemo(() => addHoles
-    ? { edgeOffset: Number(edgeOffset) || 0, step: Number(step) || 0, diameter: Number(diameter) || 0 }
-    : null, [addHoles, edgeOffset, step, diameter]);
+  // Ключ параметров отверстий: пересчёт только при их изменении.
+  const holeKey = JSON.stringify(holeParams(es));
+  const params = useMemo(() => JSON.parse(holeKey), [holeKey]);
 
   const preview = useMemo(() => getPreviewData(data, params), [data, params]);
   const { holes, bbox } = preview;
@@ -291,7 +288,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
 
   const piecesPreview = useMemo(() => {
     if (!piecesBase.length) return [];
-    const hArr = addHoles ? generateHoles(data, { edgeOffset: Number(edgeOffset) || 0, step: Number(step) || 0, diameter: Number(diameter) || 0 }) : [];
+    const hArr = generateHoles(data, params);
     const optimizeOpts = es.optimizeHoles
       ? { enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset, holeDiameter: Number(diameter) || 0 }
       : null;
@@ -299,7 +296,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1,
     }, optimizeOpts);
     return built || [];
-  }, [piecesBase, data, segments, gap, addHoles, edgeOffset, step, diameter, jointEnabled, jointSize, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset]);
+  }, [piecesBase, data, segments, gap, params, diameter, jointEnabled, jointSize, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset]);
 
   useEffect(() => {
     setSelectedPieces(piecesPreview.map((_, i) => i));
@@ -514,10 +511,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       : null;
 
   useEffect(() => {
-    const hParams = addHoles
-      ? { edgeOffset: Number(edgeOffset) || 0, step: Number(step) || 0, diameter: Number(diameter) || 0 }
-      : null;
-    const holesArr = hParams ? generateHoles(data, hParams) : [];
+    const holesArr = generateHoles(data, params);
     const linesArr = (split && splittable && cutLines.length) ? cutLines.map(cutLineForSplit) : [];
     const piecesArr = (split && splittable && cutLines.length) ? transformedPieces : [];
     const selLine = cutLines.find((l) => l.id === selectedLineId);
@@ -533,7 +527,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       selectedPieceAngle: interactionMode !== "select" ? selectedPieceAngle : null,
       orthoMode,
     });
-  }, [addHoles, edgeOffset, step, diameter, split, splittable, cutLines, data, onVizChange, cutLineForSplit, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
+  }, [params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
 
   const togglePiece = (i) => {
     setSelectedPieces((prev) =>
@@ -682,7 +676,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     setSelectedLineId(null);
   };
 
-  const exportHoles = useMemo(() => (addHoles ? generateHoles(data, params) : []), [addHoles, data, params]);
+  const exportHoles = useMemo(() => generateHoles(data, params), [data, params]);
   const exportSplitOpts = useMemo(() => {
     const splitGap = Number(gap) > 0 ? Number(gap) : 20;
     return (split && splittable && cutLines.length)

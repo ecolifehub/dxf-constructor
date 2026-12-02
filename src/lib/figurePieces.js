@@ -1,4 +1,4 @@
-import { getPreviewData, generateHoles } from "@/lib/dxfHoles";
+import { getPreviewData, generateHoles, holeParams } from "@/lib/dxfHoles";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces } from "@/lib/dxfSplit";
 
 function evalExpr(s) {
@@ -39,9 +39,7 @@ export function computeFigurePieces(data, exportState) {
 
   if (!es.split || !es.cutLines || !es.cutLines.length) return [];
 
-  const params = es.addHoles
-    ? { edgeOffset: Number(es.edgeOffset) || 0, step: Number(es.step) || 0, diameter: Number(es.diameter) || 0 }
-    : null;
+  const params = holeParams(es);
   const preview = getPreviewData(data, params);
   const { bbox } = preview;
   const midX = (bbox.minX + bbox.maxX) / 2;
@@ -81,9 +79,7 @@ export function computeFigurePieces(data, exportState) {
     return lineGeom(l);
   });
 
-  const hArr = es.addHoles
-    ? generateHoles(data, { edgeOffset: Number(es.edgeOffset) || 0, step: Number(es.step) || 0, diameter: Number(es.diameter) || 0 })
-    : [];
+  const hArr = generateHoles(data, holeParams(es));
 
   const optimizeOpts = es.optimizeHoles
     ? {
