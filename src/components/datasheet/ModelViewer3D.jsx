@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
-import { Ruler, StickyNote } from "lucide-react";
+import { Ruler, StickyNote, Crosshair } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
 import { generateHoles, getContours, roundedContourPoints } from "@/lib/dxfHoles";
@@ -361,6 +361,8 @@ export default function ModelViewer3D({
   const [shapePrompt, setShapePrompt] = useState(null);
   // Сетка рабочей плоскости в реальных единицах: "mm" (клетка 1 мм), "cm" (1 см) или выключена.
   const [gridUnit, setGridUnit] = useStoredState("dxf.gridUnit.v2", "cm", (v) => v === null || v === "mm" || v === "cm");
+  // Центральные оси листа (начало координат «Свойств» — их пересечение).
+  const [showAxes, setShowAxes] = useStoredState("dxf.centerAxes", true, (v) => typeof v === "boolean");
   // Линейки вдоль верхнего и левого края рабочей плоскости (в см) — только в виде сверху.
   const [showRuler, setShowRuler] = useStoredState("dxf.showRuler.v2", true, (v) => typeof v === "boolean");
 
@@ -2775,6 +2777,31 @@ export default function ModelViewer3D({
       };
     }
 
+    // Центральные оси листа: пунктир через середину плоскости, чуть за её края.
+    if (stateRef.current.axesGroup) {
+      scene.remove(stateRef.current.axesGroup);
+      stateRef.current.axesGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+      stateRef.current.axesGroup = null;
+    }
+    if (showAxes) {
+      const gy = (stateRef.current.planeCorner?.y ?? 0) + 0.001;
+      const ext = 0.04 * Math.max(wpW, wpH);
+      const dash = Math.max(wpW, wpH) / 120;
+      const mat = new THREE.LineDashedMaterial({ color: 0xf97316, dashSize: dash, gapSize: dash * 0.6, depthTest: false, depthWrite: false });
+      const axis = (a, b) => {
+        const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), mat);
+        l.computeLineDistances();
+        l.renderOrder = -0.4;
+        return l;
+      };
+      const g = new THREE.Group();
+      g.add(axis(new THREE.Vector3(0, gy, -wpH / 2 - ext), new THREE.Vector3(0, gy, wpH / 2 + ext)));
+      g.add(axis(new THREE.Vector3(-wpW / 2 - ext, gy, 0), new THREE.Vector3(wpW / 2 + ext, gy, 0)));
+      g.renderOrder = -0.4;
+      scene.add(g);
+      stateRef.current.axesGroup = g;
+    }
+
     const overallBox = new THREE.Box3();
     overallBox.union(new THREE.Box3().setFromObject(wpGroup));
     let activeParent = null;
@@ -3469,7 +3496,7 @@ export default function ModelViewer3D({
     rebuildBg();
     if (fitCamera) fitCamera(overallBox);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool, JSON.stringify(selectedFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool, JSON.stringify(selectedFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
@@ -3584,6 +3611,15 @@ export default function ModelViewer3D({
             <StickyNote className="h-3 w-3" />{tr("Примечание")}
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => setShowAxes(!showAxes)}
+          title={tr("Центральные оси листа — начало координат (0, 0) в «Свойствах»")}
+          aria-pressed={showAxes}
+          className={`flex items-center justify-center rounded border px-1.5 py-0.5 ${showAxes ? "border-orange-500 bg-orange-500 text-white" : "border-zinc-300 bg-white text-zinc-600 hover:bg-zinc-50"}`}
+        >
+          <Crosshair className="h-3.5 w-3.5" />
+        </button>
         {["mm", "cm"].map((u) => (
           <button
             key={u}
