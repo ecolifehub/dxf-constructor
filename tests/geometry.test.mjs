@@ -38,6 +38,7 @@ await build({
       export * as nest from '@/lib/autoNest';
       export * as link from '@/lib/dxfLink';
       export * as info from '@/lib/objectInfo';
+      export * as fill from '@/lib/figureFill';
       export { fitCurve } from '@/lib/fitCurve';
       export { objectPolyline as polyOf } from '@/lib/drawObjects';
       export { importDxf } from '@/lib/importDxf';
@@ -1025,4 +1026,30 @@ test('«Свойства» bütün fiqurlarda: sahə, perimetr, miqyas, yumrulan
     // Hamar əyrinin nöqtələri künc sayılmır.
     assert.ok(info.angles.every((a) => Math.abs(a - 180) >= 5), `${name}: künclər`);
   }
+});
+
+test('«Свойства» → «Залить» / çərçivə W: parametrik, dairə, custom (qövslərlə)', () => {
+  const polySpec = g.START_SHAPES.find((s) => s.id === 'polygon');
+  const hex = g.buildShape(polySpec, { n: 6, side: 400 }, { fill: true }).data;
+  assert.equal(g.fill.figureFillState(hex).filled, true);
+  const framed = g.fill.setFigureFill(hex, false, 50).data;
+  assert.equal(g.fill.figureFillState(framed).filled, false);
+  const fi = g.info.objectsInfo(g.link.figureLinkObjects([{ id: 1, data: framed, transform: { offsetX: 0, offsetY: 0, angle: 0 } }]));
+  assert.equal(fi.holes, 1, 'çərçivə — daxili kontur');
+  assert.equal(g.fill.figureFillState(g.fill.setFigureFill(framed, true, 50).data).filled, true);
+  // Dairə: W = 0 — disk.
+  const circ = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 0 };
+  const ring = g.fill.setFigureFill(circ, false, 40).data;
+  assert.equal(ring.width_mm, 40);
+  // Custom kontur qövslə (yumru künclü kvadrat): daxili kontur W qədər içəridə, qövslər qalır.
+  const sq = [{ x: -100, y: -100 }, { x: 100, y: -100 }, { x: 100, y: 100 }, { x: -100, y: 100 }];
+  const custom = { construction_type: 'custom', custom_contour: { polygons: [{ outer: g.shapes.filletAll(sq, true, 30), holes: [] }] } };
+  const cf = g.fill.setFigureFill(custom, false, 20).data;
+  const hole = cf.custom_contour.polygons[0].holes[0];
+  assert.ok(hole.some((p) => Number(p.bulge)), 'daxili konturda qövslər');
+  const ci = g.info.objectsInfo(g.link.figureLinkObjects([{ id: 2, data: cf, transform: { offsetX: 0, offsetY: 0, angle: 0 } }]));
+  assert.equal(ci.holes, 1);
+  assert.ok(g.fill.setFigureFill(custom, false, 500).error, 'çox enli çərçivə — xəta');
+  // Lent (ziqzaq) — dəyişmir.
+  assert.equal(g.fill.figureFillState({ construction_type: 'zigzag' }).supported, false);
 });

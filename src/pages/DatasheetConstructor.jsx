@@ -54,6 +54,7 @@ import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
 import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { figureLinkObjects, syncLinkedFigures, figureAsCustom, PARAM_ROUNDING } from '@/lib/dxfLink';
 import { objectsInfo } from '@/lib/objectInfo';
+import { figureFillState, setFigureFill } from '@/lib/figureFill';
 import { computeFigureExport } from '@/lib/figureExport';
 import PropertiesPanel from '@/components/datasheet/PropertiesPanel';
 import { scaleObjects as scaleDrawObjects } from '@/lib/drawAlign';
@@ -3137,6 +3138,12 @@ export default function DatasheetConstructor() {
         onRotate={one ? (deg) => updateTransform(oneIdx, { angle: deg }) : null}
         onMove={(dx, dy) => { const ids = new Set(figs.map((f) => f.id)); setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } } : f))); }}
         onScale={scaleFigures}
+        fill={one && figureFillState(one.data).supported ? figureFillState(one.data) : null}
+        onFill={(filled, w) => {
+          const res = setFigureFill(one.data, filled, w);
+          if (res.error) { notify(res.error === "too_wide" ? tr("Рамка шире фигуры — уменьшите W.") : tr("Для этой фигуры заливка не меняется."), "error"); return; }
+          setFigures((prev) => prev.map((f) => (f.id === one.id ? { ...f, data: res.data } : f)));
+        }}
         onFillet={(r) => {
           // Параметрическая фигура — её «Скругление углов»; произвольный контур — дугами в углах.
           const ids = new Set(figs.map((f) => f.id));

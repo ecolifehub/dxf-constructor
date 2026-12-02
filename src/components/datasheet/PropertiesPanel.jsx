@@ -48,7 +48,7 @@ const Row = ({ label, children }) => (
 // «Свойства»: всё о выделенном (фигура или объекты рисунка) и правка
 // положения, размера, поворота; у фигуры — название и отверстия вдоль контура.
 // rotation === null — у объектов рисунка нет своего угла: поле «Повернуть на».
-export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, onFillet, holes, onHoles, onClose }) {
+export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, onFillet, fill, onFill, holes, onHoles, onClose }) {
   const [nameText, setNameText] = useState(name || "");
   useEffect(() => { setNameText(name || ""); }, [name]);
   // Панель перетаскивается за заголовок; место запоминается (null — справа сверху).
@@ -103,6 +103,15 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
             <NumField label={tr("Центр Y")} value={info.cy} signed onCommit={(v) => onMove(0, v - info.cy)} />
             <NumField label={tr("Ширина")} value={info.width} disabled={!(info.width > 0)} onCommit={(v) => onScale(v / info.width)} />
             <NumField label={tr("Высота")} value={info.height} disabled={!(info.height > 0)} onCommit={(v) => onScale(v / info.height)} />
+            {fill && onFill && (
+              <>
+                <label className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-500">{tr("Залить")}</span>
+                  <input type="checkbox" checked={!!fill.filled} onChange={(e) => onFill(e.target.checked, fill.w)} />
+                </label>
+                {!fill.filled && <NumField label={tr("Ширина рамки, W")} value={fill.w} onCommit={(v) => onFill(false, v)} />}
+              </>
+            )}
             {onFillet && info.corners > 0 && (
               <NumField label={tr("Скругление углов, R")} value={info.filletR || 0} allowZero onCommit={(v) => onFillet(v)} />
             )}
