@@ -951,11 +951,14 @@ test('kəsik dairə: künclərin yumrulanması — qövs-halqa, dairəvi uclar, 
   const o2 = full.data.custom_contour.polygons[0].outer;
   assert.equal(o2.length, 4);
   assert.ok(Math.abs(o2[1].bulge - 1) < 1e-6 && Math.abs(o2[3].bulge - 1) < 1e-6, 'yarımdairə uclar');
-  // Susmaya görə qövs-halqanın ucları dairəvidir (D = W).
+  // Susmaya görə uclar düzdür — yumrulanma yalnız «Скруглить углы» ilə.
   const def = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2' });
-  const od = def.data.custom_contour.polygons[0].outer;
+  assert.ok(!def.data.custom_contour.polygons[0].outer[1].bulge, 'susmaya görə düz uclar');
+  // R = W/2 — dairəvi uclar (D = W).
+  const half2 = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2', round: true, radius: 25 });
+  const od = half2.data.custom_contour.polygons[0].outer;
   assert.equal(od.length, 4);
-  assert.ok(Math.abs(od[1].bulge - 1) < 1e-6 && Math.abs(od[3].bulge - 1) < 1e-6, 'dairəvi uclar susmaya görə');
+  assert.ok(Math.abs(od[1].bulge - 1) < 1e-6 && Math.abs(od[3].bulge - 1) < 1e-6, 'dairəvi uclar R = W/2');
   // cap: false — düz uclar.
   const flat = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2', cap: false });
   assert.ok(!flat.data.custom_contour.polygons[0].outer[1].bulge);

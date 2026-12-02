@@ -51,9 +51,10 @@ function SizeForm({ shape, onCreate, onBack }) {
   const refs = useRef({});
   // Видимые поля по порядку: размеры, затем W (без заливки) и радиус (скругление).
   // Скругление углов: у фигур с углами и у усечённого круга (концы дуги).
-  // Дуга-кольцо (усечённый круг без заливки): круглые концы D = W — по умолчанию.
+  // Дуга-кольцо (усечённый круг без заливки): концы скругляются только по
+  // «Скруглить углы»; радиус по умолчанию W/2 — круглые концы (D = W).
   const ringArc = shape.canTrunc && opts.trunc && !opts.fill;
-  const canRound = shape.canRound || (shape.canTrunc && opts.trunc && !(ringArc && opts.cap));
+  const canRound = shape.canRound || (shape.canTrunc && opts.trunc);
   const rows = [
     // «Вписать в окружность»: поле стороны заменяет диаметр окружности.
     ...shape.fields.flatMap(([k, label, , o]) => (shape.canInscribe && opts.inscribe && k === "side"
@@ -89,7 +90,7 @@ function SizeForm({ shape, onCreate, onBack }) {
       }
       nums[r.k] = v;
     }
-    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, trunc: opts.trunc, part: opts.part, cap: ringArc && opts.cap, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
+    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, trunc: opts.trunc, part: opts.part, cap: false, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
     onCreate(data, name);
   };
   const focusNext = (i) => {
@@ -100,7 +101,15 @@ function SizeForm({ shape, onCreate, onBack }) {
   };
   const unit = (k) => (k === "n" || k === "part" ? "" : k === "angle" ? "°" : tr("мм"));
   const toggle = (key) => {
-    setOpts((o) => ({ ...o, [key]: !o[key] }));
+    setOpts((o) => {
+      const next = { ...o, [key]: !o[key] };
+      // Дуга-кольцо: при включении скругления радиус = W/2 (круглые концы).
+      if (key === "round" && next.round && ringArc) {
+        const w = evalNumber(o.w);
+        if (Number.isFinite(w) && w > 0) next.radius = String(Math.round((w / 2) * 100) / 100);
+      }
+      return next;
+    });
     setError("");
     // Появившееся поле (W или радиус) — сразу под курсор.
     setTimeout(() => {
@@ -150,7 +159,6 @@ function SizeForm({ shape, onCreate, onBack }) {
           {shape.canFrame && <Check2 on={opts.fill} label={tr("Залить")} onClick={() => toggle("fill")} />}
           {shape.canInscribe && <Check2 on={opts.inscribe} label={tr("Вписать в окружность")} onClick={() => toggle("inscribe")} />}
           {shape.canTrunc && <Check2 on={opts.trunc} label={tr("Усечённый")} onClick={() => toggle("trunc")} />}
-          {ringArc && <Check2 on={opts.cap} label={tr("Круглые концы (D = W)")} onClick={() => toggle("cap")} />}
           {canRound && <Check2 on={opts.round} label={tr("Скруглить углы")} onClick={() => toggle("round")} />}
         </div>
       )}
