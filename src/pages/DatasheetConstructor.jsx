@@ -3088,9 +3088,8 @@ export default function DatasheetConstructor() {
   const propsPanel = (() => {
     if (!propsOpen) return null;
     const close = () => setPropsOpen(false);
-    // Координаты — как на линейках: от левого верхнего угла листа (центр листа — 0,0 плана).
-    const ox = (Number(workPlane?.width) || 0) / 2, oy = (Number(workPlane?.height) || 0) / 2;
-    const onSheet = (inf) => (inf ? { ...inf, cx: Math.round((inf.cx + ox) * 100) / 100, cy: Math.round((inf.cy + oy) * 100) / 100 } : inf);
+    // Координаты — от центра листа (пересечение центральных осей): X вправо, Y вверх, как в DXF.
+    const onSheet = (inf) => (inf ? { ...inf, cx: Math.round(inf.cx * 100) / 100, cy: Math.round(inf.cy * 100) / 100 } : inf);
     if (drawMode || linked) {
       const ids = drawSelectedIds;
       const sel = drawObjects.filter((o) => ids.includes(o.id));

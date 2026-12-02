@@ -797,6 +797,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Центральные оси листа — начало координат (0, 0) в «Свойствах»": "Vərəqin mərkəzi oxları — «Свойства»-da koordinat başlanğıcı (0, 0)",
   "Ширина рамки, W": "Çərçivənin eni, W",
   "Рамка шире фигуры — уменьшите W.": "Çərçivə fiqurdan enlidir — W-ni azaldın.",
   "Для этой фигуры заливка не меняется.": "Bu fiqurda doldurma dəyişmir.",

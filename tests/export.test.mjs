@@ -32,7 +32,9 @@ await build({
 const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, buildPltMulti, buildPltDraw, importDxf, cutTools } = await import(pathToFileURL(outfile).href);
 
 // R12 POLYLINE başlığındakı boş nöqtə (10/20/30 = 0) sayılmır — yalnız təpələr.
-const stripPolylineHeaders = (text) => text.replace(/\nPOLYLINE\n8\n[^\n]*\n66\n1\n10\n0\n20\n0\n30\n0\n/g, '\nPOLYLINE\n');
+// Yalnız ENTITIES bölməsi: başlıqda ($EXTMIN, VPORT) da 10/20/42 kodları var.
+const entitiesOnly = (text) => (text.includes('\nENTITIES\n') ? text.slice(text.indexOf('\nENTITIES\n')) : text);
+const stripPolylineHeaders = (text) => entitiesOnly(text).replace(/\nPOLYLINE\n8\n[^\n]*\n66\n1\n10\n0\n20\n0\n30\n0\n/g, '\nPOLYLINE\n');
 const values = (text, code) => [...stripPolylineHeaders(text).matchAll(new RegExp(`\\n${code}\\n(-?[\\d.eE+-]+)(?=\\n)`, 'g'))].map((m) => Number(m[1]));
 const entityCount = (text, name) => (text.match(new RegExp(`\\n${name}\\n`, 'g')) || []).length;
 
@@ -251,4 +253,17 @@ test('DXF: avtomatik deşiklər — ayrıca HOLES layı, qırmızı (62=1)', () 
   // Deşiklərə alət verilibsə — alət layı üstündür.
   const tooled = buildDxfMulti([{ ...f(0, null), data: { ...rect, cut_tools: { holes: 't2' } } }], holes, 0).split('ENTITIES')[1];
   assert.match(tooled, /\n0\nCIRCLE\n8\nENGRAVE\n62\n5\n/);
+});
+
+test('DXF R12 tam quruluş: HEADER (EXTMIN/EXTMAX) → TABLES (hamısı) → BLOCKS → ENTITIES (RDWorks üçün)', () => {
+  const rect = { construction_type: 'custom', custom_contour: { polygons: [{ outer: [{ x: 100, y: 50 }, { x: 300, y: 50 }, { x: 300, y: 150 }, { x: 100, y: 150 }], holes: [] }] } };
+  const dxf = buildDxf(rect, [{ cx: 200, cy: 100, r: 10 }]);
+  const order = ['HEADER', 'TABLES', 'BLOCKS', 'ENTITIES'].map((n) => dxf.indexOf(`\n2\n${n}\n`));
+  assert.ok(order.every((x, i) => x > (i ? order[i - 1] : -2)), `bölmələrin sırası: ${order}`);
+  for (const t of ['VPORT', 'LTYPE', 'LAYER', 'STYLE', 'VIEW', 'UCS', 'APPID', 'DIMSTYLE']) assert.match(dxf, new RegExp(`\\n0\\nTABLE\\n2\\n${t}\\n`), t);
+  assert.match(dxf, /\$EXTMIN\n10\n100\n20\n50\n/);
+  assert.match(dxf, /\$EXTMAX\n10\n300\n20\n150\n/);
+  assert.ok(dxf.endsWith('0\nEOF\n'));
+  // Öz idxalımız oxuyur.
+  assert.ok(importDxf(dxf).custom_contour.polygons.length >= 1);
 });

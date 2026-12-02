@@ -115,17 +115,61 @@ export function dxfLayerTable(entities) {
     else if (code === "8") { layer = value; if (!layers.has(value)) layers.set(value, null); }
     else if (code === "62" && layer != null && layers.get(layer) == null) layers.set(layer, Math.abs(parseInt(value, 10)) || 7);
   }
-  let out = "0\nSECTION\n2\nTABLES\n";
-  out += "0\nTABLE\n2\nLTYPE\n70\n1\n0\nLTYPE\n2\nCONTINUOUS\n70\n0\n3\nSolid line\n72\n65\n73\n0\n40\n0.0\n0\nENDTAB\n";
-  out += `0\nTABLE\n2\nLAYER\n70\n${layers.size}\n`;
-  for (const [name, color] of layers) out += `0\nLAYER\n2\n${name}\n70\n0\n62\n${color || 7}\n6\nCONTINUOUS\n`;
-  out += "0\nENDTAB\n0\nENDSEC\n";
-  return out;
+  return layers;
 }
 
-// Готовый файл R12: заголовок, таблица слоёв, объекты.
+// Границы чертежа по объектам (для $EXTMIN/$EXTMAX): вершины, центры ± радиус.
+// Точка самой POLYLINE (10/20 = 0,0 до вершин) не считается.
+export function dxfExtents(entities) {
+  const lines = String(entities).split("\n");
+  let type = null, x = null, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, cx = 0, cy = 0;
+  const add = (px, py, r = 0) => { minX = Math.min(minX, px - r); maxX = Math.max(maxX, px + r); minY = Math.min(minY, py - r); maxY = Math.max(maxY, py + r); };
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = lines[i].trim(), v = lines[i + 1];
+    if (code === "0") { type = v; x = null; continue; }
+    if (type === "POLYLINE" || type === "SEQEND") continue;
+    if (code === "10") x = parseFloat(v);
+    else if (code === "20" && x != null) { const y = parseFloat(v); if (type === "CIRCLE" || type === "ARC") { cx = x; cy = y; } else add(x, y); x = null; }
+    else if (code === "40" && (type === "CIRCLE" || type === "ARC")) add(cx, cy, Math.abs(parseFloat(v)) || 0);
+  }
+  return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+}
+
+const dxfNum = (v) => String(Math.round(v * 10000) / 10000);
+
+// Готовый файл R12 в том виде, как его пишет AutoCAD R12: заголовок с границами
+// чертежа, полный набор таблиц (VPORT, LTYPE, LAYER, STYLE, VIEW, UCS, APPID,
+// DIMSTYLE), пустые блоки, объекты. Строгие программы резки (RDWorks и др.)
+// не открывали файл с урезанной таблицей; FastView видит слои из LAYER.
 export function dxfFile(entities) {
-  return DXF_HEADER + dxfLayerTable(entities) + `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n0\nEOF\n`;
+  const e = dxfExtents(entities);
+  const w = Math.max(e.maxX - e.minX, 1), h = Math.max(e.maxY - e.minY, 1);
+  const pt = (code, x, y) => `${code}\n${dxfNum(x)}\n${code + 10}\n${dxfNum(y)}\n`;
+  let header = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n";
+  header += `9\n$INSBASE\n${pt(10, 0, 0)}30\n0.0\n`;
+  header += `9\n$EXTMIN\n${pt(10, e.minX, e.minY)}30\n0.0\n`;
+  header += `9\n$EXTMAX\n${pt(10, e.maxX, e.maxY)}30\n0.0\n`;
+  header += `9\n$LIMMIN\n${pt(10, e.minX, e.minY)}`;
+  header += `9\n$LIMMAX\n${pt(10, e.maxX, e.maxY)}`;
+  header += "9\n$INSUNITS\n70\n4\n0\nENDSEC\n";
+  const layers = dxfLayerTable(entities);
+  let t = "0\nSECTION\n2\nTABLES\n";
+  t += "0\nTABLE\n2\nVPORT\n70\n1\n0\nVPORT\n2\n*ACTIVE\n70\n0\n10\n0.0\n20\n0.0\n11\n1.0\n21\n1.0\n";
+  t += `12\n${dxfNum((e.minX + e.maxX) / 2)}\n22\n${dxfNum((e.minY + e.maxY) / 2)}\n`;
+  t += "13\n0.0\n23\n0.0\n14\n10.0\n24\n10.0\n15\n10.0\n25\n10.0\n16\n0.0\n26\n0.0\n36\n1.0\n17\n0.0\n27\n0.0\n37\n0.0\n";
+  t += `40\n${dxfNum(h * 1.1)}\n41\n${dxfNum(w / h)}\n42\n50.0\n43\n0.0\n44\n0.0\n50\n0.0\n51\n0.0\n71\n0\n72\n100\n73\n1\n74\n3\n75\n0\n76\n0\n77\n0\n78\n0\n0\nENDTAB\n`;
+  t += "0\nTABLE\n2\nLTYPE\n70\n1\n0\nLTYPE\n2\nCONTINUOUS\n70\n0\n3\nSolid line\n72\n65\n73\n0\n40\n0.0\n0\nENDTAB\n";
+  t += `0\nTABLE\n2\nLAYER\n70\n${layers.size}\n`;
+  for (const [name, color] of layers) t += `0\nLAYER\n2\n${name}\n70\n0\n62\n${color || 7}\n6\nCONTINUOUS\n`;
+  t += "0\nENDTAB\n";
+  t += "0\nTABLE\n2\nSTYLE\n70\n1\n0\nSTYLE\n2\nSTANDARD\n70\n0\n40\n0.0\n41\n1.0\n50\n0.0\n71\n0\n42\n2.5\n3\ntxt\n4\n\n0\nENDTAB\n";
+  t += "0\nTABLE\n2\nVIEW\n70\n0\n0\nENDTAB\n";
+  t += "0\nTABLE\n2\nUCS\n70\n0\n0\nENDTAB\n";
+  t += "0\nTABLE\n2\nAPPID\n70\n1\n0\nAPPID\n2\nACAD\n70\n0\n0\nENDTAB\n";
+  t += "0\nTABLE\n2\nDIMSTYLE\n70\n0\n0\nENDTAB\n";
+  t += "0\nENDSEC\n";
+  const blocks = "0\nSECTION\n2\nBLOCKS\n0\nENDSEC\n";
+  return header + t + blocks + `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n0\nEOF\n`;
 }
 
 function polylineR12(pts, closed = true, layer = 0, color = null) {
