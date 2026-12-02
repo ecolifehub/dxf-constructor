@@ -1,4 +1,4 @@
-import { getPreviewData, generateHoles } from "./dxfHoles";
+import { getPreviewData, generateHoles, holeParams } from "./dxfHoles";
 import { getSplittablePolygon, buildSplitPieces } from "./dxfSplit";
 
 const num = (v) => Number(v) || 0;
@@ -58,9 +58,7 @@ function lineGeom(l, bbox, midX, midY) {
 // Вычисляет отверстия и части разделения для фигуры по её exportState.
 export function computeFigureExport(data, exportState) {
   const es = { ...DEFAULT_EXPORT_STATE, ...(exportState || {}) };
-  const params = es.addHoles
-    ? { edgeOffset: num(es.edgeOffset), step: num(es.step), diameter: num(es.diameter) }
-    : null;
+  const params = holeParams(es);
   const preview = getPreviewData(data, params);
   const holes = preview.holes;
   const bbox = preview.bbox;

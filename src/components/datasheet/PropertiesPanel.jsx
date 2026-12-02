@@ -141,7 +141,25 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
               </div>
               <Row label={tr("Количество")}>{holes.count}</Row>
               <NumField label={tr("От края")} value={holes.edgeOffset} disabled={!holes.enabled} onCommit={(v) => onHoles({ edgeOffset: v })} />
-              <NumField label={tr("Шаг")} value={holes.step} disabled={!holes.enabled} onCommit={(v) => onHoles({ step: v })} />
+              <label className="flex items-center justify-between gap-2">
+                <span className="text-zinc-500">{tr("Контур")}</span>
+                <select value={holes.side} disabled={!holes.enabled} onChange={(e) => onHoles({ holeSide: e.target.value })} className="rounded border border-zinc-300 px-1 py-0.5 text-xs disabled:text-zinc-400">
+                  <option value="both">{tr("Оба")}</option>
+                  <option value="outer">{tr("Внешний")}</option>
+                  <option value="inner">{tr("Внутренний")}</option>
+                </select>
+              </label>
+              <label className="flex items-center justify-between gap-2">
+                <span className="text-zinc-500">{tr("Расстановка")}</span>
+                <select value={holes.mode} disabled={!holes.enabled} onChange={(e) => onHoles({ holeMode: e.target.value })} className="rounded border border-zinc-300 px-1 py-0.5 text-xs disabled:text-zinc-400">
+                  <option value="step">{tr("Шаг")}</option>
+                  <option value="count">{tr("Количество")}</option>
+                </select>
+              </label>
+              {holes.mode === "count"
+                ? <NumField label={tr("Кол-во на контур")} value={holes.holeCount} unit="шт" disabled={!holes.enabled} onCommit={(v) => onHoles({ holeCount: Math.round(v) })} />
+                : <NumField label={tr("Шаг")} value={holes.step} disabled={!holes.enabled} onCommit={(v) => onHoles({ step: v })} />}
+              {holes.rows > 0 && <Row label={tr("Доп. рядов")}>{holes.rows}</Row>}
               <NumField label="Ø" value={holes.diameter} disabled={!holes.enabled} onCommit={(v) => onHoles({ diameter: v })} />
             </div>
           )}

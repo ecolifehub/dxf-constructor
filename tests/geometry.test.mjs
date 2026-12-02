@@ -23,7 +23,7 @@ await build({
       export * as align from '@/lib/drawAlign';
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
       export { buildSplitPieces } from '@/lib/dxfSplit';
-      export { generateHoles } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams } from '@/lib/dxfHoles';
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
@@ -1055,4 +1055,40 @@ test('«Свойства» → «Залить» / çərçivə W: parametrik, dai
   assert.ok(g.fill.setFigureFill(custom, false, 500).error, 'çox enli çərçivə — xəta');
   // Lent (ziqzaq) — dəyişmir.
   assert.equal(g.fill.figureFillState({ construction_type: 'zigzag' }).supported, false);
+});
+
+test('deşiklər «Вдоль контура»: kontur seçimi, say rejimi, xarici kənardan əlavə sıralar', () => {
+  // Kvadrat çərçivə 400, W 100: xarici və daxili kontur.
+  const frame = { construction_type: 'square', side_lengths: [400, 400, 400, 400], angles: [90, 90, 90, 90], filled: false, width_mm: 100 };
+  const base = { addHoles: true, edgeOffset: 10, step: 50, diameter: 4 };
+  const both = g.generateHoles(frame, g.holeParams(base));
+  const outer = g.generateHoles(frame, g.holeParams({ ...base, holeSide: 'outer' }));
+  const inner = g.generateHoles(frame, g.holeParams({ ...base, holeSide: 'inner' }));
+  assert.ok(outer.length > 0 && inner.length > 0);
+  assert.equal(outer.length + inner.length, both.length);
+  assert.ok(outer.every((h) => Math.max(Math.abs(h.cx), Math.abs(h.cy)) > 150), 'xarici kənar yanında');
+  assert.ok(inner.every((h) => Math.max(Math.abs(h.cx), Math.abs(h.cy)) < 150), 'daxili kənar yanında');
+  // Say rejimi: hər kontura dəqiq N.
+  const c12 = g.generateHoles(frame, g.holeParams({ ...base, holeSide: 'outer', holeMode: 'count', holeCount: 12 }));
+  assert.equal(c12.length, 12);
+  const cBoth = g.generateHoles(frame, g.holeParams({ ...base, holeMode: 'count', holeCount: 8 }));
+  assert.equal(cBoth.length, 16);
+  // Dairə: say rejimi.
+  const disc = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 0 };
+  assert.equal(g.generateHoles(disc, g.holeParams({ ...base, holeMode: 'count', holeCount: 7 })).length, 7);
+  // Əlavə sıra xarici kənardan 40 mm, say 6.
+  const rows = g.generateHoles(frame, g.holeParams({ ...base, holeSide: 'outer', holeMode: 'count', holeCount: 12, holeRows: [{ edgeOffset: 40, mode: 'count', count: 6 }] }));
+  assert.equal(rows.length, 18);
+  const second = rows.slice(12);
+  assert.ok(second.every((h) => Math.abs(Math.max(Math.abs(h.cx), Math.abs(h.cy)) - 160) < 1e-6), 'xarici kənardan 40 mm');
+  assert.ok(second.every((h) => h.r === 2), 'Ø susmaya görə əsas sıradan');
+  // Custom kontur (kəsikli): yalnız daxili.
+  const custom = { construction_type: 'custom', custom_contour: { polygons: [{
+    outer: [{ x: -200, y: -200 }, { x: 200, y: -200 }, { x: 200, y: 200 }, { x: -200, y: 200 }],
+    holes: [[{ x: -100, y: -100 }, { x: -100, y: 100 }, { x: 100, y: 100 }, { x: 100, y: -100 }]],
+  }] } };
+  const ci = g.generateHoles(custom, g.holeParams({ ...base, holeSide: 'inner', holeMode: 'count', holeCount: 8 }));
+  assert.equal(ci.length, 8);
+  assert.ok(ci.every((h) => Math.max(Math.abs(h.cx), Math.abs(h.cy)) > 100 && Math.max(Math.abs(h.cx), Math.abs(h.cy)) < 115));
+  assert.equal(g.holeParams({ addHoles: false }), null);
 });

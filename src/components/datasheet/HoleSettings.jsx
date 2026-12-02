@@ -1,4 +1,5 @@
 import React from "react";
+import { Plus, X } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { tr } from "@/lib/i18n";
@@ -15,10 +16,35 @@ function Field({ label, title, value, onChange, small }) {
   );
 }
 
+// Переключатель из нескольких кнопок.
+function Seg({ value, options, onChange, small }) {
+  return (
+    <div className="inline-flex overflow-hidden rounded-md border border-zinc-300">
+      {options.map(([v, label]) => (
+        <button
+          key={v} type="button" onClick={() => onChange(v)}
+          className={`${small ? "px-1.5 py-0.5 text-[11px]" : "px-2 py-1 text-xs"} border-l border-zinc-300 first:border-l-0 ${value === v ? "bg-zinc-900 text-white" : "bg-white text-zinc-700 hover:bg-zinc-50"}`}
+        >{tr(label)}</button>
+      ))}
+    </div>
+  );
+}
+
+const MODES = [["step", "Шаг"], ["count", "Количество"]];
+
 export default function HoleSettings({ es, set, split, idPrefix = "holes", small = false }) {
   const contour = !!es.addHoles;
   const atCuts = !!es.optimizeHoles;
   const text = small ? "text-xs" : "text-sm";
+  // Дополнительные ряды отверстий: отступ от внешнего края.
+  const rows = Array.isArray(es.holeRows) ? es.holeRows : [];
+  const setRows = (next) => set({ holeRows: next });
+  const setRow = (i, patch) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const addRow = () => {
+    const prev = rows.length ? rows[rows.length - 1] : { edgeOffset: Number(es.edgeOffset) || 4, step: es.step, diameter: es.diameter, mode: es.holeMode, count: es.holeCount };
+    const off = (Number(prev.edgeOffset) || 0) + Math.max(10, (Number(prev.diameter || es.diameter) || 2) * 3);
+    setRows([...rows, { edgeOffset: Math.round(off * 100) / 100, step: prev.step ?? 50, diameter: prev.diameter ?? es.diameter, mode: prev.mode || "step", count: prev.count ?? 8 }]);
+  };
   const diameter = (
     <Field small={small} label={tr("Ø, мм")} title={tr("Диаметр отверстий")} value={es.diameter} onChange={(v) => set({ diameter: v })} />
   );
@@ -31,10 +57,38 @@ export default function HoleSettings({ es, set, split, idPrefix = "holes", small
         <Label htmlFor={`${idPrefix}-contour`} className={`${text} cursor-pointer`}>{tr("Вдоль контура")}</Label>
       </div>
       {contour && (
-        <div className="grid grid-cols-3 gap-2 pl-6">
-          <Field small={small} label={tr("От края, мм")} title={tr("От края контура до центра отверстия")} value={es.edgeOffset} onChange={(v) => set({ edgeOffset: v })} />
-          <Field small={small} label={tr("Шаг, мм")} title={tr("Расстояние между центрами отверстий")} value={es.step} onChange={(v) => set({ step: v })} />
-          {diameter}
+        <div className="space-y-2 pl-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-muted-foreground">{tr("Контур")}</span>
+            <Seg small={small} value={es.holeSide || "both"} onChange={(v) => set({ holeSide: v })} options={[["both", "Оба"], ["outer", "Внешний"], ["inner", "Внутренний"]]} />
+          </div>
+          <Seg small={small} value={es.holeMode || "step"} onChange={(v) => set({ holeMode: v })} options={MODES} />
+          <div className="grid grid-cols-3 gap-2">
+            <Field small={small} label={tr("От края, мм")} title={tr("От края контура до центра отверстия")} value={es.edgeOffset} onChange={(v) => set({ edgeOffset: v })} />
+            {es.holeMode === "count"
+              ? <Field small={small} label={tr("Кол-во, шт")} title={tr("Отверстий на каждый контур, поровну")} value={es.holeCount ?? 8} onChange={(v) => set({ holeCount: v })} />
+              : <Field small={small} label={tr("Шаг, мм")} title={tr("Расстояние между центрами отверстий")} value={es.step} onChange={(v) => set({ step: v })} />}
+            {diameter}
+          </div>
+          {rows.map((r, i) => (
+            <div key={i} className="space-y-1.5 rounded-md border border-zinc-200 p-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium">{tr("Ряд {0} — от внешнего края", i + 2)}</span>
+                <button type="button" onClick={() => setRows(rows.filter((_, j) => j !== i))} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Удалить ряд")} title={tr("Удалить ряд")}><X className="h-3.5 w-3.5" /></button>
+              </div>
+              <Seg small value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
+              <div className="grid grid-cols-3 gap-2">
+                <Field small label={tr("От края, мм")} title={tr("От внешнего края до центра отверстия")} value={r.edgeOffset} onChange={(v) => setRow(i, { edgeOffset: v })} />
+                {r.mode === "count"
+                  ? <Field small label={tr("Кол-во, шт")} title={tr("Отверстий в ряду, поровну")} value={r.count ?? 8} onChange={(v) => setRow(i, { count: v })} />
+                  : <Field small label={tr("Шаг, мм")} title={tr("Расстояние между центрами отверстий")} value={r.step} onChange={(v) => setRow(i, { step: v })} />}
+                <Field small label={tr("Ø, мм")} title={tr("Диаметр отверстий")} value={r.diameter} onChange={(v) => setRow(i, { diameter: v })} />
+              </div>
+            </div>
+          ))}
+          <button type="button" onClick={addRow} className="flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline">
+            <Plus className="h-3.5 w-3.5" /> {tr("Добавить ряд от внешнего края")}
+          </button>
         </div>
       )}
 
