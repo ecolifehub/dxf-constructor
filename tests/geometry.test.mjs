@@ -1537,3 +1537,25 @@ test('əymə: eni 0 olan yarıq (kəsim xətti) metal sayılmır', () => {
   // Yarıq boyunca çəkilmiş xətt — əymə yoxdur.
   assert.equal(B.bendCuts(R, { a: { x: -300, y: -150 }, b: { x: -300, y: -100 } }).length, 0);
 });
+
+test('əymə: küncdən çıxan yarıq qonşu əymə xəttini yarığın ucuna aparır', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const B = g.bend;
+  const near = (a, b, e = 1e-3) => Math.abs(a - b) < e;
+  // Yarıqlar yalnız aşağı/yuxarı qatlama xətti boyunca (50 mm).
+  const box = g.buildShape(spec('rect'), { length: 1000, height: 700 }, { fill: true, cornerCut: true, cutA: 200, cutB: 200, slot: 0, relief: [50, 0, 50, 0] }).data;
+  const R = B.bendRegions(box);
+  const lines = B.autoBendLines(R);
+  const xs = lines.filter((l) => near(l.a.x, l.b.x)).map((l) => Math.round(l.a.x)).sort((a, b) => a - b);
+  assert.deepEqual(xs, [-250, 250]);
+  const hs = lines.filter((l) => near(l.a.y, l.b.y));
+  assert.ok(hs.every((l) => near(Math.abs(l.a.x - l.b.x), 600)));
+  // Əl ilə şaquli xətt x = −250: yarıqların ucları arasında, aşağı flansa keçmir.
+  const c = B.clipLineAt(R, { x: -250, y: 0 }, { x: 0, y: 1 });
+  assert.ok(near(Math.min(c.a.y, c.b.y), -150) && near(Math.max(c.a.y, c.b.y), 150), JSON.stringify(c));
+  const m = B.foldModel(R, lines.map((l) => ({ ...l, angle: 90 })), { t: 3, r: 3, pos: 'inside' });
+  assert.equal(m.faces.length, 5);
+  assert.deepEqual(m.errors, []);
+  const b = B.foldedBounds(m, 1);
+  assert.ok(near(b.maxX - b.minX, 600, 0.01) && near(b.maxY - b.minY, 300, 0.01), JSON.stringify(b));
+});
