@@ -1,5 +1,5 @@
 import { getPreviewData, generateHoles, holeParams } from "./dxfHoles";
-import { getSplittablePolygon, buildSplitPieces } from "./dxfSplit";
+import { getSplittablePolygon, buildSplitPieces, jointSkipMap } from "./dxfSplit";
 
 const num = (v) => Number(v) || 0;
 
@@ -79,7 +79,7 @@ export function computeFigureExport(data, exportState) {
         ? { enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset, holeDiameter: num(es.diameter) }
         : null;
       pieces = buildSplitPieces(data, segments, holes, num(es.gap) || 20, {
-        enabled: es.jointEnabled, size: num(es.jointSize), ratio: num(es.jointRatio), count: num(es.jointCount) || 1,
+        enabled: es.jointEnabled, size: num(es.jointSize), ratio: num(es.jointRatio), count: num(es.jointCount) || 1, skip: jointSkipMap(es),
       }, optimizeOpts);
     }
   }

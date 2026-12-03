@@ -1785,6 +1785,13 @@ export default function ModelViewer3D({
       }
       const viewAngle = hideModel ? "top" : (activeData?.view_angle || "iso");
       if (viewAngle === "top") {
+        // Отверстие можно перетащить мышью (без деления на части).
+        if (!splitActive() && interactionRef?.current?.onHoleDown && !(stateRef.current.interactionMode && stateRef.current.interactionMode !== "select")) {
+          const mm = screenToMm(e);
+          const b8 = mm ? screenToMm({ clientX: e.clientX + 8, clientY: e.clientY }) : null;
+          const tol8 = mm && b8 ? Math.hypot(b8.x - mm.x, b8.y - mm.y) : 0;
+          if (mm && interactionRef.current.onHoleDown(mm.x, mm.y, tol8) === "drag-hole") { stateRef.current.dragMode = "hole"; return; }
+        }
         if (splitActive()) {
           const mm = screenToMm(e);
           if (mm && interactionRef?.current?.onModelDown) {
@@ -2298,6 +2305,11 @@ export default function ModelViewer3D({
         }
         return;
       }
+      if (stateRef.current.dragMode === "hole") {
+        const mm = screenToMm(e);
+        if (mm) interactionRef?.current?.onHoleDrag?.(mm.x, mm.y);
+        return;
+      }
       if (stateRef.current.dragMode === "line" || stateRef.current.dragMode === "piece") {
         const mm = screenToMm(e);
         if (mm && interactionRef?.current?.onModelDrag) interactionRef.current.onModelDrag(mm.x, mm.y);
@@ -2532,6 +2544,7 @@ export default function ModelViewer3D({
         interactionRef.current.pieceRotateCenter = null;
         interactionRef.current.draggingPieceIndices = null;
         interactionRef.current.pieceDragStarts = null;
+        interactionRef.current.holeDrag = null;
         if (wasPieceDrag && interactionRef.current.onInteractionEnd) {
           interactionRef.current.onInteractionEnd();
         }

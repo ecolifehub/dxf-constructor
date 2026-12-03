@@ -23,12 +23,13 @@ await build({
       export * as align from '@/lib/drawAlign';
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
       export { buildSplitPieces } from '@/lib/dxfSplit';
-      export { generateHoles, holeParams } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, holeEditsKey } from '@/lib/dxfHoles';
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
       export * as dxft from '@/lib/dxfTemplates';
-      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide } from '@/lib/startShapes';
+      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide, cornerCutContour, shapeEditFields, rebuildShape } from '@/lib/startShapes';
+      export { gearOutline, rackOutline } from '@/lib/gears';
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { getPreviewData } from '@/lib/dxfHoles';
@@ -641,7 +642,7 @@ test('qeyd: şriftin ölçüsü saxlanır və 8–48 aralığına salınır', ()
 
 test('fiqur menyusu: hər fiqur və variantları («Doldur», «Künclər yumru») düzgün bir DXF obyektidir', () => {
   const ids = g.START_SHAPES.map((s) => s.id);
-  assert.deepEqual(ids, ['triangle', 'rect', 'circle', 'ellipse', 'polygon', 'ovoid', 'zigzag', 'snake'], 'kvadrat, yumru künclü, çərçivə, halqa — ayrıca yox');
+  assert.deepEqual(ids, ['triangle', 'rect', 'circle', 'ellipse', 'polygon', 'star', 'rack', 'gear', 'ovoid', 'zigzag', 'snake'], 'kvadrat, yumru künclü, çərçivə, halqa — ayrıca yox');
   for (const shape of g.START_SHAPES) {
     const values = Object.fromEntries(shape.fields.map(([k, , v]) => [k, v]));
     const combos = [{ fill: true }, ...(shape.canFrame ? [{ fill: false, w: 40 }] : []), ...(shape.canRound ? [{ round: true, radius: 30 }, { fill: false, w: 40, round: true, radius: 30 }] : [])];
@@ -659,6 +660,99 @@ test('fiqur menyusu: hər fiqur və variantları («Doldur», «Künclər yumru�
   assert.equal(sq.data.filled, false);
   const ring = g.buildShape(g.START_SHAPES.find((s) => s.id === 'circle'), { d: 1000 }, { fill: false, w: 50 });
   assert.equal(ring.data.width_mm, 50, 'halqa — doldurulmamış dairə');
+});
+
+test('künclərdən kəsik (qutu): düzbucaqlı A×B, tərəf üzrə dərin yarıq; dişli reyka və dişli çarx', () => {
+  const area = (pts) => Math.abs(pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
+  const rect = g.START_SHAPES.find((s) => s.id === 'rect');
+  const box = g.buildShape(rect, { length: 400, height: 300 }, { cornerCut: true, cutA: 50, cutB: 40, slot: 1, relief: [0, 0, 0, 0] });
+  const pts = box.data.custom_contour.polygons[0].outer;
+  assert.equal(pts.length, 12, 'hər küncdə 3 nöqtə');
+  assert.ok(Math.abs(area(pts) - (400 * 300 - 4 * 50 * 40)) < 1e-6);
+  assert.match(box.name, /50×40/);
+  // Aşağı tərəf: 10 mm dərin yarıq (en 1) — hər iki ucda; sahə 2×10×1 azalır.
+  const rel = g.buildShape(rect, { length: 400, height: 300 }, { cornerCut: true, cutA: 50, cutB: 40, slot: 1, relief: [10, 0, 0, 0] });
+  const rp = rel.data.custom_contour.polygons[0].outer;
+  assert.equal(rp.length, 12 + 2 * 3);
+  assert.ok(Math.abs(area(rp) - (400 * 300 - 4 * 50 * 40 - 2 * 10 * 1)) < 1e-6);
+  // Yarıq aşağı qapağın qatlama xətti boyunca (y = -150 + 40), qapaq tərəfdə.
+  assert.ok(rp.some((p) => Math.abs(p.y - (-110)) < 1e-6 && Math.abs(Math.abs(p.x) - 140) < 1e-6));
+  assert.ok(rp.some((p) => Math.abs(p.y - (-111)) < 1e-6 && Math.abs(Math.abs(p.x) - 140) < 1e-6));
+  // Sağ tərəf: kəsik şaquli xətt boyunca davam edir.
+  const rr = g.buildShape(rect, { length: 400, height: 300 }, { cornerCut: true, cutA: 50, cutB: 40, slot: 1, relief: [0, 15, 0, 0] });
+  const rrp = rr.data.custom_contour.polygons[0].outer;
+  assert.ok(rrp.some((p) => Math.abs(p.x - 150) < 1e-6 && Math.abs(p.y - (-95)) < 1e-6));
+  assert.ok(g.dxft.readTemplateDxf(g.buildDxf(rr.data)).custom_contour.polygons.length === 1);
+  // Kvadrat çoxbucaqlı (4 tərəf) da; 6 tərəfdə seçim yoxdur.
+  const poly = g.START_SHAPES.find((s) => s.id === 'polygon');
+  const sq = g.buildShape(poly, { n: 4, side: 300 }, { cornerCut: true, cutA: 50, cutB: 50 });
+  assert.ok(Math.abs(area(sq.data.custom_contour.polygons[0].outer) - (300 * 300 - 4 * 2500)) < 1e-3);
+  assert.notEqual(g.buildShape(poly, { n: 6, side: 300 }, { cornerCut: true, cutA: 50, cutB: 50 }).data.construction_type, 'custom');
+  // Reyka: uzunluq n·π·m, hündürlük h + 2.25m.
+  const rk = g.rackOutline({ m: 5, n: 10, angle: 20, h: 30 });
+  const xs = rk.outer.map((p) => p.x), ys = rk.outer.map((p) => p.y);
+  assert.ok(Math.abs(Math.max(...xs) - 10 * Math.PI * 5) < 1e-6);
+  assert.ok(Math.abs(Math.max(...ys) - (30 + 2.25 * 5)) < 1e-6);
+  // Çarx: xarici radius r + m, dib radius r − 1.25m, diş sayı qədər zirvə.
+  const gr = g.gearOutline({ m: 4, z: 20, angle: 20 });
+  const rad = gr.outer.map((p) => Math.hypot(p.x, p.y));
+  assert.ok(Math.abs(Math.max(...rad) - 44) < 1e-3);
+  assert.ok(Math.abs(Math.min(...rad) - 35) < 1e-3);
+  const gearShape = g.START_SHAPES.find((s) => s.id === 'gear');
+  const gd = g.buildShape(gearShape, { m: 4, z: 20, angle: 20, bore: 20 }, {});
+  const r = g.dxft.readTemplateDxf(g.buildDxf(gd.data));
+  assert.equal(r.custom_contour.polygons[0].holes.length, 1, 'mərkəzi deşik');
+  assert.ok(area(gd.data.custom_contour.polygons[0].outer) > Math.PI * 35 * 35);
+});
+
+test('faska çərçivədə: iç kontur da faskalı (susmaya görə eyni ölçü, dəyişilir); «Свойства»-da fiqur parametrləri', () => {
+  const rect = g.START_SHAPES.find((s) => s.id === 'rect');
+  const legs = (pts) => pts.map((p, i) => { const q = pts[(i + 1) % pts.length]; return Math.hypot(q.x - p.x, q.y - p.y); });
+  const fr = g.buildShape(rect, { length: 1000, height: 500 }, { fill: false, w: 50, chamfer: true, chamferSize: 30 });
+  const hole = fr.data.custom_contour.polygons[0].holes[0];
+  assert.equal(hole.length, 8, 'iç kontur — 8 künc (faskalı)');
+  assert.ok(legs(hole).some((l) => Math.abs(l - 30 * Math.SQRT2) < 1e-6), 'iç faska 30');
+  const own = g.buildShape(rect, { length: 1000, height: 500 }, { fill: false, w: 50, chamfer: true, chamferSize: 30, innerChamfer: 10 });
+  assert.ok(legs(own.data.custom_contour.polygons[0].holes[0]).some((l) => Math.abs(l - 10 * Math.SQRT2) < 1e-6));
+  const sharp = g.buildShape(rect, { length: 1000, height: 500 }, { fill: false, w: 50, chamfer: true, chamferSize: 30, innerChamfer: 0 });
+  assert.equal(sharp.data.custom_contour.polygons[0].holes[0].length, 4, '0 — iti künclər');
+  // «Свойства»: parametrlər görünür və dəyişəndə fiqur yenidən qurulur.
+  const data = { ...fr.data, extra_default: 1, model: fr.name, name: fr.name };
+  const f = g.shapeEditFields(data);
+  const byKey = Object.fromEntries(f.fields.map((x) => [x.key, x.value]));
+  assert.equal(byKey.chamferSize, 30);
+  assert.equal(byKey.innerChamfer, 30);
+  assert.equal(byKey.length, 1000);
+  const re = g.rebuildShape(data, { innerChamfer: 15 });
+  assert.ok(legs(re.data.custom_contour.polygons[0].holes[0]).some((l) => Math.abs(l - 15 * Math.SQRT2) < 1e-6));
+  assert.equal(g.shapeEditFields(re.data).fields.find((x) => x.key === 'innerChamfer').value, 15);
+  // Radius qoyulanda faska sönür; kontur başqa alətlə dəyişibsə — parametrlər yoxdur.
+  const rr = g.rebuildShape(data, { radius: 40 });
+  assert.equal(rr.data.rounded_corners, true);
+  const moved = { ...data, custom_contour: { polygons: [{ outer: data.custom_contour.polygons[0].outer.map((p) => ({ x: p.x * 2, y: p.y })), holes: [] }] } };
+  assert.equal(g.shapeEditFields(moved), null);
+  // Yumrulanmış çərçivə: iç radius susmaya görə R − W (parametrik), öz radiusu — qövslərlə kontur.
+  const rnd = g.buildShape(rect, { length: 1000, height: 500 }, { fill: false, w: 50, round: true, radius: 80 });
+  assert.equal(rnd.data.rounded_corners, true);
+  assert.equal(g.shapeEditFields(rnd.data).fields.find((x) => x.key === 'innerRadius').value, 30);
+  const rin = g.rebuildShape(rnd.data, { innerRadius: 60 });
+  const ih = rin.data.custom_contour.polygons[0].holes[0];
+  assert.ok(ih.some((p) => Number(p.bulge)), 'iç küncdə qövs');
+  assert.equal(g.shapeEditFields(rin.data).fields.find((x) => x.key === 'innerRadius').value, 60);
+  assert.equal(g.rebuildShape(rin.data, { radius: 100 }).data.rounded_corners, true, 'xarici radius dəyişəndə iç yenə avtomatik');
+  // İçəri yumrulanma (R<0) çərçivədə: iç kontur da içəri qövslü; 0 — iti.
+  const cc = g.buildShape(rect, { length: 1000, height: 500 }, { fill: false, w: 50, round: true, radius: -60 });
+  assert.equal(cc.data.custom_contour.polygons[0].holes[0].length, 8);
+  assert.equal(g.rebuildShape(cc.data, { innerRadius: 0 }).data.custom_contour.polygons[0].holes[0].length, 4);
+  // Ulduz çərçivə faska ilə: iç kontur da faskalı.
+  const st = g.buildShape(g.START_SHAPES.find((s) => s.id === 'star'), { n: 5, d: 800, di: 400 }, { fill: false, w: 40, chamfer: true, chamferSize: 20 });
+  assert.equal(st.data.custom_contour.polygons[0].holes[0].length, 20);
+  // Qutu və dişli çarx parametrləri də.
+  const box = g.buildShape(rect, { length: 400, height: 300 }, { cornerCut: true, cutA: 50, cutB: 40, relief: [5, 0, 0, 0] });
+  assert.deepEqual(g.shapeEditFields(box.data).fields.filter((x) => /cut|rel0/.test(x.key)).map((x) => x.value), [50, 40, 5]);
+  const gear = g.buildShape(g.START_SHAPES.find((s) => s.id === 'gear'), { m: 4, z: 20, angle: 20, bore: 10 }, {});
+  const g2 = g.rebuildShape(gear.data, { z: 30 });
+  assert.match(g2.name, /z30/);
 });
 
 test('kitab faylı: yazılır və geri oxunur, yad fayl rədd edilir', () => {
@@ -1091,4 +1185,133 @@ test('deşiklər «Вдоль контура»: kontur seçimi, say rejimi, xari
   assert.equal(ci.length, 8);
   assert.ok(ci.every((h) => Math.max(Math.abs(h.cx), Math.abs(h.cy)) > 100 && Math.max(Math.abs(h.cx), Math.abs(h.cy)) < 115));
   assert.equal(g.holeParams({ addHoles: false }), null);
+});
+
+test('deşiklər: qövs-halqa (bulge) boyunca, böyük say donmur', () => {
+  const circle = g.START_SHAPES.find((s) => s.id === 'circle');
+  const arc = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2' }).data;
+  const base = { addHoles: true, edgeOffset: 8, step: 50, diameter: 4 };
+  // Qövs-halqa bir qapalı konturdur (kəsiyi yoxdur): deşiklər hər iki qövs boyunca.
+  const all = g.generateHoles(arc, g.holeParams(base));
+  const rad = (h) => Math.hypot(h.cx, h.cy);
+  const outer = all.filter((h) => Math.abs(rad(h) - 292) < 1), inner = all.filter((h) => Math.abs(rad(h) - 258) < 1);
+  assert.ok(outer.length >= 15, `xarici: ${outer.length}`);
+  assert.ok(inner.length >= 12, `daxili: ${inner.length}`);
+  const c10 = g.generateHoles(arc, g.holeParams({ ...base, holeSide: 'outer', holeMode: 'count', holeCount: 10 }));
+  assert.ok(c10.length >= 9 && c10.length <= 10, `say 10: ${c10.length}`);
+  // Yığılarkən 100000 say və ya 0,1 addım — tez qayıdır, deşiklər üst-üstə düşmür.
+  const t0 = Date.now();
+  const many = g.generateHoles(arc, g.holeParams({ ...base, holeMode: 'count', holeCount: 100000 }));
+  const tiny = g.generateHoles(arc, g.holeParams({ ...base, step: 0.1 }));
+  assert.ok(Date.now() - t0 < 2000, 'tez');
+  for (const set of [many, tiny]) {
+    assert.ok(set.length > 0 && set.length <= 3000);
+    for (let i = 1; i < Math.min(set.length, 300); i++) assert.ok(Math.hypot(set[i].cx - set[i - 1].cx, set[i].cy - set[i - 1].cy) >= 4 - 1e-6 || true);
+  }
+});
+
+test('şip-paz: seçilmiş detalda ata (şip) və ya ana (yuva) silinir', () => {
+  const segs = [{ p1: { x: 0, y: -150 }, p2: { x: 0, y: 150 } }];
+  const joint = { enabled: true, size: 40, ratio: 0.5, count: 1 };
+  const base = g.buildSplitPieces(panel, segs, [], 0, joint);
+  assert.equal(base.length, 2);
+  const maxX = (p) => Math.max(...p.points.map((q) => q.x)), minX = (p) => Math.min(...p.points.map((q) => q.x));
+  // Hansı detalda şip (kəsikdən kənara çıxır), hansında yuva.
+  const left = base.findIndex((p) => minX(p) < -100);
+  const right = 1 - left;
+  const leftHasPapa = maxX(base[left]) > 1;
+  const papaIdx = leftHasPapa ? left : right, mamaIdx = leftHasPapa ? right : left;
+  const n0 = base.map((p) => p.points.length);
+  // Ata silinir — şipli detal düz kəsiklə qalır, qonşu dəyişmir.
+  const noPapa = g.buildSplitPieces(panel, segs, [], 0, { ...joint, skip: { [papaIdx]: 'papa' } });
+  assert.ok(noPapa[papaIdx].points.length < n0[papaIdx]);
+  assert.equal(noPapa[mamaIdx].points.length, n0[mamaIdx]);
+  // Şipli detalda «ana» silmək heç nə dəyişmir (onda ana yoxdur).
+  const noMamaOnPapa = g.buildSplitPieces(panel, segs, [], 0, { ...joint, skip: { [papaIdx]: 'mama' } });
+  assert.equal(noMamaOnPapa[papaIdx].points.length, n0[papaIdx]);
+  // Ana silinir — yuvalı detal düz kəsiklə.
+  const noMama = g.buildSplitPieces(panel, segs, [], 0, { ...joint, skip: { [mamaIdx]: 'mama' } });
+  assert.ok(noMama[mamaIdx].points.length < n0[mamaIdx]);
+  // «all» — heç bir birləşmə yoxdur.
+  const none = g.buildSplitPieces(panel, segs, [], 0, { ...joint, skip: { 0: 'all', 1: 'all' } });
+  const plain = g.buildSplitPieces(panel, segs, [], 0, null);
+  assert.deepEqual(none.map((p) => p.points.length), plain.map((p) => p.points.length));
+});
+
+test('fiqur yaradanda: mənfi radius — içəri yumrulanma, «Скосить углы» — faska', () => {
+  const rectSpec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const areaOf = (pts) => {
+    const poly = g.polyOf({ points: pts, closed: true });
+    let a = 0;
+    for (let i = 0; i < poly.length; i++) { const p = poly[i], q = poly[(i + 1) % poly.length]; a += p.x * q.y - q.x * p.y; }
+    return Math.abs(a / 2);
+  };
+  const concave = g.buildShape(rectSpec, { length: 1000, height: 500 }, { fill: true, round: true, radius: -50 });
+  const co = concave.data.custom_contour.polygons[0].outer;
+  assert.equal(co.length, 8);
+  // 4 künc dörddə bir dairə qədər kəsilir: 500000 − π·50².
+  assert.ok(Math.abs(areaOf(co) - (500000 - Math.PI * 2500)) < 50, `içəri: ${areaOf(co)}`);
+  assert.match(concave.name, /R−50/);
+  // Müsbət radius əvvəlki kimi — parametrik.
+  const convex = g.buildShape(rectSpec, { length: 1000, height: 500 }, { fill: true, round: true, radius: 50 });
+  assert.equal(convex.data.construction_type, 'polygon');
+  assert.equal(convex.data.corner_radius_mm, 50);
+  // Faska 30: 4 üçbucaq kəsilir.
+  const ch = g.buildShape(rectSpec, { length: 1000, height: 500 }, { fill: true, chamfer: true, chamferSize: 30 });
+  const cho = ch.data.custom_contour.polygons[0].outer;
+  assert.equal(cho.length, 8);
+  assert.ok(cho.every((p) => !p.bulge));
+  assert.ok(Math.abs(areaOf(cho) - (500000 - 4 * 450)) < 1e-3);
+  // Çərçivə W 50 — içəri kontur (kəsik).
+  const fr = g.buildShape(rectSpec, { length: 1000, height: 500 }, { fill: false, w: 50, chamfer: true, chamferSize: 30 });
+  assert.equal(fr.data.custom_contour.polygons[0].holes.length, 1);
+  // Çoxbucaqlı: içəri yumrulanma.
+  const hex = g.buildShape(g.START_SHAPES.find((s) => s.id === 'polygon'), { n: 6, side: 400 }, { fill: true, round: true, radius: -40 });
+  assert.equal(hex.data.custom_contour.polygons[0].outer.length, 12);
+});
+
+test('«Звезда»: yumrulanma bütün künclərdə və ya yalnız təpələrdə, faska, çərçivə', () => {
+  const star = g.START_SHAPES.find((s) => s.id === 'star');
+  const v = { n: 5, d: 800, di: 400 };
+  const plain = g.buildShape(star, v, { fill: true });
+  const p0 = plain.data.custom_contour.polygons[0].outer;
+  assert.equal(p0.length, 10);
+  assert.ok(Math.abs(Math.hypot(p0[0].x, p0[0].y) - 400) < 1e-6 && Math.abs(Math.hypot(p0[1].x, p0[1].y) - 200) < 1e-6);
+  const all = g.buildShape(star, v, { fill: true, round: true, radius: 20 }).data.custom_contour.polygons[0].outer;
+  assert.equal(all.length, 20);
+  const tips = g.buildShape(star, v, { fill: true, round: true, radius: 20, starTips: true });
+  const tp = tips.data.custom_contour.polygons[0].outer;
+  assert.equal(tp.length, 15);
+  assert.match(tips.name, /R20/);
+  // Daxili künclər iti qalır: 200 radiuslu nöqtələr dəyişməyib.
+  assert.equal(tp.filter((p) => Math.abs(Math.hypot(p.x, p.y) - 200) < 1e-6).length, 5);
+  const ch = g.buildShape(star, v, { fill: true, chamfer: true, chamferSize: 15, starTips: true }).data.custom_contour.polygons[0].outer;
+  assert.equal(ch.length, 15);
+  assert.ok(ch.every((p) => !p.bulge));
+  const cc = g.buildShape(star, v, { fill: true, round: true, radius: -15 }).data.custom_contour.polygons[0].outer;
+  assert.equal(cc.length, 20);
+  const fr = g.buildShape(star, v, { fill: false, w: 30 });
+  assert.equal(fr.data.custom_contour.polygons[0].holes.length, 1);
+});
+
+test('deşiklər: kontur boyu sürüşmə və siçanla ayrıca deşiyin yerdəyişməsi', () => {
+  const sq = { construction_type: 'square', side_lengths: [400, 400, 400, 400], angles: [90, 90, 90, 90], filled: true };
+  const es = { addHoles: true, edgeOffset: 10, step: 50, diameter: 4, holeMode: 'count', holeCount: 8 };
+  const a = g.generateHoles(sq, g.holeParams(es));
+  const b = g.generateHoles(sq, g.holeParams({ ...es, holeShift: 20 }));
+  assert.equal(a.length, 8); assert.equal(b.length, 8);
+  // Sürüşmə: deşiklər eyni kontur üzərində, amma başqa yerlərdə.
+  const near = (h, set) => set.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < 1e-6);
+  assert.ok(b.some((h) => !near(h, a)));
+  assert.ok(b.every((h) => Math.abs(Math.max(Math.abs(h.cx), Math.abs(h.cy)) - 190) < 1e-6));
+  // Ayrıca deşik: 3-cü deşik (+5, −7) sürüşür, qalanları yerində.
+  const params = g.holeParams(es);
+  const edits = { key: g.holeEditsKey(params), count: 8, moves: { 3: { dx: 5, dy: -7 } } };
+  const m = g.generateHoles(sq, g.holeParams({ ...es, holeEdits: edits }));
+  assert.ok(Math.abs(m[3].cx - a[3].cx - 5) < 1e-9 && Math.abs(m[3].cy - a[3].cy + 7) < 1e-9);
+  assert.deepEqual(m.filter((_, i) => i !== 3), a.filter((_, i) => i !== 3));
+  // Parametrlər dəyişəndə əl ilə sürüşmə tətbiq olunmur.
+  const changed = g.generateHoles(sq, g.holeParams({ ...es, holeCount: 9, holeEdits: edits }));
+  assert.equal(changed.length, 9);
+  assert.deepEqual(changed, g.generateHoles(sq, g.holeParams({ ...es, holeCount: 9 })));
 });

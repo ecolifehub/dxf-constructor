@@ -466,6 +466,9 @@ function applyJointsToPieceOuter(outer, segments, R, jointOpts) {
     const sgn = Math.sign(side);
     const outX = -sgn * nx, outY = -sgn * ny;
     const isPapa = side > 0;
+    // Убранные у этой детали соединения: папа (шип), мама (выемка) или все.
+    const skip = jointOpts && jointOpts.skip;
+    if (skip === "all" || (skip === "papa" && isPapa) || (skip === "mama" && !isPapa)) continue;
     const dir = isPapa ? 1 : -1;
     const ovx = outX * dir, ovy = outY * dir;
 
@@ -605,6 +608,15 @@ export function optimizePieceHoles(piece, holes, segments, opts) {
   return result;
 }
 
+// Ключ линий реза: убранные соединения деталей (jointSkip) действуют, только
+// пока линии те же — при новых линиях номера деталей другие.
+export const cutLinesKey = (cutLines) => JSON.stringify((cutLines || []).map((l) => [l.id, l.axis, l.side, l.shiftInput, l.p1, l.p2, l.angle]));
+// Карта «номер детали → что убрано» ("papa" | "mama" | "all") из настроек фигуры.
+export function jointSkipMap(es) {
+  const js = es && es.jointSkip;
+  return js && js.key === cutLinesKey(es.cutLines) && js.map ? js.map : {};
+}
+
 // Разбивает контур, распределяет отверстия, разносит детали на зазор.
 // segments: [{ p1, p2 }]. Возвращает [{ points, innerHoles, holes, dx, dy }] (со смещением).
 export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimizeOpts) {
@@ -619,12 +631,12 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
     if (size > 0) jointR = size / 2;
   }
   const jointRatio = (jointOpts && jointOpts.ratio != null) ? Number(jointOpts.ratio) : 0.5;
-  const withHoles = pieces.map((p) => {
+  const withHoles = pieces.map((p, pieceIndex) => {
     const baseHoles = (holes || []).filter((h) => pointInPolygon({ x: h.cx, y: h.cy }, p.outer) && !(p.holes || []).some((ring) => pointInPolygon({ x: h.cx, y: h.cy }, ring)));
     const finalHoles = (optimizeOpts && optimizeOpts.enabled)
       ? optimizePieceHoles(p, baseHoles, segs, optimizeOpts)
       : baseHoles;
-    const points = jointR > 0 ? applyJointsToPieceOuter(p.outer, segs, jointR, { ratio: jointRatio, count: jointOpts && jointOpts.count }) : p.outer;
+    const points = jointR > 0 ? applyJointsToPieceOuter(p.outer, segs, jointR, { ratio: jointRatio, count: jointOpts && jointOpts.count, skip: jointOpts && jointOpts.skip && jointOpts.skip[pieceIndex] }) : p.outer;
     // Соединения меняют край у реза: отверстие не должно оказаться снаружи
     // или задевать край (стенка не тоньше 0,5 мм).
     const safeHoles = points === p.outer ? finalHoles : finalHoles.filter((h) =>
