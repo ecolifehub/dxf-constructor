@@ -39,17 +39,54 @@ function lineHits(p, d, regions) {
   return ts.sort((x, y) => x - y);
 }
 
-// Линия через точку p в направлении dir, обрезанная по материалу, в котором
-// лежит p (от края до края). → { a, b } или null.
+// Линия через точку p в направлении dir — только по материалу: участок, где
+// материал с обеих сторон линии (вдоль кромки контура линия не идёт). Щелчок
+// в вершине (угол выреза) берёт соседний участок внутри. → { a, b } или null.
 export function clipLineAt(regions, p, dir) {
   const l = len(dir);
-  if (!(l > EPS) || !inside(p, regions)) return null;
-  const d = { x: dir.x / l, y: dir.y / l };
+  if (!(l > EPS)) return null;
+  const d = { x: dir.x / l, y: dir.y / l }, n = { x: -d.y, y: d.x };
+  const all = regions.flatMap((r) => r.outer);
+  if (!all.length) return null;
+  const xs = all.map((q) => q.x), ys = all.map((q) => q.y);
+  const size = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) || 1;
+  const eps = Math.max(1e-6, size * 1e-5);
   const ts = lineHits(p, d, regions);
-  let lo = -Infinity, hi = Infinity;
-  for (const t of ts) { if (t <= 0 && t > lo) lo = t; if (t > 0 && t < hi) hi = t; }
-  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
-  return { a: { x: p.x + d.x * lo, y: p.y + d.y * lo }, b: { x: p.x + d.x * hi, y: p.y + d.y * hi } };
+  // Вершины на самой линии (там начинаются участки вдоль кромки).
+  for (const r of regions) for (const ring of [r.outer, ...(r.holes || [])]) for (const v of ring) {
+    const w = sub(v, p);
+    if (Math.abs(w.x * d.y - w.y * d.x) < eps) ts.push(w.x * d.x + w.y * d.y);
+  }
+  ts.push(0);
+  ts.sort((x, y) => x - y);
+  const uniq = ts.filter((t, i) => i === 0 || t - ts[i - 1] > eps);
+  const at = (t) => ({ x: p.x + d.x * t, y: p.y + d.y * t });
+  const interior = (t) => {
+    const q = at(t);
+    return inside({ x: q.x + n.x * eps * 4, y: q.y + n.y * eps * 4 }, regions) && inside({ x: q.x - n.x * eps * 4, y: q.y - n.y * eps * 4 }, regions);
+  };
+  const segs = [];
+  for (let i = 0; i + 1 < uniq.length; i++) segs.push({ t0: uniq[i], t1: uniq[i + 1], ok: interior((uniq[i] + uniq[i + 1]) / 2) });
+  // Участки, примыкающие к точке щелчка (t = 0).
+  let k0 = segs.findIndex((sg) => sg.ok && sg.t0 <= eps && sg.t1 >= -eps);
+  if (k0 < 0) return null;
+  let k1 = k0;
+  // Если 0 — общий конец двух внутренних участков, они сливаются ниже.
+  while (k0 > 0 && segs[k0 - 1].ok) k0--;
+  while (k1 + 1 < segs.length && segs[k1 + 1].ok) k1++;
+  const a = at(segs[k0].t0), b = at(segs[k1].t1);
+  return len(sub(b, a)) > eps ? { a, b } : null;
+}
+
+// Совпадает ли линия с уже существующей (на одной прямой и перекрываются).
+export function sameBendLine(l, m, tol = 0.01) {
+  const d = sub(l.b, l.a), L = len(d);
+  if (L < EPS) return false;
+  const off = (q) => Math.abs((q.x - l.a.x) * d.y - (q.y - l.a.y) * d.x) / L;
+  if (off(m.a) > tol || off(m.b) > tol) return false;
+  const t = (q) => ((q.x - l.a.x) * d.x + (q.y - l.a.y) * d.y) / L;
+  const lo = Math.max(0, Math.min(t(m.a), t(m.b))), hi = Math.min(L, Math.max(t(m.a), t(m.b)));
+  return hi - lo > tol;
 }
 
 // Отрезок a–b продлевается до краёв материала (если концы чуть не дотянуты).
@@ -119,11 +156,24 @@ function interiorPoint(face) {
 // нейтрального слоя от внутренней стороны, доля толщины). Длина развёртки гиба
 // BA = θ·(r + k·t): эта полоса развёртки (по ширине BA, линия — посередине)
 // сворачивается в дугу, нейтральный слой сохраняет длину, наружный — растягивается.
-export const BEND_DEFAULTS = { t: 3, r: 3, k: 0.44 };
+// pos — положение гиба относительно линии (как «Гиб по эскизу» в SolidWorks):
+// "center" — по осевой линии (линия — середина зоны гиба), "inside" — материал
+// внутри (наружная сторона полки по линии), "outside" — материал снаружи
+// (внутренняя сторона полки по линии), "bendOut" — гиб снаружи (зона начинается на линии).
+export const BEND_POSITIONS = ["center", "inside", "outside", "bendOut"];
+export const BEND_DEFAULTS = { t: 3, r: 3, k: 0.44, pos: "center" };
 export function bendMaterial(data) {
   const num = (v, d) => (Number(v) >= 0 && v !== "" && v != null ? Number(v) : d);
   const t = Number(data?.bend_t) > 0 ? Number(data.bend_t) : BEND_DEFAULTS.t;
-  return { t, r: num(data?.bend_r, t), k: Math.min(1, num(data?.bend_k, BEND_DEFAULTS.k)) };
+  const pos = BEND_POSITIONS.includes(data?.bend_pos) ? data.bend_pos : "center";
+  return { t, r: num(data?.bend_r, t), k: Math.min(1, num(data?.bend_k, BEND_DEFAULTS.k)), pos };
+}
+// Начало зоны гиба от линии (в сторону дочерней грани — плюс).
+export function bendZoneStart(ba, mat) {
+  if (mat.pos === "inside") return -(mat.r + mat.t);
+  if (mat.pos === "outside") return -mat.r;
+  if (mat.pos === "bendOut") return 0;
+  return -ba / 2;
 }
 export const bendAllowance = (angleDeg, mat) => (Math.abs(Number(angleDeg) || 0) * Math.PI / 180) * (mat.r + mat.k * mat.t);
 
@@ -133,7 +183,7 @@ export const bendAllowance = (angleDeg, mat) => (Math.abs(Number(angleDeg) || 0)
 // → { faces: [{ outer, holes, chain: [bend], own, kids: [bend], depth }], base, lines, errors, mat }
 // bend = { a, k (вдоль), n (к дочерней грани), L, ang (рад, ≥0), up, ba }.
 export function foldModel(regions, lines, opts = {}) {
-  const mat = { ...BEND_DEFAULTS, ...(opts.t > 0 ? { t: opts.t, r: opts.r ?? opts.t } : {}), ...(opts.r >= 0 ? { r: opts.r } : {}), ...(opts.k >= 0 ? { k: opts.k } : {}) };
+  const mat = { ...BEND_DEFAULTS, ...(opts.t > 0 ? { t: opts.t, r: opts.r ?? opts.t } : {}), ...(opts.r >= 0 ? { r: opts.r } : {}), ...(opts.k >= 0 ? { k: opts.k } : {}), ...(BEND_POSITIONS.includes(opts.pos) ? { pos: opts.pos } : {}) };
   const base = opts.base || null;
   const valid = (lines || []).filter((l) => l && l.a && l.b && len(sub(l.b, l.a)) > EPS);
   const faces = regions.flatMap((r) => splitBySegments(r, valid.map((l) => ({ p1: l.a, p2: l.b }))))
@@ -160,7 +210,7 @@ export function foldModel(regions, lines, opts = {}) {
       adj[fr].push({ to: fl, li, side: 1 }); // сосед слева
     }
   });
-  if (!faces.length) return { faces: [], base: -1, lines: valid, errors: [], mat };
+  if (!faces.length) return { faces: [], base: -1, lines: valid, errors: [], mat, unused: [] };
   let root = base ? faceAt(base) : -1;
   if (root < 0) root = faces.reduce((bi, f, i) => (f.area > faces[bi].area ? i : bi), 0);
   faces.forEach((f) => { f.chain = null; f.own = null; f.kids = []; f.depth = -1; f.line = -1; });
@@ -178,7 +228,8 @@ export function foldModel(regions, lines, opts = {}) {
       // n — в сторону дочерней грани (side 1 — слева от a→b).
       const n = e.side > 0 ? { x: -k.y, y: k.x } : { x: k.y, y: -k.x };
       const deg = Number(l.angle) || 0;
-      const bend = { a: { x: l.a.x, y: l.a.y }, k, n, L, ang: Math.abs(deg) * Math.PI / 180, up: deg >= 0, ba: bendAllowance(deg, mat), li: e.li };
+      const ba = bendAllowance(deg, mat);
+      const bend = { a: { x: l.a.x, y: l.a.y }, k, n, L, ang: Math.abs(deg) * Math.PI / 180, up: deg >= 0, ba, z0: bendZoneStart(ba, mat), li: e.li };
       faces[e.to].own = bend;
       faces[e.to].chain = [...faces[i].chain, bend];
       faces[i].kids.push(bend);
@@ -188,7 +239,10 @@ export function foldModel(regions, lines, opts = {}) {
     }
   }
   faces.forEach((f, i) => { if (!f.chain) { f.chain = []; f.loose = true; errors.push(i); } });
-  return { faces, base: root, lines: valid, errors, mat };
+  // Линии, которые не разделили деталь (не доходят до краёв или идут по кромке).
+  const used = new Set(adj.flat().map((e) => e.li));
+  const unused = valid.map((l, i) => (used.has(i) ? null : l.id ?? i)).filter((v) => v != null);
+  return { faces, base: root, lines: valid, errors, mat, unused };
 }
 
 // Один гиб на доле progress: угол φ = θ·progress, зона на развёртке та же (BA),
@@ -199,7 +253,7 @@ function bendMap(q, b, mat, progress, rigid) {
   if (!(phi > 1e-9) || !(b.ba > 1e-9)) return q;
   const t = mat.t;
   const s = (q.x - b.a.x) * b.n.x + (q.y - b.a.y) * b.n.y;
-  const u = s + b.ba / 2;
+  const u = s - b.z0;
   if (!rigid && u <= 0) return q;
   const rho = b.ba / phi;
   const rin = rho - mat.k * t;
@@ -226,14 +280,17 @@ export function foldFacePoint(face, p, mat, progress = 1) {
   let q = { x: p.x, y: p.y, z: p.z || 0 };
   const own = face.own;
   const sOwn = own ? (p.x - own.a.x) * own.n.x + (p.y - own.a.y) * own.n.y : Infinity;
-  if (own && sOwn + own.ba / 2 <= own.ba) {
+  if (own && sOwn - own.z0 <= own.ba) {
     q = bendMap(q, own, mat, progress, false);
   } else {
-    for (const c of face.kids || []) {
+    // Половина зоны дочернего гиба у края грани. В углу, где сходятся зоны двух
+    // гибов (угол коробки), металл остаётся плоским — иначе он гнулся бы только по одной.
+    const hits = (face.kids || []).filter((c) => {
       const s = (p.x - c.a.x) * c.n.x + (p.y - c.a.y) * c.n.y;
       const tt = (p.x - c.a.x) * c.k.x + (p.y - c.a.y) * c.k.y;
-      if (s > -c.ba / 2 - 1e-9 && s <= 1e-9 && tt >= -1e-6 && tt <= c.L + 1e-6) { q = bendMap(q, c, mat, progress, false); break; }
-    }
+      return s > c.z0 - 1e-9 && s <= 1e-9 && tt >= -1e-6 && tt <= c.L + 1e-6;
+    });
+    if (hits.length === 1) q = bendMap(q, hits[0], mat, progress, false);
     if (own) q = bendMap(q, own, mat, progress, true);
   }
   const chain = face.chain || [];
@@ -254,8 +311,16 @@ export function faceStrips(face, steps = 6) {
     const c = clipLineAt([face], { x: a.x + b.k.x * b.L / 2, y: a.y + b.k.y * b.L / 2 }, b.k);
     if (c) segs.push({ p1: c.a, p2: c.b });
   };
-  if (face.own && face.own.ba > 0) for (let j = 1; j <= steps; j++) add(face.own, (face.own.ba / 2) * (j / steps));
-  for (const c of face.kids || []) if (c.ba > 0) for (let j = 1; j <= steps; j++) add(c, -(c.ba / 2) * (j / steps));
+  // Своя часть зоны [z0, z0 + BA] ∩ [0, ∞), у дочерних гибов — ∩ (−∞, 0].
+  const cuts = (b, lo, hi) => {
+    if (!(b.ba > 0) || !(hi > lo + 1e-9)) return;
+    for (let j = 0; j <= steps; j++) {
+      const v = lo + ((hi - lo) * j) / steps;
+      if (Math.abs(v) > 1e-9) add(b, v);
+    }
+  };
+  if (face.own) cuts(face.own, Math.max(0, face.own.z0), face.own.z0 + face.own.ba);
+  for (const c of face.kids || []) cuts(c, c.z0, Math.min(0, c.z0 + c.ba));
   // Швы (внутренние стенки полосок и стык граней по линии гиба) — не рисуются.
   const seams = [...segs];
   for (const b of [face.own, ...(face.kids || [])].filter(Boolean)) seams.push({ p1: b.a, p2: { x: b.a.x + b.k.x * b.L, y: b.a.y + b.k.y * b.L } });

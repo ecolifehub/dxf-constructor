@@ -1468,3 +1468,27 @@ test('əymə (3D): xətlər, radiusla əymə, avto qutu xətləri, köçürmə, 
   const circ = g.buildShape(spec('circle'), { d: 600 }, { fill: true }).data;
   assert.ok(B.bendSnapPoints(circ, B.bendRegions(circ), []).some((p) => p.kind === 'center' && near(p.x, 0, 1e-6) && near(p.y, 0, 1e-6)));
 });
+
+test('əymə: xətt yalnız material daxilində, təkrar xətt, zonanın mövqeyi (SolidWorks kimi)', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const B = g.bend;
+  const near = (a, b, e = 1e-3) => Math.abs(a - b) < e;
+  // Qutu 1000×700, künc kəsikləri 200×200: kəsiyin küncündən şaquli xətt yalnız flansın içi ilə.
+  const box = g.buildShape(spec('rect'), { length: 1000, height: 700 }, { fill: true, cornerCut: true, cutA: 200, cutB: 200, slot: 0, relief: [0, 0, 0, 0] }).data;
+  const RB = B.bendRegions(box);
+  const c = B.clipLineAt(RB, { x: -300, y: 150 }, { x: 0, y: 1 });
+  assert.ok(c && near(Math.min(c.a.y, c.b.y), -150) && near(Math.max(c.a.y, c.b.y), 150), JSON.stringify(c));
+  // Konturun sərhədi boyunca xətt yoxdur.
+  assert.equal(B.clipLineAt(RB, { x: -300, y: 300 }, { x: 0, y: 1 }), null);
+  assert.ok(B.sameBendLine(c, { a: c.b, b: c.a }));
+  assert.ok(!B.sameBendLine(c, B.shiftLine(RB, c, 10)));
+  // Mövqe: düzbucaqlı 400×300, x = 100, T = R = 2, 90°.
+  const rect = g.buildShape(spec('rect'), { length: 400, height: 300 }, { fill: true }).data;
+  const R = B.bendRegions(rect);
+  const l = { ...B.clipLineAt(R, { x: 100, y: 0 }, { x: 0, y: 1 }), angle: 90 };
+  const wall = (pos) => B.foldedBounds(B.foldModel(R, [l], { t: 2, r: 2, k: 0.44, pos }), 1).maxX;
+  assert.ok(near(wall('center'), 101.738), String(wall('center')));
+  assert.ok(near(wall('inside'), 100), String(wall('inside')));
+  assert.ok(near(wall('outside'), 102), String(wall('outside')));
+  assert.ok(near(wall('bendOut'), 104), String(wall('bendOut')));
+});

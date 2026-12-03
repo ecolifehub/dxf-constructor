@@ -9,7 +9,7 @@ import { tr } from "@/lib/i18n";
 import { evalNumber } from "@/lib/calc";
 import {
   autoBendLines, bendMaterial, bendAllowance, bendRegions, bendSnapPoints, clipLineAt, extendToEdges, faceStrips,
-  foldFacePoint, foldModel, foldedBounds, lineNormalSign, nearestOnContour, newBendId, onSeam, shiftLine,
+  foldFacePoint, foldModel, foldedBounds, lineNormalSign, nearestOnContour, newBendId, onSeam, sameBendLine, shiftLine, bendZoneStart,
 } from "@/lib/bend";
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
 
@@ -391,8 +391,11 @@ function FlatView({ regions, lines, model, mode, selected, snaps, origin, onPick
           {lines.map((l) => {
             const ba = bendAllowance(l.angle, mat);
             if (!(ba > 0)) return null;
-            const n = lineN(l), h = ba / 2;
-            const pts = [{ x: l.a.x + n.x * h, y: l.a.y + n.y * h }, { x: l.b.x + n.x * h, y: l.b.y + n.y * h }, { x: l.b.x - n.x * h, y: l.b.y - n.y * h }, { x: l.a.x - n.x * h, y: l.a.y - n.y * h }];
+            // Сторона дочерней грани — из модели (зона может быть не по центру линии).
+            const bend = model.faces.map((f) => f.own).find((b) => b && model.lines[b.li]?.id === l.id);
+            const n = bend ? bend.n : lineN(l);
+            const z0 = bendZoneStart(ba, mat), z1 = z0 + ba;
+            const pts = [{ x: l.a.x + n.x * z0, y: l.a.y + n.y * z0 }, { x: l.b.x + n.x * z0, y: l.b.y + n.y * z0 }, { x: l.b.x + n.x * z1, y: l.b.y + n.y * z1 }, { x: l.a.x + n.x * z1, y: l.a.y + n.y * z1 }];
             return <path key={"z" + l.id} d={ring(pts)} fill={(Number(l.angle) || 0) >= 0 ? "rgba(37,99,235,0.18)" : "rgba(220,38,38,0.16)"} stroke="none" />;
           })}
           {regions.map((r, i) => (
@@ -455,6 +458,12 @@ function FlatView({ regions, lines, model, mode, selected, snaps, origin, onPick
   );
 }
 
+const POSITIONS = [
+  ["center", "По осевой", "Линия — середина зоны гиба"],
+  ["inside", "Материал внутри", "Наружная сторона полки — по линии"],
+  ["outside", "Материал снаружи", "Внутренняя сторона полки — по линии"],
+  ["bendOut", "Гиб снаружи", "Зона гиба начинается на линии"],
+];
 const MODES = [["select", "Выбор"], ["h", "Горизонталь"], ["v", "Вертикаль"], ["two", "По двум точкам"], ["base", "Основание"]];
 
 // Числовое поле: значение применяется по Enter или при уходе с поля.
@@ -517,6 +526,9 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
     else if (ev.kind === "v") seg = clipLineAt(regions, ev.p, { x: 0, y: 1 });
     else seg = extendToEdges(regions, ev.a, ev.b);
     if (!seg) return;
+    // Такая линия уже есть — выбираем её, второй раз не добавляем.
+    const dup = lines.find((m) => sameBendLine(m, seg) || sameBendLine(seg, m));
+    if (dup) { setSelected(dup.id); return; }
     const id = newBendId();
     setLines([...lines, { id, a: seg.a, b: seg.b, angle: newAngle() }]);
     setSelected(id);
@@ -525,7 +537,7 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
     const found = autoBendLines(regions);
     const same = (l, m) => Math.hypot(l.a.x - m.a.x, l.a.y - m.a.y) + Math.hypot(l.b.x - m.b.x, l.b.y - m.b.y) < 0.01
       || Math.hypot(l.a.x - m.b.x, l.a.y - m.b.y) + Math.hypot(l.b.x - m.a.x, l.b.y - m.a.y) < 0.01;
-    const add = found.filter((l) => !lines.some((m) => same(l, m))).map((l) => ({ id: newBendId(), ...l, angle: newAngle() }));
+    const add = found.filter((l) => !lines.some((m) => same(l, m) || sameBendLine(m, l))).map((l) => ({ id: newBendId(), ...l, angle: newAngle() }));
     if (add.length) setLines([...lines, ...add]);
   };
   const patchLine = (id, patch) => setLines(lines.map((l) => (l.id === id ? { ...l, ...patch } : l)));
@@ -541,7 +553,7 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
     const add = [];
     for (let i = 1; i <= count; i++) {
       const s = shiftLine(regions, l, d * i);
-      if (s) add.push({ ...l, id: newBendId(), a: s.a, b: s.b });
+      if (s && ![...lines, ...add].some((m) => sameBendLine(m, s) || sameBendLine(s, m))) add.push({ ...l, id: newBendId(), a: s.a, b: s.b });
     }
     if (add.length) { setLines([...lines, ...add]); setSelected(add[add.length - 1].id); }
   };
@@ -614,6 +626,7 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
                           {up ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}{up ? tr("вверх") : tr("вниз")}
                         </button>
                         <span className="text-zinc-400" title={tr("Длина развёртки гиба (зона, где металл гнётся и растягивается)")}>BA {fmt(bendAllowance(l.angle, mat))}</span>
+                        {(model.unused || []).includes(l.id) && <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-800" title={tr("Линия не делит деталь на части: должна идти по материалу от края до края")}>{tr("не делит деталь")}</span>}
                         <button type="button" onClick={(e) => { e.stopPropagation(); setLines(lines.filter((m) => m.id !== l.id)); }} className="ml-auto rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Удалить")} title={tr("Удалить")}><Trash2 className="h-3.5 w-3.5" /></button>
                       </div>
                     );
@@ -629,6 +642,14 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
                 <span className="w-10 text-right text-xs tabular-nums text-zinc-600">{Math.round(progress * 100)}%</span>
               </div>
               <div className="grid grid-cols-3 gap-2 rounded-md border border-zinc-200 p-2">
+                <label className="col-span-3 flex flex-wrap items-center gap-2 text-[11px] text-zinc-500" title={tr("Где лежит зона гиба относительно линии (как «Гиб по эскизу» в SolidWorks)")}>
+                  <span>{tr("Положение гиба")}</span>
+                  <div className="inline-flex flex-wrap overflow-hidden rounded-md border border-zinc-300">
+                    {POSITIONS.map(([v, label, hint]) => (
+                      <button key={v} type="button" title={tr(hint)} onClick={() => setMat({ bend_pos: v })} className={`border-l border-zinc-300 px-2 py-1 text-xs first:border-l-0 ${mat.pos === v ? "bg-zinc-900 text-white" : "bg-white text-zinc-700 hover:bg-zinc-50"}`}>{tr(label)}</button>
+                    ))}
+                  </div>
+                </label>
                 <label className="space-y-0.5 text-[11px] text-zinc-500" title={tr("Толщина материала")}>
                   <span className="block">{tr("Толщина T, мм")}</span>
                   <NumBox className="w-full" value={mat.t} onCommit={(v) => { if (v > 0) setMat({ bend_t: v }); }} />
@@ -647,7 +668,7 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
                 {fb && lines.length > 0 && <div>{tr("В сборе: {0} × {1} × {2} мм", fmt(fb.maxX - fb.minX), fmt(fb.maxY - fb.minY), fmt(fb.maxZ - fb.minZ))}</div>}
                 <div>{tr("Развёртка гиба 90°: BA = {0} мм (π/2 · (R + K·T))", fmt(bendAllowance(90, mat)))}</div>
                 {loose > 0 && <div className="text-amber-700">{tr("Часть граней не связана с основанием линиями гиба ({0})", loose)}</div>}
-                <p className="text-[11px] leading-snug text-muted-foreground">{tr("Линия гиба — середина зоны гиба (полоса на развёртке). В зоне металл гнётся по радиусу R: нейтральный слой сохраняет длину, наружный растягивается, внутренний сжимается. Тёмная грань — основание.")}</p>
+                <p className="text-[11px] leading-snug text-muted-foreground">{tr("Полоса на развёртке — зона гиба. В ней металл гнётся по радиусу R: нейтральный слой сохраняет длину, наружный растягивается, внутренний сжимается. Тёмная грань — основание (неподвижная).")}</p>
               </div>
             </div>
           </div>
