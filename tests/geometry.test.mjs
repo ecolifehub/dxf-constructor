@@ -1514,3 +1514,23 @@ test('əymə: iki nöqtə ilə xətt olduğu kimi qalır, əymə yalnız metal �
   // Yalnız kəsik üzərində — metal yoxdur.
   assert.equal(B.bendCuts(RB, { a: { x: -400, y: 250 }, b: { x: -400, y: 340 } }).length, 0);
 });
+
+test('əymə: eni 0 olan yarıq (kəsim xətti) metal sayılmır', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const B = g.bend;
+  const box = g.buildShape(spec('rect'), { length: 1000, height: 700 }, { fill: true, cornerCut: true, cutA: 200, cutB: 200, slot: 0, relief: [50, 50, 50, 50] }).data;
+  const R = B.bendRegions(box);
+  assert.equal(R[0].slits.length, 8);
+  const lines = B.autoBendLines(R);
+  assert.equal(lines.length, 4);
+  const v = lines.find((l) => Math.abs(l.a.x + 300) < 1e-6 && Math.abs(l.b.x + 300) < 1e-6);
+  const c = B.bendCuts(R, v);
+  assert.equal(c.length, 1);
+  assert.deepEqual(c[0].gaps.map((gp) => gp.map((x) => Math.round(x))), [[0, 50], [250, 300]]);
+  assert.equal(c[0].parts.length, 1);
+  const m = B.foldModel(R, lines.map((l) => ({ ...l, angle: 90 })), { t: 3, r: 3 });
+  assert.equal(m.faces.length, 5);
+  assert.deepEqual(m.errors, []);
+  // Yarıq boyunca çəkilmiş xətt — əymə yoxdur.
+  assert.equal(B.bendCuts(R, { a: { x: -300, y: -150 }, b: { x: -300, y: -100 } }).length, 0);
+});

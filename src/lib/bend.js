@@ -16,7 +16,37 @@ const area = (ring) => ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.
 export function bendRegions(data) {
   const shape = data ? getSplittablePolygon(data) : null;
   if (!shape) return [];
-  return shape.regions ? shape.regions.map((r) => ({ outer: r.outer, holes: r.holes || [] })) : [{ outer: shape.outer, holes: shape.holes || [] }];
+  const regs = shape.regions ? shape.regions.map((r) => ({ outer: r.outer, holes: r.holes || [] })) : [{ outer: shape.outer, holes: shape.holes || [] }];
+  // Прорези шириной 0 («Прорезь глубже», одна линия реза): контур идёт туда и
+  // обратно. Это уже разрез лазером — убираем «шип» из контура и храним как slits.
+  return regs.map((r) => {
+    const slits = [];
+    const outer = stripSlits(r.outer, slits);
+    const holes = r.holes.map((h) => stripSlits(h, slits)).filter((h) => h.length >= 3);
+    return { outer, holes, slits };
+  });
+}
+
+function stripSlits(ring, slits) {
+  const same = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) < 1e-6;
+  let pts = ring.filter((p, i) => !same(p, ring[(i + 1) % ring.length]) || ring.length < 2);
+  let changed = true;
+  while (changed && pts.length >= 3) {
+    changed = false;
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n];
+      if (Number(p0.bulge) || Number(p1.bulge)) continue;
+      if (!same(p0, p2)) continue;
+      slits.push({ a: { x: p0.x, y: p0.y }, b: { x: p1.x, y: p1.y } });
+      // Убираем вершину шипа и повтор точки возврата.
+      const drop = new Set([i, (i + 1) % n]);
+      pts = pts.filter((_, j) => !drop.has(j));
+      changed = true;
+      break;
+    }
+  }
+  return pts;
 }
 
 const inside = (p, regions) => regions.some((r) => pointInPolygon(p, r.outer) && !(r.holes || []).some((h) => pointInPolygon(p, h)));
@@ -39,10 +69,16 @@ function lineHits(p, d, regions) {
   return ts.sort((x, y) => x - y);
 }
 
+function segDist(q, a, b) {
+  const e = sub(b, a), L2 = e.x * e.x + e.y * e.y;
+  const t = L2 > 0 ? Math.max(0, Math.min(1, ((q.x - a.x) * e.x + (q.y - a.y) * e.y) / L2)) : 0;
+  return Math.hypot(q.x - a.x - e.x * t, q.y - a.y - e.y * t);
+}
+
 // Линия через точку p в направлении dir — только по материалу: участок, где
 // материал с обеих сторон линии (вдоль кромки контура линия не идёт). Щелчок
 // в вершине (угол выреза) берёт соседний участок внутри. → { a, b } или null.
-function interiorRuns(regions, p, dir) {
+function interiorRuns(regions, p, dir, withSlits = false) {
   const l = len(dir);
   if (!(l > EPS)) return null;
   const d = { x: dir.x / l, y: dir.y / l }, n = { x: -d.y, y: d.x };
@@ -57,12 +93,18 @@ function interiorRuns(regions, p, dir) {
     const w = sub(v, p);
     if (Math.abs(w.x * d.y - w.y * d.x) < eps) ts.push(w.x * d.x + w.y * d.y);
   }
+  const slits = withSlits ? regions.flatMap((r) => r.slits || []) : [];
+  for (const sl of slits) for (const v of [sl.a, sl.b]) {
+    const w = sub(v, p);
+    if (Math.abs(w.x * d.y - w.y * d.x) < eps) ts.push(w.x * d.x + w.y * d.y);
+  }
   ts.push(0);
   ts.sort((x, y) => x - y);
   const uniq = ts.filter((t, i) => i === 0 || t - ts[i - 1] > eps);
   const at = (t) => ({ x: p.x + d.x * t, y: p.y + d.y * t });
   const interior = (t) => {
     const q = at(t);
+    if (slits.some((sl) => segDist(q, sl.a, sl.b) < eps * 2)) return false; // по прорези — уже разрезано
     return inside({ x: q.x + n.x * eps * 4, y: q.y + n.y * eps * 4 }, regions) && inside({ x: q.x - n.x * eps * 4, y: q.y - n.y * eps * 4 }, regions);
   };
   // Соседние внутренние участки сливаются в «прогоны» (от кромки до кромки).
@@ -93,7 +135,22 @@ export function bendCuts(regions, l) {
   const d = sub(l.b, l.a), L = len(d);
   const R = interiorRuns(regions, l.a, d);
   if (!R) return [];
-  return R.runs.filter((r) => r.t1 > R.eps && r.t0 < L - R.eps).map((r) => ({ a: R.at(r.t0), b: R.at(r.t1) }));
+  const M = interiorRuns(regions, l.a, d, true);
+  const out = [];
+  for (const r of R.runs) {
+    if (!(r.t1 > R.eps && r.t0 < L - R.eps)) continue;
+    // Участки по металлу (без прорезей). Прорезь на линии — «разрыв» гиба:
+    // металл по ту сторону прорези не тянется за гибом.
+    const parts = M.runs.filter((m) => m.t1 > r.t0 + R.eps && m.t0 < r.t1 - R.eps).map((m) => ({ t0: Math.max(m.t0, r.t0) - r.t0, t1: Math.min(m.t1, r.t1) - r.t0 }));
+    // Нарисованная линия должна хоть где-то идти по металлу, а не только по прорези.
+    if (!parts.length || !M.runs.some((m) => m.t1 > Math.max(r.t0, 0) + R.eps && m.t0 < Math.min(r.t1, L) - R.eps)) continue;
+    const gaps = [];
+    let cur = 0;
+    for (const pt of parts) { if (pt.t0 > cur + R.eps) gaps.push([cur, pt.t0]); cur = Math.max(cur, pt.t1); }
+    if (r.t1 - r.t0 > cur + R.eps) gaps.push([cur, r.t1 - r.t0]);
+    out.push({ a: R.at(r.t0), b: R.at(r.t1), gaps, parts: parts.map((pt) => ({ a: R.at(r.t0 + pt.t0), b: R.at(r.t0 + pt.t1) })) });
+  }
+  return out;
 }
 
 // Совпадает ли линия с уже существующей (на одной прямой и перекрываются).
@@ -249,7 +306,7 @@ export function foldModel(regions, lines, opts = {}) {
       const n = e.side > 0 ? { x: -k.y, y: k.x } : { x: k.y, y: -k.x };
       const deg = Number(l.angle) || 0;
       const ba = bendAllowance(deg, mat);
-      const bend = { a: { x: c.a.x, y: c.a.y }, k, n, L, ang: Math.abs(deg) * Math.PI / 180, up: deg >= 0, ba, z0: bendZoneStart(ba, mat), li: e.li };
+      const bend = { a: { x: c.a.x, y: c.a.y }, gaps: c.gaps || [], k, n, L, ang: Math.abs(deg) * Math.PI / 180, up: deg >= 0, ba, z0: bendZoneStart(ba, mat), li: e.li };
       faces[e.to].own = bend;
       faces[e.to].chain = [...faces[i].chain, bend];
       faces[i].kids.push(bend);
@@ -308,6 +365,8 @@ export function foldFacePoint(face, p, mat, progress = 1) {
     const hits = (face.kids || []).filter((c) => {
       const s = (p.x - c.a.x) * c.n.x + (p.y - c.a.y) * c.n.y;
       const tt = (p.x - c.a.x) * c.k.x + (p.y - c.a.y) * c.k.y;
+      // Напротив прорези металл отрезан — не тянется за гибом.
+      if ((c.gaps || []).some(([g0, g1]) => tt > g0 + 1e-6 && tt < g1 - 1e-6)) return false;
       return s > c.z0 - 1e-9 && s <= 1e-9 && tt >= -1e-6 && tt <= c.L + 1e-6;
     });
     if (hits.length === 1) q = bendMap(q, hits[0], mat, progress, false);

@@ -397,13 +397,16 @@ function FlatView({ regions, lines, model, mode, selected, snaps, origin, onPick
             const n = bend ? bend.n : lineN(l);
             const z0 = bendZoneStart(ba, mat), z1 = z0 + ba;
             // Полоса — только там, где линия идёт по металлу.
-            return bendCuts(regions, l).map((c, ci) => {
+            return bendCuts(regions, l).flatMap((cc) => cc.parts).map((c, ci) => {
               const pts = [{ x: c.a.x + n.x * z0, y: c.a.y + n.y * z0 }, { x: c.b.x + n.x * z0, y: c.b.y + n.y * z0 }, { x: c.b.x + n.x * z1, y: c.b.y + n.y * z1 }, { x: c.a.x + n.x * z1, y: c.a.y + n.y * z1 }];
               return <path key={"z" + l.id + "-" + ci} d={ring(pts)} fill={(Number(l.angle) || 0) >= 0 ? "rgba(37,99,235,0.18)" : "rgba(220,38,38,0.16)"} stroke="none" />;
             });
           })}
           {regions.map((r, i) => (
             <path key={i} d={ring(r.outer) + (r.holes || []).map(ring).join(" ")} fill="none" stroke="#0f172a" strokeWidth={px * 1.4} fillRule="evenodd" />
+          ))}
+          {regions.flatMap((r) => r.slits || []).map((sl, i) => (
+            <line key={"sl" + i} x1={sl.a.x} y1={-sl.a.y} x2={sl.b.x} y2={-sl.b.y} stroke="#0f172a" strokeWidth={px * 1.4} />
           ))}
           {snaps.map((s, i) => <SnapMark key={i} p={s} px={px} hot={false} />)}
           {lines.map((l, i) => {
