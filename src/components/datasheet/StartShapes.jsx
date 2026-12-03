@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check } from "lucide-react";
+import { ArrowLeft, Check, Lock, LockOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
-import { DEFAULT_SHAPE_OPTIONS, START_SHAPE_SPECS, buildShape, parseCirclePart, inscribedSide, canCornerCut as specCornerCut } from "@/lib/startShapes";
+import { DEFAULT_SHAPE_OPTIONS, START_SHAPE_SPECS, buildShape, parseCirclePart, inscribedSide, canCornerCut as specCornerCut, specFields, triangleOf } from "@/lib/startShapes";
+import { TRI_SIDES } from "@/lib/triangle";
 import { evalNumber } from "@/lib/calc";
 
 // «С чего начать»: фигуры вместо готовых шаблонов. Выбрали фигуру — задаёте
@@ -48,8 +49,9 @@ function Check2({ on, label, onClick }) {
 // (снять — рамка с полем W) и «Скруглить углы» (поле радиуса).
 // Enter — следующее поле, на последнем — создать.
 function SizeForm({ shape, onCreate, onBack }) {
-  const [values, setValues] = useState(() => Object.fromEntries(shape.fields.map(([k, , v]) => [k, String(v)])));
-  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius), chamferSize: String(DEFAULT_SHAPE_OPTIONS.chamferSize), cd: String(DEFAULT_SHAPE_OPTIONS.cd), cutA: String(DEFAULT_SHAPE_OPTIONS.cutA), cutB: String(DEFAULT_SHAPE_OPTIONS.cutB), slot: String(DEFAULT_SHAPE_OPTIONS.slot), rel0: "0", rel1: "0", rel2: "0", rel3: "0" });
+  // Значения всех вариантов фигуры (у треугольника у каждого варианта свои поля).
+  const [values, setValues] = useState(() => Object.fromEntries([...(shape.kinds || []).flatMap((k) => k.fields), ...shape.fields].map(([k, , v]) => [k, String(v)])));
+  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius), chamferSize: String(DEFAULT_SHAPE_OPTIONS.chamferSize), cd: String(DEFAULT_SHAPE_OPTIONS.cd), cutA: String(DEFAULT_SHAPE_OPTIONS.cutA), cutB: String(DEFAULT_SHAPE_OPTIONS.cutB), slot: String(DEFAULT_SHAPE_OPTIONS.slot), rel0: "0", rel1: "0", rel2: "0", rel3: "0", triKind: "iso", triLocks: (shape.kinds || []).find((k) => k.free)?.locks || [] });
   const [error, setError] = useState("");
   const refs = useRef({});
   // Видимые поля по порядку: размеры, затем W (без заливки) и радиус (скругление).
@@ -63,11 +65,27 @@ function SizeForm({ shape, onCreate, onBack }) {
   const cornerCutOk = specCornerCut(shape, { n: evalNumber(values.n) });
   const cutOn = cornerCutOk && opts.cornerCut;
   const canChamfer = !!shape.canRound && !cutOn;
+  // Треугольник «Произвольный»: закреплённые величины (ровно 3, хотя бы одна
+  // сторона) задаются, остальные считаются и показываются серым.
+  const kind = shape.kinds ? shape.kinds.find((k) => k.id === opts.triKind) || shape.kinds[0] : null;
+  const free = !!(kind && kind.free);
+  const locks = opts.triLocks || [];
+  const solved = free ? triangleOf(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, evalNumber(v)])), { triKind: "free", triLocks: locks }) : null;
+  const lockKey = (k) => setOpts((o) => {
+    let next = (o.triLocks || []).filter((x) => x !== k).concat(k);
+    // Больше трёх — снимается самая старая, но одна сторона остаётся.
+    while (next.length > 3) {
+      const i = next.findIndex((x, j) => x !== k && next.filter((y, m) => m !== j).some((y) => TRI_SIDES.includes(y)));
+      next = next.filter((_, j) => j !== (i < 0 ? 0 : i));
+    }
+    return { ...o, triLocks: next };
+  });
+  const toggleLock = (k) => (locks.includes(k) ? setOpts((o) => ({ ...o, triLocks: (o.triLocks || []).filter((x) => x !== k) })) : lockKey(k));
   const rows = [
     // «Вписать в окружность»: поле стороны заменяет диаметр окружности.
-    ...shape.fields.flatMap(([k, label, , o]) => (shape.canInscribe && opts.inscribe && k === "side"
+    ...specFields(shape, opts).flatMap(([k, label, , o]) => (shape.canInscribe && opts.inscribe && k === "side"
       ? [{ k: "cd", label: "Диаметр окружности", o: {}, opt: true }]
-      : [{ k, label, o: o || {}, opt: false }])),
+      : [{ k, label, o: o || {}, opt: false, lockable: free }])),
     ...(cutOn ? [
       { k: "cutA", label: "Вырез по длине", o: { min: 0 }, opt: true },
       { k: "cutB", label: "Вырез по высоте", o: { min: 0 }, opt: true },
@@ -92,10 +110,14 @@ function SizeForm({ shape, onCreate, onBack }) {
   }, []);
   const num = evalNumber;
   // Поле со значением: внутренний скос, пока его не трогали, повторяет наружный.
-  const shown = (r) => (r.opt ? (r.k === "innerChamfer" && opts.innerChamfer == null ? opts.chamferSize : opts[r.k]) : values[r.k]);
+  const shown = (r) => {
+    if (r.lockable && !locks.includes(r.k)) return solved && !solved.error ? String(Math.round(solved[r.k] * 100) / 100) : "";
+    return r.opt ? (r.k === "innerChamfer" && opts.innerChamfer == null ? opts.chamferSize : opts[r.k]) : values[r.k];
+  };
   const submit = () => {
     const nums = {};
     for (const r of rows) {
+      if (r.lockable && !locks.includes(r.k)) continue; // считается сам
       if (r.text) {
         if (parseCirclePart(opts[r.k]) == null) {
           setError(tr("Часть круга: дробь (1/2, 3/4) или угол от 1 до 359°"));
@@ -113,7 +135,13 @@ function SizeForm({ shape, onCreate, onBack }) {
       }
       nums[r.k] = v;
     }
-    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, chamfer: canChamfer && opts.chamfer, chamferSize: nums.chamferSize, innerChamfer: opts.innerChamfer == null ? null : nums.innerChamfer, cornerCut: cutOn, cutA: nums.cutA, cutB: nums.cutB, slot: nums.slot, relief: [nums.rel0, nums.rel1, nums.rel2, nums.rel3], starTips: !!shape.star && opts.starTips, trunc: opts.trunc, part: opts.part, cap: false, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
+    if (kind) {
+      const t = triangleOf(nums, { triKind: kind.id, triLocks: locks });
+      if (t && t.error) { setError(tr(t.error)); return; }
+      // Произвольный: сохраняются и посчитанные величины (видно в «Свойствах»).
+      if (free) Object.assign(nums, ...["a", "b", "c", "alpha", "beta", "gamma"].filter((k) => !locks.includes(k)).map((k) => ({ [k]: t[k] })));
+    }
+    const { data, name } = buildShape(shape, nums, { triKind: kind ? kind.id : undefined, triLocks: free ? locks : undefined, fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, chamfer: canChamfer && opts.chamfer, chamferSize: nums.chamferSize, innerChamfer: opts.innerChamfer == null ? null : nums.innerChamfer, cornerCut: cutOn, cutA: nums.cutA, cutB: nums.cutB, slot: nums.slot, relief: [nums.rel0, nums.rel1, nums.rel2, nums.rel3], starTips: !!shape.star && opts.starTips, trunc: opts.trunc, part: opts.part, cap: false, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
     onCreate(data, name);
   };
   const focusNext = (i) => {
@@ -122,7 +150,7 @@ function SizeForm({ shape, onCreate, onBack }) {
     refs.current[next.k]?.focus();
     refs.current[next.k]?.select();
   };
-  const unit = (k) => (k === "n" || k === "z" || k === "m" || k === "part" ? "" : k === "angle" ? "°" : tr("мм"));
+  const unit = (k) => (k === "n" || k === "z" || k === "m" || k === "part" ? "" : k === "angle" || k === "alpha" || k === "beta" || k === "gamma" ? "°" : tr("мм"));
   const toggle = (key) => {
     setOpts((o) => {
       const next = { ...o, [key]: !o[key] };
@@ -154,6 +182,18 @@ function SizeForm({ shape, onCreate, onBack }) {
         <span className="text-zinc-500">{shape.icon}</span>
         {tr(shape.label)}
       </div>
+      {shape.kinds && (
+        <div className="flex flex-wrap gap-1">
+          {shape.kinds.map((k) => (
+            <button
+              key={k.id} type="button" onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { setOpts((o) => ({ ...o, triKind: k.id })); setError(""); }}
+              className={`rounded-md border px-2 py-0.5 text-[11px] ${opts.triKind === k.id ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50"}`}
+            >{tr(k.label)}</button>
+          ))}
+        </div>
+      )}
+      {free && <p className="text-[11px] leading-snug text-zinc-500">{tr("Закрепите замком 3 величины (хотя бы одну сторону) — остальные посчитаются. Ввели число — величина закрепляется.")}</p>}
       {rows.map((r, i) => (
         <label key={r.k} className="flex items-center justify-between gap-3 text-xs text-zinc-600">
           {tr(r.label)}
@@ -165,6 +205,7 @@ function SizeForm({ shape, onCreate, onBack }) {
               onChange={(e) => {
                 if (r.opt) setOpts({ ...opts, [r.k]: e.target.value });
                 else setValues({ ...values, [r.k]: e.target.value });
+                if (r.lockable && !locks.includes(r.k)) lockKey(r.k);
                 setError("");
               }}
               onKeyDown={(e) => {
@@ -173,9 +214,16 @@ function SizeForm({ shape, onCreate, onBack }) {
                 e.preventDefault();
                 focusNext(i);
               }}
-              className="w-24 rounded-md border border-zinc-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+              className={`w-24 rounded-md border border-zinc-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600 ${r.lockable && !locks.includes(r.k) ? "bg-zinc-50 text-zinc-400" : ""}`}
             />
             <span className="w-6 text-zinc-400">{unit(r.k)}</span>
+            {r.lockable && (
+              <button
+                type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => toggleLock(r.k)}
+                title={locks.includes(r.k) ? tr("Закреплено — нажмите, чтобы считать само") : tr("Закрепить")}
+                className={`rounded p-0.5 ${locks.includes(r.k) ? "text-zinc-900" : "text-zinc-300 hover:text-zinc-600"}`}
+              >{locks.includes(r.k) ? <Lock className="h-3.5 w-3.5" /> : <LockOpen className="h-3.5 w-3.5" />}</button>
+            )}
           </span>
         </label>
       ))}

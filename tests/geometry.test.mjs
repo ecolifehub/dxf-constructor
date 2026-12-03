@@ -30,6 +30,7 @@ await build({
       export * as dxft from '@/lib/dxfTemplates';
       export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide, cornerCutContour, shapeEditFields, rebuildShape } from '@/lib/startShapes';
       export { gearOutline, rackOutline } from '@/lib/gears';
+      export { solveTriangle } from '@/lib/triangle';
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { getPreviewData } from '@/lib/dxfHoles';
@@ -762,6 +763,46 @@ test('faska çərçivədə: iç kontur da faskalı (susmaya görə eyni ölçü,
   const gear = g.buildShape(g.START_SHAPES.find((s) => s.id === 'gear'), { m: 4, z: 20, angle: 20, bore: 10 }, {});
   const g2 = g.rebuildShape(gear.data, { z: 30 });
   assert.match(g2.name, /z30/);
+});
+
+test('üçbucaq: bərabəryanlı, bərabərtərəfli, müxtəliftərəfli, ixtiyari (3 sabit kəmiyyət)', () => {
+  const near = (x, y, m = '') => assert.ok(Math.abs(x - y) < 1e-3, `${m}: ${x} ≠ ${y}`);
+  // SSS: 3-4-5 — düz bucaq 5-in qarşısında (a=5 əsas → γ=90).
+  const t = g.solveTriangle({ a: 5, b: 3, c: 4 }, ['a', 'b', 'c']);
+  near(t.gamma, 90, 'γ'); near(t.alpha + t.beta + t.gamma, 180);
+  // SAS: a, b və aralarındakı α.
+  const sas = g.solveTriangle({ a: 4, b: 3, alpha: 90 }, ['a', 'b', 'alpha']);
+  near(sas.c, 5, 'c');
+  // ASA: əsas və ona bitişik iki bucaq.
+  const asa = g.solveTriangle({ a: 10, alpha: 60, beta: 60 }, ['a', 'alpha', 'beta']);
+  near(asa.b, 10); near(asa.c, 10); near(asa.gamma, 60);
+  // AAS və SSA.
+  const aas = g.solveTriangle({ b: 3, beta: 36.869898, gamma: 90 }, ['b', 'beta', 'gamma']);
+  near(aas.a, 5, 'a'); near(aas.c, 4, 'c');
+  const ssa = g.solveTriangle({ a: 5, c: 4, gamma: 90 }, ['a', 'c', 'gamma']);
+  near(ssa.b, 3, 'b');
+  // Səhvlər.
+  assert.ok(g.solveTriangle({ a: 1, b: 1, c: 5 }, ['a', 'b', 'c']).error);
+  assert.ok(g.solveTriangle({ alpha: 60, beta: 60, gamma: 60 }, ['alpha', 'beta', 'gamma']).error, 'heç olmasa bir tərəf');
+  assert.ok(g.solveTriangle({ a: 5, b: 5 }, ['a', 'b']).error, 'düz 3');
+  assert.ok(g.solveTriangle({ a: 5, alpha: 100, beta: 90 }, ['a', 'alpha', 'beta']).error);
+  // Fiqur: kontur tərəfləri doğru uzunluqda, çərçivə və yumrulanma da işləyir.
+  const tri = g.START_SHAPES.find((s) => s.id === 'triangle');
+  const legs = (data) => { const pts = g.dxft.readTemplateDxf(g.buildDxf(data)).custom_contour.polygons[0].outer; return pts.map((p, i) => { const q = pts[(i + 1) % pts.length]; return Math.hypot(q.x - p.x, q.y - p.y); }).sort((x, y) => x - y); };
+  const sc = g.buildShape(tri, { a: 600, b: 450, c: 500 }, { triKind: 'scalene' });
+  legs(sc.data).forEach((l, i) => near(l, [450, 500, 600][i], 'tərəf'));
+  assert.match(sc.name, /600×450×500/);
+  const eq = g.buildShape(tri, { side: 300 }, { triKind: 'equi' });
+  legs(eq.data).forEach((l) => near(l, 300));
+  const fr = g.buildShape(tri, { a: 600, b: 400, alpha: 70 }, { triKind: 'free', triLocks: ['a', 'b', 'alpha'], fill: false, w: 30, round: true, radius: 20 });
+  assert.equal(fr.data.filled, false);
+  const ed = g.shapeEditFields(fr.data);
+  assert.deepEqual(ed.fields.map((f) => f.key).slice(0, 3), ['a', 'b', 'alpha'], 'ixtiyari — yalnız sabitlər');
+  assert.ok(!ed.fields.some((f) => f.key === 'c' || f.key === 'beta'));
+  const re = g.rebuildShape(fr.data, { alpha: 90 });
+  const rl = g.solveTriangle({ a: 600, b: 400, alpha: 90 }, ['a', 'b', 'alpha']);
+  near(rl.c, Math.hypot(600, 400));
+  assert.ok(re.data.side_lengths.some((x) => Math.abs(x - rl.c) < 1e-3));
 });
 
 test('kitab faylı: yazılır və geri oxunur, yad fayl rədd edilir', () => {
