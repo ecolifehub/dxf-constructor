@@ -165,14 +165,14 @@ export const START_SHAPE_SPECS = [
   },
 ];
 
-export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, chamfer: false, chamferSize: 30, starTips: false, innerChamfer: null, innerRadius: null, cornerCut: false, cutA: 100, cutB: 100, slot: 1, relief: [0, 0, 0, 0], trunc: false, part: "1/2", cap: false, inscribe: false, cd: 800 };
+export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, chamfer: false, chamferSize: 30, starTips: false, innerChamfer: null, innerRadius: null, cornerCut: false, cutA: 100, cutB: 100, slot: 0, relief: [0, 0, 0, 0], trunc: false, part: "1/2", cap: false, inscribe: false, cd: 800 };
 
 // Вырезы по углам четырёхугольника (развёртка коробки): у каждого угла
 // вырезается прямоугольник cutA (вдоль горизонтальных сторон) × cutB (вдоль
 // вертикальных). relief = [низ, право, верх, лево] — прорезь глубже выреза:
 // разрез продолжается по линии сгиба этой стороны на заданную длину
 // (щель шириной slot со стороны клапана), чтобы клапан гнулся чисто.
-export function cornerCutContour(verts, { cutA, cutB, slot = 1, relief = [0, 0, 0, 0] }) {
+export function cornerCutContour(verts, { cutA, cutB, slot = 0, relief = [0, 0, 0, 0] }) {
   let pts = verts.map((p) => ({ x: p.x, y: p.y }));
   let s = 0;
   for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; s += a.x * b.y - b.x * a.y; }
@@ -203,12 +203,15 @@ export function cornerCutContour(verts, { cutA, cutB, slot = 1, relief = [0, 0, 
     const B = add(V, eout, dOut);
     const rIn = relOf(ein), rOut = relOf(eout);
     P(A);
+    // Ширина 0 — прорезь одной линией (туда и обратно; в DXF — отдельный отрезок, один проход лазера).
+    if (rIn > 0 && k === 0) { P(C); P(add(C, ein, -rIn)); }
     if (rIn > 0 && k > 0) {
       // Прорезь по линии сгиба входящей стороны — внутрь, к середине стороны.
       const c1 = add(C, eout, -k);
       P(c1); P(add(c1, ein, -rIn)); P(add(C, ein, -rIn));
     }
     P(C);
+    if (rOut > 0 && k === 0) { P(add(C, eout, rOut)); P(C); }
     if (rOut > 0 && k > 0) {
       // Прорезь по линии сгиба выходящей стороны — продолжение разреза A→C.
       const c2 = add(C, eout, rOut);
@@ -426,7 +429,7 @@ export function shapeEditFields(data) {
       { key: "cutA", label: "Вырез по длине", value: o.cutA, unit: "мм", allowZero: true },
       { key: "cutB", label: "Вырез по высоте", value: o.cutB, unit: "мм", allowZero: true },
       ...["низ", "право", "верх", "лево"].map((side, i) => ({ key: `rel${i}`, label: `Прорезь глубже: ${side}`, value: (o.relief || [])[i] || 0, unit: "мм", allowZero: true })),
-      { key: "slot", label: "Ширина прорези", value: o.slot, unit: "мм", allowZero: true },
+      { key: "slot", label: "Ширина прорези (0 — одна линия)", value: o.slot, unit: "мм", allowZero: true },
     );
   }
   const frame = spec.canFrame && !o.fill && Number(o.w) > 0;

@@ -32,6 +32,11 @@ function parseDxfEntities(text) {
         cur = { type: "LWPOLYLINE", heavy: true, inVertex: false, layer: 0, pts: [], closed: false, r: 0, cx: 0, cy: 0, pendingX: 0 };
         continue;
       }
+      // Отрезок (прорезь одной линией) — как незамкнутая ломаная из двух точек.
+      if (value === "LINE") {
+        cur = { type: "LWPOLYLINE", line: true, layer: 0, pts: [], closed: false, r: 0, cx: 0, cy: 0, pendingX: 0 };
+        continue;
+      }
       cur = value === "LWPOLYLINE" || value === "CIRCLE" || value === "ELLIPSE"
         ? { type: value, layer: 0, pts: [], closed: false, r: 0, cx: 0, cy: 0, pendingX: 0, majorX: 0, majorY: 0, start: 0, end: 2 * Math.PI }
         : null;
@@ -48,6 +53,10 @@ function parseDxfEntities(text) {
     } else if (code === "20") {
       if (cur.type !== "LWPOLYLINE") cur.cy = parseFloat(value) || 0;
       else cur.pts.push({ x: cur.pendingX, y: parseFloat(value) || 0, bulge: 0 });
+    } else if (cur.line && code === "11") {
+      cur.pendingX = parseFloat(value) || 0;
+    } else if (cur.line && code === "21") {
+      cur.pts.push({ x: cur.pendingX, y: parseFloat(value) || 0, bulge: 0 });
     } else if (cur.type === "ELLIPSE" && code === "11") {
       cur.majorX = parseFloat(value) || 0;
     } else if (cur.type === "ELLIPSE" && code === "21") {
