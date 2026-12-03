@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
-import { DEFAULT_SHAPE_OPTIONS, START_SHAPE_SPECS, buildShape, parseCirclePart, inscribedSide } from "@/lib/startShapes";
+import { DEFAULT_SHAPE_OPTIONS, START_SHAPE_SPECS, buildShape, parseCirclePart, inscribedSide, canCornerCut as specCornerCut } from "@/lib/startShapes";
 import { evalNumber } from "@/lib/calc";
 
 // «С чего начать»: фигуры вместо готовых шаблонов. Выбрали фигуру — задаёте
@@ -24,6 +24,8 @@ const ICONS = {
   ovoid: <Icon><path d="M12 3C7.5 3 5 9 5 13.5a7 7 0 0 0 14 0C19 9 16.5 3 12 3Z" /></Icon>,
   zigzag: <Icon><path d="M3 16 8 8l4 8 4-8 5 8" /></Icon>,
   snake: <Icon><path d="M3 12c0-4 4-4 4.5 0S12 16 12 12s4-4 4.5 0 4.5 4 4.5 0" /></Icon>,
+  rack: <Icon><path d="M2 18h20M2 18v-4h2l1-4h2l1 4h2l1-4h2l1 4h2l1-4h2l1 4h2v4" /></Icon>,
+  gear: <Icon><path d="M10.6 2.5h2.8l.5 2.6 2 .9 2.2-1.5 2 2-1.5 2.2.9 2 2.6.5v2.8l-2.6.5-.9 2 1.5 2.2-2 2-2.2-1.5-2 .9-.5 2.6h-2.8l-.5-2.6-2-.9-2.2 1.5-2-2 1.5-2.2-.9-2-2.6-.5v-2.8l2.6-.5.9-2-1.5-2.2 2-2 2.2 1.5 2-.9Z" /><circle cx="12" cy="12" r="3" /></Icon>,
   star: <Icon><path d="M12 2.5 14.6 9 21.5 9.3 16.1 13.6 18 20.5 12 16.6 6 20.5 7.9 13.6 2.5 9.3 9.4 9Z" /></Icon>,
 };
 
@@ -47,7 +49,7 @@ function Check2({ on, label, onClick }) {
 // Enter — следующее поле, на последнем — создать.
 function SizeForm({ shape, onCreate, onBack }) {
   const [values, setValues] = useState(() => Object.fromEntries(shape.fields.map(([k, , v]) => [k, String(v)])));
-  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius), chamferSize: String(DEFAULT_SHAPE_OPTIONS.chamferSize), cd: String(DEFAULT_SHAPE_OPTIONS.cd) });
+  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius), chamferSize: String(DEFAULT_SHAPE_OPTIONS.chamferSize), cd: String(DEFAULT_SHAPE_OPTIONS.cd), cutA: String(DEFAULT_SHAPE_OPTIONS.cutA), cutB: String(DEFAULT_SHAPE_OPTIONS.cutB), slot: String(DEFAULT_SHAPE_OPTIONS.slot), rel0: "0", rel1: "0", rel2: "0", rel3: "0" });
   const [error, setError] = useState("");
   const refs = useRef({});
   // Видимые поля по порядку: размеры, затем W (без заливки) и радиус (скругление).
@@ -55,15 +57,27 @@ function SizeForm({ shape, onCreate, onBack }) {
   // Дуга-кольцо (усечённый круг без заливки): концы скругляются только по
   // «Скруглить углы»; радиус по умолчанию W/2 — круглые концы (D = W).
   const ringArc = shape.canTrunc && opts.trunc && !opts.fill;
-  const canRound = shape.canRound || (shape.canTrunc && opts.trunc);
+  const canRound = (shape.canRound || (shape.canTrunc && opts.trunc)) && !(specCornerCut(shape, { n: evalNumber(values.n) }) && opts.cornerCut);
   // Скос углов — у многоугольников (не у круга).
-  const canChamfer = !!shape.canRound;
+  // Вырезы по углам (коробка) — у прямоугольника и четырёхугольника.
+  const cornerCutOk = specCornerCut(shape, { n: evalNumber(values.n) });
+  const cutOn = cornerCutOk && opts.cornerCut;
+  const canChamfer = !!shape.canRound && !cutOn;
   const rows = [
     // «Вписать в окружность»: поле стороны заменяет диаметр окружности.
     ...shape.fields.flatMap(([k, label, , o]) => (shape.canInscribe && opts.inscribe && k === "side"
       ? [{ k: "cd", label: "Диаметр окружности", o: {}, opt: true }]
       : [{ k, label, o: o || {}, opt: false }])),
-    ...(shape.canFrame && !opts.fill ? [{ k: "w", label: shape.circle ? "Ширина кольца (W)" : "Ширина рамки (W)", o: {}, opt: true }] : []),
+    ...(cutOn ? [
+      { k: "cutA", label: "Вырез по длине", o: { min: 0 }, opt: true },
+      { k: "cutB", label: "Вырез по высоте", o: { min: 0 }, opt: true },
+      { k: "rel0", label: "Прорезь глубже: низ", o: { min: 0 }, opt: true },
+      { k: "rel1", label: "Прорезь глубже: право", o: { min: 0 }, opt: true },
+      { k: "rel2", label: "Прорезь глубже: верх", o: { min: 0 }, opt: true },
+      { k: "rel3", label: "Прорезь глубже: лево", o: { min: 0 }, opt: true },
+      { k: "slot", label: "Ширина прорези", o: { min: 0 }, opt: true },
+    ] : []),
+    ...(shape.canFrame && !opts.fill && !cutOn ? [{ k: "w", label: shape.circle ? "Ширина кольца (W)" : "Ширина рамки (W)", o: {}, opt: true }] : []),
     ...(shape.canTrunc && opts.trunc ? [{ k: "part", label: "Часть (1/2 или 180°)", o: {}, opt: true, text: true }] : []),
     // Минус — скругление внутрь (у многоугольников; у усечённого круга — только наружу).
     ...(canRound && opts.round ? [{ k: "radius", label: canChamfer ? "Радиус углов (− внутрь)" : "Радиус углов", o: canChamfer ? { min: -100000, nonZero: true } : {}, opt: true }] : []),
@@ -95,7 +109,7 @@ function SizeForm({ shape, onCreate, onBack }) {
       }
       nums[r.k] = v;
     }
-    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, chamfer: canChamfer && opts.chamfer, chamferSize: nums.chamferSize, starTips: !!shape.star && opts.starTips, trunc: opts.trunc, part: opts.part, cap: false, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
+    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, chamfer: canChamfer && opts.chamfer, chamferSize: nums.chamferSize, cornerCut: cutOn, cutA: nums.cutA, cutB: nums.cutB, slot: nums.slot, relief: [nums.rel0, nums.rel1, nums.rel2, nums.rel3], starTips: !!shape.star && opts.starTips, trunc: opts.trunc, part: opts.part, cap: false, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
     onCreate(data, name);
   };
   const focusNext = (i) => {
@@ -104,13 +118,16 @@ function SizeForm({ shape, onCreate, onBack }) {
     refs.current[next.k]?.focus();
     refs.current[next.k]?.select();
   };
-  const unit = (k) => (k === "n" || k === "part" ? "" : k === "angle" ? "°" : tr("мм"));
+  const unit = (k) => (k === "n" || k === "z" || k === "m" || k === "part" ? "" : k === "angle" ? "°" : tr("мм"));
   const toggle = (key) => {
     setOpts((o) => {
       const next = { ...o, [key]: !o[key] };
       // Скругление и скос — одно из двух.
       if (key === "round" && next.round) next.chamfer = false;
       if (key === "chamfer" && next.chamfer) next.round = false;
+      // Вырезы по углам — сплошная пластина без скруглений.
+      if (key === "cornerCut" && next.cornerCut) { next.round = false; next.chamfer = false; next.fill = true; }
+      if ((key === "round" || key === "chamfer" || key === "fill") && next[key] !== o[key] && (next.round || next.chamfer || !next.fill)) next.cornerCut = false;
       // Дуга-кольцо: при включении скругления радиус = W/2 (круглые концы).
       if (key === "round" && next.round && ringArc) {
         const w = evalNumber(o.w);
@@ -121,7 +138,7 @@ function SizeForm({ shape, onCreate, onBack }) {
     setError("");
     // Появившееся поле (W или радиус) — сразу под курсор.
     setTimeout(() => {
-      const k = key === "fill" ? "w" : key === "trunc" ? "part" : key === "inscribe" ? (opts.inscribe ? "side" : "cd") : key === "chamfer" ? "chamferSize" : "radius";
+      const k = key === "fill" ? "w" : key === "trunc" ? "part" : key === "inscribe" ? (opts.inscribe ? "side" : "cd") : key === "chamfer" ? "chamferSize" : key === "cornerCut" ? "cutA" : "radius";
       refs.current[k]?.focus();
       refs.current[k]?.select();
     }, 0);
@@ -162,13 +179,14 @@ function SizeForm({ shape, onCreate, onBack }) {
         const n = evalNumber(values.n), d = evalNumber(opts.cd);
         return n >= 3 && d > 0 ? <p className="text-[11px] text-zinc-500">{tr("Сторона: {0} мм (окружность не создаётся)", Math.round(inscribedSide(n, d) * 100) / 100)}</p> : null;
       })()}
-      {(shape.canFrame || shape.canRound || shape.canTrunc || shape.canInscribe) && (
+      {(shape.canFrame || shape.canRound || shape.canTrunc || shape.canInscribe || cornerCutOk) && (
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-zinc-100 pt-2">
           {shape.canFrame && <Check2 on={opts.fill} label={tr("Залить")} onClick={() => toggle("fill")} />}
           {shape.canInscribe && <Check2 on={opts.inscribe} label={tr("Вписать в окружность")} onClick={() => toggle("inscribe")} />}
           {shape.canTrunc && <Check2 on={opts.trunc} label={tr("Усечённый")} onClick={() => toggle("trunc")} />}
           {canRound && <Check2 on={opts.round} label={tr("Скруглить углы")} onClick={() => toggle("round")} />}
           {canChamfer && <Check2 on={opts.chamfer} label={tr("Скосить углы")} onClick={() => toggle("chamfer")} />}
+          {cornerCutOk && <Check2 on={opts.cornerCut} label={tr("Вырезать углы")} onClick={() => toggle("cornerCut")} />}
           {shape.star && (opts.round || opts.chamfer) && (
             <div className="flex w-full items-center gap-2 text-xs text-zinc-600">
               {tr("Какие углы")}
@@ -185,7 +203,10 @@ function SizeForm({ shape, onCreate, onBack }) {
           )}
         </div>
       )}
-      {shape.canFrame && !opts.fill && (
+      {cutOn && (
+        <p className="text-[11px] text-zinc-400">{tr("Из каждого угла вырезается прямоугольник (развёртка коробки). «Прорезь глубже» продолжает разрез по линии сгиба этой стороны — щель шириной «Ширина прорези».")}</p>
+      )}
+      {shape.canFrame && !opts.fill && !cutOn && (
         <p className="text-[11px] text-zinc-400">{tr("Без заливки — рамка: W — ширина канта внутрь от контура.")}</p>
       )}
       {error && <p className="text-xs text-destructive">{error}</p>}

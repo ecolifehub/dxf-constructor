@@ -11,6 +11,7 @@ import { tr } from "@/lib/i18n";
 import { filletVertex } from "@/lib/drawShapes";
 import { getContours } from "@/lib/dxfHoles";
 import { setFigureFill } from "@/lib/figureFill";
+import { gearOutline, rackOutline, circlePoints } from "@/lib/gears";
 
 const rect = (length, width) => ({
   construction_type: "polygon",
@@ -21,6 +22,7 @@ const rect = (length, width) => ({
 });
 
 const r2 = (v) => Math.round(v * 100) / 100;
+const customData = (outer, holes = []) => ({ construction_type: "custom", custom_contour: { polygons: [{ outer, holes }] }, side_lengths: [], angles: [], filled: true, width_mm: 0 });
 
 export const START_SHAPE_SPECS = [
   {
@@ -44,6 +46,8 @@ export const START_SHAPE_SPECS = [
     canFrame: true,
     canRound: true,
     limit: ({ length, height }) => Math.min(length, height) / 2 - 1,
+    // «Вырезать углы»: прямоугольные вырезы по углам (развёртка коробки).
+    canCornerCut: true,
     build: ({ length, height }) => rect(length, height),
     name: (v) => (v.length === v.height ? `${tr("Квадрат")} ${v.length}×${v.height}` : `${tr("Прямоугольник")} ${v.length}×${v.height}`),
   },
@@ -76,6 +80,7 @@ export const START_SHAPE_SPECS = [
     canRound: true,
     // «Вписать в окружность»: вместо стороны — диаметр, сторона считается.
     canInscribe: true,
+    canCornerCut: (v) => Number(v.n) === 4,
     limit: ({ side }) => side / 2,
     build: ({ n, side }) => ({
       construction_type: "polygon",
@@ -104,6 +109,24 @@ export const START_SHAPE_SPECS = [
       return { construction_type: "custom", custom_contour: { polygons: [{ outer: pts, holes: [] }] }, side_lengths: [], angles: [], filled: true, width_mm: 0 };
     },
     name: (v) => `${tr("Звезда")} ${v.n}×Ø${v.d}`,
+  },
+  {
+    id: "rack",
+    label: "Зубчатая рейка",
+    fields: [["m", "Модуль", 5, { min: 0.2, max: 100 }], ["n", "Число зубьев", 20, { min: 1, max: 1000, integer: true }], ["angle", "Угол зацепления", 20, { min: 10, max: 30 }], ["h", "Высота основания", 30]],
+    build: ({ m, n, angle, h }) => customData(rackOutline({ m, n, angle, h }).outer),
+    name: (v) => `${tr("Зубчатая рейка")} m${v.m} z${v.n}`,
+  },
+  {
+    id: "gear",
+    label: "Шестерня",
+    fields: [["m", "Модуль", 5, { min: 0.2, max: 100 }], ["z", "Число зубьев", 24, { min: 6, max: 400, integer: true }], ["angle", "Угол зацепления", 20, { min: 10, max: 30 }], ["bore", "Отверстие Ø (0 — нет)", 20, { min: 0 }]],
+    build: ({ m, z, angle, bore }) => {
+      const g = gearOutline({ m, z, angle });
+      const holes = bore > 0 && bore / 2 < g.rf - 0.5 ? [circlePoints(bore)] : [];
+      return customData(g.outer, holes);
+    },
+    name: (v) => `${tr("Шестерня")} m${v.m} z${v.z}${v.bore > 0 ? ` Ø${v.bore}` : ""}`,
   },
   {
     id: "ovoid",
@@ -142,7 +165,62 @@ export const START_SHAPE_SPECS = [
   },
 ];
 
-export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, chamfer: false, chamferSize: 30, starTips: false, trunc: false, part: "1/2", cap: false, inscribe: false, cd: 800 };
+export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, chamfer: false, chamferSize: 30, starTips: false, cornerCut: false, cutA: 100, cutB: 100, slot: 1, relief: [0, 0, 0, 0], trunc: false, part: "1/2", cap: false, inscribe: false, cd: 800 };
+
+// Вырезы по углам четырёхугольника (развёртка коробки): у каждого угла
+// вырезается прямоугольник cutA (вдоль горизонтальных сторон) × cutB (вдоль
+// вертикальных). relief = [низ, право, верх, лево] — прорезь глубже выреза:
+// разрез продолжается по линии сгиба этой стороны на заданную длину
+// (щель шириной slot со стороны клапана), чтобы клапан гнулся чисто.
+export function cornerCutContour(verts, { cutA, cutB, slot = 1, relief = [0, 0, 0, 0] }) {
+  let pts = verts.map((p) => ({ x: p.x, y: p.y }));
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; s += a.x * b.y - b.x * a.y; }
+  if (s < 0) pts = pts.reverse();
+  const n = pts.length;
+  const edges = pts.map((a, i) => {
+    const b = pts[(i + 1) % n];
+    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+    const horiz = Math.abs(dx) >= Math.abs(dy);
+    // Сторона: низ (идёт вправо), право (вверх), верх (влево), лево (вниз).
+    const side = horiz ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
+    return { len, ux: dx / len, uy: dy / len, cut: horiz ? cutA : cutB, side };
+  });
+  // Ограничения: вырезы с двух концов стороны не сходятся.
+  const cutOf = (e) => Math.max(0, Math.min(Number(e.cut) || 0, e.len / 2 - 0.5));
+  const relOf = (e) => Math.max(0, Math.min(Number(relief[e.side]) || 0, e.len / 2 - cutOf(e) - 0.5));
+  const out = [];
+  const P = (p) => out.push({ x: Math.round(p.x * 1e6) / 1e6, y: Math.round(p.y * 1e6) / 1e6 });
+  for (let i = 0; i < n; i++) {
+    const V = pts[i];
+    const ein = edges[(i + n - 1) % n], eout = edges[i];
+    const dIn = cutOf(ein), dOut = cutOf(eout);
+    if (dIn <= 0 || dOut <= 0) { P(V); continue; }
+    const k = Math.max(0, Math.min(Number(slot) || 0, dIn - 0.01, dOut - 0.01));
+    const add = (q, u, t) => ({ x: q.x + u.ux * t, y: q.y + u.uy * t });
+    const A = add(V, ein, -dIn);
+    const C = add(A, eout, dOut); // внутренний угол выреза
+    const B = add(V, eout, dOut);
+    const rIn = relOf(ein), rOut = relOf(eout);
+    P(A);
+    if (rIn > 0 && k > 0) {
+      // Прорезь по линии сгиба входящей стороны — внутрь, к середине стороны.
+      const c1 = add(C, eout, -k);
+      P(c1); P(add(c1, ein, -rIn)); P(add(C, ein, -rIn));
+    }
+    P(C);
+    if (rOut > 0 && k > 0) {
+      // Прорезь по линии сгиба выходящей стороны — продолжение разреза A→C.
+      const c2 = add(C, eout, rOut);
+      P(c2); P(add(c2, ein, k)); P(add(C, ein, k));
+    }
+    P(B);
+  }
+  return out.filter((p, i) => {
+    const q = out[(i + out.length - 1) % out.length];
+    return Math.hypot(p.x - q.x, p.y - q.y) > 1e-6;
+  });
+}
 
 // Углы замкнутого многоугольника: mode "concave" — скругление внутрь (дуга
 // радиуса size с центром в вершине, «обратное» скругление), "chamfer" — скос
@@ -257,6 +335,8 @@ export function truncatedCircle(R, sweepDeg, w = 0, round = 0) {
   return data(half ? out : filletVertex(out, true, 0, r) || out);
 }
 
+export const canCornerCut = (spec, values) => (typeof spec.canCornerCut === "function" ? spec.canCornerCut(values || {}) : !!spec.canCornerCut);
+
 // Данные фигуры и название с вариантами: { fill, w, round, radius }.
 export function buildShape(spec, values, options = {}) {
   const o = { ...DEFAULT_SHAPE_OPTIONS, ...options };
@@ -268,6 +348,15 @@ export function buildShape(spec, values, options = {}) {
   let data = spec.build(values);
   let name = spec.name(values);
   if (spec.canInscribe && o.inscribe && Number(o.cd) > 0) name += ` ${tr("в Ø{0}", o.cd)}`;
+  // Вырезы по углам (коробка): только у четырёхугольника, без рамки и скруглений.
+  if (o.cornerCut && canCornerCut(spec, values) && (Number(o.cutA) > 0 || Number(o.cutB) > 0)) {
+    const outer = (getContours(data) || []).find((c) => c.role === "outer" && c.closed !== false);
+    if (outer && outer.points?.length === 4) {
+      const pts = cornerCutContour(outer.points, o);
+      name += ` ${tr("вырез")} ${o.cutA}×${o.cutB}`;
+      return { data: customData(pts), name };
+    }
+  }
   // Звезда: контур уже произвольный; скругление (наружу — дугами, внутрь —
   // минусом) или скос всех углов либо только вершин лучей (чётные точки).
   if (spec.star) {

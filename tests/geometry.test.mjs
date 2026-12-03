@@ -28,7 +28,8 @@ await build({
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
       export * as dxft from '@/lib/dxfTemplates';
-      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide } from '@/lib/startShapes';
+      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide, cornerCutContour } from '@/lib/startShapes';
+      export { gearOutline, rackOutline } from '@/lib/gears';
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { getPreviewData } from '@/lib/dxfHoles';
@@ -641,7 +642,7 @@ test('qeyd: şriftin ölçüsü saxlanır və 8–48 aralığına salınır', ()
 
 test('fiqur menyusu: hər fiqur və variantları («Doldur», «Künclər yumru») düzgün bir DXF obyektidir', () => {
   const ids = g.START_SHAPES.map((s) => s.id);
-  assert.deepEqual(ids, ['triangle', 'rect', 'circle', 'ellipse', 'polygon', 'star', 'ovoid', 'zigzag', 'snake'], 'kvadrat, yumru künclü, çərçivə, halqa — ayrıca yox');
+  assert.deepEqual(ids, ['triangle', 'rect', 'circle', 'ellipse', 'polygon', 'star', 'rack', 'gear', 'ovoid', 'zigzag', 'snake'], 'kvadrat, yumru künclü, çərçivə, halqa — ayrıca yox');
   for (const shape of g.START_SHAPES) {
     const values = Object.fromEntries(shape.fields.map(([k, , v]) => [k, v]));
     const combos = [{ fill: true }, ...(shape.canFrame ? [{ fill: false, w: 40 }] : []), ...(shape.canRound ? [{ round: true, radius: 30 }, { fill: false, w: 40, round: true, radius: 30 }] : [])];
@@ -659,6 +660,49 @@ test('fiqur menyusu: hər fiqur və variantları («Doldur», «Künclər yumru�
   assert.equal(sq.data.filled, false);
   const ring = g.buildShape(g.START_SHAPES.find((s) => s.id === 'circle'), { d: 1000 }, { fill: false, w: 50 });
   assert.equal(ring.data.width_mm, 50, 'halqa — doldurulmamış dairə');
+});
+
+test('künclərdən kəsik (qutu): düzbucaqlı A×B, tərəf üzrə dərin yarıq; dişli reyka və dişli çarx', () => {
+  const area = (pts) => Math.abs(pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
+  const rect = g.START_SHAPES.find((s) => s.id === 'rect');
+  const box = g.buildShape(rect, { length: 400, height: 300 }, { cornerCut: true, cutA: 50, cutB: 40, slot: 1, relief: [0, 0, 0, 0] });
+  const pts = box.data.custom_contour.polygons[0].outer;
+  assert.equal(pts.length, 12, 'hər küncdə 3 nöqtə');
+  assert.ok(Math.abs(area(pts) - (400 * 300 - 4 * 50 * 40)) < 1e-6);
+  assert.match(box.name, /50×40/);
+  // Aşağı tərəf: 10 mm dərin yarıq (en 1) — hər iki ucda; sahə 2×10×1 azalır.
+  const rel = g.buildShape(rect, { length: 400, height: 300 }, { cornerCut: true, cutA: 50, cutB: 40, slot: 1, relief: [10, 0, 0, 0] });
+  const rp = rel.data.custom_contour.polygons[0].outer;
+  assert.equal(rp.length, 12 + 2 * 3);
+  assert.ok(Math.abs(area(rp) - (400 * 300 - 4 * 50 * 40 - 2 * 10 * 1)) < 1e-6);
+  // Yarıq aşağı qapağın qatlama xətti boyunca (y = -150 + 40), qapaq tərəfdə.
+  assert.ok(rp.some((p) => Math.abs(p.y - (-110)) < 1e-6 && Math.abs(Math.abs(p.x) - 140) < 1e-6));
+  assert.ok(rp.some((p) => Math.abs(p.y - (-111)) < 1e-6 && Math.abs(Math.abs(p.x) - 140) < 1e-6));
+  // Sağ tərəf: kəsik şaquli xətt boyunca davam edir.
+  const rr = g.buildShape(rect, { length: 400, height: 300 }, { cornerCut: true, cutA: 50, cutB: 40, slot: 1, relief: [0, 15, 0, 0] });
+  const rrp = rr.data.custom_contour.polygons[0].outer;
+  assert.ok(rrp.some((p) => Math.abs(p.x - 150) < 1e-6 && Math.abs(p.y - (-95)) < 1e-6));
+  assert.ok(g.dxft.readTemplateDxf(g.buildDxf(rr.data)).custom_contour.polygons.length === 1);
+  // Kvadrat çoxbucaqlı (4 tərəf) da; 6 tərəfdə seçim yoxdur.
+  const poly = g.START_SHAPES.find((s) => s.id === 'polygon');
+  const sq = g.buildShape(poly, { n: 4, side: 300 }, { cornerCut: true, cutA: 50, cutB: 50 });
+  assert.ok(Math.abs(area(sq.data.custom_contour.polygons[0].outer) - (300 * 300 - 4 * 2500)) < 1e-3);
+  assert.notEqual(g.buildShape(poly, { n: 6, side: 300 }, { cornerCut: true, cutA: 50, cutB: 50 }).data.construction_type, 'custom');
+  // Reyka: uzunluq n·π·m, hündürlük h + 2.25m.
+  const rk = g.rackOutline({ m: 5, n: 10, angle: 20, h: 30 });
+  const xs = rk.outer.map((p) => p.x), ys = rk.outer.map((p) => p.y);
+  assert.ok(Math.abs(Math.max(...xs) - 10 * Math.PI * 5) < 1e-6);
+  assert.ok(Math.abs(Math.max(...ys) - (30 + 2.25 * 5)) < 1e-6);
+  // Çarx: xarici radius r + m, dib radius r − 1.25m, diş sayı qədər zirvə.
+  const gr = g.gearOutline({ m: 4, z: 20, angle: 20 });
+  const rad = gr.outer.map((p) => Math.hypot(p.x, p.y));
+  assert.ok(Math.abs(Math.max(...rad) - 44) < 1e-3);
+  assert.ok(Math.abs(Math.min(...rad) - 35) < 1e-3);
+  const gearShape = g.START_SHAPES.find((s) => s.id === 'gear');
+  const gd = g.buildShape(gearShape, { m: 4, z: 20, angle: 20, bore: 20 }, {});
+  const r = g.dxft.readTemplateDxf(g.buildDxf(gd.data));
+  assert.equal(r.custom_contour.polygons[0].holes.length, 1, 'mərkəzi deşik');
+  assert.ok(area(gd.data.custom_contour.polygons[0].outer) > Math.PI * 35 * 35);
 });
 
 test('kitab faylı: yazılır və geri oxunur, yad fayl rədd edilir', () => {
