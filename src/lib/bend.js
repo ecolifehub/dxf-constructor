@@ -27,8 +27,56 @@ export function bendRegions(data) {
   });
 }
 
-function stripSlits(ring, slits) {
+// Узкий паз (ширина ≤ SLOT_MAX, «Ширина прорези» > 0): прямоугольный выступ
+// контура внутрь A→B→C→D с короткой стороной BC — тоже линия реза по оси паза.
+const SLOT_MAX = 3;
+function collapseSlots(ring, slits) {
+  let pts = ring.slice();
+  let changed = true;
+  while (changed && pts.length >= 6) {
+    changed = false;
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const A = pts[i], Bp = pts[(i + 1) % n], C = pts[(i + 2) % n], D = pts[(i + 3) % n];
+      if ([A, Bp, C].some((q) => Number(q.bulge))) continue;
+      const ab = sub(Bp, A), bc = sub(C, Bp), cd = sub(D, C);
+      const lab = len(ab), lbc = len(bc), lcd = len(cd);
+      if (!(lbc > 1e-6 && lbc <= SLOT_MAX && lab >= 2 * lbc && lcd >= 2 * lbc)) continue;
+      const u = { x: ab.x / lab, y: ab.y / lab };
+      if (u.x * cd.x / lcd + u.y * cd.y / lcd > -0.999) continue; // AB и CD навстречу
+      if (Math.abs(u.x * bc.x + u.y * bc.y) > 1e-6 * lbc + 1e-9) continue; // BC поперёк
+      if (Math.abs(Math.abs(lab - lcd)) > lbc * 1.5 || len(sub(D, A)) > lbc * 1.6) continue;
+      const tip = { x: (Bp.x + C.x) / 2, y: (Bp.y + C.y) / 2 };
+      // Основание паза — на оси; если в A или D уже начинается другая прорезь
+      // (паз в обе стороны из угла), основание — пересечение осей.
+      const midAD = { x: (A.x + D.x) / 2, y: (A.y + D.y) / 2 };
+      const proj = (tip.x - midAD.x) * u.x + (tip.y - midAD.y) * u.y;
+      let M = { x: tip.x - u.x * proj, y: tip.y - u.y * proj };
+      const near = (q, r) => Math.hypot(q.x - r.x, q.y - r.y) < 1e-6;
+      for (const sl of slits) {
+        if (!(near(sl.a, A) || near(sl.a, D))) continue;
+        const v = sub(sl.b, sl.a), den = u.x * v.y - u.y * v.x;
+        if (Math.abs(den) < 1e-9) continue;
+        const w = sub(sl.b, tip);
+        const t = (w.x * v.y - w.y * v.x) / den;
+        M = { x: tip.x + u.x * t, y: tip.y + u.y * t };
+        sl.a = M;
+      }
+      slits.push({ a: M, b: tip });
+      const keep = pts.filter((_, j) => j !== (i + 1) % n && j !== (i + 2) % n && j !== (i + 3) % n);
+      const at = keep.indexOf(A);
+      keep[at] = { x: M.x, y: M.y };
+      pts = keep;
+      changed = true;
+      break;
+    }
+  }
+  return pts;
+}
+
+function stripSlits(ring0, slits) {
   const same = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) < 1e-6;
+  const ring = collapseSlots(ring0, slits);
   let pts = ring.filter((p, i) => !same(p, ring[(i + 1) % ring.length]) || ring.length < 2);
   let changed = true;
   while (changed && pts.length >= 3) {
@@ -309,7 +357,17 @@ export function foldModel(regions, lines, opts = {}) {
   const base = opts.base || null;
   const valid = (lines || []).filter((l) => l && l.a && l.b && len(sub(l.b, l.a)) > EPS);
   const cuts = valid.flatMap((l, li) => bendCuts(regions, l).map((c) => ({ ...c, li })));
-  const faces = regions.flatMap((r) => splitBySegments(r, cuts.map((c) => ({ p1: c.a, p2: c.b }))))
+  // Линия гиба упирается в прорезь — разрез продолжается по прорези до края
+  // (там металл уже прорезан, иначе грани остались бы связаны в обход).
+  const onCut = (q) => cuts.some((c) => segDist(q, c.a, c.b) < 1e-6);
+  const extra = [];
+  for (const c of cuts) for (const e of [c.a, c.b]) for (const r of regions) for (const sl of r.slits || []) {
+    if (segDist(e, sl.a, sl.b) > 1e-6 || Math.hypot(e.x - sl.a.x, e.y - sl.a.y) < 1e-6) continue;
+    const mid = { x: (e.x + sl.a.x) / 2, y: (e.y + sl.a.y) / 2 };
+    if (onCut(mid) || extra.some((x) => segDist(mid, x.p1, x.p2) < 1e-6)) continue;
+    extra.push({ p1: e, p2: sl.a });
+  }
+  const faces = regions.flatMap((r) => splitBySegments(r, [...cuts.map((c) => ({ p1: c.a, p2: c.b })), ...extra]))
     .filter((f) => f.outer && f.outer.length >= 3 && Math.abs(area(f.outer)) > 1e-3)
     .map((f) => ({ outer: f.outer, holes: f.holes || [], inner: null }));
   faces.forEach((f) => { f.inner = interiorPoint(f); f.area = Math.abs(area(f.outer)) - f.holes.reduce((s, h) => s + Math.abs(area(h)), 0); });

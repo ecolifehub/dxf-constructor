@@ -1586,3 +1586,22 @@ test('deşiklər: mərkəzdən 0 — bir deşik mərkəzdə, say rejimində sır
   assert.ok(all.some((h) => h.r === 15 && Math.abs(h.cx) < 1e-6 && Math.abs(h.cy) < 1e-6));
   assert.ok(all.some((h) => Math.abs(h.cx) < 1e-6 && Math.abs(h.cy + 120) < 1e-6), 'əsas sıra aşağının ortasından');
 });
+
+test('əymə: dar yarıq (en ≤ 3 mm) oxu üzrə kəsim xətti sayılır', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const B = g.bend;
+  const box = g.buildShape(spec('rect'), { length: 1000, height: 700 }, { fill: true, cornerCut: true, cutA: 200, cutB: 200, slot: 0.5, relief: [10, 10, 10, 10] }).data;
+  const R = B.bendRegions(box);
+  assert.equal(R[0].slits.length, 8);
+  const auto = B.autoBendLines(R);
+  assert.equal(auto.length, 4);
+  const m = B.foldModel(R, auto.map((l) => ({ ...l, angle: 90 })), { t: 1, r: 1 });
+  assert.equal(m.faces.length, 5);
+  assert.deepEqual(m.errors, []);
+  // Əl ilə: yarığın ucunda şaquli (x = −290) və yarığın kənarı ilə üfüqi (y = −150,5).
+  const lines = [{ id: 'a', a: { x: -290, y: -150 }, b: { x: -290, y: 150 }, angle: 90 }, { id: 'b', a: { x: -290, y: -150.5 }, b: { x: 290, y: -150.5 }, angle: 90 }];
+  const mm = B.foldModel(R, lines, { t: 1, r: 1, pos: 'bendOut' });
+  assert.equal(mm.faces.length, 3);
+  assert.deepEqual(mm.errors, []);
+  assert.deepEqual(mm.unused, []);
+});
