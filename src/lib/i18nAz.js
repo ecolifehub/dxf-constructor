@@ -797,6 +797,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Линия не проходит по металлу — гиба не будет": "Xətt metaldan keçmir — əymə olmayacaq",
   "Положение гиба": "Əymənin mövqeyi",
   "Где лежит зона гиба относительно линии (как «Гиб по эскизу» в SolidWorks)": "Əymə zonası xəttə nisbətən harada yerləşir (SolidWorks-dakı «Eskiz üzrə əymə» kimi)",
   "По осевой": "Ox xətti üzrə",

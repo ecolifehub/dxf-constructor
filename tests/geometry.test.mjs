@@ -1492,3 +1492,25 @@ test('əymə: xətt yalnız material daxilində, təkrar xətt, zonanın mövqey
   assert.ok(near(wall('outside'), 102), String(wall('outside')));
   assert.ok(near(wall('bendOut'), 104), String(wall('bendOut')));
 });
+
+test('əymə: iki nöqtə ilə xətt olduğu kimi qalır, əymə yalnız metal üzərindəki hissədə', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const B = g.bend;
+  const near = (a, b, e = 1e-3) => Math.abs(a - b) < e;
+  const box = g.buildShape(spec('rect'), { length: 1000, height: 700 }, { fill: true, cornerCut: true, cutA: 210, cutB: 200, slot: 0, relief: [0, 0, 0, 0] }).data;
+  const RB = B.bendRegions(box);
+  // Kəsiklərin xarici küncləri arasında (−290, 350) → (−290, −350): metal üzərində yalnız −150…150.
+  const l = { a: { x: -290, y: 350 }, b: { x: -290, y: -350 }, angle: 90 };
+  const cuts = B.bendCuts(RB, l);
+  assert.equal(cuts.length, 1);
+  assert.ok(near(Math.max(cuts[0].a.y, cuts[0].b.y), 150) && near(Math.min(cuts[0].a.y, cuts[0].b.y), -150), JSON.stringify(cuts));
+  const m = B.foldModel(RB, [l], { t: 10, r: 10 });
+  assert.equal(m.faces.length, 2);
+  assert.deepEqual(m.unused, []);
+  const bend = m.faces.find((f) => f.own).own;
+  assert.ok(near(bend.L, 300));
+  // Qısa xətt (metalın içində) kənarlara qədər əyir.
+  assert.ok(near(B.foldModel(RB, [{ a: { x: -290, y: 50 }, b: { x: -290, y: -50 }, angle: 90 }], {}).faces.find((f) => f.own).own.L, 300));
+  // Yalnız kəsik üzərində — metal yoxdur.
+  assert.equal(B.bendCuts(RB, { a: { x: -400, y: 250 }, b: { x: -400, y: 340 } }).length, 0);
+});

@@ -42,7 +42,7 @@ function lineHits(p, d, regions) {
 // Линия через точку p в направлении dir — только по материалу: участок, где
 // материал с обеих сторон линии (вдоль кромки контура линия не идёт). Щелчок
 // в вершине (угол выреза) берёт соседний участок внутри. → { a, b } или null.
-export function clipLineAt(regions, p, dir) {
+function interiorRuns(regions, p, dir) {
   const l = len(dir);
   if (!(l > EPS)) return null;
   const d = { x: dir.x / l, y: dir.y / l }, n = { x: -d.y, y: d.x };
@@ -65,17 +65,35 @@ export function clipLineAt(regions, p, dir) {
     const q = at(t);
     return inside({ x: q.x + n.x * eps * 4, y: q.y + n.y * eps * 4 }, regions) && inside({ x: q.x - n.x * eps * 4, y: q.y - n.y * eps * 4 }, regions);
   };
-  const segs = [];
-  for (let i = 0; i + 1 < uniq.length; i++) segs.push({ t0: uniq[i], t1: uniq[i + 1], ok: interior((uniq[i] + uniq[i + 1]) / 2) });
-  // Участки, примыкающие к точке щелчка (t = 0).
-  let k0 = segs.findIndex((sg) => sg.ok && sg.t0 <= eps && sg.t1 >= -eps);
-  if (k0 < 0) return null;
-  let k1 = k0;
-  // Если 0 — общий конец двух внутренних участков, они сливаются ниже.
-  while (k0 > 0 && segs[k0 - 1].ok) k0--;
-  while (k1 + 1 < segs.length && segs[k1 + 1].ok) k1++;
-  const a = at(segs[k0].t0), b = at(segs[k1].t1);
-  return len(sub(b, a)) > eps ? { a, b } : null;
+  // Соседние внутренние участки сливаются в «прогоны» (от кромки до кромки).
+  const runs = [];
+  for (let i = 0; i + 1 < uniq.length; i++) {
+    if (!interior((uniq[i] + uniq[i + 1]) / 2)) continue;
+    const last = runs[runs.length - 1];
+    if (last && Math.abs(last.t1 - uniq[i]) <= eps) last.t1 = uniq[i + 1];
+    else runs.push({ t0: uniq[i], t1: uniq[i + 1] });
+  }
+  return { runs: runs.filter((r) => r.t1 - r.t0 > eps), at, eps };
+}
+
+// Линия через точку p в направлении dir — только по материалу: участок, где
+// материал с обеих сторон линии (вдоль кромки контура линия не идёт). Щелчок
+// в вершине (угол выреза) берёт соседний участок внутри. → { a, b } или null.
+export function clipLineAt(regions, p, dir) {
+  const R = interiorRuns(regions, p, dir);
+  if (!R) return null;
+  const run = R.runs.find((r) => r.t0 <= R.eps && r.t1 >= -R.eps);
+  return run ? { a: R.at(run.t0), b: R.at(run.t1) } : null;
+}
+
+// Где линия a–b (как её нарисовали, точка-точка) режет металл: участки прямой
+// по материалу, задевающие отрезок, продлённые до кромок (как в SolidWorks —
+// часть линии над вырезом или вдоль кромки не гнёт). → [{ a, b }]
+export function bendCuts(regions, l) {
+  const d = sub(l.b, l.a), L = len(d);
+  const R = interiorRuns(regions, l.a, d);
+  if (!R) return [];
+  return R.runs.filter((r) => r.t1 > R.eps && r.t0 < L - R.eps).map((r) => ({ a: R.at(r.t0), b: R.at(r.t1) }));
 }
 
 // Совпадает ли линия с уже существующей (на одной прямой и перекрываются).
@@ -186,14 +204,16 @@ export function foldModel(regions, lines, opts = {}) {
   const mat = { ...BEND_DEFAULTS, ...(opts.t > 0 ? { t: opts.t, r: opts.r ?? opts.t } : {}), ...(opts.r >= 0 ? { r: opts.r } : {}), ...(opts.k >= 0 ? { k: opts.k } : {}), ...(BEND_POSITIONS.includes(opts.pos) ? { pos: opts.pos } : {}) };
   const base = opts.base || null;
   const valid = (lines || []).filter((l) => l && l.a && l.b && len(sub(l.b, l.a)) > EPS);
-  const faces = regions.flatMap((r) => splitBySegments(r, valid.map((l) => ({ p1: l.a, p2: l.b }))))
+  const cuts = valid.flatMap((l, li) => bendCuts(regions, l).map((c) => ({ ...c, li })));
+  const faces = regions.flatMap((r) => splitBySegments(r, cuts.map((c) => ({ p1: c.a, p2: c.b }))))
     .filter((f) => f.outer && f.outer.length >= 3 && Math.abs(area(f.outer)) > 1e-3)
     .map((f) => ({ outer: f.outer, holes: f.holes || [], inner: null }));
   faces.forEach((f) => { f.inner = interiorPoint(f); f.area = Math.abs(area(f.outer)) - f.holes.reduce((s, h) => s + Math.abs(area(h)), 0); });
   const faceAt = (p) => faces.findIndex((f) => inside(p, [f]));
   // Соседи через линии: пробы по обе стороны линии.
   const adj = faces.map(() => []);
-  valid.forEach((l, li) => {
+  cuts.forEach((l, ci) => {
+    const li = l.li;
     const d = sub(l.b, l.a), L = len(d);
     const nrm = { x: -d.y / L, y: d.x / L };
     const eps = Math.max(0.05, Math.min(1, L * 0.002));
@@ -206,8 +226,8 @@ export function foldModel(regions, lines, opts = {}) {
       const key = fl + ":" + fr;
       if (seen.has(key)) continue;
       seen.add(key);
-      adj[fl].push({ to: fr, li, side: -1 }); // сосед справа от линии
-      adj[fr].push({ to: fl, li, side: 1 }); // сосед слева
+      adj[fl].push({ to: fr, li, ci, side: -1 }); // сосед справа от линии
+      adj[fr].push({ to: fl, li, ci, side: 1 }); // сосед слева
     }
   });
   if (!faces.length) return { faces: [], base: -1, lines: valid, errors: [], mat, unused: [] };
@@ -222,14 +242,14 @@ export function foldModel(regions, lines, opts = {}) {
     const i = queue.shift();
     for (const e of adj[i]) {
       if (faces[e.to].chain) continue;
-      const l = valid[e.li];
-      const d = sub(l.b, l.a), L = len(d);
+      const l = valid[e.li], c = cuts[e.ci];
+      const d = sub(c.b, c.a), L = len(d);
       const k = { x: d.x / L, y: d.y / L };
       // n — в сторону дочерней грани (side 1 — слева от a→b).
       const n = e.side > 0 ? { x: -k.y, y: k.x } : { x: k.y, y: -k.x };
       const deg = Number(l.angle) || 0;
       const ba = bendAllowance(deg, mat);
-      const bend = { a: { x: l.a.x, y: l.a.y }, k, n, L, ang: Math.abs(deg) * Math.PI / 180, up: deg >= 0, ba, z0: bendZoneStart(ba, mat), li: e.li };
+      const bend = { a: { x: c.a.x, y: c.a.y }, k, n, L, ang: Math.abs(deg) * Math.PI / 180, up: deg >= 0, ba, z0: bendZoneStart(ba, mat), li: e.li };
       faces[e.to].own = bend;
       faces[e.to].chain = [...faces[i].chain, bend];
       faces[i].kids.push(bend);

@@ -6,9 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CalcInput } from "@/components/ui/calc-input";
 import { tr } from "@/lib/i18n";
+import { notify } from "@/lib/dialogs";
 import { evalNumber } from "@/lib/calc";
 import {
-  autoBendLines, bendMaterial, bendAllowance, bendRegions, bendSnapPoints, clipLineAt, extendToEdges, faceStrips,
+  autoBendLines, bendMaterial, bendAllowance, bendRegions, bendSnapPoints, bendCuts, clipLineAt, faceStrips,
   foldFacePoint, foldModel, foldedBounds, lineNormalSign, nearestOnContour, newBendId, onSeam, sameBendLine, shiftLine, bendZoneStart,
 } from "@/lib/bend";
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
@@ -395,8 +396,11 @@ function FlatView({ regions, lines, model, mode, selected, snaps, origin, onPick
             const bend = model.faces.map((f) => f.own).find((b) => b && model.lines[b.li]?.id === l.id);
             const n = bend ? bend.n : lineN(l);
             const z0 = bendZoneStart(ba, mat), z1 = z0 + ba;
-            const pts = [{ x: l.a.x + n.x * z0, y: l.a.y + n.y * z0 }, { x: l.b.x + n.x * z0, y: l.b.y + n.y * z0 }, { x: l.b.x + n.x * z1, y: l.b.y + n.y * z1 }, { x: l.a.x + n.x * z1, y: l.a.y + n.y * z1 }];
-            return <path key={"z" + l.id} d={ring(pts)} fill={(Number(l.angle) || 0) >= 0 ? "rgba(37,99,235,0.18)" : "rgba(220,38,38,0.16)"} stroke="none" />;
+            // Полоса — только там, где линия идёт по металлу.
+            return bendCuts(regions, l).map((c, ci) => {
+              const pts = [{ x: c.a.x + n.x * z0, y: c.a.y + n.y * z0 }, { x: c.b.x + n.x * z0, y: c.b.y + n.y * z0 }, { x: c.b.x + n.x * z1, y: c.b.y + n.y * z1 }, { x: c.a.x + n.x * z1, y: c.a.y + n.y * z1 }];
+              return <path key={"z" + l.id + "-" + ci} d={ring(pts)} fill={(Number(l.angle) || 0) >= 0 ? "rgba(37,99,235,0.18)" : "rgba(220,38,38,0.16)"} stroke="none" />;
+            });
           })}
           {regions.map((r, i) => (
             <path key={i} d={ring(r.outer) + (r.holes || []).map(ring).join(" ")} fill="none" stroke="#0f172a" strokeWidth={px * 1.4} fillRule="evenodd" />
@@ -524,7 +528,11 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
     let seg = null;
     if (ev.kind === "h") seg = clipLineAt(regions, ev.p, { x: 1, y: 0 });
     else if (ev.kind === "v") seg = clipLineAt(regions, ev.p, { x: 0, y: 1 });
-    else seg = extendToEdges(regions, ev.a, ev.b);
+    else {
+      // Точка-точка, как нарисовали; гнёт только та часть, что идёт по металлу.
+      seg = { a: ev.a, b: ev.b };
+      if (!bendCuts(regions, seg).length) { notify(tr("Линия не проходит по металлу — гиба не будет"), "error"); return; }
+    }
     if (!seg) return;
     // Такая линия уже есть — выбираем её, второй раз не добавляем.
     const dup = lines.find((m) => sameBendLine(m, seg) || sameBendLine(seg, m));
