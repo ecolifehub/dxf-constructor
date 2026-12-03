@@ -301,6 +301,7 @@ export function holeParams(es) {
   return {
     edgeOffset: n(es.edgeOffset), step: n(es.step), diameter: n(es.diameter),
     side: es.holeSide || "both", count: cnt(es.holeMode, es.holeCount), shift: n(es.holeShift),
+    corners: !!es.holeCorners, fromCenter: es.holeFrom === "center",
     rows: (Array.isArray(es.holeRows) ? es.holeRows : []).map((r) => ({
       edgeOffset: n(r.edgeOffset), step: n(r.step), diameter: n(r.diameter) || n(es.diameter),
       side: "outer", count: cnt(r.mode, r.count), shift: n(r.shift),
@@ -352,6 +353,34 @@ function generateRow(data, params) {
   const type = data.construction_type || "linear";
   const w = num(data.width_mm);
   const holes = [];
+
+  // «В углах» / «От центра»: контур фигуры как набор колец с дугами — та же
+  // расстановка, что у произвольного контура.
+  if ((params.corners || params.fromCenter) && !["linear", "snake", "zigzag", "double_sided"].includes(type)) {
+    if ((type === "circle" || type === "ring") && !data.circle_truncated) {
+      const R = num(data.ring_radius_mm);
+      const rad = R - edgeOffset;
+      if (params.fromCenter) {
+        // Окружность радиусом «от центра».
+        const rr = edgeOffset;
+        if (!(rr > 0 && rr < R) || !want("outer")) return [];
+        const n = count || Math.max(1, Math.floor((2 * Math.PI * rr) / Math.max(step, diameter)));
+        return Array.from({ length: n }, (_, i) => {
+          const a = (2 * Math.PI * i) / n + shift / rr;
+          return { cx: rr * Math.cos(a), cy: rr * Math.sin(a), r };
+        });
+      }
+      if (rad > 0) return generateRow(data, { ...params, corners: false });
+    }
+    const all = getContours(data);
+    const filledAll = all.some((c) => c.filled);
+    const ring = (c) => (c.rounded && c.radius > 0 ? filletRing(c.points, c.radius) : c.points.map((q) => ({ x: q.x, y: q.y })));
+    const outer = all.find((c) => c.kind === "polyline" && c.role === "outer" && c.closed !== false);
+    if (outer) {
+      const inner = filledAll ? [] : all.filter((c) => c.kind === "polyline" && c.role === "inner");
+      return customContourHoles({ polygons: [{ outer: ring(outer), holes: inner.map(ring) }] }, { ...params, want });
+    }
+  }
 
   if (type === "linear") {
     const L = num(data.length_mm);
@@ -535,4 +564,22 @@ export function getPreviewData(data, params) {
   }
   if (!isFinite(minX)) { minX = 0; maxX = 1; minY = 0; maxY = 1; }
   return { contours, holes, bbox: { minX, maxX, minY, maxY } };
+}
+// Многоугольник со скруглёнными углами — вершины с дугами (bulge), чтобы
+// скругление осталось углом при расстановке «в углах».
+function filletRing(points, radius) {
+  const n = points.length;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const p0 = points[(i - 1 + n) % n], p1 = points[i], p2 = points[(i + 1) % n];
+    const ax = p1.x - p0.x, ay = p1.y - p0.y, bx = p2.x - p1.x, by = p2.y - p1.y;
+    const l1 = Math.hypot(ax, ay), l2 = Math.hypot(bx, by);
+    const turn = Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+    if (l1 < 1e-6 || l2 < 1e-6 || Math.abs(turn) < 1e-6) { out.push({ x: p1.x, y: p1.y, bulge: 0 }); continue; }
+    const rr = Math.min(radius, (Math.min(l1, l2) / 2) / Math.tan(Math.abs(turn) / 2));
+    const t = rr * Math.tan(Math.abs(turn) / 2);
+    out.push({ x: p1.x - (ax / l1) * t, y: p1.y - (ay / l1) * t, bulge: Math.tan(turn / 4) });
+    out.push({ x: p1.x + (bx / l2) * t, y: p1.y + (by / l2) * t, bulge: 0 });
+  }
+  return out;
 }

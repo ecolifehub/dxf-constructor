@@ -757,7 +757,7 @@ export default function DatasheetConstructor() {
   // «Деление» и шип-паз действуют сразу на все выделенные фигуры: линии реза задаются от
   // габарита каждой фигуры (центр/край + сдвиг), поэтому подходят и фигурам разного размера.
   // История линий реза и положение кусков остаются у каждой фигуры свои.
-  const SHARED_SPLIT_KEYS = ["split", "cutLines", "gap", "jointEnabled", "jointShape", "jointSize", "jointCount", "jointRatio", "symMode", "addHoles", "edgeOffset", "step", "diameter", "holeSide", "holeMode", "holeCount", "holeRows", "holeShift"];
+  const SHARED_SPLIT_KEYS = ["split", "cutLines", "gap", "jointEnabled", "jointShape", "jointSize", "jointCount", "jointRatio", "symMode", "addHoles", "edgeOffset", "step", "diameter", "holeSide", "holeMode", "holeCount", "holeRows", "holeShift", "holeCorners", "holeFrom"];
   const figureSize = (figure) => {
     try {
       const { bbox } = getPreviewData(figure.data, null);
@@ -3112,7 +3112,7 @@ export default function DatasheetConstructor() {
           onFillet={(r) => setDrawObjects((prev) => prev.map((o) => (ids.includes(o.id) && o.closed && !o.ellipse
             ? { ...o, points: r > 0 ? filletAll(o.points, true, r) : unfilletAll(o.points, true) }
             : o)))}
-          holes={fig ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(fig.data, es).holes || []).length : 0 } : null}
+          holes={fig ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", corners: !!es.holeCorners, from: es.holeFrom === "center" ? "center" : "edge", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(fig.data, es).holes || []).length : 0 } : null}
           onHoles={(patch) => fi >= 0 && updateFigureExportState(fi, patch)}
           onClose={close}
         />
@@ -3182,7 +3182,7 @@ export default function DatasheetConstructor() {
             return { ...g, data: { ...g.data, custom_contour: { ...g.data.custom_contour, polygons: polys } } };
           }));
         }}
-        holes={one ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(one.data, es).holes || []).length : 0 } : null}
+        holes={one ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", corners: !!es.holeCorners, from: es.holeFrom === "center" ? "center" : "edge", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(one.data, es).holes || []).length : 0 } : null}
         onHoles={(patch) => oneIdx >= 0 && updateFigureExportState(oneIdx, patch)}
         onClose={close}
       />

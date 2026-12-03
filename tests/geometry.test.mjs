@@ -1365,3 +1365,43 @@ test('deşiklər: kontur boyu sürüşmə və siçanla ayrıca deşiyin yerdəyi
   assert.equal(changed.length, 9);
   assert.deepEqual(changed, g.generateHoles(sq, g.holeParams({ ...es, holeCount: 9 })));
 });
+
+test('deşiklər: künclərdə simmetrik və mərkəzdən', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const has = (hs, x, y) => hs.some((h) => Math.hypot(h.cx - x, h.cy - y) < 0.05);
+  const base = { addHoles: true, edgeOffset: 10, step: 100, diameter: 5, holeCorners: true };
+  const rect = g.buildShape(spec('rect'), { length: 400, height: 300 }, { fill: true }).data;
+  const a = g.generateHoles(rect, g.holeParams(base));
+  // 4 künc + hər tərəfdə bərabər (400 → 3 ara, 300 → 2 ara).
+  for (const [x, y] of [[-190, -140], [190, -140], [190, 140], [-190, 140]]) assert.ok(has(a, x, y), `künc ${x},${y}`);
+  assert.equal(a.length, 14);
+  assert.ok(has(a, 0, -140) && has(a, 0, 140) && has(a, -95, 140));
+  // Simmetriya: hər deşiyin güzgü əksi də var.
+  assert.ok(a.every((h) => has(a, -h.cx, h.cy) && has(a, h.cx, -h.cy)));
+  // Say rejimi: künclər məcburi, qalanları tərəflərə uzunluğa görə.
+  const c = g.generateHoles(rect, g.holeParams({ ...base, holeMode: 'count', holeCount: 10 }));
+  assert.equal(c.length, 10);
+  assert.ok(c.every((h) => has(c, -h.cx, -h.cy)));
+  // Yumru künclər: deşik qövsün ortasından W qədər içəri.
+  const rr = g.buildShape(spec('rect'), { length: 400, height: 300 }, { fill: true, round: true, radius: 50 }).data;
+  const r = g.generateHoles(rr, g.holeParams(base));
+  const d = 50 - (50 - 10) / Math.SQRT2;
+  assert.ok(has(r, 200 - d, 150 - d), 'yumru künc');
+  // Çərçivə: iç konturun künclərində də deşik var.
+  const fr = g.buildShape(spec('rect'), { length: 400, height: 300 }, { fill: false, w: 60 }).data;
+  assert.ok(has(g.generateHoles(fr, g.holeParams(base)), 150, 100));
+  // Üçbucaq: 3 künc.
+  const tri = g.buildShape(spec('triangle'), { base: 400, height: 300 }, { fill: true }).data;
+  const t = g.generateHoles(tri, g.holeParams(base));
+  assert.ok(t.some((h) => h.cy > 120) && t.filter((h) => Math.abs(h.cy + 140) < 0.01 && Math.abs(Math.abs(h.cx) - 181.27) < 0.05).length === 2);
+  // Künc olmayan dairədə adi sıra.
+  const ci = g.buildShape(spec('circle'), { d: 600 }, { fill: true }).data;
+  assert.equal(g.generateHoles(ci, g.holeParams({ ...base, holeMode: 'count', holeCount: 6 })).length, 6);
+  // Mərkəzdən: dairədə radius = dəyər; düzbucaqlıda ən yaxın sıra mərkəzdən 100.
+  const cc = g.generateHoles(ci, g.holeParams({ ...base, holeCorners: false, holeFrom: 'center', edgeOffset: 200, holeMode: 'count', holeCount: 6 }));
+  assert.equal(cc.length, 6);
+  assert.ok(cc.every((h) => Math.abs(Math.hypot(h.cx, h.cy) - 200) < 1e-6));
+  const rc = g.generateHoles(rect, g.holeParams({ ...base, holeFrom: 'center', edgeOffset: 100 }));
+  assert.ok(has(rc, -150, -100) && has(rc, 150, 100));
+  assert.ok(rc.every((h) => Math.min(Math.abs(Math.abs(h.cy) - 100), Math.abs(Math.abs(h.cx) - 150)) < 1e-6));
+});
