@@ -1,0 +1,679 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { Maximize2, Minimize2, Pause, Play, Trash2, ArrowUp, ArrowDown, Wand2, Copy, MoveVertical, Scan } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CalcInput } from "@/components/ui/calc-input";
+import { tr } from "@/lib/i18n";
+import { evalNumber } from "@/lib/calc";
+import {
+  autoBendLines, bendMaterial, bendAllowance, bendRegions, bendSnapPoints, clipLineAt, extendToEdges, faceStrips,
+  foldFacePoint, foldModel, foldedBounds, lineNormalSign, nearestOnContour, newBendId, onSeam, sameBendLine, shiftLine, bendZoneStart,
+} from "@/lib/bend";
+import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
+
+// «Гибка (3D)»: линии гиба на развёртке слева, согнутая деталь в 3D справа.
+// Данные в фигуре: data.bends = [{ id, a, b, angle }], data.bend_t — толщина,
+// data.bend_r — внутренний радиус, data.bend_k — K-фактор, data.bend_base — основание.
+
+let fsExitAt = 0;
+const escapeIsForFullscreen = () => !!document.fullscreenElement || Date.now() - fsExitAt < 500;
+const r2 = (v) => Math.round(v * 100) / 100;
+const fmt = (v) => String(r2(v)).replace(".", ",");
+const SNAP_LABEL = { end: "Конец", mid: "Середина", center: "Центр", x: "Пересечение", edge: "На контуре" };
+
+function dropSeamWalls(geo, seams) {
+  if (!seams.length) return geo;
+  const pos = geo.attributes.position.array;
+  const keep = [];
+  for (let i = 0; i < pos.length; i += 9) {
+    const pts = [0, 3, 6].map((k) => ({ x: pos[i + k], y: pos[i + k + 1] }));
+    const wall = seams.some((s) => pts.every((p) => onSeam(p, [s])));
+    if (!wall) keep.push(i / 3);
+  }
+  if (keep.length * 3 === pos.length / 3) return geo;
+  const out = new THREE.BufferGeometry();
+  for (const name of Object.keys(geo.attributes)) {
+    const a = geo.attributes[name];
+    const arr = new a.array.constructor(keep.length * 3 * a.itemSize);
+    keep.forEach((v, j) => { for (let k = 0; k < 3; k++) for (let c = 0; c < a.itemSize; c++) arr[(j * 3 + k) * a.itemSize + c] = a.array[(v + k) * a.itemSize + c]; });
+    out.setAttribute(name, new THREE.BufferAttribute(arr, a.itemSize));
+  }
+  geo.dispose();
+  return out;
+}
+
+// Плоская деталь → three.js: x вправо, толщина вверх (Y), y развёртки — вглубь (−Z).
+const toScene = (q) => new THREE.Vector3(q.x, q.z, -q.y);
+
+function FoldPreview({ model, progress, color }) {
+  const ref = useRef(null);
+  const sceneRef = useRef(null);
+  const viewRef = useRef(null);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const onChange = () => {
+      const on = document.fullscreenElement === ref.current;
+      if (!on) fsExitAt = Date.now();
+      setFull(on);
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+  useEffect(() => {
+    const mount = ref.current;
+    if (!mount) return undefined;
+    const w = mount.clientWidth || 480, h = mount.clientHeight || 360;
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xf1f4f9);
+    const camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 1e6);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(w, h, false);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.domElement.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block";
+    mount.appendChild(renderer.domElement);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+    const d1 = new THREE.DirectionalLight(0xffffff, 0.9);
+    d1.position.set(1, 2, 1.5);
+    scene.add(d1);
+    const d2 = new THREE.DirectionalLight(0xffffff, 0.35);
+    d2.position.set(-1.5, -1, -1);
+    scene.add(d2);
+    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.15, side: THREE.DoubleSide });
+    const baseMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.72), roughness: 0.5, metalness: 0.15, side: THREE.DoubleSide });
+    const edgeMat = new THREE.LineBasicMaterial({ color: 0x1e293b });
+    const t = model.mat?.t || 1;
+    // Грань → полоски по зонам гиба → одна геометрия; вершины гнутся на каждом шаге.
+    const items = [];
+    model.faces.forEach((f, i) => {
+      const strips = faceStrips(f, 8);
+      const geos = strips.map((sp) => {
+        const shape = new THREE.Shape();
+        sp.outer.forEach((p, k) => (k ? shape.lineTo(p.x, p.y) : shape.moveTo(p.x, p.y)));
+        shape.closePath();
+        for (const hole of sp.holes || []) {
+          const path = new THREE.Path();
+          hole.forEach((p, k) => (k ? path.lineTo(p.x, p.y) : path.moveTo(p.x, p.y)));
+          path.closePath();
+          shape.holes.push(path);
+        }
+        return new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false, curveSegments: 1 });
+      });
+      if (!geos.length) return;
+      const merged = geos.length > 1 ? mergeGeometries(geos) : geos[0];
+      if (geos.length > 1) geos.forEach((g) => g.dispose());
+      if (!merged) return;
+      // Без внутренних стенок: треугольник, все вершины которого на одном шве.
+      const geo = dropSeamWalls(merged, strips.seams || []);
+      const flat = geo.attributes.position.array.slice();
+      const mesh = new THREE.Mesh(geo, i === model.base ? baseMat : mat);
+      const edges = new THREE.LineSegments(new THREE.BufferGeometry(), edgeMat);
+      scene.add(mesh, edges);
+      items.push({ face: f, geo, flat, edges });
+    });
+    const st = { scene, camera, renderer, items, mount, place: () => {} };
+    sceneRef.current = st;
+    const fb = model.faces.length ? foldedBounds(model, 1) : { minX: -50, maxX: 50, minY: -50, maxY: 50, minZ: 0, maxZ: 10 };
+    const c = toScene({ x: (fb.minX + fb.maxX) / 2, y: (fb.minY + fb.maxY) / 2, z: (fb.minZ + fb.maxZ) / 2 });
+    const size = Math.max(fb.maxX - fb.minX, fb.maxY - fb.minY, fb.maxZ - fb.minZ, 1);
+    const home = { yaw: -0.6, pitch: 0.55, dist: size * 1.9, tx: c.x, ty: c.y, tz: c.z };
+    const view = (viewRef.current && Math.abs(viewRef.current.size - size) < 1e-6) ? viewRef.current : (viewRef.current = { ...home, size });
+    const place = () => {
+      const { yaw, pitch, dist, tx, ty, tz } = view;
+      camera.position.set(tx + dist * Math.sin(yaw) * Math.cos(pitch), ty + dist * Math.sin(pitch), tz + dist * Math.cos(yaw) * Math.cos(pitch));
+      camera.lookAt(tx, ty, tz);
+      renderer.render(scene, camera);
+    };
+    st.place = place;
+    const resize = () => {
+      const cw = mount.clientWidth, ch = mount.clientHeight;
+      if (!cw || !ch) return;
+      renderer.setSize(cw, ch, false);
+      camera.aspect = cw / ch;
+      camera.updateProjectionMatrix();
+      place();
+    };
+    const ro = new ResizeObserver(resize);
+    ro.observe(mount);
+    let drag = null;
+    const el = renderer.domElement;
+    const down = (e) => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; el.setPointerCapture(e.pointerId); };
+    const move = (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (drag.pan) {
+        const k = view.dist * 0.0011;
+        view.tx -= dx * Math.cos(view.yaw) * k;
+        view.tz += dx * Math.sin(view.yaw) * k;
+        view.ty += dy * k;
+      } else {
+        view.yaw -= dx * 0.01;
+        view.pitch = Math.min(1.55, Math.max(-1.55, view.pitch + dy * 0.01));
+      }
+      drag.x = e.clientX; drag.y = e.clientY;
+      place();
+    };
+    const up = () => { drag = null; };
+    const wheel = (e) => { e.preventDefault(); view.dist = Math.min(size * 200, Math.max(size * 0.005, view.dist * (e.deltaY > 0 ? 1.12 : 0.89))); place(); };
+    const menu = (e) => e.preventDefault();
+    const reset = () => { Object.assign(view, home); place(); };
+    el.addEventListener("dblclick", reset);
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("wheel", wheel, { passive: false });
+    el.addEventListener("contextmenu", menu);
+    return () => {
+      ro.disconnect();
+      renderer.dispose();
+      scene.traverse((o) => o.geometry?.dispose());
+      [mat, baseMat, edgeMat].forEach((m) => m.dispose());
+      mount.removeChild(el);
+      sceneRef.current = null;
+    };
+  }, [model, color]);
+  // Изгиб на долю progress: каждая вершина — по своей грани (зона гиба — по дуге).
+  useEffect(() => {
+    const st = sceneRef.current;
+    if (!st) return;
+    const mat = model.mat;
+    for (const it of st.items) {
+      const pos = it.geo.attributes.position.array;
+      for (let i = 0; i < pos.length; i += 3) {
+        const q = foldFacePoint(it.face, { x: it.flat[i], y: it.flat[i + 1], z: it.flat[i + 2] }, mat, progress);
+        pos[i] = q.x; pos[i + 1] = q.z; pos[i + 2] = -q.y;
+      }
+      it.geo.attributes.position.needsUpdate = true;
+      it.geo.computeVertexNormals();
+      it.geo.computeBoundingSphere();
+      it.edges.geometry.dispose();
+      it.edges.geometry = new THREE.EdgesGeometry(it.geo, 20);
+    }
+    st.place();
+  }, [model, color, progress]);
+  const toggleFull = () => {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else ref.current?.requestFullscreen?.();
+  };
+  return (
+    <div ref={ref} className="relative h-[260px] w-full cursor-grab overflow-hidden rounded-md border border-zinc-200 bg-[#f1f4f9] sm:h-[400px] [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:rounded-none">
+      {document.fullscreenEnabled !== false && (
+        <button type="button" onClick={toggleFull} title={full ? tr("Выйти из полного экрана (Esc)") : tr("На весь экран")} className="absolute right-2 top-2 z-10 rounded-md border border-zinc-200 bg-white/90 p-1.5 text-zinc-600 hover:text-zinc-900">
+          {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+        </button>
+      )}
+      <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-white/80 px-2 py-0.5 text-[10px] text-zinc-500">{tr("Вращать · ПКМ/Shift — сдвиг · колесо — масштаб · 2×клик — сброс")}</div>
+    </div>
+  );
+}
+
+// Маркер точки привязки: конец — квадрат, середина — треугольник, центр — круг с крестом, пересечение — ×.
+function SnapMark({ p, px, hot }) {
+  const s = px * (hot ? 5 : 3.2);
+  const col = hot ? "#ea580c" : "#64748b";
+  const sw = px * (hot ? 1.6 : 1);
+  const x = p.x, y = -p.y;
+  if (p.kind === "mid") return <path d={`M${x} ${y - s} L${x + s} ${y + s * 0.8} L${x - s} ${y + s * 0.8} Z`} fill={hot ? col : "white"} stroke={col} strokeWidth={sw} />;
+  if (p.kind === "center") return <g stroke={col} strokeWidth={sw} fill="none"><circle cx={x} cy={y} r={s} fill={hot ? "#fed7aa" : "white"} /><path d={`M${x - s * 1.6} ${y} H${x + s * 1.6} M${x} ${y - s * 1.6} V${y + s * 1.6}`} /></g>;
+  if (p.kind === "x") return <path d={`M${x - s} ${y - s} L${x + s} ${y + s} M${x - s} ${y + s} L${x + s} ${y - s}`} stroke={col} strokeWidth={sw * 1.4} />;
+  if (p.kind === "edge") return <circle cx={x} cy={y} r={s * 0.8} fill={col} />;
+  return <rect x={x - s} y={y - s} width={2 * s} height={2 * s} fill={hot ? col : "white"} stroke={col} strokeWidth={sw} />;
+}
+
+const lineKind = (l) => {
+  const dx = l.b.x - l.a.x, dy = l.b.y - l.a.y;
+  if (Math.abs(dy) < 1e-6 * Math.max(1, Math.abs(dx))) return "h";
+  if (Math.abs(dx) < 1e-6 * Math.max(1, Math.abs(dy))) return "v";
+  return "o";
+};
+
+// Развёртка: линии гиба и зоны гиба, точки привязки, размеры выбранной линии.
+// Колесо — масштаб у курсора, ПКМ/средняя кнопка — сдвиг.
+function FlatView({ regions, lines, model, mode, selected, snaps, origin, onPick, onSelect, onMoveLine }) {
+  const svgRef = useRef(null);
+  const [first, setFirst] = useState(null);
+  const [hover, setHover] = useState(null); // { p, snap }
+  const [drag, setDragState] = useState(null); // перенос линии: { id, l, d, copy }
+  const dragRef = useRef(null);
+  const setDrag = (v) => { dragRef.current = v; setDragState(v); };
+  useEffect(() => { setFirst(null); setDrag(null); }, [mode]);
+  const home = useMemo(() => {
+    const pts = regions.flatMap((r) => r.outer);
+    if (!pts.length) return { x: 0, y: 0, w: 100, h: 100 };
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const pad = Math.max(maxX - minX, maxY - minY) * 0.16 + 1;
+    return { x: minX - pad, y: -maxY - pad, w: maxX - minX + 2 * pad, h: maxY - minY + 2 * pad, minX, maxX, minY, maxY };
+  }, [regions]);
+  const [vb, setVb] = useState(home);
+  useEffect(() => { setVb(home); }, [home]);
+  const cw = svgRef.current?.clientWidth || 500;
+  const ch = svgRef.current?.clientHeight || 320;
+  const px = Math.max(vb.w / cw, vb.h / ch); // мм на пиксель
+  const toLocal = (e) => {
+    const ctm = svgRef.current?.getScreenCTM();
+    if (!ctm) return null;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+    return { x: p.x, y: -p.y };
+  };
+  // Привязка: точки (≤ 10 px), иначе — ближайшая точка контура (≤ 6 px).
+  const snapAt = (p) => {
+    let best = null, bd = px * 10;
+    for (const s of snaps) { const d = Math.hypot(s.x - p.x, s.y - p.y); if (d < bd) { bd = d; best = s; } }
+    if (best) return { p: { x: best.x, y: best.y }, snap: best };
+    const e = nearestOnContour(regions, p);
+    if (e && e.dist < px * 6) return { p: { x: e.x, y: e.y }, snap: { x: e.x, y: e.y, kind: "edge" } };
+    return { p, snap: null };
+  };
+  const lineN = (l) => {
+    const dx = l.b.x - l.a.x, dy = l.b.y - l.a.y, L = Math.hypot(dx, dy) || 1;
+    return { x: -dy / L, y: dx / L };
+  };
+  const down = (e) => {
+    if (e.button === 1 || e.button === 2) {
+      e.preventDefault();
+      const start = { cx: e.clientX, cy: e.clientY, vb };
+      const mv = (ev) => {
+        const k = vb.w / (svgRef.current?.clientWidth || 500);
+        setVb({ ...start.vb, x: start.vb.x - (ev.clientX - start.cx) * k, y: start.vb.y - (ev.clientY - start.cy) * k });
+      };
+      const upH = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", upH); };
+      window.addEventListener("pointermove", mv);
+      window.addEventListener("pointerup", upH);
+    }
+  };
+  const move = (e) => {
+    const p = toLocal(e);
+    if (!p) return;
+    const dr = dragRef.current;
+    if (dr) {
+      const s = snapAt(p);
+      const n = lineN(dr.l);
+      const base = s.snap ? s.p : p;
+      let d = (base.x - dr.l.a.x) * n.x + (base.y - dr.l.a.y) * n.y;
+      if (!s.snap) d = Math.round(d * 2) / 2; // шаг 0,5 мм без привязки
+      setDrag({ ...dr, d, copy: e.altKey || e.ctrlKey });
+      setHover({ p: base, snap: s.snap });
+      return;
+    }
+    setHover(snapAt(p));
+  };
+  const click = (e) => {
+    if (dragRef.current) return;
+    const p = toLocal(e);
+    if (!p) return;
+    const s = snapAt(p);
+    if (mode === "two") {
+      if (!first) { setFirst(s.p); return; }
+      if (Math.hypot(s.p.x - first.x, s.p.y - first.y) > px) onPick({ kind: "two", a: first, b: s.p });
+      setFirst(null);
+      return;
+    }
+    if (mode === "select") { onSelect(null); return; }
+    onPick({ kind: mode, p: mode === "base" ? p : s.p });
+  };
+  const startDrag = (e, l) => {
+    if (mode !== "select" || e.button !== 0) return;
+    e.stopPropagation();
+    onSelect(l.id);
+    setDrag({ id: l.id, l, d: 0, copy: e.altKey || e.ctrlKey });
+    const upH = (ev) => {
+      window.removeEventListener("pointerup", upH);
+      const cur = dragRef.current;
+      // Клик после отпускания не должен снимать выделение.
+      setTimeout(() => setDrag(null), 0);
+      if (cur && Math.abs(cur.d) > 1e-6) onMoveLine(cur.id, cur.d, ev.altKey || ev.ctrlKey);
+    };
+    window.addEventListener("pointerup", upH);
+  };
+  const wheel = (e) => {
+    const p = toLocal(e);
+    if (!p) return;
+    const k = e.deltaY > 0 ? 1.15 : 1 / 1.15;
+    const sx = p.x, sy = -p.y;
+    setVb((v) => ({ ...v, x: sx - (sx - v.x) * k, y: sy - (sy - v.y) * k, w: v.w * k, h: v.h * k }));
+  };
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return undefined;
+    const h = (e) => e.preventDefault();
+    el.addEventListener("wheel", h, { passive: false });
+    return () => el.removeEventListener("wheel", h);
+  }, []);
+
+  const ring = (pts) => pts.map((p, i) => `${i ? "L" : "M"}${p.x} ${-p.y}`).join(" ") + " Z";
+  const mat = model.mat;
+  const sel = lines.find((l) => l.id === selected) || null;
+  const hint = mode === "h" ? tr("Щёлкните — горизонтальная линия от края до края (прилипает к точкам)")
+    : mode === "v" ? tr("Щёлкните — вертикальная линия от края до края (прилипает к точкам)")
+      : mode === "two" ? (first ? tr("Второй конец линии (прилипает к точкам и контуру)") : tr("Первый конец линии (прилипает к точкам и контуру)"))
+        : mode === "select" ? tr("Тяните линию — перенос, с Alt или Ctrl — копия. Колесо — масштаб, ПКМ — сдвиг вида")
+          : tr("Щёлкните по грани, которая остаётся на месте");
+  const cur = hover?.p;
+  // Предпросмотр новой линии в режимах «Горизонталь» / «Вертикаль».
+  const preview = cur && (mode === "h" || mode === "v") ? clipLineAt(regions, cur, mode === "h" ? { x: 1, y: 0 } : { x: 0, y: 1 }) : null;
+  const dragLine = drag ? shiftLine(regions, drag.l, drag.d) : null;
+  // Размеры выбранной горизонтали/вертикали до краёв габарита.
+  const dims = [];
+  if (sel && !drag) {
+    const kind = lineKind(sel);
+    if (kind === "h") {
+      const y = sel.a.y, x = home.maxX + px * 18;
+      dims.push({ x1: x, y1: home.minY, x2: x, y2: y, v: y - home.minY }, { x1: x, y1: y, x2: x, y2: home.maxY, v: home.maxY - y });
+    } else if (kind === "v") {
+      const x = sel.a.x, y = home.minY - px * 18;
+      dims.push({ x1: home.minX, y1: y, x2: x, y2: y, v: x - home.minX }, { x1: x, y1: y, x2: home.maxX, y2: y, v: home.maxX - x });
+    }
+  }
+  const fs = px * 11;
+  return (
+    <div className="space-y-1">
+      <div className="relative">
+        <svg
+          ref={svgRef}
+          viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
+          preserveAspectRatio="xMidYMid meet"
+          className={`h-[260px] w-full rounded-md border border-zinc-200 bg-white sm:h-[340px] ${mode === "select" ? "cursor-default" : "cursor-crosshair"}`}
+          onClick={click}
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerLeave={() => { if (!drag) setHover(null); }}
+          onWheel={wheel}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {/* Оси через центр детали */}
+          <path d={`M${home.minX - px * 30} ${-origin.y} H${home.maxX + px * 30} M${origin.x} ${-home.minY + px * 30} V${-home.maxY - px * 30}`} stroke="#f97316" strokeWidth={px * 0.8} strokeDasharray={`${px * 6} ${px * 4}`} opacity="0.6" />
+          {model.faces.map((f, i) => (
+            <path key={i} d={ring(f.outer) + (f.holes || []).map(ring).join(" ")} fill={i === model.base ? "rgba(37,99,235,0.24)" : "rgba(37,99,235,0.08)"} fillRule="evenodd" stroke="none" />
+          ))}
+          {/* Зоны гиба: полоса BA, в которой металл гнётся по дуге */}
+          {lines.map((l) => {
+            const ba = bendAllowance(l.angle, mat);
+            if (!(ba > 0)) return null;
+            // Сторона дочерней грани — из модели (зона может быть не по центру линии).
+            const bend = model.faces.map((f) => f.own).find((b) => b && model.lines[b.li]?.id === l.id);
+            const n = bend ? bend.n : lineN(l);
+            const z0 = bendZoneStart(ba, mat), z1 = z0 + ba;
+            const pts = [{ x: l.a.x + n.x * z0, y: l.a.y + n.y * z0 }, { x: l.b.x + n.x * z0, y: l.b.y + n.y * z0 }, { x: l.b.x + n.x * z1, y: l.b.y + n.y * z1 }, { x: l.a.x + n.x * z1, y: l.a.y + n.y * z1 }];
+            return <path key={"z" + l.id} d={ring(pts)} fill={(Number(l.angle) || 0) >= 0 ? "rgba(37,99,235,0.18)" : "rgba(220,38,38,0.16)"} stroke="none" />;
+          })}
+          {regions.map((r, i) => (
+            <path key={i} d={ring(r.outer) + (r.holes || []).map(ring).join(" ")} fill="none" stroke="#0f172a" strokeWidth={px * 1.4} fillRule="evenodd" />
+          ))}
+          {snaps.map((s, i) => <SnapMark key={i} p={s} px={px} hot={false} />)}
+          {lines.map((l, i) => {
+            const up = (Number(l.angle) || 0) >= 0;
+            const col = up ? "#2563eb" : "#dc2626";
+            const mx = (l.a.x + l.b.x) / 2, my = -(l.a.y + l.b.y) / 2;
+            const isSel = selected === l.id;
+            return (
+              <g key={l.id || i} onPointerDown={(e) => startDrag(e, l)} onClick={(e) => { if (mode === "base") return; e.stopPropagation(); onSelect(l.id); }} className={mode === "select" ? "cursor-move" : "cursor-pointer"}>
+                <line x1={l.a.x} y1={-l.a.y} x2={l.b.x} y2={-l.b.y} stroke="transparent" strokeWidth={px * 14} />
+                <line x1={l.a.x} y1={-l.a.y} x2={l.b.x} y2={-l.b.y} stroke={col} strokeWidth={px * (isSel ? 3 : 1.8)} strokeDasharray={`${px * 9} ${px * 5}`} />
+                {isSel && [l.a, l.b].map((p, k) => <rect key={k} x={p.x - px * 4} y={-p.y - px * 4} width={px * 8} height={px * 8} fill={col} />)}
+                <circle cx={mx} cy={my} r={px * 9} fill="white" stroke={col} strokeWidth={px * 1.5} />
+                <text x={mx} y={my + px * 3.8} fontSize={px * 10.5} textAnchor="middle" fill={col} style={{ userSelect: "none", pointerEvents: "none" }}>{i + 1}</text>
+              </g>
+            );
+          })}
+          {dims.map((d, i) => {
+            const mx = (d.x1 + d.x2) / 2, my = -(d.y1 + d.y2) / 2;
+            const vert = Math.abs(d.x1 - d.x2) < 1e-9;
+            return (
+              <g key={i} stroke="#0f766e" strokeWidth={px} fill="#0f766e">
+                <line x1={d.x1} y1={-d.y1} x2={d.x2} y2={-d.y2} />
+                {[[d.x1, d.y1], [d.x2, d.y2]].map(([x, y], k) => <line key={k} x1={vert ? x - px * 5 : x} y1={vert ? -y : -y - px * 5} x2={vert ? x + px * 5 : x} y2={vert ? -y : -y + px * 5} />)}
+                <text x={vert ? mx + px * 6 : mx} y={vert ? my + px * 4 : my - px * 5} fontSize={fs} stroke="none" textAnchor={vert ? "start" : "middle"} style={{ userSelect: "none" }}>{fmt(d.v)}</text>
+              </g>
+            );
+          })}
+          {preview && <line x1={preview.a.x} y1={-preview.a.y} x2={preview.b.x} y2={-preview.b.y} stroke="#f59e0b" strokeWidth={px * 1.5} strokeDasharray={`${px * 6} ${px * 4}`} />}
+          {dragLine && (
+            <g>
+              <line x1={dragLine.a.x} y1={-dragLine.a.y} x2={dragLine.b.x} y2={-dragLine.b.y} stroke="#f59e0b" strokeWidth={px * 2.2} strokeDasharray={`${px * 6} ${px * 4}`} />
+              <text x={(dragLine.a.x + dragLine.b.x) / 2} y={-(dragLine.a.y + dragLine.b.y) / 2 - px * 8} fontSize={fs * 1.1} textAnchor="middle" fill="#b45309" style={{ userSelect: "none" }}>{`${drag.copy ? tr("копия") + " " : ""}Δ ${fmt(drag.d * lineNormalSign(drag.l))}`}</text>
+            </g>
+          )}
+          {first && <circle cx={first.x} cy={-first.y} r={px * 4} fill="#f59e0b" />}
+          {first && cur && (
+            <g>
+              <line x1={first.x} y1={-first.y} x2={cur.x} y2={-cur.y} stroke="#f59e0b" strokeWidth={px * 1.5} strokeDasharray={`${px * 4} ${px * 3}`} />
+              <text x={(first.x + cur.x) / 2} y={-(first.y + cur.y) / 2 - px * 6} fontSize={fs} textAnchor="middle" fill="#b45309" style={{ userSelect: "none" }}>
+                {`${fmt(Math.hypot(cur.x - first.x, cur.y - first.y))} · ${fmt((Math.atan2(cur.y - first.y, cur.x - first.x) * 180) / Math.PI)}°`}
+              </text>
+            </g>
+          )}
+          {hover?.snap && <SnapMark p={hover.snap} px={px} hot />}
+        </svg>
+        <button type="button" onClick={() => setVb(home)} title={tr("Показать всё")} className="absolute right-1.5 top-1.5 rounded border border-zinc-200 bg-white/90 p-1 text-zinc-600 hover:text-zinc-900"><Scan className="h-3.5 w-3.5" /></button>
+        {cur && (
+          <div className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-white/90 px-1.5 py-0.5 font-mono text-[10px] text-zinc-700">
+            X {fmt(cur.x - origin.x)} · Y {fmt(cur.y - origin.y)}{hover?.snap ? ` · ${tr(SNAP_LABEL[hover.snap.kind])}` : ""}
+          </div>
+        )}
+      </div>
+      <p className="text-[11px] text-muted-foreground">{hint}</p>
+    </div>
+  );
+}
+
+const POSITIONS = [
+  ["center", "По осевой", "Линия — середина зоны гиба"],
+  ["inside", "Материал внутри", "Наружная сторона полки — по линии"],
+  ["outside", "Материал снаружи", "Внутренняя сторона полки — по линии"],
+  ["bendOut", "Гиб снаружи", "Зона гиба начинается на линии"],
+];
+const MODES = [["select", "Выбор"], ["h", "Горизонталь"], ["v", "Вертикаль"], ["two", "По двум точкам"], ["base", "Основание"]];
+
+// Числовое поле: значение применяется по Enter или при уходе с поля.
+function NumBox({ value, onCommit, className = "w-16", title }) {
+  const [text, setText] = useState(String(r2(value)));
+  const textRef = useRef(text);
+  useEffect(() => { setText(String(r2(value))); textRef.current = String(r2(value)); }, [value]);
+  const commit = () => {
+    const v = evalNumber(textRef.current);
+    if (Number.isFinite(v) && Math.abs(v - r2(value)) > 1e-9) onCommit(v);
+    else setText(String(r2(value)));
+  };
+  return <CalcInput title={title} className={`h-7 px-1.5 text-xs ${className}`} value={text} onChange={(e) => { textRef.current = e.target.value; setText(e.target.value); }} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } }} />;
+}
+
+export default function BendDialog({ open, onOpenChange, figure, onChange }) {
+  const data = figure?.data || null;
+  const regions = useMemo(() => (data ? bendRegions(data) : []), [data]);
+  const lines = useMemo(() => (Array.isArray(data?.bends) ? data.bends : []), [data]);
+  const mat = useMemo(() => bendMaterial(data), [data]);
+  const base = data?.bend_base || null;
+  const [mode, setMode] = useState("h");
+  const [angle, setAngle] = useState("90");
+  const [progress, setProgress] = useState(1);
+  const [playing, setPlaying] = useState(false);
+  const [selected, setSelected] = useState(null);
+  const [shift, setShift] = useState("10");
+  const [copies, setCopies] = useState("1");
+  const model = useMemo(() => foldModel(regions, lines, { base, ...mat }), [regions, lines, base, mat]);
+  const snaps = useMemo(() => (data ? bendSnapPoints(data, regions, lines) : []), [data, regions, lines]);
+  const origin = useMemo(() => {
+    const pts = regions.flatMap((r) => r.outer);
+    if (!pts.length) return { x: 0, y: 0 };
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+  }, [regions]);
+  const color = figure?.color ? parseInt(figure.color.slice(1), 16) : DEFAULT_FIGURE_COLOR_HEX;
+
+  // Анимация «Согнуть»: 0 → 100 % за 1,5 с.
+  useEffect(() => {
+    if (!playing) return undefined;
+    let raf = 0;
+    const start = performance.now();
+    const tick = (now) => {
+      const k = Math.min(1, (now - start) / 1500);
+      setProgress(k);
+      if (k < 1) raf = requestAnimationFrame(tick); else setPlaying(false);
+    };
+    setProgress(0);
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing]);
+
+  const setLines = (next) => onChange({ bends: next });
+  const newAngle = () => { const v = evalNumber(angle); return Number.isFinite(v) ? Math.max(-180, Math.min(180, v)) : 90; };
+  const pick = (ev) => {
+    if (ev.kind === "base") { onChange({ bend_base: ev.p }); return; }
+    let seg = null;
+    if (ev.kind === "h") seg = clipLineAt(regions, ev.p, { x: 1, y: 0 });
+    else if (ev.kind === "v") seg = clipLineAt(regions, ev.p, { x: 0, y: 1 });
+    else seg = extendToEdges(regions, ev.a, ev.b);
+    if (!seg) return;
+    // Такая линия уже есть — выбираем её, второй раз не добавляем.
+    const dup = lines.find((m) => sameBendLine(m, seg) || sameBendLine(seg, m));
+    if (dup) { setSelected(dup.id); return; }
+    const id = newBendId();
+    setLines([...lines, { id, a: seg.a, b: seg.b, angle: newAngle() }]);
+    setSelected(id);
+  };
+  const auto = () => {
+    const found = autoBendLines(regions);
+    const same = (l, m) => Math.hypot(l.a.x - m.a.x, l.a.y - m.a.y) + Math.hypot(l.b.x - m.b.x, l.b.y - m.b.y) < 0.01
+      || Math.hypot(l.a.x - m.b.x, l.a.y - m.b.y) + Math.hypot(l.b.x - m.a.x, l.b.y - m.a.y) < 0.01;
+    const add = found.filter((l) => !lines.some((m) => same(l, m) || sameBendLine(m, l))).map((l) => ({ id: newBendId(), ...l, angle: newAngle() }));
+    if (add.length) setLines([...lines, ...add]);
+  };
+  const patchLine = (id, patch) => setLines(lines.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  // Перенос / копия линии на d мм по нормали (d — в своей системе линии).
+  const moveLine = (id, d, copy, count = 1) => {
+    const l = lines.find((m) => m.id === id);
+    if (!l) return;
+    if (!copy) {
+      const s = shiftLine(regions, l, d);
+      if (s) patchLine(id, { a: s.a, b: s.b });
+      return;
+    }
+    const add = [];
+    for (let i = 1; i <= count; i++) {
+      const s = shiftLine(regions, l, d * i);
+      if (s && ![...lines, ...add].some((m) => sameBendLine(m, s) || sameBendLine(s, m))) add.push({ ...l, id: newBendId(), a: s.a, b: s.b });
+    }
+    if (add.length) { setLines([...lines, ...add]); setSelected(add[add.length - 1].id); }
+  };
+  // Положение горизонтали (Y) / вертикали (X) от центра детали.
+  const setPosition = (l, v) => {
+    const kind = lineKind(l);
+    const now = kind === "h" ? l.a.y - origin.y : l.a.x - origin.x;
+    const delta = v - now;
+    moveLine(l.id, delta * lineNormalSign(l), false);
+  };
+  const sel = lines.find((l) => l.id === selected) || null;
+  const fb = model.faces.length ? foldedBounds(model, 1) : null;
+  const loose = model.errors.length;
+  const setMat = (patch) => onChange(patch);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[96vh] max-w-6xl overflow-y-auto" onEscapeKeyDown={(e) => { if (escapeIsForFullscreen()) e.preventDefault(); }}>
+        <DialogHeader><DialogTitle>{tr("Гибка (3D)")}{figure?.data?.name ? ` · ${figure.data.name}` : ""}</DialogTitle></DialogHeader>
+        {!regions.length ? (
+          <p className="text-sm text-muted-foreground">{tr("У этой фигуры нет замкнутого контура для гибки.")}</p>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex overflow-hidden rounded-md border border-zinc-300">
+                  {MODES.map(([v, label]) => (
+                    <button key={v} type="button" onClick={() => setMode(v)} className={`border-l border-zinc-300 px-2 py-1 text-xs first:border-l-0 ${mode === v ? "bg-zinc-900 text-white" : "bg-white text-zinc-700 hover:bg-zinc-50"}`}>{tr(label)}</button>
+                  ))}
+                </div>
+                <label className="flex items-center gap-1 text-xs text-zinc-600" title={tr("Угол новой линии: плюс — вверх, минус — вниз")}>
+                  {tr("Угол, °")}
+                  <CalcInput className="h-7 w-14 px-1.5 text-xs" value={angle} onChange={(e) => setAngle(e.target.value)} />
+                </label>
+              </div>
+              <FlatView regions={regions} lines={lines} model={model} mode={mode} selected={selected} snaps={snaps} origin={origin} onPick={pick} onSelect={setSelected} onMoveLine={(id, d, copy) => moveLine(id, d, copy)} />
+              <div className="flex flex-wrap gap-1.5">
+                <Button variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={auto} title={tr("Линии между внутренними углами контура (развёртка коробки)")}><Wand2 className="h-3.5 w-3.5" />{tr("Авто по углам")}</Button>
+                <Button variant="outline" size="sm" className="h-7 text-xs" disabled={!lines.length} onClick={() => setLines(lines.map((l) => ({ ...l, angle: -l.angle })))}>{tr("Все наоборот")}</Button>
+                <Button variant="outline" size="sm" className="h-7 text-xs" disabled={!lines.length} onClick={() => { setLines([]); setSelected(null); }}>{tr("Очистить")}</Button>
+                {base && <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => onChange({ bend_base: null })}>{tr("Основание — самая большая грань")}</Button>}
+              </div>
+              {sel && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50/60 px-2 py-1.5 text-xs">
+                  <span className="font-medium">{tr("Линия {0}", lines.indexOf(sel) + 1)}:</span>
+                  <span className="text-zinc-500" title={tr("Перпендикулярно линии: горизонталь — вверх, вертикаль — вправо (минус — обратно)")}>{tr("сдвиг Δ, мм")}</span>
+                  <CalcInput className="h-7 w-16 px-1.5 text-xs" value={shift} onChange={(e) => setShift(e.target.value)} />
+                  <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs" onClick={() => { const d = evalNumber(shift); if (Number.isFinite(d) && d) moveLine(sel.id, d * lineNormalSign(sel), false); }}><MoveVertical className="h-3.5 w-3.5" />{tr("Переместить")}</Button>
+                  <span className="text-zinc-500">×</span>
+                  <CalcInput className="h-7 w-10 px-1.5 text-xs" value={copies} onChange={(e) => setCopies(e.target.value)} title={tr("Число копий")} />
+                  <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs" onClick={() => { const d = evalNumber(shift); const n = Math.max(1, Math.min(100, Math.round(evalNumber(copies) || 1))); if (Number.isFinite(d) && d) moveLine(sel.id, d * lineNormalSign(sel), true, n); }}><Copy className="h-3.5 w-3.5" />{tr("Копировать")}</Button>
+                </div>
+              )}
+              {lines.length > 0 && (
+                <div className="max-h-48 space-y-0.5 overflow-y-auto rounded-md border border-zinc-200 p-1">
+                  {lines.map((l, i) => {
+                    const up = (Number(l.angle) || 0) >= 0;
+                    const kind = lineKind(l);
+                    const L = Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y);
+                    return (
+                      <div key={l.id || i} onClick={() => setSelected(l.id)} className={`flex flex-wrap items-center gap-1.5 rounded px-1.5 py-1 text-xs ${selected === l.id ? "bg-blue-50" : ""}`}>
+                        <span className={`w-4 text-center font-semibold ${up ? "text-blue-600" : "text-red-600"}`}>{i + 1}</span>
+                        {kind === "h" && <><span className="text-zinc-500">Y</span><NumBox value={l.a.y - origin.y} onCommit={(v) => setPosition(l, v)} title={tr("Положение от центра детали, мм")} /></>}
+                        {kind === "v" && <><span className="text-zinc-500">X</span><NumBox value={l.a.x - origin.x} onCommit={(v) => setPosition(l, v)} title={tr("Положение от центра детали, мм")} /></>}
+                        {kind === "o" && <span className="font-mono text-[10px] text-zinc-500">({fmt(l.a.x - origin.x)}; {fmt(l.a.y - origin.y)}) → ({fmt(l.b.x - origin.x)}; {fmt(l.b.y - origin.y)})</span>}
+                        <span className="text-zinc-400" title={tr("Длина линии гиба")}>L {fmt(L)}</span>
+                        <NumBox className="w-12" value={Math.abs(l.angle)} onCommit={(v) => patchLine(l.id, { angle: (up ? 1 : -1) * Math.min(180, Math.abs(v)) })} title={tr("Угол гиба, °")} />
+                        <span className="text-zinc-400">°</span>
+                        <button type="button" onClick={() => patchLine(l.id, { angle: -l.angle })} title={up ? tr("Вверх — сделать вниз") : tr("Вниз — сделать вверх")} className={`flex items-center gap-0.5 rounded border px-1 py-0.5 ${up ? "border-blue-200 text-blue-700" : "border-red-200 text-red-700"}`}>
+                          {up ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}{up ? tr("вверх") : tr("вниз")}
+                        </button>
+                        <span className="text-zinc-400" title={tr("Длина развёртки гиба (зона, где металл гнётся и растягивается)")}>BA {fmt(bendAllowance(l.angle, mat))}</span>
+                        {(model.unused || []).includes(l.id) && <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-800" title={tr("Линия не делит деталь на части: должна идти по материалу от края до края")}>{tr("не делит деталь")}</span>}
+                        <button type="button" onClick={(e) => { e.stopPropagation(); setLines(lines.filter((m) => m.id !== l.id)); }} className="ml-auto rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Удалить")} title={tr("Удалить")}><Trash2 className="h-3.5 w-3.5" /></button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <div className="space-y-2">
+              <FoldPreview model={model} progress={progress} color={color} />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" className="h-8 gap-1" disabled={!lines.length} onClick={() => setPlaying((v) => !v)}>{playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}{tr("Согнуть")}</Button>
+                <input type="range" min={0} max={100} value={Math.round(progress * 100)} onChange={(e) => { setPlaying(false); setProgress(Number(e.target.value) / 100); }} className="min-w-[120px] flex-1" aria-label={tr("Сгиб, %")} />
+                <span className="w-10 text-right text-xs tabular-nums text-zinc-600">{Math.round(progress * 100)}%</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 rounded-md border border-zinc-200 p-2">
+                <label className="col-span-3 flex flex-wrap items-center gap-2 text-[11px] text-zinc-500" title={tr("Где лежит зона гиба относительно линии (как «Гиб по эскизу» в SolidWorks)")}>
+                  <span>{tr("Положение гиба")}</span>
+                  <div className="inline-flex flex-wrap overflow-hidden rounded-md border border-zinc-300">
+                    {POSITIONS.map(([v, label, hint]) => (
+                      <button key={v} type="button" title={tr(hint)} onClick={() => setMat({ bend_pos: v })} className={`border-l border-zinc-300 px-2 py-1 text-xs first:border-l-0 ${mat.pos === v ? "bg-zinc-900 text-white" : "bg-white text-zinc-700 hover:bg-zinc-50"}`}>{tr(label)}</button>
+                    ))}
+                  </div>
+                </label>
+                <label className="space-y-0.5 text-[11px] text-zinc-500" title={tr("Толщина материала")}>
+                  <span className="block">{tr("Толщина T, мм")}</span>
+                  <NumBox className="w-full" value={mat.t} onCommit={(v) => { if (v > 0) setMat({ bend_t: v }); }} />
+                </label>
+                <label className="space-y-0.5 text-[11px] text-zinc-500" title={tr("Внутренний радиус гиба (обычно равен толщине)")}>
+                  <span className="block">{tr("Радиус R внутр., мм")}</span>
+                  <NumBox className="w-full" value={mat.r} onCommit={(v) => { if (v >= 0) setMat({ bend_r: v }); }} />
+                </label>
+                <label className="space-y-0.5 text-[11px] text-zinc-500" title={tr("Положение нейтрального слоя от внутренней стороны (доля толщины): сталь 0,33–0,5")}>
+                  <span className="block">{tr("K-фактор")}</span>
+                  <NumBox className="w-full" value={mat.k} onCommit={(v) => { if (v >= 0 && v <= 1) setMat({ bend_k: v }); }} />
+                </label>
+              </div>
+              <div className="space-y-0.5 text-xs text-zinc-600">
+                <div>{tr("Граней: {0}, линий гиба: {1}", model.faces.length, lines.length)}</div>
+                {fb && lines.length > 0 && <div>{tr("В сборе: {0} × {1} × {2} мм", fmt(fb.maxX - fb.minX), fmt(fb.maxY - fb.minY), fmt(fb.maxZ - fb.minZ))}</div>}
+                <div>{tr("Развёртка гиба 90°: BA = {0} мм (π/2 · (R + K·T))", fmt(bendAllowance(90, mat)))}</div>
+                {loose > 0 && <div className="text-amber-700">{tr("Часть граней не связана с основанием линиями гиба ({0})", loose)}</div>}
+                <p className="text-[11px] leading-snug text-muted-foreground">{tr("Полоса на развёртке — зона гиба. В ней металл гнётся по радиусу R: нейтральный слой сохраняет длину, наружный растягивается, внутренний сжимается. Тёмная грань — основание (неподвижная).")}</p>
+              </div>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

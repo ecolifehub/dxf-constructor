@@ -17,7 +17,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-12-03, PR #37-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19, #21, #22, #23, #24, #26, #27, #28, #29, #30, #31, #32, #33, #34, #35, #36, #37). Açıq PR: #25 (helper agents, başqa sessiya). Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-12-03, PR #38-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19, #21, #22, #23, #24, #26, #27, #28, #29, #30, #31, #32, #33, #34, #35, #36, #37, #38). Açıq PR: #25 (helper agents, başqa sessiya). Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -35,7 +35,7 @@
 - Secret-lər: `DXF_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
 - GitHub repo secret-i: `CLOUDFLARE_API_TOKEN` (workflow deploy üçün).
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
-- Testlər `tests/` qovluğundadır: `npm test` (175 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
+- Testlər `tests/` qovluğundadır: `npm test` (177 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
 - Lokal işə salma: `npm run dev` → `http://localhost:5173/dxf/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
 - Giriş səhifəsində «Məni yadda saxla» (`remember`, susmaya görə seçilib): seçiləndə sessiya cookie-si 30 gün (`REMEMBER_SECONDS`), seçilməyəndə brauzer bağlananda silinir və token 1 gün etibarlıdır (`server/auth.mjs`).
 - Ofis Windows serveri (`deploy/windows`) silinib, sayt yalnız Cloudflare-dədir.
@@ -72,6 +72,7 @@
 - Dialoqlar və bildirişlər: `src/lib/dialogs.jsx` (`confirmDialog`, `promptDialog`, `notify`). Brauzerin `alert/confirm/prompt`-u işlədilmir.
 - Ölçü sahələri hesablamanı qəbul edir (`2450+2450`, `(600-20)*2`, `12,5*4`): rəqəm sahəsi üçün `<Input type="number">` yox, `CalcInput` (`src/components/ui/calc-input.jsx`); öz təhlili olan sahələr `evalNumber` (`src/lib/calc.js`, eval-siz) və `inputMode="decimal"` işlədir — Enter/çıxışda nəticə `src/lib/calcFields.js` ilə yazılır.
 - Yeni mətnlər `tr("...")` ilə yazılır və tərcüməsi `src/lib/i18nAz.js`-ə əlavə olunur. Susmaya görə dil Azərbaycan dilidir.
+- «Гибка» (3D əymə emulyasiyası, başlıqda düymə, telefonda da): `src/lib/bend.js` (`clipLineAt` — xətt yalnız material daxilində, `foldModel` üz ağacı, `bendMap` radiusla əymə: BA = θ·(R + K·T), neytral lay uzunluğunu saxlayır; qutu küncündə iki zona üst-üstə düşəndə künc yastı qalır; `bendSnapPoints` uclar/ortalar/mərkəz/kəsişmə), `src/components/datasheet/BendDialog.jsx` (açılış SVG — xətlər, bağlama, dartıb köçürmə/surət, zoom; 3D önbaxış). «Положение гиба» (`bend_pos`: center/inside/outside/bendOut, SolidWorks kimi). Fiqur datasında: `bends`, `bend_t`, `bend_r`, `bend_k`, `bend_pos`, `bend_base`.
 
 ## AI köməkçi
 - Prompt: `server/aiPrompt.mjs`. Action-ların yoxlanması və icrası: `src/lib/aiActions.js`. Server: `server/ai.mjs` (OpenAI-uyğun endpoint).
@@ -81,6 +82,7 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri administrator «AI модель» panelindəki «Список» ilə görür (`GET/POST /dxf/api/ai/models`); xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #38** (2026-12-03, canlıdadır): «Гибка» — xətlər üzrə 3D əymə radiusla (metal uzanır, sınmır), T/R/K, uclar/ortalar/mərkəzlər bağlanır, xətlər köçürülür/surətlənir, avto qutu xətləri, «Положение гиба» (SolidWorks kimi); xətt yalnız material daxilində.
 - **PR #37** (2026-12-03, canlıdadır): üçbucağın variantları (`src/lib/triangle.js` `solveTriangle`: bərabəryanlı, bərabərtərəfli, müxtəliftərəfli, ixtiyari — 6 kəmiyyətdən 3-ü qıfılla); deşiklər qırmızı kontur kimi, bütün rejimlərdə, «В углах (симметрично)», «От края / От центра».
 - **PR #36** (2026-12-03, canlıdadır): qutunun dərin yarığı bir kəsim xətti (en 0, DXF-də ayrıca LINE).
 - **PR #35** (2026-12-03, canlıdadır): kitab silinəndə donma düzəldi (siyahı yerində yenilənir); şip-pazda ata/ana silmək; deşiklər qövs boyunca, kontur boyu sürüşmə, siçanla dartmaq; içəri yumrulanma və faska (çərçivədə iç künclər ayrıca); «Звезда»; «Вырезать углы» (qutu, dərin yarıqlar); «Зубчатая рейка», «Шестерня»; «Свойства»-da fiqur parametrləri və qruplar.

@@ -5,7 +5,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush } from "lucide-react";
+import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -85,6 +85,7 @@ import AiAssistant from "@/components/datasheet/AiAssistant";
 import SheetTabs from "@/components/datasheet/SheetTabs";
 import StartShapes from "@/components/datasheet/StartShapes";
 import RibFormDialog from "@/components/datasheet/RibFormDialog";
+import BendDialog from "@/components/datasheet/BendDialog";
 import ToolHint from "@/components/datasheet/ToolHint";
 import BuiltinTemplateList from "@/components/datasheet/BuiltinTemplateList";
 import { applyActions, buildAiContext } from "@/lib/aiActions";
@@ -1227,6 +1228,9 @@ export default function DatasheetConstructor() {
 
   // «Заполнить» (модель и рисунок): панель с ролями «что» / «куда».
   const [nestOpen, setNestOpen] = useState(false);
+  // «Гибка (3D)»: окно с линиями гиба активной фигуры.
+  const [bendOpen, setBendOpen] = useState(false);
+  useEffect(() => { setBendOpen(false); }, [drawMode, currentSheetId]);
   const [nestRoles, setNestRoles] = useState({});
   const [nestCounts, setNestCounts] = useState({});
   const [nestGap, setNestGap] = useState(2);
@@ -3490,7 +3494,8 @@ export default function DatasheetConstructor() {
               <div className="grid grid-cols-2 gap-2 mt-2">
                 <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
                 <Button variant="outline" className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); if (nestOpen) setNestOpen(false); else { openNest(); setActiveTab(null); } }}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>
-                <Button variant="outline" className="col-span-2 gap-1.5" onClick={() => { setNestOpen(false); setCutPanelOpen(true); setActiveTab(null); }}><Paintbrush className="w-4 h-4" />{tr("Инструменты станка")}</Button>
+                <Button variant="outline" className="gap-1.5" onClick={() => { setNestOpen(false); setCutPanelOpen(true); setActiveTab(null); }}><Paintbrush className="w-4 h-4" />{tr("Инструменты станка")}</Button>
+                <Button variant="outline" className="gap-1.5" disabled={!figures[activeIndex]} onClick={() => { setBendOpen(true); setActiveTab(null); }}><FoldVertical className="w-4 h-4" />{tr("Гибка")}</Button>
               </div>
             </div>
             <MechanicalParameterForm
@@ -3657,6 +3662,7 @@ export default function DatasheetConstructor() {
           </DropdownMenu>
           {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); if (nestOpen) setNestOpen(false); else openNest(); }} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
           {!drawMode && <Button variant={cutPanelOpen ? "default" : "outline"} className="gap-1.5" onClick={() => { setNestOpen(false); setCutPanelOpen((v) => !v); }} title={tr("Инструменты станка для контуров и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
+          {!drawMode && <Button variant="outline" className="gap-1.5" disabled={!figures[activeIndex]} onClick={() => setBendOpen(true)} title={tr("Гибка (3D): линии гиба и согнутая деталь")}><FoldVertical className="w-4 h-4" />{tr("Гибка")}</Button>}
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
           {!drawMode && (
             <AddFigureMenu
@@ -4107,6 +4113,7 @@ export default function DatasheetConstructor() {
       />
     </div>
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} isAdmin={user?.role === "admin"} />
+    <BendDialog open={bendOpen && !!figures[activeIndex]} onOpenChange={setBendOpen} figure={figures[activeIndex] || null} onChange={(patch) => updateActiveData((prev) => ({ ...prev, ...patch }))} />
     <RibFormDialog workPlane={workPlane} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
     {isMobile && <AiAssistant openRef={aiOpenRef} getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
