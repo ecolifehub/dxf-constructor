@@ -28,7 +28,7 @@ await build({
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
       export * as dxft from '@/lib/dxfTemplates';
-      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide, cornerCutContour } from '@/lib/startShapes';
+      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide, cornerCutContour, shapeEditFields, rebuildShape } from '@/lib/startShapes';
       export { gearOutline, rackOutline } from '@/lib/gears';
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
@@ -703,6 +703,56 @@ test('künclərdən kəsik (qutu): düzbucaqlı A×B, tərəf üzrə dərin yar�
   const r = g.dxft.readTemplateDxf(g.buildDxf(gd.data));
   assert.equal(r.custom_contour.polygons[0].holes.length, 1, 'mərkəzi deşik');
   assert.ok(area(gd.data.custom_contour.polygons[0].outer) > Math.PI * 35 * 35);
+});
+
+test('faska çərçivədə: iç kontur da faskalı (susmaya görə eyni ölçü, dəyişilir); «Свойства»-da fiqur parametrləri', () => {
+  const rect = g.START_SHAPES.find((s) => s.id === 'rect');
+  const legs = (pts) => pts.map((p, i) => { const q = pts[(i + 1) % pts.length]; return Math.hypot(q.x - p.x, q.y - p.y); });
+  const fr = g.buildShape(rect, { length: 1000, height: 500 }, { fill: false, w: 50, chamfer: true, chamferSize: 30 });
+  const hole = fr.data.custom_contour.polygons[0].holes[0];
+  assert.equal(hole.length, 8, 'iç kontur — 8 künc (faskalı)');
+  assert.ok(legs(hole).some((l) => Math.abs(l - 30 * Math.SQRT2) < 1e-6), 'iç faska 30');
+  const own = g.buildShape(rect, { length: 1000, height: 500 }, { fill: false, w: 50, chamfer: true, chamferSize: 30, innerChamfer: 10 });
+  assert.ok(legs(own.data.custom_contour.polygons[0].holes[0]).some((l) => Math.abs(l - 10 * Math.SQRT2) < 1e-6));
+  const sharp = g.buildShape(rect, { length: 1000, height: 500 }, { fill: false, w: 50, chamfer: true, chamferSize: 30, innerChamfer: 0 });
+  assert.equal(sharp.data.custom_contour.polygons[0].holes[0].length, 4, '0 — iti künclər');
+  // «Свойства»: parametrlər görünür və dəyişəndə fiqur yenidən qurulur.
+  const data = { ...fr.data, extra_default: 1, model: fr.name, name: fr.name };
+  const f = g.shapeEditFields(data);
+  const byKey = Object.fromEntries(f.fields.map((x) => [x.key, x.value]));
+  assert.equal(byKey.chamferSize, 30);
+  assert.equal(byKey.innerChamfer, 30);
+  assert.equal(byKey.length, 1000);
+  const re = g.rebuildShape(data, { innerChamfer: 15 });
+  assert.ok(legs(re.data.custom_contour.polygons[0].holes[0]).some((l) => Math.abs(l - 15 * Math.SQRT2) < 1e-6));
+  assert.equal(g.shapeEditFields(re.data).fields.find((x) => x.key === 'innerChamfer').value, 15);
+  // Radius qoyulanda faska sönür; kontur başqa alətlə dəyişibsə — parametrlər yoxdur.
+  const rr = g.rebuildShape(data, { radius: 40 });
+  assert.equal(rr.data.rounded_corners, true);
+  const moved = { ...data, custom_contour: { polygons: [{ outer: data.custom_contour.polygons[0].outer.map((p) => ({ x: p.x * 2, y: p.y })), holes: [] }] } };
+  assert.equal(g.shapeEditFields(moved), null);
+  // Yumrulanmış çərçivə: iç radius susmaya görə R − W (parametrik), öz radiusu — qövslərlə kontur.
+  const rnd = g.buildShape(rect, { length: 1000, height: 500 }, { fill: false, w: 50, round: true, radius: 80 });
+  assert.equal(rnd.data.rounded_corners, true);
+  assert.equal(g.shapeEditFields(rnd.data).fields.find((x) => x.key === 'innerRadius').value, 30);
+  const rin = g.rebuildShape(rnd.data, { innerRadius: 60 });
+  const ih = rin.data.custom_contour.polygons[0].holes[0];
+  assert.ok(ih.some((p) => Number(p.bulge)), 'iç küncdə qövs');
+  assert.equal(g.shapeEditFields(rin.data).fields.find((x) => x.key === 'innerRadius').value, 60);
+  assert.equal(g.rebuildShape(rin.data, { radius: 100 }).data.rounded_corners, true, 'xarici radius dəyişəndə iç yenə avtomatik');
+  // İçəri yumrulanma (R<0) çərçivədə: iç kontur da içəri qövslü; 0 — iti.
+  const cc = g.buildShape(rect, { length: 1000, height: 500 }, { fill: false, w: 50, round: true, radius: -60 });
+  assert.equal(cc.data.custom_contour.polygons[0].holes[0].length, 8);
+  assert.equal(g.rebuildShape(cc.data, { innerRadius: 0 }).data.custom_contour.polygons[0].holes[0].length, 4);
+  // Ulduz çərçivə faska ilə: iç kontur da faskalı.
+  const st = g.buildShape(g.START_SHAPES.find((s) => s.id === 'star'), { n: 5, d: 800, di: 400 }, { fill: false, w: 40, chamfer: true, chamferSize: 20 });
+  assert.equal(st.data.custom_contour.polygons[0].holes[0].length, 20);
+  // Qutu və dişli çarx parametrləri də.
+  const box = g.buildShape(rect, { length: 400, height: 300 }, { cornerCut: true, cutA: 50, cutB: 40, relief: [5, 0, 0, 0] });
+  assert.deepEqual(g.shapeEditFields(box.data).fields.filter((x) => /cut|rel0/.test(x.key)).map((x) => x.value), [50, 40, 5]);
+  const gear = g.buildShape(g.START_SHAPES.find((s) => s.id === 'gear'), { m: 4, z: 20, angle: 20, bore: 10 }, {});
+  const g2 = g.rebuildShape(gear.data, { z: 30 });
+  assert.match(g2.name, /z30/);
 });
 
 test('kitab faylı: yazılır və geri oxunur, yad fayl rədd edilir', () => {

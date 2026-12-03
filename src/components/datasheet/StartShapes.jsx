@@ -82,6 +82,8 @@ function SizeForm({ shape, onCreate, onBack }) {
     // Минус — скругление внутрь (у многоугольников; у усечённого круга — только наружу).
     ...(canRound && opts.round ? [{ k: "radius", label: canChamfer ? "Радиус углов (− внутрь)" : "Радиус углов", o: canChamfer ? { min: -100000, nonZero: true } : {}, opt: true }] : []),
     ...(canChamfer && opts.chamfer ? [{ k: "chamferSize", label: "Скос, мм", o: {}, opt: true }] : []),
+    // Рамка со скосом: скос внутреннего контура — по умолчанию как снаружи, можно изменить (0 — острые).
+    ...(canChamfer && opts.chamfer && shape.canFrame && !opts.fill ? [{ k: "innerChamfer", label: "Скос внутри, мм", o: { min: 0 }, opt: true }] : []),
   ];
   useEffect(() => {
     refs.current[rows[0].k]?.focus();
@@ -89,6 +91,8 @@ function SizeForm({ shape, onCreate, onBack }) {
    
   }, []);
   const num = evalNumber;
+  // Поле со значением: внутренний скос, пока его не трогали, повторяет наружный.
+  const shown = (r) => (r.opt ? (r.k === "innerChamfer" && opts.innerChamfer == null ? opts.chamferSize : opts[r.k]) : values[r.k]);
   const submit = () => {
     const nums = {};
     for (const r of rows) {
@@ -100,7 +104,7 @@ function SizeForm({ shape, onCreate, onBack }) {
         }
         continue;
       }
-      const v = num(r.opt ? opts[r.k] : values[r.k]);
+      const v = num(shown(r));
       const min = r.o.min ?? 0.1, max = r.o.max ?? 100000;
       if (!Number.isFinite(v) || v < min || v > max || (r.o.nonZero && Math.abs(v) < 0.1) || (r.o.integer && !Number.isInteger(v))) {
         setError(r.o.integer ? tr("Целое число от {0} до {1}", min, max) : tr("Введите положительное число"));
@@ -109,7 +113,7 @@ function SizeForm({ shape, onCreate, onBack }) {
       }
       nums[r.k] = v;
     }
-    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, chamfer: canChamfer && opts.chamfer, chamferSize: nums.chamferSize, cornerCut: cutOn, cutA: nums.cutA, cutB: nums.cutB, slot: nums.slot, relief: [nums.rel0, nums.rel1, nums.rel2, nums.rel3], starTips: !!shape.star && opts.starTips, trunc: opts.trunc, part: opts.part, cap: false, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
+    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, chamfer: canChamfer && opts.chamfer, chamferSize: nums.chamferSize, innerChamfer: opts.innerChamfer == null ? null : nums.innerChamfer, cornerCut: cutOn, cutA: nums.cutA, cutB: nums.cutB, slot: nums.slot, relief: [nums.rel0, nums.rel1, nums.rel2, nums.rel3], starTips: !!shape.star && opts.starTips, trunc: opts.trunc, part: opts.part, cap: false, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
     onCreate(data, name);
   };
   const focusNext = (i) => {
@@ -156,7 +160,7 @@ function SizeForm({ shape, onCreate, onBack }) {
           <span className="flex items-center gap-1">
             <input
               ref={(el) => { refs.current[r.k] = el; }}
-              value={r.opt ? opts[r.k] : values[r.k]}
+              value={shown(r)}
               inputMode={r.text ? "text" : "decimal"}
               onChange={(e) => {
                 if (r.opt) setOpts({ ...opts, [r.k]: e.target.value });

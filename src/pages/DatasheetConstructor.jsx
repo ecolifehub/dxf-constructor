@@ -55,6 +55,7 @@ import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { figureLinkObjects, syncLinkedFigures, figureAsCustom, PARAM_ROUNDING } from '@/lib/dxfLink';
 import { objectsInfo } from '@/lib/objectInfo';
 import { figureFillState, setFigureFill } from '@/lib/figureFill';
+import { shapeEditFields, rebuildShape } from '@/lib/startShapes';
 import { computeFigureExport } from '@/lib/figureExport';
 import PropertiesPanel from '@/components/datasheet/PropertiesPanel';
 import { scaleObjects as scaleDrawObjects } from '@/lib/drawAlign';
@@ -3123,6 +3124,22 @@ export default function DatasheetConstructor() {
     const oneIdx = one ? idxs[0] : -1;
     const info = figs.length ? objectsInfo(figureLinkObjects(figs)) : null;
     const es = one ? { ...DEFAULT_EXPORT_STATE, ...(one.exportState || {}) } : null;
+    // Фигура из меню фигур: её параметры (скос, внутренний скос, вырезы, зубья…).
+    const oneShape = one ? shapeEditFields(one.data) : null;
+    const applyShapePatch = (patch) => {
+      const res = rebuildShape(one.data, patch);
+      if (!res || !res.data) return false;
+      // Название — новое, если его не меняли вручную.
+      const cur = one.data.model || one.data.name;
+      const nm = !cur || cur === one.data.shape_src?.name ? res.name : cur;
+      setFigures((prev) => prev.map((f) => {
+        if (f.id !== one.id) return f;
+        const base = { ...f.data };
+        for (const k of one.data.shape_src?.keys || []) delete base[k];
+        return { ...f, data: { ...base, ...res.data, model: nm, name: nm } };
+      }));
+      return true;
+    };
     // Масштаб фигур вокруг общего центра: контур — точками (дуги остаются дугами).
     const scaleFigures = (k) => {
       if (!info || !(k > 0)) return;
@@ -3140,13 +3157,18 @@ export default function DatasheetConstructor() {
         onRotate={one ? (deg) => updateTransform(oneIdx, { angle: deg }) : null}
         onMove={(dx, dy) => { const ids = new Set(figs.map((f) => f.id)); setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } } : f))); }}
         onScale={scaleFigures}
+        shape={oneShape}
+        onShape={oneShape ? (patch) => applyShapePatch(patch) : null}
         fill={one && figureFillState(one.data).supported ? figureFillState(one.data) : null}
         onFill={(filled, w) => {
+          if (oneShape && applyShapePatch({ fill: filled, w })) return;
           const res = setFigureFill(one.data, filled, w);
           if (res.error) { notify(res.error === "too_wide" ? tr("Рамка шире фигуры — уменьшите W.") : tr("Для этой фигуры заливка не меняется."), "error"); return; }
           setFigures((prev) => prev.map((f) => (f.id === one.id ? { ...f, data: res.data } : f)));
         }}
         onFillet={(r) => {
+          // Фигура из меню — перестраивается со своим радиусом (минус — внутрь).
+          if (oneShape && oneShape.round != null && applyShapePatch({ radius: r })) return;
           // Параметрическая фигура — её «Скругление углов»; произвольный контур — дугами в углах.
           const ids = new Set(figs.map((f) => f.id));
           const ring = (pts) => (r > 0 ? filletAll(pts, true, r) : unfilletAll(pts, true));

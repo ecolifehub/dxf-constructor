@@ -165,7 +165,7 @@ export const START_SHAPE_SPECS = [
   },
 ];
 
-export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, chamfer: false, chamferSize: 30, starTips: false, cornerCut: false, cutA: 100, cutB: 100, slot: 1, relief: [0, 0, 0, 0], trunc: false, part: "1/2", cap: false, inscribe: false, cd: 800 };
+export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, chamfer: false, chamferSize: 30, starTips: false, innerChamfer: null, innerRadius: null, cornerCut: false, cutA: 100, cutB: 100, slot: 1, relief: [0, 0, 0, 0], trunc: false, part: "1/2", cap: false, inscribe: false, cd: 800 };
 
 // Вырезы по углам четырёхугольника (развёртка коробки): у каждого угла
 // вырезается прямоугольник cutA (вдоль горизонтальных сторон) × cutB (вдоль
@@ -335,10 +335,129 @@ export function truncatedCircle(R, sweepDeg, w = 0, round = 0) {
   return data(half ? out : filletVertex(out, true, 0, r) || out);
 }
 
+// Скос внутреннего контура рамки: null/пусто — как снаружи.
+const innerChamferOf = (o) => {
+  const v = o.innerChamfer;
+  return v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? Number(o.chamferSize) || 0 : Math.max(0, Number(v));
+};
+
+// Радиус углов внутреннего контура рамки: null — авто (скругление наружу —
+// R − W, концентрично; внутрь — тот же радиус).
+const innerRadiusOf = (o, w) => {
+  const v = o.innerRadius;
+  if (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v))) return Number(v);
+  const R = Number(o.radius) || 0;
+  return R > 0 ? Math.max(0, Math.round((R - w) * 1000) / 1000) : R;
+};
+
+// Углы контура по значению: "chamfer" size>0 — скос; "radius" >0 —
+// скругление дугами, <0 — внутрь, 0 — острые. which — какие вершины.
+function shapeCorners(pts, kind, v, which = () => true) {
+  if (kind === "chamfer") return v > 0 ? cornerContour(pts, "chamfer", v, which) : pts;
+  if (v < 0) return cornerContour(pts, "concave", -v, which);
+  if (v > 0) {
+    let out = pts;
+    for (let i = pts.length - 1; i >= 0; i--) if (which(i)) out = filletVertex(out, true, i, v) || out;
+    return out;
+  }
+  return pts;
+}
+
+// Рамка: внешний контур custom (уже с углами), внутренний — острый контур
+// sharpPts, сдвинутый внутрь на w, со своими углами (kind, v).
+function cornerFrame(custom, sharpPts, w, kind, v, which = () => true) {
+  const sharp = setFigureFill(customData(sharpPts.map((p) => ({ x: p.x, y: p.y }))), false, w);
+  const hole = sharp.data?.custom_contour?.polygons?.[0]?.holes?.[0];
+  if (!hole) return setFigureFill(custom, false, w);
+  const sel = hole.length === sharpPts.length ? which : () => true;
+  return { data: { ...custom, filled: false, frame_width_mm: w, custom_contour: { polygons: [{ outer: custom.custom_contour.polygons[0].outer, holes: [shapeCorners(hole, kind, v, sel)] }] } } };
+}
+
+// Источник фигуры: из чего построена (меню фигур) — для правки в «Свойствах».
+// sig — подпись геометрии: контур изменили другим инструментом — источник
+// больше не действует, и «Свойства» не перестроят фигуру по старым параметрам.
+// Подпись — только по полям, которые построила фигура (keys): при добавлении
+// фигуры на лист в данные дописываются поля по умолчанию, они не в счёт.
+export function shapeSig(data, keys) {
+  const str = JSON.stringify((keys || []).map((k) => [k, data[k] ?? null]));
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+  return h.toString(36) + str.length.toString(36);
+}
+
+export function shapeSource(data) {
+  const src = data && data.shape_src;
+  if (!src || !Array.isArray(src.keys) || src.sig !== shapeSig(data, src.keys)) return null;
+  const spec = START_SHAPE_SPECS.find((s) => s.id === src.id);
+  return spec ? { spec, values: src.values || {}, opts: src.opts || {} } : null;
+}
+
+// Перестроить фигуру с изменёнными размерами/вариантами. → { data, name } | null
+export function rebuildShape(data, patch = {}) {
+  const src = shapeSource(data);
+  if (!src) return null;
+  const values = { ...src.values }, opts = { ...src.opts };
+  for (const [k, v] of Object.entries(patch)) {
+    if (src.spec.fields.some(([f]) => f === k)) values[k] = v; else opts[k] = v;
+  }
+  // Наружный угол изменили — внутренний снова считается автоматически.
+  if ("radius" in patch && !("innerRadius" in patch)) opts.innerRadius = null;
+  if ("chamferSize" in patch && !("innerChamfer" in patch)) opts.innerChamfer = null;
+  if ("radius" in patch) { opts.round = Number(patch.radius) !== 0; if (opts.round) { opts.chamfer = false; opts.cornerCut = false; } }
+  if ("chamferSize" in patch) { opts.chamfer = Number(patch.chamferSize) > 0; if (opts.chamfer) { opts.round = false; opts.cornerCut = false; } }
+  const relief = [0, 1, 2, 3].map((i) => (`rel${i}` in patch ? Number(patch[`rel${i}`]) || 0 : (opts.relief || [])[i] || 0));
+  opts.relief = relief;
+  for (let i = 0; i < 4; i++) delete opts[`rel${i}`];
+  return buildShape(src.spec, values, opts);
+}
+
+// Поля «Параметры фигуры» в «Свойствах»: размеры фигуры и включённые варианты.
+export function shapeEditFields(data) {
+  const src = shapeSource(data);
+  if (!src) return null;
+  const { spec, values, opts } = src;
+  const o = { ...DEFAULT_SHAPE_OPTIONS, ...opts };
+  const fields = spec.fields
+    .filter(([k]) => !(spec.canInscribe && o.inscribe && k === "side"))
+    .map(([k, label, , f = {}]) => ({ key: k, label, value: values[k], integer: !!f.integer, allowZero: (f.min ?? 0.1) <= 0, unit: k === "n" || k === "z" || k === "m" ? "" : k === "angle" ? "°" : "мм" }));
+  if (spec.canInscribe && o.inscribe) fields.push({ key: "cd", label: "Диаметр окружности", value: o.cd, unit: "мм" });
+  if (o.cornerCut && canCornerCut(spec, values)) {
+    fields.push(
+      { key: "cutA", label: "Вырез по длине", value: o.cutA, unit: "мм", allowZero: true },
+      { key: "cutB", label: "Вырез по высоте", value: o.cutB, unit: "мм", allowZero: true },
+      ...["низ", "право", "верх", "лево"].map((side, i) => ({ key: `rel${i}`, label: `Прорезь глубже: ${side}`, value: (o.relief || [])[i] || 0, unit: "мм", allowZero: true })),
+      { key: "slot", label: "Ширина прорези", value: o.slot, unit: "мм", allowZero: true },
+    );
+  }
+  const frame = spec.canFrame && !o.fill && Number(o.w) > 0;
+  if (spec.canRound && !o.cornerCut && o.round && Number(o.radius) !== 0 && frame) {
+    fields.push({ key: "innerRadius", label: "Радиус внутри (− внутрь)", value: innerRadiusOf(o, Number(o.w)), unit: "мм", allowZero: true, signed: true });
+  }
+  if (spec.canRound && !o.cornerCut) {
+    if (o.chamfer) {
+      fields.push({ key: "chamferSize", label: "Скос углов", value: o.chamferSize, unit: "мм", allowZero: true });
+      if (frame) fields.push({ key: "innerChamfer", label: "Скос внутри", value: innerChamferOf(o), unit: "мм", allowZero: true });
+    } else {
+      fields.push({ key: "chamferSize", label: "Скос углов", value: 0, unit: "мм", allowZero: true });
+    }
+  }
+  return { title: spec.label, fields, round: spec.canRound && !o.cornerCut ? (o.round ? Number(o.radius) || 0 : 0) : null, star: !!spec.star };
+}
+
 export const canCornerCut = (spec, values) => (typeof spec.canCornerCut === "function" ? spec.canCornerCut(values || {}) : !!spec.canCornerCut);
 
 // Данные фигуры и название с вариантами: { fill, w, round, radius }.
 export function buildShape(spec, values, options = {}) {
+  const res = buildShapeRaw(spec, values, options);
+  if (!res || !res.data) return res;
+  const data = { ...res.data };
+  delete data.shape_src;
+  const keys = Object.keys(data).filter((k) => k !== "name" && k !== "model").sort();
+  data.shape_src = { id: spec.id, values: { ...values }, opts: { ...options }, keys, sig: shapeSig(data, keys), name: res.name };
+  return { ...res, data };
+}
+
+function buildShapeRaw(spec, values, options = {}) {
   const o = { ...DEFAULT_SHAPE_OPTIONS, ...options };
   // Многоугольник, вписанный в окружность: сторона из диаметра (сама окружность не создаётся).
   if (spec.canInscribe && o.inscribe && Number(o.cd) > 0) {
@@ -378,7 +497,12 @@ export function buildShape(spec, values, options = {}) {
     }
     if ((o.round || o.chamfer) && o.starTips) name += ` (${tr("вершины")})`;
     let custom = { ...data, custom_contour: { polygons: [{ outer: pts, holes: [] }] } };
-    if (!o.fill && o.w > 0) {
+    const starInner = o.chamfer && Number(o.chamferSize) > 0 ? ["chamfer", innerChamferOf(o)] : o.round && R !== 0 && o.innerRadius != null ? ["radius", innerRadiusOf(o, o.w)] : null;
+    if (!o.fill && o.w > 0 && starInner) {
+      const w = Math.max(0.5, o.w);
+      const res = cornerFrame(custom, data.custom_contour.polygons[0].outer, w, starInner[0], starInner[1], which);
+      if (res.data) { custom = res.data; name += ` ${tr("рамка")} ${o.w}`; }
+    } else if (!o.fill && o.w > 0) {
       const w = Math.max(0.5, o.w);
       let res = setFigureFill(custom, false, w);
       // Рамка шире радиуса скругления: внутренний контур — от острой звезды
@@ -394,18 +518,27 @@ export function buildShape(spec, values, options = {}) {
   // Скос углов или скругление внутрь (отрицательный радиус): произвольный
   // контур с дугами; рамка — внутренний контур на W (setFigureFill).
   const trunc = spec.canTrunc && o.trunc;
+  const frameOn = spec.canFrame && !o.fill && o.w > 0;
+  const wFrame = Math.max(0.5, Math.min(Number(o.w) || 0, limit));
+  // Свой радиус внутреннего контура (не R − W) — контур строится дугами.
+  const ownInnerR = frameOn && o.round && Number(o.radius) > 0 && o.innerRadius != null && o.innerRadius !== ""
+    && Math.abs(Number(o.innerRadius) - Math.max(0, Number(o.radius) - wFrame)) > 1e-6;
   const cornerMode = !trunc && spec.canRound
-    ? (o.chamfer && Number(o.chamferSize) > 0 ? "chamfer" : o.round && Number(o.radius) < 0 ? "concave" : null)
+    ? (o.chamfer && Number(o.chamferSize) > 0 ? "chamfer" : o.round && Number(o.radius) < 0 ? "concave" : ownInnerR ? "round" : null)
     : null;
   if (cornerMode) {
     const outer = (getContours(data) || []).find((c) => c.role === "outer" && c.closed !== false);
     if (outer && outer.points?.length >= 3) {
-      const size = cornerMode === "chamfer" ? Number(o.chamferSize) : Math.abs(Number(o.radius));
-      const pts = cornerContour(outer.points, cornerMode, size);
-      let custom = { construction_type: "custom", custom_contour: { polygons: [{ outer: pts, holes: [] }] }, side_lengths: [], angles: [], filled: true, width_mm: 0 };
-      name += cornerMode === "chamfer" ? ` ${tr("скос")} ${o.chamferSize}` : ` R−${size}`;
-      if (spec.canFrame && !o.fill && o.w > 0) {
-        const res = setFigureFill(custom, false, Math.max(0.5, Math.min(o.w, limit)));
+      const kind = cornerMode === "chamfer" ? "chamfer" : "radius";
+      const size = cornerMode === "chamfer" ? Number(o.chamferSize) : cornerMode === "round" ? Math.min(Number(o.radius), limit) : Number(o.radius);
+      const pts = shapeCorners(outer.points, kind, size);
+      let custom = customData(pts);
+      name += cornerMode === "chamfer" ? ` ${tr("скос")} ${o.chamferSize}` : cornerMode === "round" ? ` R${o.radius}` : ` R−${-size}`;
+      if (frameOn) {
+        // Внутренний контур — от острого контура на W, со своими углами
+        // (скос — как снаружи, радиус — R − W, внутрь — тот же; можно изменить).
+        const v = kind === "chamfer" ? innerChamferOf(o) : innerRadiusOf(o, wFrame);
+        const res = cornerFrame(custom, outer.points, wFrame, kind, v);
         if (res.data) { custom = res.data; name += ` ${tr("рамка")} ${o.w}`; }
       }
       return { data: custom, name };
