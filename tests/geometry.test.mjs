@@ -1402,6 +1402,9 @@ test('deşiklər: künclərdə simmetrik və mərkəzdən', () => {
   const cc = g.generateHoles(ci, g.holeParams({ ...base, holeCorners: false, holeFrom: 'center', edgeOffset: 200, holeMode: 'count', holeCount: 6 }));
   assert.equal(cc.length, 6);
   assert.ok(cc.every((h) => Math.abs(Math.hypot(h.cx, h.cy) - 200) < 1e-6));
+  // Əlavə sıra da mərkəzdən: dairədə radius 100.
+  const c2 = g.generateHoles(ci, g.holeParams({ ...base, holeCorners: false, holeFrom: 'center', edgeOffset: 200, holeMode: 'count', holeCount: 6, holeRows: [{ from: 'center', edgeOffset: 100, mode: 'count', count: 4, diameter: 10 }] }));
+  assert.equal(c2.filter((h) => Math.abs(Math.hypot(h.cx, h.cy) - 100) < 1e-6).length, 4);
   const rc = g.generateHoles(rect, g.holeParams({ ...base, holeFrom: 'center', edgeOffset: 100 }));
   assert.ok(has(rc, -150, -100) && has(rc, 150, 100));
   assert.ok(rc.every((h) => Math.min(Math.abs(Math.abs(h.cy) - 100), Math.abs(Math.abs(h.cx) - 150)) < 1e-6));
@@ -1491,4 +1494,127 @@ test('əymə: xətt yalnız material daxilində, təkrar xətt, zonanın mövqey
   assert.ok(near(wall('inside'), 100), String(wall('inside')));
   assert.ok(near(wall('outside'), 102), String(wall('outside')));
   assert.ok(near(wall('bendOut'), 104), String(wall('bendOut')));
+});
+
+test('əymə: iki nöqtə ilə xətt olduğu kimi qalır, əymə yalnız metal üzərindəki hissədə', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const B = g.bend;
+  const near = (a, b, e = 1e-3) => Math.abs(a - b) < e;
+  const box = g.buildShape(spec('rect'), { length: 1000, height: 700 }, { fill: true, cornerCut: true, cutA: 210, cutB: 200, slot: 0, relief: [0, 0, 0, 0] }).data;
+  const RB = B.bendRegions(box);
+  // Kəsiklərin xarici küncləri arasında (−290, 350) → (−290, −350): metal üzərində yalnız −150…150.
+  const l = { a: { x: -290, y: 350 }, b: { x: -290, y: -350 }, angle: 90 };
+  const cuts = B.bendCuts(RB, l);
+  assert.equal(cuts.length, 1);
+  assert.ok(near(Math.max(cuts[0].a.y, cuts[0].b.y), 150) && near(Math.min(cuts[0].a.y, cuts[0].b.y), -150), JSON.stringify(cuts));
+  const m = B.foldModel(RB, [l], { t: 10, r: 10 });
+  assert.equal(m.faces.length, 2);
+  assert.deepEqual(m.unused, []);
+  const bend = m.faces.find((f) => f.own).own;
+  assert.ok(near(bend.L, 300));
+  // Qısa xətt (metalın içində) kənarlara qədər əyir.
+  assert.ok(near(B.foldModel(RB, [{ a: { x: -290, y: 50 }, b: { x: -290, y: -50 }, angle: 90 }], {}).faces.find((f) => f.own).own.L, 300));
+  // Yalnız kəsik üzərində — metal yoxdur.
+  assert.equal(B.bendCuts(RB, { a: { x: -400, y: 250 }, b: { x: -400, y: 340 } }).length, 0);
+});
+
+test('əymə: eni 0 olan yarıq (kəsim xətti) metal sayılmır', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const B = g.bend;
+  const box = g.buildShape(spec('rect'), { length: 1000, height: 700 }, { fill: true, cornerCut: true, cutA: 200, cutB: 200, slot: 0, relief: [50, 50, 50, 50] }).data;
+  const R = B.bendRegions(box);
+  assert.equal(R[0].slits.length, 8);
+  const lines = B.autoBendLines(R);
+  assert.equal(lines.length, 4);
+  const v = lines.find((l) => Math.abs(l.a.x + 300) < 1e-6 && Math.abs(l.b.x + 300) < 1e-6);
+  const c = B.bendCuts(R, v);
+  assert.equal(c.length, 1);
+  assert.deepEqual(c[0].gaps.map((gp) => gp.map((x) => Math.round(x))), [[0, 50], [250, 300]]);
+  assert.equal(c[0].parts.length, 1);
+  const m = B.foldModel(R, lines.map((l) => ({ ...l, angle: 90 })), { t: 3, r: 3 });
+  assert.equal(m.faces.length, 5);
+  assert.deepEqual(m.errors, []);
+  // Yarıq boyunca çəkilmiş xətt — əymə yoxdur.
+  assert.equal(B.bendCuts(R, { a: { x: -300, y: -150 }, b: { x: -300, y: -100 } }).length, 0);
+});
+
+test('əymə: küncdən çıxan yarıq qonşu əymə xəttini yarığın ucuna aparır', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const B = g.bend;
+  const near = (a, b, e = 1e-3) => Math.abs(a - b) < e;
+  // Yarıqlar yalnız aşağı/yuxarı qatlama xətti boyunca (50 mm).
+  const box = g.buildShape(spec('rect'), { length: 1000, height: 700 }, { fill: true, cornerCut: true, cutA: 200, cutB: 200, slot: 0, relief: [50, 0, 50, 0] }).data;
+  const R = B.bendRegions(box);
+  const lines = B.autoBendLines(R);
+  const xs = lines.filter((l) => near(l.a.x, l.b.x)).map((l) => Math.round(l.a.x)).sort((a, b) => a - b);
+  assert.deepEqual(xs, [-250, 250]);
+  const hs = lines.filter((l) => near(l.a.y, l.b.y));
+  assert.ok(hs.every((l) => near(Math.abs(l.a.x - l.b.x), 600)));
+  // Əl ilə şaquli xətt x = −250: yarıqların ucları arasında, aşağı flansa keçmir.
+  const c = B.clipLineAt(R, { x: -250, y: 0 }, { x: 0, y: 1 });
+  assert.ok(near(Math.min(c.a.y, c.b.y), -150) && near(Math.max(c.a.y, c.b.y), 150), JSON.stringify(c));
+  const m = B.foldModel(R, lines.map((l) => ({ ...l, angle: 90 })), { t: 3, r: 3, pos: 'inside' });
+  assert.equal(m.faces.length, 5);
+  assert.deepEqual(m.errors, []);
+  const b = B.foldedBounds(m, 1);
+  assert.ok(near(b.maxX - b.minX, 600, 0.01) && near(b.maxY - b.minY, 300, 0.01), JSON.stringify(b));
+});
+
+test('deşiklər: mərkəzdən 0 — bir deşik mərkəzdə, say rejimində sıra simmetrik', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const shapes = [
+    g.buildShape(spec('circle'), { d: 600 }, { fill: true }).data,
+    g.buildShape(spec('rect'), { length: 400, height: 300 }, { fill: true }).data,
+    g.buildShape(spec('triangle'), { base: 400, height: 300 }, { fill: true }).data,
+  ];
+  const base = { addHoles: true, holeMode: 'count', holeCount: 1, diameter: 60, step: 50, edgeOffset: 0, holeFrom: 'center' };
+  for (const d of shapes) {
+    const h = g.generateHoles(d, g.holeParams(base));
+    assert.equal(h.length, 1);
+    assert.ok(Math.abs(h[0].cx) < 1e-6 && Math.abs(h[0].cy) < 1e-6 && h[0].r === 30);
+  }
+  // Düzbucaqlı, mərkəzdən 60, say 3/4/6: hamısı qoyulur, X oxuna görə güzgü simmetrik.
+  const rect = shapes[1];
+  for (const n of [3, 4, 6]) {
+    const hs = g.generateHoles(rect, g.holeParams({ ...base, holeCount: n, edgeOffset: 60, diameter: 20 }));
+    assert.equal(hs.length, n, 'say ' + n);
+    assert.ok(hs.every((h) => hs.some((o) => Math.abs(o.cx + h.cx) < 1e-6 && Math.abs(o.cy - h.cy) < 1e-6)), 'simmetrik ' + n);
+  }
+  // Əsas sıra kənardan + əlavə sıralar mərkəzdən 0 və 80.
+  const all = g.generateHoles(rect, g.holeParams({ ...base, holeFrom: 'edge', holeCount: 4, edgeOffset: 30, diameter: 20, holeRows: [{ from: 'center', edgeOffset: 0, mode: 'count', count: 1, diameter: 30 }, { from: 'center', edgeOffset: 80, mode: 'count', count: 4, diameter: 20 }] }));
+  assert.equal(all.length, 9);
+  assert.ok(all.some((h) => h.r === 15 && Math.abs(h.cx) < 1e-6 && Math.abs(h.cy) < 1e-6));
+  assert.ok(all.some((h) => Math.abs(h.cx) < 1e-6 && Math.abs(h.cy + 120) < 1e-6), 'əsas sıra aşağının ortasından');
+});
+
+test('əymə: dar yarıq (en ≤ 3 mm) oxu üzrə kəsim xətti sayılır', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const B = g.bend;
+  const box = g.buildShape(spec('rect'), { length: 1000, height: 700 }, { fill: true, cornerCut: true, cutA: 200, cutB: 200, slot: 0.5, relief: [10, 10, 10, 10] }).data;
+  const R = B.bendRegions(box);
+  assert.equal(R[0].slits.length, 8);
+  const auto = B.autoBendLines(R);
+  assert.equal(auto.length, 4);
+  const m = B.foldModel(R, auto.map((l) => ({ ...l, angle: 90 })), { t: 1, r: 1 });
+  assert.equal(m.faces.length, 5);
+  assert.deepEqual(m.errors, []);
+  // Əl ilə: yarığın ucunda şaquli (x = −290) və yarığın kənarı ilə üfüqi (y = −150,5).
+  const lines = [{ id: 'a', a: { x: -290, y: -150 }, b: { x: -290, y: 150 }, angle: 90 }, { id: 'b', a: { x: -290, y: -150.5 }, b: { x: 290, y: -150.5 }, angle: 90 }];
+  const mm = B.foldModel(R, lines, { t: 1, r: 1, pos: 'bendOut' });
+  assert.equal(mm.faces.length, 3);
+  assert.deepEqual(mm.errors, []);
+  assert.deepEqual(mm.unused, []);
+});
+
+test('deşiklər: mərkəzdən sıra yalnız metal üzərində (dairə, halqa)', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const es = (d) => ({ addHoles: true, holeMode: 'count', holeCount: 1, diameter: 60, edgeOffset: 0, holeFrom: 'center', step: 50, holeRows: [{ from: 'center', edgeOffset: d, mode: 'count', count: 10, diameter: 10 }] });
+  const disc = (d) => g.buildShape(spec('circle'), { d }, { fill: true }).data;
+  const ring = (d) => g.buildShape(spec('circle'), { d, w: 20 }, { fill: false, w: 20 }).data;
+  // Ø200, radius 100 — sıra kənarda, yerləşmir; Ø210 — 10 deşik.
+  assert.equal(g.generateHoles(disc(200), g.holeParams(es(100))).length, 1);
+  assert.equal(g.generateHoles(disc(210), g.holeParams(es(100))).length, 11);
+  // Halqa Ø300, W 20: mərkəz və radius 100 boşluqdadır — heç nə; radius 140 — metalda.
+  assert.equal(g.generateHoles(ring(300), g.holeParams(es(100))).length, 0);
+  assert.equal(g.generateHoles(ring(300), g.holeParams(es(140))).length, 10);
 });

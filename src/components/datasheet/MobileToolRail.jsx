@@ -143,7 +143,7 @@ export function MobileToolPanel({
           </div>
         )}
         {activeTool === "holes" && (
-          <HoleSettings es={es} set={set} split={!!(es.split && splittable)} idPrefix="rail-holes" small />
+          <HoleSettings es={es} set={set} data={data} split={!!(es.split && splittable)} idPrefix="rail-holes" small />
         )}
         {activeTool === "split" && (
           <div className="space-y-1.5">

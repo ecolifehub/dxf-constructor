@@ -304,7 +304,7 @@ export function holeParams(es) {
     corners: !!es.holeCorners, fromCenter: es.holeFrom === "center",
     rows: (Array.isArray(es.holeRows) ? es.holeRows : []).map((r) => ({
       edgeOffset: n(r.edgeOffset), step: n(r.step), diameter: n(r.diameter) || n(es.diameter),
-      side: "outer", count: cnt(r.mode, r.count), shift: n(r.shift),
+      side: "outer", count: cnt(r.mode, r.count), shift: n(r.shift), fromCenter: r.from === "center",
     })),
     edits: es.holeEdits || null,
   };
@@ -337,6 +337,42 @@ export function generateHoles(data, params) {
   return holes;
 }
 
+// Точка в вырезе (пустая середина рамки, кольца и т. п.)?
+function inCutout(data, p) {
+  const inPoly = (pts) => {
+    let c = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const a = pts[i], b = pts[j];
+      if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+    }
+    return c;
+  };
+  if (data.construction_type === "custom") {
+    return (data.custom_contour?.polygons || []).some((reg) => (reg.holes || []).some((h) => h?.length >= 3 && inPoly(tessellateContour(h, 0.5))));
+  }
+  let cs = [];
+  try { cs = getContours(data); } catch { cs = []; }
+  return cs.some((c) => c.role === "inner" && (c.kind === "circle" ? Math.hypot(p.x - c.cx, p.y - c.cy) < c.r : c.points?.length >= 3 && inPoly(c.points)));
+}
+
+// Центр габарита внешних контуров фигуры.
+function figureCenter(data) {
+  let pts = [];
+  if (data.construction_type === "custom") {
+    for (const reg of data.custom_contour?.polygons || []) pts.push(...tessellateContour(reg.outer || [], 0.5));
+  } else {
+    let cs = [];
+    try { cs = getContours(data); } catch { cs = []; }
+    for (const c of cs) {
+      if (c.kind === "circle") pts.push({ x: c.cx - c.r, y: c.cy - c.r }, { x: c.cx + c.r, y: c.cy + c.r });
+      else if (c.role !== "inner" && c.points?.length) pts.push(...c.points);
+    }
+  }
+  if (!pts.length) return null;
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+}
+
 // Один ряд отверстий.
 // edgeOffset — перпендикулярный отступ от контура (от края материала внутрь).
 // step — шаг между отверстиями вдоль пути; count > 0 — ровно столько на контур.
@@ -344,6 +380,12 @@ export function generateHoles(data, params) {
 // (у ленты: внешний — первый край, внутренний — второй).
 function generateRow(data, params) {
   const want = (role) => !params.side || params.side === "both" || params.side === role;
+  // «От центра» = 0 — одно отверстие в центре фигуры (центр габарита внешнего контура).
+  if (params.fromCenter && !(Number(params.edgeOffset) > 0) && Number(params.diameter) > 0
+    && !["linear", "snake", "zigzag", "double_sided"].includes(data.construction_type || "linear")) {
+    const c = figureCenter(data);
+    return c && !inCutout(data, c) ? [{ cx: c.x, cy: c.y, r: Number(params.diameter) / 2 }] : [];
+  }
   if (data.construction_type === 'custom') return customContourHoles(data.custom_contour, { ...params, want });
   const { edgeOffset, step, diameter } = params;
   const count = Math.max(0, Math.round(Number(params.count) || 0));
@@ -356,14 +398,18 @@ function generateRow(data, params) {
 
   // «В углах» / «От центра»: контур фигуры как набор колец с дугами — та же
   // расстановка, что у произвольного контура.
-  if ((params.corners || params.fromCenter) && !["linear", "snake", "zigzag", "double_sided"].includes(type)) {
+  // По количеству — тоже по контуру с дугами: ряд симметричен (от середины низа).
+  const fullCircle = (type === "circle" || type === "ring") && !data.circle_truncated;
+  if ((params.corners || params.fromCenter || (count > 0 && !fullCircle)) && !["linear", "snake", "zigzag", "double_sided"].includes(type)) {
     if ((type === "circle" || type === "ring") && !data.circle_truncated) {
       const R = num(data.ring_radius_mm);
       const rad = R - edgeOffset;
       if (params.fromCenter) {
         // Окружность радиусом «от центра».
         const rr = edgeOffset;
-        if (!(rr > 0 && rr < R) || !want("outer")) return [];
+        // Только по металлу: у кольца (W) — между внутренним и внешним краем.
+        const Ri = w > 0 && w < R ? R - w : 0;
+        if (!(rr > 0 && rr + r <= R + 1e-9 && rr - r >= Ri - 1e-9) || !want("outer")) return [];
         const n = count || Math.max(1, Math.floor((2 * Math.PI * rr) / Math.max(step, diameter)));
         return Array.from({ length: n }, (_, i) => {
           const a = (2 * Math.PI * i) / n + shift / rr;

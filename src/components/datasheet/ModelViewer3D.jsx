@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
-import { Ruler, StickyNote, Crosshair } from "lucide-react";
+import { Ruler, StickyNote, Crosshair, CircleDot } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
 import { generateHoles, getContours, holeParams, roundedContourPoints } from "@/lib/dxfHoles";
@@ -363,6 +363,8 @@ export default function ModelViewer3D({
   const [gridUnit, setGridUnit] = useStoredState("dxf.gridUnit.v2", "cm", (v) => v === null || v === "mm" || v === "cm");
   // Центральные оси листа (начало координат «Свойств» — их пересечение).
   const [showAxes, setShowAxes] = useStoredState("dxf.centerAxes", true, (v) => typeof v === "boolean");
+  // Отверстия в 3D: false — красные контуры (как в DXF), true — сквозные в металле.
+  const [holes3d, setHoles3d] = useStoredState("dxf.holes3d", false, (v) => typeof v === "boolean");
   // Линейки вдоль верхнего и левого края рабочей плоскости (в см) — только в виде сверху.
   const [showRuler, setShowRuler] = useStoredState("dxf.showRuler.v2", true, (v) => typeof v === "boolean");
 
@@ -795,7 +797,7 @@ export default function ModelViewer3D({
       camera = new THREE.PerspectiveCamera(35, W / H, 0.1, 5000);
     }
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true });
     renderer.setSize(W, H);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     mount.innerHTML = "";
@@ -2901,6 +2903,52 @@ export default function ModelViewer3D({
         return { x: rx * commonScale, z: ry * commonScale };
       };
     };
+    // Сквозные отверстия в 3D: цилиндр-маска пишет трафарет (рисуется первым,
+    // без цвета), металл фигуры там не рисуется — видно лист под деталью;
+    // внутренняя стенка отверстия — открытый цилиндр изнанкой.
+    const holes3dOn = holes3d && !hideModel && !drawMode && !hasObjects;
+    if (holes3dOn) {
+      for (const parent of stateRef.current.figGroups) {
+        const fi = parent.userData.figureIndex;
+        const fig = figures[fi];
+        if (!fig) continue;
+        const es = fig.exportState || {};
+        if (es.split && es.cutLines && es.cutLines.length) continue;
+        const holes = fi === activeIndex && vizHoles ? vizHoles : generateHoles(fig.data, holeParams(es));
+        if (!holes || !holes.length) continue;
+        parent.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(parent);
+        if (!isFinite(box.min.y)) continue;
+        const y0 = box.min.y, y1 = box.max.y, hgt = Math.max(0.01, y1 - y0);
+        parent.traverse((o) => {
+          if (!o.material) return;
+          (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => {
+            m.stencilWrite = true; m.stencilRef = 1; m.stencilFunc = THREE.NotEqualStencilFunc;
+            m.stencilFail = THREE.KeepStencilOp; m.stencilZFail = THREE.KeepStencilOp; m.stencilZPass = THREE.KeepStencilOp;
+          });
+        });
+        const base = new THREE.Color(fig.color || "#3b82f6").multiplyScalar(0.55);
+        const maskMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
+        const wallMat = new THREE.MeshBasicMaterial({ color: base, side: THREE.BackSide });
+        const toScene = makeMmToScene(fig, layoutOffsets[fi]);
+        for (const h of holes) {
+          const c = toScene(h.cx, h.cy), rs = h.r * commonScale;
+          if (!(rs > 0)) continue;
+          const mask = new THREE.Mesh(new THREE.CylinderGeometry(rs, rs, hgt, 48), maskMat);
+          mask.position.copy(parent.worldToLocal(new THREE.Vector3(c.x, (y0 + y1) / 2, c.z)));
+          // внутри группы фигуры: порядок отрисовки сравнивается внутри группы,
+          // маска должна попасть в трафарет раньше металла
+          mask.renderOrder = -10;
+          mask.raycast = () => {};
+          mask.userData.holeMask = true;
+          parent.add(mask);
+          const wall = new THREE.Mesh(new THREE.CylinderGeometry(rs, rs, hgt, 48, 1, true), wallMat);
+          wall.position.set(c.x, (y0 + y1) / 2, c.z);
+          overlayGroup.add(wall);
+        }
+      }
+    }
+
     // В режиме рисования объекты — уже в общих миллиметрах плана: без переносов
     // фигур. И пока рисунок пуст — иначе первый объект рисовался бы относительно
     // сдвинутой фигуры модели и после создания перескакивал на её сдвиг.
@@ -3091,7 +3139,7 @@ export default function ModelViewer3D({
     // Отверстия вдоль контура — часть фигуры: у всех фигур и во всех видах
     // (3D модель, DXF, «Все DXF» с правкой контуров), кроме «Рисования».
     // У разделённой фигуры отверстия рисуют её части.
-    if (activeParent && !drawMode && (hideModel || showHoles)) {
+    if (activeParent && !drawMode && (hideModel || showHoles) && !holes3dOn) {
       for (let fi = 0; fi < figures.length; fi++) {
         const fig = figures[fi];
         const isActive = fi === activeIndex;
@@ -3492,7 +3540,7 @@ export default function ModelViewer3D({
     rebuildBg();
     if (fitCamera) fitCamera(overallBox);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool, JSON.stringify(selectedFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool, JSON.stringify(selectedFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
@@ -3616,6 +3664,17 @@ export default function ModelViewer3D({
         >
           <Crosshair className="h-3.5 w-3.5" />
         </button>
+        {!hideModel && (
+          <button
+            type="button"
+            onClick={() => setHoles3d(!holes3d)}
+            title={holes3d ? tr("Отверстия в 3D: сквозные (нажмите — показать контурами)") : tr("Отверстия в 3D: контуры (нажмите — показать сквозными)")}
+            aria-pressed={holes3d}
+            className={`flex items-center justify-center rounded border px-1.5 py-0.5 ${holes3d ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white text-zinc-600 hover:bg-zinc-50"}`}
+          >
+            <CircleDot className="h-3.5 w-3.5" />
+          </button>
+        )}
         {["mm", "cm"].map((u) => (
           <button
             key={u}
