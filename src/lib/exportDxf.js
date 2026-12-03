@@ -172,7 +172,42 @@ export function dxfFile(entities) {
   return header + t + blocks + `0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n0\nEOF\n`;
 }
 
+// Прорезь нулевой ширины в замкнутом контуре (…P, T, P…: туда и обратно по
+// одной линии) — отдельным отрезком P–T: лазер проходит её один раз.
+export function splitSpikes(pts) {
+  let ring = (pts || []).slice();
+  const lines = [];
+  const same = (a, b) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
+  for (let guard = 0; guard < 10000 && ring.length > 3; guard++) {
+    const n = ring.length;
+    let hit = -1;
+    for (let i = 0; i < n; i++) {
+      const a = ring[(i + n - 1) % n], t = ring[i], b = ring[(i + 1) % n];
+      if (!Number(a.bulge) && !Number(t.bulge) && same(a, b) && !same(a, t)) { hit = i; break; }
+    }
+    if (hit < 0) break;
+    const a = ring[(hit + n - 1) % n];
+    lines.push([{ x: a.x, y: a.y }, { x: ring[hit].x, y: ring[hit].y }]);
+    // Убрать вершину T и повтор P после неё.
+    const next = (hit + 1) % n;
+    ring = ring.filter((_, i) => i !== hit && i !== next);
+    if (next === 0) ring = ring.slice(); // повтор был в начале — порядок сохранён
+  }
+  return { ring, lines };
+}
+
 function polylineR12(pts, closed = true, layer = 0, color = null) {
+  if (closed) {
+    const { ring, lines } = splitSpikes(pts);
+    if (lines.length) {
+      const c = color ? `62\n${color}\n` : "";
+      return polylineR12Raw(ring, true, layer, color) + lines.map(([a, b]) => `0\nLINE\n8\n${layer}\n${c}10\n${fmt(a.x)}\n20\n${fmt(a.y)}\n30\n0\n11\n${fmt(b.x)}\n21\n${fmt(b.y)}\n31\n0\n`).join("");
+    }
+  }
+  return polylineR12Raw(pts, closed, layer, color);
+}
+
+function polylineR12Raw(pts, closed = true, layer = 0, color = null) {
   const c = color ? `62\n${color}\n` : "";
   let s = `0\nPOLYLINE\n8\n${layer}\n${c}66\n1\n10\n0\n20\n0\n30\n0\n70\n${closed ? 1 : 0}\n`;
   for (const p of pts) {

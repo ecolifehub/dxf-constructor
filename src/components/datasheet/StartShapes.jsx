@@ -75,7 +75,7 @@ function SizeForm({ shape, onCreate, onBack }) {
       { k: "rel1", label: "Прорезь глубже: право", o: { min: 0 }, opt: true },
       { k: "rel2", label: "Прорезь глубже: верх", o: { min: 0 }, opt: true },
       { k: "rel3", label: "Прорезь глубже: лево", o: { min: 0 }, opt: true },
-      { k: "slot", label: "Ширина прорези", o: { min: 0 }, opt: true },
+      { k: "slot", label: "Ширина прорези (0 — одна линия)", o: { min: 0 }, opt: true },
     ] : []),
     ...(shape.canFrame && !opts.fill && !cutOn ? [{ k: "w", label: shape.circle ? "Ширина кольца (W)" : "Ширина рамки (W)", o: {}, opt: true }] : []),
     ...(shape.canTrunc && opts.trunc ? [{ k: "part", label: "Часть (1/2 или 180°)", o: {}, opt: true, text: true }] : []),
@@ -208,7 +208,7 @@ function SizeForm({ shape, onCreate, onBack }) {
         </div>
       )}
       {cutOn && (
-        <p className="text-[11px] text-zinc-400">{tr("Из каждого угла вырезается прямоугольник (развёртка коробки). «Прорезь глубже» продолжает разрез по линии сгиба этой стороны — щель шириной «Ширина прорези».")}</p>
+        <p className="text-[11px] text-zinc-400">{tr("Из каждого угла вырезается прямоугольник (развёртка коробки). «Прорезь глубже» продолжает разрез по линии сгиба этой стороны одной линией реза (лазер проходит один раз); ширина больше 0 — щель.")}</p>
       )}
       {shape.canFrame && !opts.fill && !cutOn && (
         <p className="text-[11px] text-zinc-400">{tr("Без заливки — рамка: W — ширина канта внутрь от контура.")}</p>

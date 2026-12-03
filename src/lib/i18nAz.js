@@ -797,6 +797,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Ширина прорези (0 — одна линия)": "Yarığın eni (0 — bir xətt)",
+  "Из каждого угла вырезается прямоугольник (развёртка коробки). «Прорезь глубже» продолжает разрез по линии сгиба этой стороны одной линией реза (лазер проходит один раз); ширина больше 0 — щель.": "Hər küncdən düzbucaqlı kəsilir (qutunun açılışı). «Dərin yarıq» kəsiyi bu tərəfin qatlama xətti boyunca bir kəsim xətti ilə davam etdirir (lazer bir dəfə keçir); en 0-dan böyükdürsə — yarıq.",
   "Форма": "Forma",
   "Включить": "Aktiv et",
   "Радиус внутри (− внутрь)": "İçəridə radius (− içəri)",

@@ -44,6 +44,7 @@ await build({
       export { objectPolyline as polyOf } from '@/lib/drawObjects';
       export { importDxf } from '@/lib/importDxf';
       export { importPlt } from '@/lib/importPlt';
+      export { buildPlt } from '@/lib/exportPlt';
     `,
     resolveDir: root,
   },
@@ -683,6 +684,14 @@ test('künclərdən kəsik (qutu): düzbucaqlı A×B, tərəf üzrə dərin yar�
   const rrp = rr.data.custom_contour.polygons[0].outer;
   assert.ok(rrp.some((p) => Math.abs(p.x - 150) < 1e-6 && Math.abs(p.y - (-95)) < 1e-6));
   assert.ok(g.dxft.readTemplateDxf(g.buildDxf(rr.data)).custom_contour.polygons.length === 1);
+  // Yarığın eni 0 (susmaya görə) — bir xətt: DXF-də ayrıca LINE, lazer bir dəfə keçir.
+  const one = g.buildShape(rect, { length: 400, height: 300 }, { cornerCut: true, cutA: 50, cutB: 40, relief: [10, 0, 0, 0] });
+  const dxf1 = g.buildDxf(one.data);
+  assert.equal((dxf1.match(/\nLINE\n/g) || []).length, 2, 'iki ucda bir xətt');
+  assert.equal((dxf1.match(/\nVERTEX\n/g) || []).length, 12, 'kontur yarıqsız');
+  assert.ok(/-110\b/.test(dxf1) || dxf1.includes('-110'), 'xətt qatlama xəttində');
+  const plt = g.buildPlt(one.data);
+  assert.ok((plt.match(/PD/g) || []).length >= 3, 'PLT-də də xətlər');
   // Kvadrat çoxbucaqlı (4 tərəf) da; 6 tərəfdə seçim yoxdur.
   const poly = g.START_SHAPES.find((s) => s.id === 'polygon');
   const sq = g.buildShape(poly, { n: 4, side: 300 }, { cornerCut: true, cutA: 50, cutB: 50 });
