@@ -1407,40 +1407,64 @@ test('deşiklər: künclərdə simmetrik və mərkəzdən', () => {
   assert.ok(rc.every((h) => Math.min(Math.abs(Math.abs(h.cy) - 100), Math.abs(Math.abs(h.cx) - 150)) < 1e-6));
 });
 
-test('əymə (3D): xətlər, avto qutu xətləri, üzlərin fırlanması', () => {
+test('əymə (3D): xətlər, radiusla əymə, avto qutu xətləri, köçürmə, bağlama nöqtələri', () => {
   const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
   const B = g.bend;
-  // Qutunun açılışı: 4 avto xətt, 5 üz, 90° yuxarı — 300×200×50 qutu (qalınlıq 2).
-  const box = g.buildShape(spec('rect'), { length: 400, height: 300 }, { fill: true, cornerCut: true, cutA: 50, cutB: 50, slot: 0, relief: [0, 0, 0, 0] }).data;
-  const R = B.bendRegions(box);
-  const lines = B.autoBendLines(R);
-  assert.equal(lines.length, 4);
-  const m = B.foldModel(R, lines.map((l) => ({ ...l, angle: 90 })), { t: 2 });
-  assert.equal(m.faces.length, 5);
-  assert.deepEqual(m.errors, []);
-  assert.equal(m.faces[m.base].depth, 0);
-  const fb = B.foldedBounds(m, 1, 2);
-  assert.ok(Math.abs(fb.maxZ - 52) < 1e-6 && Math.abs(fb.minZ) < 1e-6);
-  assert.ok(Math.abs(fb.maxX - fb.minX - 304) < 1e-6 && Math.abs(fb.maxY - fb.minY - 204) < 1e-6);
-  // Yastı (0 %) — dəyişmir.
-  const flat = B.foldedBounds(m, 0, 2);
-  assert.ok(Math.abs(flat.maxX - flat.minX - 400) < 1e-6 && Math.abs(flat.maxZ - 2) < 1e-6);
-  // Düzbucaqlıda üfüqi xətt kənardan kənara; yuxarı və aşağı.
+  const near = (a, b, e = 1e-6) => Math.abs(a - b) < e;
+  const mat = { t: 2, r: 2, k: 0.44 };
+  const ba90 = (Math.PI / 2) * (2 + 0.44 * 2);
+  assert.ok(near(B.bendAllowance(90, mat), ba90));
+  // Düzbucaqlı 400×300, x = 100-də şaquli xətt (zonanın ortası).
   const rect = g.buildShape(spec('rect'), { length: 400, height: 300 }, { fill: true }).data;
-  const R2 = B.bendRegions(rect);
-  const c = B.clipLineAt(R2, { x: 100, y: 0 }, { x: 0, y: 1 });
-  assert.ok(Math.abs(c.a.y + 150) < 1e-6 && Math.abs(c.b.y - 150) < 1e-6 && Math.abs(c.a.x - 100) < 1e-9);
-  assert.equal(B.clipLineAt(R2, { x: 900, y: 0 }, { x: 0, y: 1 }), null);
-  for (const [l, z] of [[{ ...c, angle: 90 }, 100], [{ a: c.b, b: c.a, angle: 90 }, 100], [{ ...c, angle: -90 }, -100]]) {
-    const b = B.foldedBounds(B.foldModel(R2, [l], { t: 0 }), 1, 0);
-    assert.ok(Math.abs((z > 0 ? b.maxZ : b.minZ) - z) < 1e-6, JSON.stringify(b));
-    assert.ok(Math.abs(b.maxX - 100) < 1e-6);
-  }
+  const R = B.bendRegions(rect);
+  const c = B.clipLineAt(R, { x: 100, y: 0 }, { x: 0, y: 1 });
+  assert.ok(near(c.a.y, -150) && near(c.b.y, 150) && near(c.a.x, 100, 1e-9));
+  assert.equal(B.clipLineAt(R, { x: 900, y: 0 }, { x: 0, y: 1 }), null);
+  // 90° yuxarı: xarici divar = zonanın başlanğıcı + R + T, flans hündürlüyü də elə.
+  const m = B.foldModel(R, [{ ...c, angle: 90 }], mat);
+  assert.equal(m.faces.length, 2);
+  const outer = 100 - ba90 / 2 + 2 + 2;
+  let b = B.foldedBounds(m, 1);
+  assert.ok(near(b.maxX, outer, 1e-3) && near(b.maxZ, outer, 1e-3), JSON.stringify(b));
+  // Neytral lay uzunluğunu saxlayır: flansın ucu (x = 200) neytral layda.
+  const child = m.faces.find((f) => f.own);
+  const q = B.foldFacePoint(child, { x: 200, y: 0, z: 2 - 0.88 }, m.mat, 1);
+  assert.ok(near(q.x, 100 - ba90 / 2 + 2 + 0.88, 1e-6) && near(q.z, 4 + 100 - ba90 / 2, 1e-6));
+  // Aşağı — güzgü; 180° — qatlama 2T + 2R; 0 % — yastı.
+  b = B.foldedBounds(B.foldModel(R, [{ ...c, angle: -90 }], mat), 1);
+  assert.ok(near(b.minZ, 2 - outer, 1e-3) && near(b.maxZ, 2, 1e-6));
+  b = B.foldedBounds(B.foldModel(R, [{ ...c, angle: 180 }], mat), 1);
+  assert.ok(near(b.maxZ, 8, 1e-3));
+  b = B.foldedBounds(m, 0);
+  assert.ok(near(b.maxX, 200) && near(b.maxZ, 2));
   // Əsas nöqtə ilə: kiçik üz yerində qalır, böyüyü qalxır.
-  const mb = B.foldModel(R2, [{ ...c, angle: 90 }], { t: 0, base: { x: 150, y: 0 } });
-  const bb = B.foldedBounds(mb, 1, 0);
-  assert.ok(Math.abs(bb.minX - 100) < 1e-6 && Math.abs(bb.maxZ - 300) < 1e-6);
+  b = B.foldedBounds(B.foldModel(R, [{ ...c, angle: 90 }], { ...mat, base: { x: 150, y: 0 } }), 1);
+  assert.ok(b.minX > 90 && b.maxZ > 280);
+  // Qutunun açılışı: 4 avto xətt, 5 üz, simmetrik qutu.
+  const box = g.buildShape(spec('rect'), { length: 400, height: 300 }, { fill: true, cornerCut: true, cutA: 50, cutB: 50, slot: 0, relief: [0, 0, 0, 0] }).data;
+  const RB = B.bendRegions(box);
+  const lines = B.autoBendLines(RB);
+  assert.equal(lines.length, 4);
+  const mb = B.foldModel(RB, lines.map((l) => ({ ...l, angle: 90 })), mat);
+  assert.equal(mb.faces.length, 5);
+  assert.deepEqual(mb.errors, []);
+  const bb = B.foldedBounds(mb, 1);
+  assert.ok(near(bb.maxX, -bb.minX, 1e-6) && near(bb.maxY, -bb.minY, 1e-6) && near(bb.maxX, 150 - ba90 / 2 + 4, 1e-3));
+  // Zonalarda zolaqlar (hamar əymə üçün).
+  assert.ok(B.faceStrips(mb.faces[mb.base], 6).length > 1);
+  // Köçürmə: üfüqi xətt 20 mm yuxarı, kənardan kənara.
+  const h = B.clipLineAt(R, { x: 0, y: 10 }, { x: 1, y: 0 });
+  const sh = B.shiftLine(R, h, 20 * B.lineNormalSign(h));
+  assert.ok(near(sh.a.y, 30) && near(sh.b.y, 30) && near(Math.abs(sh.b.x - sh.a.x), 400));
+  const v = B.clipLineAt(R, { x: 0, y: 10 }, { x: 0, y: 1 });
+  assert.ok(near(B.shiftLine(R, v, 15 * B.lineNormalSign(v)).a.x, 15));
   // Qısa çəkilmiş xətt kənarlara qədər uzanır.
-  const e = B.extendToEdges(R2, { x: -50, y: -10 }, { x: -50, y: 10 });
-  assert.ok(Math.abs(e.a.y + 150) < 1e-6 && Math.abs(e.b.y - 150) < 1e-6);
+  const e = B.extendToEdges(R, { x: -50, y: -10 }, { x: -50, y: 10 });
+  assert.ok(near(e.a.y, -150) && near(e.b.y, 150));
+  // Bağlama nöqtələri: uclar, ortalar, mərkəz, xətlərin kəsişməsi.
+  const snaps = B.bendSnapPoints(rect, R, [h, v]);
+  const has = (x, y, kind) => snaps.some((p) => near(p.x, x, 1e-6) && near(p.y, y, 1e-6) && (!kind || p.kind === kind));
+  assert.ok(has(200, 150, 'end') && has(0, 150, 'mid') && has(0, 0, 'center') && has(0, 10, 'x'));
+  const circ = g.buildShape(spec('circle'), { d: 600 }, { fill: true }).data;
+  assert.ok(B.bendSnapPoints(circ, B.bendRegions(circ), []).some((p) => p.kind === 'center' && near(p.x, 0, 1e-6) && near(p.y, 0, 1e-6)));
 });
