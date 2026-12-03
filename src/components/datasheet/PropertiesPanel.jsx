@@ -64,7 +64,7 @@ const Row = ({ label, children }) => (
 // «Свойства»: всё о выделенном (фигура или объекты рисунка) и правка
 // положения, размера, поворота; у фигуры — название и отверстия вдоль контура.
 // rotation === null — у объектов рисунка нет своего угла: поле «Повернуть на».
-export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, onFillet, fill, onFill, shape, onShape, holes, onHoles, onClose }) {
+export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, onFillet, fill, onFill, shape, onShape, holes, onHoles, thickness, onThickness, onClose }) {
   const [nameText, setNameText] = useState(name || "");
   useEffect(() => { setNameText(name || ""); }, [name]);
   // Панель перетаскивается за заголовок; место запоминается (null — справа сверху).
@@ -126,6 +126,7 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
               {onRotate && (rotation == null
                 ? <NumField stack label={tr("Повернуть на")} value={0} unit="°" signed reset onCommit={(v) => onRotate(v)} />
                 : <NumField stack label={tr("Поворот")} value={Math.round(rotation * 100) / 100} unit="°" signed onCommit={(v) => onRotate(v)} />)}
+              {onThickness && <NumField stack label={tr("Толщина листа (3D)")} value={thickness || 0} onCommit={(v) => v > 0 && onThickness(v)} />}
             </Grid>
           </Group>
           {((fill && onFill) || (onFillet && (info.corners > 0 || shapeR)) || (shape && onShape)) && (

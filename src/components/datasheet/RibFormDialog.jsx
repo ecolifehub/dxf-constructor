@@ -195,7 +195,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const create = () => {
     if (!built) return;
     const name = `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
-    onCreate(built.ribs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r) })), name, { nest });
+    onCreate(built.ribs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t })), name, { nest });
     onOpenChange(false);
   };
   const unit = (k) => (["k", "p", "e", "nCross", "holes"].includes(k) ? "" : k === "tw" ? "°" : tr("мм"));

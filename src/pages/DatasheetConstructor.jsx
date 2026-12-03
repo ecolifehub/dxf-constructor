@@ -98,6 +98,7 @@ import { packRibs } from "@/lib/ribForm";
 import { Pencil, Square as SquareIcon, Box, Copy, Scissors, ClipboardPaste, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 import { getPreviewData } from "@/lib/dxfHoles";
+import { defaultThickness, figureThickness, rememberThickness } from "@/lib/thickness";
 
 const DEFAULT_DATA = {
   luminaire_type: "linear",
@@ -125,7 +126,9 @@ const EMPTY_DATA = {
 let figureSeq = 0;
 
 function makeFigure(data) {
-  return { id: ++figureSeq, data: { ...data }, transform: { offsetX: 0, offsetY: 0, angle: 0 }, color: null, exportState: { ...DEFAULT_EXPORT_STATE } };
+  // Новая фигура — сразу с толщиной листа (для 3D), если её не задали.
+  const thickness_mm = Number(data?.thickness_mm) > 0 ? Number(data.thickness_mm) : defaultThickness();
+  return { id: ++figureSeq, data: { ...data, thickness_mm }, transform: { offsetX: 0, offsetY: 0, angle: 0 }, color: null, exportState: { ...DEFAULT_EXPORT_STATE } };
 }
 
 const LEFT_MIN = 260;
@@ -822,7 +825,7 @@ export default function DatasheetConstructor() {
     const first = acc.length;
     const { offsets, sheets } = packRibs(items.map((it) => it.contour), workPlane, 10, packOpts);
     const made = items.map((it, i) => {
-      const f = makeFigure({ ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [{ outer: it.contour.outer, holes: it.contour.holes }] }, model: it.name, name: it.name, side_lengths: [], angles: [], filled: true });
+      const f = makeFigure({ ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [{ outer: it.contour.outer, holes: it.contour.holes }] }, model: it.name, name: it.name, side_lengths: [], angles: [], filled: true, ...(Number(it.t) > 0 ? { thickness_mm: Number(it.t) } : {}) });
       f.transform = { ...offsets[i], angle: 0 };
       return f;
     });
@@ -3161,6 +3164,8 @@ export default function DatasheetConstructor() {
         onRotate={one ? (deg) => updateTransform(oneIdx, { angle: deg }) : null}
         onMove={(dx, dy) => { const ids = new Set(figs.map((f) => f.id)); setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } } : f))); }}
         onScale={scaleFigures}
+        thickness={figs.length ? figureThickness(figs[0].data) : 0}
+        onThickness={figs.length ? (v) => { rememberThickness(v); const ids = new Set(figs.map((f) => f.id)); setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, data: { ...f.data, thickness_mm: v } } : f))); } : null}
         shape={oneShape}
         onShape={oneShape ? (patch) => applyShapePatch(patch) : null}
         fill={one && figureFillState(one.data).supported ? figureFillState(one.data) : null}
