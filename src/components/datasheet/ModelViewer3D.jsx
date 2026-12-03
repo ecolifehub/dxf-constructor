@@ -2936,6 +2936,17 @@ export default function ModelViewer3D({
     const hasHoles = vizHoles && vizHoles.length > 0;
     const hasCuts = vizCutLines && vizCutLines.length > 0;
     const hasPieces = vizPieces && vizPieces.length > 0;
+    // Отверстие — красный контур точно в размер (не пятно): окружность радиуса r
+    // в координатах фигуры, через toScene (поворот и сдвиг фигуры).
+    const holeRing = (h, toScene, y, color = 0xdc2626) => {
+      const n = 48, pts = [];
+      for (let i = 0; i < n; i++) {
+        const a = (2 * Math.PI * i) / n;
+        const pos = toScene(h.cx + h.r * Math.cos(a), h.cy + h.r * Math.sin(a));
+        pts.push(new THREE.Vector3(pos.x, y, pos.z));
+      }
+      return new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color }));
+    };
 
     if (activeParent && !hideModel && ((showHoles && hasHoles) || (showSplit && (hasCuts || hasPieces)))) {
       if (showSplit && hasPieces) {
@@ -3004,26 +3015,8 @@ export default function ModelViewer3D({
           overlayGroup.add(sprite);
 
           if (p.holes && p.holes.length) {
-            const holeMat = new THREE.MeshBasicMaterial({ color: 0xdc3545, side: THREE.DoubleSide });
-            for (const h of p.holes) {
-              const pos = mmToScene(h.cx, h.cy);
-              const r = Math.max(h.r * commonScale, 0.8);
-              const circle = new THREE.Mesh(new THREE.CircleGeometry(r, 16), holeMat);
-              circle.position.set(pos.x, topY + 0.5, pos.z);
-              circle.rotation.x = -Math.PI / 2;
-              overlayGroup.add(circle);
-            }
+            for (const h of p.holes) overlayGroup.add(holeRing(h, mmToScene, topY + 0.5));
           }
-        }
-      } else if (showHoles && hasHoles) {
-        const holeMat = new THREE.MeshBasicMaterial({ color: 0xdc2626, side: THREE.DoubleSide });
-        for (const h of vizHoles) {
-          const pos = mmToScene(h.cx, h.cy);
-          const r = Math.max(h.r * commonScale, 0.8);
-          const circle = new THREE.Mesh(new THREE.CircleGeometry(r, 16), holeMat);
-          circle.position.set(pos.x, topY, pos.z);
-          circle.rotation.x = -Math.PI / 2;
-          overlayGroup.add(circle);
         }
       }
 
@@ -3095,6 +3088,26 @@ export default function ModelViewer3D({
       }
     }
 
+    // Отверстия вдоль контура — часть фигуры: у всех фигур и во всех видах
+    // (3D модель, DXF, «Все DXF» с правкой контуров), кроме «Рисования».
+    // У разделённой фигуры отверстия рисуют её части.
+    if (activeParent && !drawMode && (hideModel || showHoles)) {
+      for (let fi = 0; fi < figures.length; fi++) {
+        const fig = figures[fi];
+        const isActive = fi === activeIndex;
+        if (hideModel && dxfScope === "active" && !isActive) continue;
+        const es = fig.exportState || {};
+        const split = isActive ? hasPieces : !!(es.split && es.cutLines && es.cutLines.length);
+        if (split && (hideModel || showSplit)) continue;
+        const holes = isActive ? vizHoles : generateHoles(fig.data, holeParams(es));
+        if (!holes || !holes.length) continue;
+        const ht = figureTool(fig.data, "holes");
+        const color = ht ? parseInt(cutTool(ht).hex.slice(1), 16) : 0xdc2626;
+        const toScene = makeMmToScene(fig, layoutOffsets[fi]);
+        for (const h of holes) overlayGroup.add(holeRing(h, toScene, topY + 0.5, color));
+      }
+    }
+
     if (hideModel && activeParent && !hasObjects && !drawMode) {
       const innerMat = new THREE.LineBasicMaterial({ color: 0x94a3b8 });
       const drawContoursFor = (fig, figMmToScene, outerColor, innerColor) => {
@@ -3151,25 +3164,6 @@ export default function ModelViewer3D({
             }
           }
         }
-      };
-      // Отверстия вдоль контура в DXF-виде: у активной фигуры — из панели
-      // (обновляются сразу), у остальных — по их настройкам.
-      const dxfHoleMat = new THREE.MeshBasicMaterial({ color: 0xdc2626, side: THREE.DoubleSide });
-      const drawHolesFor = (holes, figMmToScene, fig = null) => {
-        const ht = fig ? figureTool(fig.data, "holes") : null;
-        const holeMat = ht ? new THREE.MeshBasicMaterial({ color: parseInt(cutTool(ht).hex.slice(1), 16), side: THREE.DoubleSide }) : dxfHoleMat;
-        for (const h of holes || []) {
-          const pos = figMmToScene(h.cx, h.cy);
-          const circle = new THREE.Mesh(new THREE.CircleGeometry(Math.max(h.r * commonScale, 0.8), 16), holeMat);
-          circle.position.set(pos.x, topY + 0.5, pos.z);
-          circle.rotation.x = -Math.PI / 2;
-          overlayGroup.add(circle);
-        }
-      };
-      const figureHoles = (fig, isActive) => {
-        if (isActive) return vizHoles;
-        const es = fig.exportState || {};
-        return generateHoles(fig.data, holeParams(es));
       };
       if (dxfScope === "all") {
         const drawPiecesFor = (fig, figMmToScene, figColor, selIndices) => {
@@ -3230,15 +3224,7 @@ export default function ModelViewer3D({
             overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(linePts), isSel ? selLineMat : lineMat));
             // holes (drilling)
             if (p.holes && p.holes.length) {
-              const holeMat = new THREE.MeshBasicMaterial({ color: 0xdc3545, side: THREE.DoubleSide });
-              for (const h of p.holes) {
-                const pos = figMmToScene(h.cx, h.cy);
-                const r = Math.max(h.r * commonScale, 0.8);
-                const circle = new THREE.Mesh(new THREE.CircleGeometry(r, 16), holeMat);
-                circle.position.set(pos.x, topY + 0.5, pos.z);
-                circle.rotation.x = -Math.PI / 2;
-                overlayGroup.add(circle);
-              }
+              for (const h of p.holes) overlayGroup.add(holeRing(h, figMmToScene, topY + 0.5));
             }
           }
           return true;
@@ -3258,14 +3244,12 @@ export default function ModelViewer3D({
           const hasSplitPieces = drawPiecesFor(fig, figMmToScene, outerTool ? parseInt(cutTool(outerTool).hex.slice(1), 16) : outer, selIndices);
           if (!hasSplitPieces) {
             drawContoursFor(fig, figMmToScene, outer, inner);
-            drawHolesFor(figureHoles(fig, isActive), figMmToScene, fig);
           }
         }
       } else if (dxfScope === "active" && !hasPieces) {
         const fig = figures[activeIndex] || figures[0];
         const color = fig.data.construction_type === 'custom' && fig.color ? parseInt(fig.color.slice(1), 16) : null;
         drawContoursFor(fig, mmToScene, color ?? 0x334155, color ?? 0x94a3b8);
-        drawHolesFor(vizHoles, mmToScene, fig);
       }
     }
 
@@ -3508,7 +3492,7 @@ export default function ModelViewer3D({
     rebuildBg();
     if (fitCamera) fitCamera(overallBox);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool, JSON.stringify(selectedFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool, JSON.stringify(selectedFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;

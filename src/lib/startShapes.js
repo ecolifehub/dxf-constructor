@@ -12,6 +12,7 @@ import { filletVertex } from "@/lib/drawShapes";
 import { getContours } from "@/lib/dxfHoles";
 import { setFigureFill } from "@/lib/figureFill";
 import { gearOutline, rackOutline, circlePoints } from "@/lib/gears";
+import { solveTriangle, triangleData, triangleInradius } from "@/lib/triangle";
 
 const rect = (length, width) => ({
   construction_type: "polygon",
@@ -22,22 +23,63 @@ const rect = (length, width) => ({
 });
 
 const r2 = (v) => Math.round(v * 100) / 100;
+// Стороны и углы треугольника по варианту (null — равнобедренный по основанию и высоте).
+export function triangleOf(v, o = {}) {
+  const kind = o.triKind || "iso";
+  if (kind === "equi") return solveTriangle({ a: v.side, b: v.side, c: v.side }, ["a", "b", "c"]);
+  if (kind === "scalene") return solveTriangle(v, ["a", "b", "c"]);
+  if (kind === "free") return solveTriangle(v, o.triLocks || ["a", "b", "alpha"]);
+  return null;
+}
+
+// Поля фигуры с учётом варианта (у треугольника — свои у каждого).
+export function specFields(spec, o = {}) {
+  if (!spec.kinds) return spec.fields;
+  const k = spec.kinds.find((x) => x.id === (o.triKind || "iso")) || spec.kinds[0];
+  return k.fields;
+}
+
 const customData = (outer, holes = []) => ({ construction_type: "custom", custom_contour: { polygons: [{ outer, holes }] }, side_lengths: [], angles: [], filled: true, width_mm: 0 });
 
 export const START_SHAPE_SPECS = [
   {
     id: "triangle",
     label: "Треугольник",
+    // Варианты (kind): равнобедренный — основание и высота; равносторонний —
+    // сторона; разносторонний — три стороны; произвольный — любые 3
+    // закреплённые величины (стороны и прилегающие углы), остальное считается.
+    kinds: [
+      { id: "iso", label: "Равнобедренный", fields: [["base", "Основание", 600], ["height", "Высота", 520]] },
+      { id: "equi", label: "Равносторонний", fields: [["side", "Сторона", 600]] },
+      { id: "scalene", label: "Разносторонний", fields: [["a", "Основание a", 600], ["b", "Левая сторона b", 450], ["c", "Правая сторона c", 500]] },
+      {
+        id: "free", label: "Произвольный", free: true,
+        fields: [["a", "Основание a", 600], ["b", "Левая сторона b", 450], ["c", "Правая сторона c", 500], ["alpha", "Угол α (слева, a–b)", 60, { max: 179.9 }], ["beta", "Угол β (справа, a–c)", 50, { max: 179.9 }], ["gamma", "Угол γ (вверху, b–c)", 70, { max: 179.9 }]],
+        locks: ["a", "b", "alpha"],
+      },
+    ],
     fields: [["base", "Основание", 600], ["height", "Высота", 520]],
     canFrame: true,
     canRound: true,
-    limit: ({ base, height }) => Math.min(base, height) / 3,
-    build: ({ base, height }) => {
+    limit: (v, o) => {
+      const t = triangleOf(v, o);
+      return t && !t.error ? triangleInradius(t) * 0.9 : Math.min(v.base || 0, v.height || 0) / 3;
+    },
+    build: (v, o) => {
+      const t = triangleOf(v, o);
+      if (t && !t.error) return triangleData(t);
+      const { base, height } = v;
       const leg = Math.hypot(base / 2, height);
       const a = (Math.atan2(height, base / 2) * 180) / Math.PI;
       return { construction_type: "polygon", faces: 3, equilateral: false, side_lengths: [base, r2(leg), r2(leg)], angles: [r2(a), r2(180 - 2 * a), r2(a)] };
     },
-    name: (v) => `${tr("Треугольник")} ${v.base}×${v.height}`,
+    name: (v, o) => {
+      const kind = (o && o.triKind) || "iso";
+      const t = triangleOf(v, o);
+      if (kind === "equi") return `${tr("Треугольник")} ${v.side}`;
+      if (t && !t.error && kind !== "iso") return `${tr("Треугольник")} ${r2(t.a)}×${r2(t.b)}×${r2(t.c)}`;
+      return `${tr("Треугольник")} ${v.base}×${v.height}`;
+    },
   },
   {
     id: "rect",
@@ -401,7 +443,7 @@ export function rebuildShape(data, patch = {}) {
   if (!src) return null;
   const values = { ...src.values }, opts = { ...src.opts };
   for (const [k, v] of Object.entries(patch)) {
-    if (src.spec.fields.some(([f]) => f === k)) values[k] = v; else opts[k] = v;
+    if (specFields(src.spec, opts).some(([f]) => f === k)) values[k] = v; else opts[k] = v;
   }
   // Наружный угол изменили — внутренний снова считается автоматически.
   if ("radius" in patch && !("innerRadius" in patch)) opts.innerRadius = null;
@@ -420,9 +462,11 @@ export function shapeEditFields(data) {
   if (!src) return null;
   const { spec, values, opts } = src;
   const o = { ...DEFAULT_SHAPE_OPTIONS, ...opts };
-  const fields = spec.fields
+  const kind = spec.kinds ? spec.kinds.find((x) => x.id === (o.triKind || "iso")) : null;
+  const fields = specFields(spec, o)
     .filter(([k]) => !(spec.canInscribe && o.inscribe && k === "side"))
-    .map(([k, label, , f = {}]) => ({ key: k, label, value: values[k], integer: !!f.integer, allowZero: (f.min ?? 0.1) <= 0, unit: k === "n" || k === "z" || k === "m" ? "" : k === "angle" ? "°" : "мм" }));
+    .filter(([k]) => !(kind && kind.free) || (o.triLocks || kind.locks).includes(k))
+    .map(([k, label, , f = {}]) => ({ key: k, label, value: values[k], integer: !!f.integer, allowZero: (f.min ?? 0.1) <= 0, unit: k === "n" || k === "z" || k === "m" ? "" : k === "angle" || k === "alpha" || k === "beta" || k === "gamma" ? "°" : "мм" }));
   if (spec.canInscribe && o.inscribe) fields.push({ key: "cd", label: "Диаметр окружности", value: o.cd, unit: "мм" });
   if (o.cornerCut && canCornerCut(spec, values)) {
     fields.push(
@@ -444,7 +488,7 @@ export function shapeEditFields(data) {
       fields.push({ key: "chamferSize", label: "Скос углов", value: 0, unit: "мм", allowZero: true });
     }
   }
-  return { title: spec.label, fields, round: spec.canRound && !o.cornerCut ? (o.round ? Number(o.radius) || 0 : 0) : null, star: !!spec.star };
+  return { title: kind ? `${spec.label} · ${kind.label}` : spec.label, fields, round: spec.canRound && !o.cornerCut ? (o.round ? Number(o.radius) || 0 : 0) : null, star: !!spec.star };
 }
 
 export const canCornerCut = (spec, values) => (typeof spec.canCornerCut === "function" ? spec.canCornerCut(values || {}) : !!spec.canCornerCut);
@@ -466,9 +510,9 @@ function buildShapeRaw(spec, values, options = {}) {
   if (spec.canInscribe && o.inscribe && Number(o.cd) > 0) {
     values = { ...values, side: Math.round(inscribedSide(values.n, Number(o.cd)) * 1000) / 1000 };
   }
-  const limit = spec.limit ? Math.max(0.5, spec.limit(values)) : Infinity;
-  let data = spec.build(values);
-  let name = spec.name(values);
+  const limit = spec.limit ? Math.max(0.5, spec.limit(values, o)) : Infinity;
+  let data = spec.build(values, o);
+  let name = spec.name(values, o);
   if (spec.canInscribe && o.inscribe && Number(o.cd) > 0) name += ` ${tr("в Ø{0}", o.cd)}`;
   // Вырезы по углам (коробка): только у четырёхугольника, без рамки и скруглений.
   if (o.cornerCut && canCornerCut(spec, values) && (Number(o.cutA) > 0 || Number(o.cutB) > 0)) {

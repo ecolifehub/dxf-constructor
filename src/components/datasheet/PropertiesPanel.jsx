@@ -131,7 +131,7 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
           {((fill && onFill) || (onFillet && (info.corners > 0 || shapeR)) || (shape && onShape)) && (
             // Форма: заливка/рамка, углы и параметры, с которыми фигура создана
             // (меню фигур) — правка перестраивает фигуру.
-            <Group id="shape" title={shape && onShape ? `${tr("Форма")} · ${tr(shape.title)}` : tr("Форма")} open={!closed.shape} onToggle={toggle}>
+            <Group id="shape" title={shape && onShape ? `${tr("Форма")} · ${shape.title.split(" · ").map((x) => tr(x)).join(" · ")}` : tr("Форма")} open={!closed.shape} onToggle={toggle}>
               {fill && onFill && (
                 <label className="flex items-center justify-between gap-2">
                   <span className="text-zinc-500">{tr("Залить")}</span>
@@ -139,16 +139,16 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                 </label>
               )}
               <Grid>
-                {fill && onFill && !fill.filled && <NumField stack label={tr("Ширина рамки, W")} value={fill.w} onCommit={(v) => onFill(false, v)} />}
-                {onFillet && (info.corners > 0 || shapeR) && (
-                  <NumField stack label={shapeR ? tr("Радиус углов (− внутрь)") : tr("Скругление углов, R")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={shapeR} onCommit={(v) => onFillet(v)} />
-                )}
                 {shape && onShape && shape.fields.map((f) => (
                   <NumField
                     stack key={f.key} label={tr(f.label)} value={f.value} unit={f.unit} allowZero={f.allowZero} signed={!!f.signed}
                     onCommit={(v) => onShape({ [f.key]: f.integer ? Math.max(1, Math.round(v)) : v })}
                   />
                 ))}
+                {fill && onFill && !fill.filled && <NumField stack label={tr("Ширина рамки, W")} value={fill.w} onCommit={(v) => onFill(false, v)} />}
+                {onFillet && (info.corners > 0 || shapeR) && (
+                  <NumField stack label={shapeR ? tr("Радиус углов (− внутрь)") : tr("Скругление углов, R")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={shapeR} onCommit={(v) => onFillet(v)} />
+                )}
               </Grid>
               <p className="text-[10px] leading-snug text-zinc-400">{shape && onShape
                 ? tr("Внутренние углы рамки предлагаются сами — можно изменить. Скос и радиус — одно из двух (0 — выключить). Контур изменён другим инструментом — параметры фигуры скрываются.")
@@ -190,12 +190,23 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                         <option value="count">{tr("Количество")}</option>
                       </select>
                     </label>
-                    <NumField stack label={tr("От края")} value={holes.edgeOffset} onCommit={(v) => onHoles({ edgeOffset: v })} />
+                    <label className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-[10px] text-zinc-500">{tr("Отсчёт")}</span>
+                      <select value={holes.from || "edge"} onChange={(e) => onHoles({ holeFrom: e.target.value })} className="w-full rounded border border-zinc-300 px-1 py-0.5 text-xs">
+                        <option value="edge">{tr("От края")}</option>
+                        <option value="center">{tr("От центра")}</option>
+                      </select>
+                    </label>
+                    <NumField stack label={tr(holes.from === "center" ? "От центра" : "От края")} value={holes.edgeOffset} onCommit={(v) => onHoles({ edgeOffset: v })} />
                     {holes.mode === "count"
                       ? <NumField stack label={tr("Кол-во на контур")} value={holes.holeCount} unit="шт" onCommit={(v) => onHoles({ holeCount: Math.round(v) })} />
                       : <NumField stack label={tr("Шаг")} value={holes.step} onCommit={(v) => onHoles({ step: v })} />}
                     <NumField stack label="Ø" value={holes.diameter} onCommit={(v) => onHoles({ diameter: v })} />
                   </Grid>
+                  <label className="flex items-center justify-between gap-2 text-zinc-600">
+                    <span className="text-zinc-500">{tr("В углах (симметрично)")}</span>
+                    <input type="checkbox" checked={!!holes.corners} onChange={(e) => onHoles({ holeCorners: e.target.checked })} />
+                  </label>
                   {holes.rows > 0 && <Row label={tr("Доп. рядов")}>{holes.rows}</Row>}
                 </>
               )}

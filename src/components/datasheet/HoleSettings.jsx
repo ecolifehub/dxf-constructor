@@ -32,6 +32,7 @@ function Seg({ value, options, onChange, small }) {
 }
 
 const MODES = [["step", "Шаг"], ["count", "Количество"]];
+const FROM = [["edge", "От края"], ["center", "От центра"]];
 
 export default function HoleSettings({ es, set, split, idPrefix = "holes", small = false }) {
   const contour = !!es.addHoles;
@@ -66,9 +67,18 @@ export default function HoleSettings({ es, set, split, idPrefix = "holes", small
             <span className="text-[11px] text-muted-foreground">{tr("Контур")}</span>
             <Seg small={small} value={es.holeSide || "both"} onChange={(v) => set({ holeSide: v })} options={[["both", "Оба"], ["outer", "Внешний"], ["inner", "Внутренний"]]} />
           </div>
-          <Seg small={small} value={es.holeMode || "step"} onChange={(v) => set({ holeMode: v })} options={MODES} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Seg small={small} value={es.holeMode || "step"} onChange={(v) => set({ holeMode: v })} options={MODES} />
+            <Seg small={small} value={es.holeFrom === "center" ? "center" : "edge"} onChange={(v) => set({ holeFrom: v })} options={FROM} />
+          </div>
+          <div className="flex items-center gap-2" title={tr("Отверстие в каждом углу, между углами — поровну на каждой стороне")}>
+            <Checkbox id={`${idPrefix}-corners`} checked={!!es.holeCorners} onCheckedChange={(v) => set({ holeCorners: v === true })} />
+            <Label htmlFor={`${idPrefix}-corners`} className="cursor-pointer text-xs">{tr("В углах (симметрично)")}</Label>
+          </div>
           <div className="grid grid-cols-3 gap-2">
-            <Field small={small} label={tr("От края, мм")} title={tr("От края контура до центра отверстия")} value={es.edgeOffset} onChange={(v) => set({ edgeOffset: v })} />
+            {es.holeFrom === "center"
+              ? <Field small={small} label={tr("От центра, мм")} title={tr("От центра фигуры до ближайшего ряда отверстий (только внешний контур)")} value={es.edgeOffset} onChange={(v) => set({ edgeOffset: v })} />
+              : <Field small={small} label={tr("От края, мм")} title={tr("От края контура до центра отверстия")} value={es.edgeOffset} onChange={(v) => set({ edgeOffset: v })} />}
             {es.holeMode === "count"
               ? <Field small={small} label={tr("Кол-во, шт")} title={tr("Отверстий на каждый контур, поровну")} value={es.holeCount ?? 8} onChange={(v) => set({ holeCount: v })} />
               : <Field small={small} label={tr("Шаг, мм")} title={tr("Расстояние между центрами отверстий")} value={es.step} onChange={(v) => set({ step: v })} />}

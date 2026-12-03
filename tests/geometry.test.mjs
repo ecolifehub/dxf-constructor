@@ -30,6 +30,7 @@ await build({
       export * as dxft from '@/lib/dxfTemplates';
       export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide, cornerCutContour, shapeEditFields, rebuildShape } from '@/lib/startShapes';
       export { gearOutline, rackOutline } from '@/lib/gears';
+      export { solveTriangle } from '@/lib/triangle';
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
       export { getPreviewData } from '@/lib/dxfHoles';
@@ -764,6 +765,46 @@ test('faska çərçivədə: iç kontur da faskalı (susmaya görə eyni ölçü,
   assert.match(g2.name, /z30/);
 });
 
+test('üçbucaq: bərabəryanlı, bərabərtərəfli, müxtəliftərəfli, ixtiyari (3 sabit kəmiyyət)', () => {
+  const near = (x, y, m = '') => assert.ok(Math.abs(x - y) < 1e-3, `${m}: ${x} ≠ ${y}`);
+  // SSS: 3-4-5 — düz bucaq 5-in qarşısında (a=5 əsas → γ=90).
+  const t = g.solveTriangle({ a: 5, b: 3, c: 4 }, ['a', 'b', 'c']);
+  near(t.gamma, 90, 'γ'); near(t.alpha + t.beta + t.gamma, 180);
+  // SAS: a, b və aralarındakı α.
+  const sas = g.solveTriangle({ a: 4, b: 3, alpha: 90 }, ['a', 'b', 'alpha']);
+  near(sas.c, 5, 'c');
+  // ASA: əsas və ona bitişik iki bucaq.
+  const asa = g.solveTriangle({ a: 10, alpha: 60, beta: 60 }, ['a', 'alpha', 'beta']);
+  near(asa.b, 10); near(asa.c, 10); near(asa.gamma, 60);
+  // AAS və SSA.
+  const aas = g.solveTriangle({ b: 3, beta: 36.869898, gamma: 90 }, ['b', 'beta', 'gamma']);
+  near(aas.a, 5, 'a'); near(aas.c, 4, 'c');
+  const ssa = g.solveTriangle({ a: 5, c: 4, gamma: 90 }, ['a', 'c', 'gamma']);
+  near(ssa.b, 3, 'b');
+  // Səhvlər.
+  assert.ok(g.solveTriangle({ a: 1, b: 1, c: 5 }, ['a', 'b', 'c']).error);
+  assert.ok(g.solveTriangle({ alpha: 60, beta: 60, gamma: 60 }, ['alpha', 'beta', 'gamma']).error, 'heç olmasa bir tərəf');
+  assert.ok(g.solveTriangle({ a: 5, b: 5 }, ['a', 'b']).error, 'düz 3');
+  assert.ok(g.solveTriangle({ a: 5, alpha: 100, beta: 90 }, ['a', 'alpha', 'beta']).error);
+  // Fiqur: kontur tərəfləri doğru uzunluqda, çərçivə və yumrulanma da işləyir.
+  const tri = g.START_SHAPES.find((s) => s.id === 'triangle');
+  const legs = (data) => { const pts = g.dxft.readTemplateDxf(g.buildDxf(data)).custom_contour.polygons[0].outer; return pts.map((p, i) => { const q = pts[(i + 1) % pts.length]; return Math.hypot(q.x - p.x, q.y - p.y); }).sort((x, y) => x - y); };
+  const sc = g.buildShape(tri, { a: 600, b: 450, c: 500 }, { triKind: 'scalene' });
+  legs(sc.data).forEach((l, i) => near(l, [450, 500, 600][i], 'tərəf'));
+  assert.match(sc.name, /600×450×500/);
+  const eq = g.buildShape(tri, { side: 300 }, { triKind: 'equi' });
+  legs(eq.data).forEach((l) => near(l, 300));
+  const fr = g.buildShape(tri, { a: 600, b: 400, alpha: 70 }, { triKind: 'free', triLocks: ['a', 'b', 'alpha'], fill: false, w: 30, round: true, radius: 20 });
+  assert.equal(fr.data.filled, false);
+  const ed = g.shapeEditFields(fr.data);
+  assert.deepEqual(ed.fields.map((f) => f.key).slice(0, 3), ['a', 'b', 'alpha'], 'ixtiyari — yalnız sabitlər');
+  assert.ok(!ed.fields.some((f) => f.key === 'c' || f.key === 'beta'));
+  const re = g.rebuildShape(fr.data, { alpha: 90 });
+  const rl = g.solveTriangle({ a: 600, b: 400, alpha: 90 }, ['a', 'b', 'alpha']);
+  near(rl.c, Math.hypot(600, 400));
+  assert.ok(re.data.side_lengths.some((x) => Math.abs(x - rl.c) < 1e-3));
+});
+
 test('kitab faylı: yazılır və geri oxunur, yad fayl rədd edilir', () => {
   const pages = [{ name: 'Zal', project: { figures: [{ data: { construction_type: 'circle', ring_radius_mm: 300 } }], workPlane: { width: 1222, height: 2444 } } }, { name: '', project: { figures: [] } }];
   const text = g.bookFile.bookToFile('polarus', pages);
@@ -1323,4 +1364,44 @@ test('deşiklər: kontur boyu sürüşmə və siçanla ayrıca deşiyin yerdəyi
   const changed = g.generateHoles(sq, g.holeParams({ ...es, holeCount: 9, holeEdits: edits }));
   assert.equal(changed.length, 9);
   assert.deepEqual(changed, g.generateHoles(sq, g.holeParams({ ...es, holeCount: 9 })));
+});
+
+test('deşiklər: künclərdə simmetrik və mərkəzdən', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const has = (hs, x, y) => hs.some((h) => Math.hypot(h.cx - x, h.cy - y) < 0.05);
+  const base = { addHoles: true, edgeOffset: 10, step: 100, diameter: 5, holeCorners: true };
+  const rect = g.buildShape(spec('rect'), { length: 400, height: 300 }, { fill: true }).data;
+  const a = g.generateHoles(rect, g.holeParams(base));
+  // 4 künc + hər tərəfdə bərabər (400 → 3 ara, 300 → 2 ara).
+  for (const [x, y] of [[-190, -140], [190, -140], [190, 140], [-190, 140]]) assert.ok(has(a, x, y), `künc ${x},${y}`);
+  assert.equal(a.length, 14);
+  assert.ok(has(a, 0, -140) && has(a, 0, 140) && has(a, -95, 140));
+  // Simmetriya: hər deşiyin güzgü əksi də var.
+  assert.ok(a.every((h) => has(a, -h.cx, h.cy) && has(a, h.cx, -h.cy)));
+  // Say rejimi: künclər məcburi, qalanları tərəflərə uzunluğa görə.
+  const c = g.generateHoles(rect, g.holeParams({ ...base, holeMode: 'count', holeCount: 10 }));
+  assert.equal(c.length, 10);
+  assert.ok(c.every((h) => has(c, -h.cx, -h.cy)));
+  // Yumru künclər: deşik qövsün ortasından W qədər içəri.
+  const rr = g.buildShape(spec('rect'), { length: 400, height: 300 }, { fill: true, round: true, radius: 50 }).data;
+  const r = g.generateHoles(rr, g.holeParams(base));
+  const d = 50 - (50 - 10) / Math.SQRT2;
+  assert.ok(has(r, 200 - d, 150 - d), 'yumru künc');
+  // Çərçivə: iç konturun künclərində də deşik var.
+  const fr = g.buildShape(spec('rect'), { length: 400, height: 300 }, { fill: false, w: 60 }).data;
+  assert.ok(has(g.generateHoles(fr, g.holeParams(base)), 150, 100));
+  // Üçbucaq: 3 künc.
+  const tri = g.buildShape(spec('triangle'), { base: 400, height: 300 }, { fill: true }).data;
+  const t = g.generateHoles(tri, g.holeParams(base));
+  assert.ok(t.some((h) => h.cy > 120) && t.filter((h) => Math.abs(h.cy + 140) < 0.01 && Math.abs(Math.abs(h.cx) - 181.27) < 0.05).length === 2);
+  // Künc olmayan dairədə adi sıra.
+  const ci = g.buildShape(spec('circle'), { d: 600 }, { fill: true }).data;
+  assert.equal(g.generateHoles(ci, g.holeParams({ ...base, holeMode: 'count', holeCount: 6 })).length, 6);
+  // Mərkəzdən: dairədə radius = dəyər; düzbucaqlıda ən yaxın sıra mərkəzdən 100.
+  const cc = g.generateHoles(ci, g.holeParams({ ...base, holeCorners: false, holeFrom: 'center', edgeOffset: 200, holeMode: 'count', holeCount: 6 }));
+  assert.equal(cc.length, 6);
+  assert.ok(cc.every((h) => Math.abs(Math.hypot(h.cx, h.cy) - 200) < 1e-6));
+  const rc = g.generateHoles(rect, g.holeParams({ ...base, holeFrom: 'center', edgeOffset: 100 }));
+  assert.ok(has(rc, -150, -100) && has(rc, 150, 100));
+  assert.ok(rc.every((h) => Math.min(Math.abs(Math.abs(h.cy) - 100), Math.abs(Math.abs(h.cx) - 150)) < 1e-6));
 });
