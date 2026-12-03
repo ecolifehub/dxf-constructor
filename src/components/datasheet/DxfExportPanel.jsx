@@ -1093,7 +1093,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         </div>
       )}
 
-      <HoleSettings es={es} set={set} split={!!(split && splittable)} idPrefix="dxf-holes" />
+      <HoleSettings es={es} set={set} data={data} split={!!(split && splittable)} idPrefix="dxf-holes" />
 
       <div className="border-t border-zinc-200 pt-2 space-y-2">
         <div className="flex items-center gap-2">

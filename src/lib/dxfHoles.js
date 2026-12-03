@@ -337,6 +337,24 @@ export function generateHoles(data, params) {
   return holes;
 }
 
+// Точка в вырезе (пустая середина рамки, кольца и т. п.)?
+function inCutout(data, p) {
+  const inPoly = (pts) => {
+    let c = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const a = pts[i], b = pts[j];
+      if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+    }
+    return c;
+  };
+  if (data.construction_type === "custom") {
+    return (data.custom_contour?.polygons || []).some((reg) => (reg.holes || []).some((h) => h?.length >= 3 && inPoly(tessellateContour(h, 0.5))));
+  }
+  let cs = [];
+  try { cs = getContours(data); } catch { cs = []; }
+  return cs.some((c) => c.role === "inner" && (c.kind === "circle" ? Math.hypot(p.x - c.cx, p.y - c.cy) < c.r : c.points?.length >= 3 && inPoly(c.points)));
+}
+
 // Центр габарита внешних контуров фигуры.
 function figureCenter(data) {
   let pts = [];
@@ -366,7 +384,7 @@ function generateRow(data, params) {
   if (params.fromCenter && !(Number(params.edgeOffset) > 0) && Number(params.diameter) > 0
     && !["linear", "snake", "zigzag", "double_sided"].includes(data.construction_type || "linear")) {
     const c = figureCenter(data);
-    return c ? [{ cx: c.x, cy: c.y, r: Number(params.diameter) / 2 }] : [];
+    return c && !inCutout(data, c) ? [{ cx: c.x, cy: c.y, r: Number(params.diameter) / 2 }] : [];
   }
   if (data.construction_type === 'custom') return customContourHoles(data.custom_contour, { ...params, want });
   const { edgeOffset, step, diameter } = params;
@@ -389,7 +407,9 @@ function generateRow(data, params) {
       if (params.fromCenter) {
         // Окружность радиусом «от центра».
         const rr = edgeOffset;
-        if (!(rr > 0 && rr < R) || !want("outer")) return [];
+        // Только по металлу: у кольца (W) — между внутренним и внешним краем.
+        const Ri = w > 0 && w < R ? R - w : 0;
+        if (!(rr > 0 && rr + r <= R + 1e-9 && rr - r >= Ri - 1e-9) || !want("outer")) return [];
         const n = count || Math.max(1, Math.floor((2 * Math.PI * rr) / Math.max(step, diameter)));
         return Array.from({ length: n }, (_, i) => {
           const a = (2 * Math.PI * i) / n + shift / rr;

@@ -1,10 +1,10 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { Plus, X } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
-import { holeEditsKey, holeParams } from "@/lib/dxfHoles";
+import { generateHoles, holeEditsKey, holeParams } from "@/lib/dxfHoles";
 
 // Один блок «Отверстия»: вдоль контура и у линий реза (бывшая «оптимизация»).
 // Диаметр общий для обоих видов.
@@ -34,7 +34,7 @@ function Seg({ value, options, onChange, small }) {
 const MODES = [["step", "Шаг"], ["count", "Количество"]];
 const FROM = [["edge", "От края"], ["center", "От центра"]];
 
-export default function HoleSettings({ es, set, split, idPrefix = "holes", small = false }) {
+export default function HoleSettings({ es, set, data, split, idPrefix = "holes", small = false }) {
   const contour = !!es.addHoles;
   const atCuts = !!es.optimizeHoles;
   const text = small ? "text-xs" : "text-sm";
@@ -43,6 +43,22 @@ export default function HoleSettings({ es, set, split, idPrefix = "holes", small
     ? Object.keys(es.holeEdits.moves).length : 0;
   // Дополнительные ряды отверстий: отступ от внешнего края.
   const rows = Array.isArray(es.holeRows) ? es.holeRows : [];
+  // Сколько отверстий реально встало в каждом ряду (0 — ряд не помещается).
+  const rowCounts = useMemo(() => {
+    if (!data || !es.addHoles) return null;
+    try {
+      const p = holeParams(es);
+      if (!p) return null;
+      const counts = [];
+      let prev = generateHoles(data, { ...p, rows: [], edits: null }).length;
+      for (let i = 0; i < p.rows.length; i++) {
+        const n = generateHoles(data, { ...p, rows: p.rows.slice(0, i + 1), edits: null }).length;
+        counts.push(n - prev);
+        prev = n;
+      }
+      return counts;
+    } catch { return null; }
+  }, [data, es]);
   const setRows = (next) => set({ holeRows: next });
   const setRow = (i, patch) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const addRow = () => {
@@ -107,6 +123,9 @@ export default function HoleSettings({ es, set, split, idPrefix = "holes", small
                 <Seg small value={r.from === "center" ? "center" : "edge"} onChange={(v) => setRow(i, { from: v })} options={FROM} />
                 <span className="w-24"><Field small signed label={tr("Сдвиг, мм")} title={tr("Сдвиг ряда вдоль контура")} value={r.shift ?? 0} onChange={(v) => setRow(i, { shift: v })} /></span>
               </div>
+              {rowCounts && rowCounts[i] === 0 && (
+                <p className="text-[11px] leading-snug text-amber-700">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
+              )}
               <div className="grid grid-cols-3 gap-2">
                 {r.from === "center"
                   ? <Field small label={tr("От центра, мм")} title={tr("От центра фигуры до ряда отверстий")} value={r.edgeOffset} onChange={(v) => setRow(i, { edgeOffset: v })} />

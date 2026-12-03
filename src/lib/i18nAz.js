@@ -797,6 +797,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия": "Sıra yerləşmir: deşiklər kənardan çıxır, kəsiyə düşür və ya başqa deşiklərə toxunur",
   "Ряд {0} — от центра": "Sıra {0} — mərkəzdən",
   "От центра фигуры до ряда отверстий": "Fiqurun mərkəzindən deşik sırasına qədər",
   "Добавить ряд": "Sıra əlavə et",

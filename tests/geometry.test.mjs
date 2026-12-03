@@ -1605,3 +1605,16 @@ test('əymə: dar yarıq (en ≤ 3 mm) oxu üzrə kəsim xətti sayılır', () =
   assert.deepEqual(mm.errors, []);
   assert.deepEqual(mm.unused, []);
 });
+
+test('deşiklər: mərkəzdən sıra yalnız metal üzərində (dairə, halqa)', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const es = (d) => ({ addHoles: true, holeMode: 'count', holeCount: 1, diameter: 60, edgeOffset: 0, holeFrom: 'center', step: 50, holeRows: [{ from: 'center', edgeOffset: d, mode: 'count', count: 10, diameter: 10 }] });
+  const disc = (d) => g.buildShape(spec('circle'), { d }, { fill: true }).data;
+  const ring = (d) => g.buildShape(spec('circle'), { d, w: 20 }, { fill: false, w: 20 }).data;
+  // Ø200, radius 100 — sıra kənarda, yerləşmir; Ø210 — 10 deşik.
+  assert.equal(g.generateHoles(disc(200), g.holeParams(es(100))).length, 1);
+  assert.equal(g.generateHoles(disc(210), g.holeParams(es(100))).length, 11);
+  // Halqa Ø300, W 20: mərkəz və radius 100 boşluqdadır — heç nə; radius 140 — metalda.
+  assert.equal(g.generateHoles(ring(300), g.holeParams(es(100))).length, 0);
+  assert.equal(g.generateHoles(ring(300), g.holeParams(es(140))).length, 10);
+});
