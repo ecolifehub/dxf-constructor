@@ -337,6 +337,24 @@ export function generateHoles(data, params) {
   return holes;
 }
 
+// Центр габарита внешних контуров фигуры.
+function figureCenter(data) {
+  let pts = [];
+  if (data.construction_type === "custom") {
+    for (const reg of data.custom_contour?.polygons || []) pts.push(...tessellateContour(reg.outer || [], 0.5));
+  } else {
+    let cs = [];
+    try { cs = getContours(data); } catch { cs = []; }
+    for (const c of cs) {
+      if (c.kind === "circle") pts.push({ x: c.cx - c.r, y: c.cy - c.r }, { x: c.cx + c.r, y: c.cy + c.r });
+      else if (c.role !== "inner" && c.points?.length) pts.push(...c.points);
+    }
+  }
+  if (!pts.length) return null;
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+}
+
 // Один ряд отверстий.
 // edgeOffset — перпендикулярный отступ от контура (от края материала внутрь).
 // step — шаг между отверстиями вдоль пути; count > 0 — ровно столько на контур.
@@ -344,6 +362,12 @@ export function generateHoles(data, params) {
 // (у ленты: внешний — первый край, внутренний — второй).
 function generateRow(data, params) {
   const want = (role) => !params.side || params.side === "both" || params.side === role;
+  // «От центра» = 0 — одно отверстие в центре фигуры (центр габарита внешнего контура).
+  if (params.fromCenter && !(Number(params.edgeOffset) > 0) && Number(params.diameter) > 0
+    && !["linear", "snake", "zigzag", "double_sided"].includes(data.construction_type || "linear")) {
+    const c = figureCenter(data);
+    return c ? [{ cx: c.x, cy: c.y, r: Number(params.diameter) / 2 }] : [];
+  }
   if (data.construction_type === 'custom') return customContourHoles(data.custom_contour, { ...params, want });
   const { edgeOffset, step, diameter } = params;
   const count = Math.max(0, Math.round(Number(params.count) || 0));
@@ -356,7 +380,9 @@ function generateRow(data, params) {
 
   // «В углах» / «От центра»: контур фигуры как набор колец с дугами — та же
   // расстановка, что у произвольного контура.
-  if ((params.corners || params.fromCenter) && !["linear", "snake", "zigzag", "double_sided"].includes(type)) {
+  // По количеству — тоже по контуру с дугами: ряд симметричен (от середины низа).
+  const fullCircle = (type === "circle" || type === "ring") && !data.circle_truncated;
+  if ((params.corners || params.fromCenter || (count > 0 && !fullCircle)) && !["linear", "snake", "zigzag", "double_sided"].includes(type)) {
     if ((type === "circle" || type === "ring") && !data.circle_truncated) {
       const R = num(data.ring_radius_mm);
       const rad = R - edgeOffset;

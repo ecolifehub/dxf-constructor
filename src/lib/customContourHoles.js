@@ -76,10 +76,15 @@ export function customContourHoles(contour, params) {
     if (wantRole(role) && raw.length >= 3 && cornerRing(raw, offset, step, count, accept)) cornerDone.add(i);
   });
   let ringNo = -1;
-  for (const { ring, role } of roleRings) {
+  for (const { ring: ring0, role } of roleRings) {
     ringNo++;
     if (cornerDone.has(ringNo)) continue;
-    if (ring.length < 3 || !wantRole(role)) continue;
+    if (ring0.length < 3 || !wantRole(role)) continue;
+    // По количеству — раскладка по самому ряду (контур, сдвинутый внутрь на
+    // отступ): шаг ровный, у углов отверстия не уходят за ряд.
+    const byCount = count > 0 && offset > 0;
+    const ring = byCount ? offsetRing(ring0, offset) : ring0;
+    const off = byCount ? 0 : offset;
     let perim = 0;
     for (let i = 0; i < ring.length; i++) perim += Math.hypot(ring[(i + 1) % ring.length].x - ring[i].x, ring[(i + 1) % ring.length].y - ring[i].y);
     const n = count > 0 ? Math.min(count, Math.floor(perim / (2 * r))) : 0;
@@ -87,7 +92,10 @@ export function customContourHoles(contour, params) {
     if (!(st > 0)) continue;
     // Сдвиг вдоль контура: начало ряда переносится, ряд идёт по кругу.
     const shift = Number(params.shift) || 0;
-    let distance = (((st / 2 + shift) % st) + st) % st, placed = 0;
+    // По количеству — первое отверстие по центру нижней стороны: ряд симметричен.
+    const s0 = count > 0 ? bottomCenterS(ring) : st / 2;
+    let distance = (((s0 + shift) % st) + st) % st, placed = 0;
+    if (st - distance < 1e-6) distance = 0; // иначе последнее отверстие теряется на погрешности
     for (let i = 0; i < ring.length && holes.length < MAX_HOLES; i++) {
       const a = ring[i], b = ring[(i + 1) % ring.length];
       const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
@@ -95,12 +103,44 @@ export function customContourHoles(contour, params) {
       for (; distance < len; distance += st) {
         if ((count > 0 && placed >= n) || holes.length >= MAX_HOLES) break;
         placed++;
-        accept({ x: a.x + dx * distance / len - dy * offset / len, y: a.y + dy * distance / len + dx * offset / len });
+        accept({ x: a.x + dx * distance / len - dy * off / len, y: a.y + dy * distance / len + dx * off / len });
       }
       distance -= len;
     }
   }
   return holes;
+}
+
+// Контур, сдвинутый влево (в материал) на off: вершины — по биссектрисе (митра).
+function offsetRing(ring, off) {
+  const n = ring.length;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const p0 = ring[(i - 1 + n) % n], p1 = ring[i], p2 = ring[(i + 1) % n];
+    const u = unit({ x: p1.x - p0.x, y: p1.y - p0.y }), v = unit({ x: p2.x - p1.x, y: p2.y - p1.y });
+    const n1 = left(u), n2 = left(v);
+    const b = unit({ x: n1.x + n2.x, y: n1.y + n2.y });
+    const c = Math.max(0.2, b.x * n1.x + b.y * n1.y);
+    out.push({ x: p1.x + (b.x * off) / c, y: p1.y + (b.y * off) / c });
+  }
+  return out;
+}
+
+// Положение (длина по обходу) точки контура, ближайшей к середине низа габарита.
+function bottomCenterS(ring) {
+  const xs = ring.map((p) => p.x), ys = ring.map((p) => p.y);
+  const T = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: Math.min(...ys) };
+  let best = Infinity, bestS = 0, s = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy, L = Math.sqrt(L2);
+    if (L < 1e-9) continue;
+    const t = Math.max(0, Math.min(1, ((T.x - a.x) * dx + (T.y - a.y) * dy) / L2));
+    const d = Math.hypot(a.x + dx * t - T.x, a.y + dy * t - T.y);
+    if (d < best - 1e-9) { best = d; bestS = s + t * L; }
+    s += L;
+  }
+  return bestS;
 }
 
 // Контур с дугами (bulge) в нужном направлении (внешний — против часовой):

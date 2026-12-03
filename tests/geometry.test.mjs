@@ -1559,3 +1559,30 @@ test('əymə: küncdən çıxan yarıq qonşu əymə xəttini yarığın ucuna a
   const b = B.foldedBounds(m, 1);
   assert.ok(near(b.maxX - b.minX, 600, 0.01) && near(b.maxY - b.minY, 300, 0.01), JSON.stringify(b));
 });
+
+test('deşiklər: mərkəzdən 0 — bir deşik mərkəzdə, say rejimində sıra simmetrik', () => {
+  const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
+  const shapes = [
+    g.buildShape(spec('circle'), { d: 600 }, { fill: true }).data,
+    g.buildShape(spec('rect'), { length: 400, height: 300 }, { fill: true }).data,
+    g.buildShape(spec('triangle'), { base: 400, height: 300 }, { fill: true }).data,
+  ];
+  const base = { addHoles: true, holeMode: 'count', holeCount: 1, diameter: 60, step: 50, edgeOffset: 0, holeFrom: 'center' };
+  for (const d of shapes) {
+    const h = g.generateHoles(d, g.holeParams(base));
+    assert.equal(h.length, 1);
+    assert.ok(Math.abs(h[0].cx) < 1e-6 && Math.abs(h[0].cy) < 1e-6 && h[0].r === 30);
+  }
+  // Düzbucaqlı, mərkəzdən 60, say 3/4/6: hamısı qoyulur, X oxuna görə güzgü simmetrik.
+  const rect = shapes[1];
+  for (const n of [3, 4, 6]) {
+    const hs = g.generateHoles(rect, g.holeParams({ ...base, holeCount: n, edgeOffset: 60, diameter: 20 }));
+    assert.equal(hs.length, n, 'say ' + n);
+    assert.ok(hs.every((h) => hs.some((o) => Math.abs(o.cx + h.cx) < 1e-6 && Math.abs(o.cy - h.cy) < 1e-6)), 'simmetrik ' + n);
+  }
+  // Əsas sıra kənardan + əlavə sıralar mərkəzdən 0 və 80.
+  const all = g.generateHoles(rect, g.holeParams({ ...base, holeFrom: 'edge', holeCount: 4, edgeOffset: 30, diameter: 20, holeRows: [{ from: 'center', edgeOffset: 0, mode: 'count', count: 1, diameter: 30 }, { from: 'center', edgeOffset: 80, mode: 'count', count: 4, diameter: 20 }] }));
+  assert.equal(all.length, 9);
+  assert.ok(all.some((h) => h.r === 15 && Math.abs(h.cx) < 1e-6 && Math.abs(h.cy) < 1e-6));
+  assert.ok(all.some((h) => Math.abs(h.cx) < 1e-6 && Math.abs(h.cy + 120) < 1e-6), 'əsas sıra aşağının ortasından');
+});
