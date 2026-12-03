@@ -9,7 +9,7 @@ import ExportMenu from "./ExportMenu";
 import { getPreviewData, generateHoles, holeParams } from "@/lib/dxfHoles";
 import SplitLineButtons from "./SplitLineButtons";
 import EmailSendPanel from "./EmailSendPanel";
-import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon } from "@/lib/dxfSplit";
+import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap, cutLinesKey } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
@@ -202,6 +202,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
      
   }, [figureId]);
 
+  // Убранные у деталей соединения (папа / мама / все) — пока линии реза те же.
+  const jointSkipKey = JSON.stringify(jointSkipMap(es));
+  const jointSkip = useMemo(() => JSON.parse(jointSkipKey), [jointSkipKey]);
   // Ключ параметров отверстий: пересчёт только при их изменении.
   const holeKey = JSON.stringify(holeParams(es));
   const params = useMemo(() => JSON.parse(holeKey), [holeKey]);
@@ -293,20 +296,25 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       ? { enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset, holeDiameter: Number(diameter) || 0 }
       : null;
     const built = buildSplitPieces(data, segments, hArr, Number(gap) || 0, {
-      enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1,
+      enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkip,
     }, optimizeOpts);
     return built || [];
-  }, [piecesBase, data, segments, gap, params, diameter, jointEnabled, jointSize, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset]);
+  }, [piecesBase, data, segments, gap, params, diameter, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset]);
 
+  // Тот же набор деталей (поменялись только соединения, отверстия…) —
+  // выделение остаётся; новые линии реза — выделяются все детали.
+  const piecesCountRef = useRef(-1);
   useEffect(() => {
-    setSelectedPieces(piecesPreview.map((_, i) => i));
+    const sameSet = piecesCountRef.current === piecesPreview.length;
+    piecesCountRef.current = piecesPreview.length;
+    if (!sameSet) setSelectedPieces(piecesPreview.map((_, i) => i));
     const prev = pieceTransformsRef.current;
     const originals = piecesPreview.map((_, i) => prev[i] || { offsetX: 0, offsetY: 0, angle: 0 });
     const copies = prev.slice(piecesPreview.length).filter((t) => t && t.copyOf != null && t.copyOf < piecesPreview.length);
     const next = [...originals, ...copies];
     pieceTransformsRef.current = next;
     setPieceTransforms(next);
-    setSelectedPieceIndex(null);
+    if (!sameSet) setSelectedPieceIndex(null);
   }, [piecesPreview]);
 
   // Resolve a valid source piece index: if the selected index is a copy, fall
@@ -680,9 +688,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   const exportSplitOpts = useMemo(() => {
     const splitGap = Number(gap) > 0 ? Number(gap) : 20;
     return (split && splittable && cutLines.length)
-      ? { cutLines: segments, gap: splitGap, selectedIndices: selectedPieces, pieceTransforms, hiddenPieces: es.hiddenPieces || [], useLayout: useLayoutForExport, copies: pieceTransforms.slice(piecesPreview.length).filter((t) => t && t.copyOf != null), jointOpts: { enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1 }, optimizeOpts: es.optimizeHoles ? { enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset, holeDiameter: Number(diameter) || 0 } : null }
+      ? { cutLines: segments, gap: splitGap, selectedIndices: selectedPieces, pieceTransforms, hiddenPieces: es.hiddenPieces || [], useLayout: useLayoutForExport, copies: pieceTransforms.slice(piecesPreview.length).filter((t) => t && t.copyOf != null), jointOpts: { enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkip }, optimizeOpts: es.optimizeHoles ? { enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset, holeDiameter: Number(diameter) || 0 } : null }
       : null;
-  }, [split, splittable, cutLines, gap, selectedPieces, segments, pieceTransforms, useLayoutForExport, jointEnabled, jointSize, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, diameter]);
+  }, [split, splittable, cutLines, gap, selectedPieces, segments, pieceTransforms, useLayoutForExport, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, diameter]);
   const handleExport = (format = "dxf") => onExport(exportHoles, exportSplitOpts, format);
 
   useEffect(() => {
@@ -1169,6 +1177,41 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                   </div>
                 </div>
               )}
+              {jointEnabled && piecesPreview.length > 1 && (() => {
+                // Выделенная деталь (копия — по своему оригиналу): какие соединения убрать.
+                const sel = selectedPieceIndex == null ? null
+                  : selectedPieceIndex < piecesPreview.length ? selectedPieceIndex : pieceTransforms[selectedPieceIndex]?.copyOf ?? null;
+                const cur = sel != null ? jointSkip[sel] || "none" : null;
+                const setSkip = (v) => {
+                  const map = { ...jointSkip };
+                  if (v === "none") delete map[sel]; else map[sel] = v;
+                  set({ jointSkip: { key: cutLinesKey(cutLines), map } });
+                };
+                const opts = [["none", "Папа и мама"], ["papa", "Без папы"], ["mama", "Без мамы"], ["all", "Без шипов"]];
+                const changed = Object.keys(jointSkip).length;
+                return (
+                  <div className="space-y-1 rounded-md border border-zinc-200 p-2">
+                    <div className="text-[11px] font-medium">
+                      {sel != null ? tr("Деталь {0}: соединения", sel + 1) : tr("Выделите деталь, чтобы убрать у неё папу или маму")}
+                    </div>
+                    {sel != null && (
+                      <div className="grid grid-cols-2 gap-1">
+                        {opts.map(([v, label]) => (
+                          <button
+                            key={v} type="button" onClick={() => setSkip(v)}
+                            className={`rounded border px-1.5 py-1 text-[11px] ${cur === v ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50"}`}
+                          >{tr(label)}</button>
+                        ))}
+                      </div>
+                    )}
+                    {changed > 0 && (
+                      <button type="button" onClick={() => set({ jointSkip: null })} className="text-[11px] text-blue-700 hover:underline">
+                        {tr("Вернуть все соединения ({0})", changed)}
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
               {jointEnabled && (
                 <p className="text-[10px] text-muted-foreground">
                   {tr("Доля: 0,5 = полукруг, 0,7 = 70% площади круга. Размер задаёт номинальный диаметр круга.")}

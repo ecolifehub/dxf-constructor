@@ -889,6 +889,14 @@ export default function DatasheetConstructor() {
   }, []);
 
   useEffect(() => { loadTemplates(); }, [loadTemplates]);
+  // Список книг и шаблонов меняется на месте, без повторной загрузки всего:
+  // list отдаёт книги целиком (со всеми листами и картинками), и на больших
+  // книгах перезагрузка после каждого удаления/сохранения вешала страницу.
+  const putTemplate = useCallback((item) => {
+    if (item && item.id != null) setTemplates((prev) => [item, ...prev.filter((x) => x.id !== item.id)]);
+  }, []);
+  const patchTemplate = useCallback((id, patch) => setTemplates((prev) => prev.map((x) => (x.id === id ? { ...x, ...patch } : x))), []);
+  const dropTemplate = useCallback((id) => setTemplates((prev) => prev.filter((x) => x.id !== id)), []);
 
   const loadLayouts = useCallback(async () => {
     try {
@@ -1084,7 +1092,7 @@ export default function DatasheetConstructor() {
     try {
       const { id, created_date, updated_date, created_by_id, ...rest } = data;
       const groupCount = templates.filter((t) => t.name === DRAW_GROUP).length;
-      await base44.entities.Datasheet.create({
+      const savedDraw = await base44.entities.Datasheet.create({
         ...rest,
         name: DRAW_GROUP,
         model: `${tr(DRAW_GROUP)} ${groupCount + 1}`,
@@ -1096,7 +1104,7 @@ export default function DatasheetConstructor() {
         filled: true,
         is_template: true,
       });
-      await loadTemplates();
+      putTemplate(savedDraw);
       notify(tr("Рисунок сохранён в шаблоны"), "success");
     } catch (e) {
       notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
@@ -1147,7 +1155,7 @@ export default function DatasheetConstructor() {
           ? await base44.entities.Datasheet.update(current.id, payload)
           : await base44.entities.Datasheet.create(payload);
         setProjectTemplateId(saved.id);
-        await loadTemplates();
+        putTemplate(saved);
         notify(tr("Проект «{0}» сохранён", name), "success");
       } catch (e) {
         notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
@@ -1162,12 +1170,12 @@ export default function DatasheetConstructor() {
     try {
       const payload = { ...data, name, is_template: true };
       if (data.id) {
-        await base44.entities.Datasheet.update(data.id, payload);
+        putTemplate(await base44.entities.Datasheet.update(data.id, payload));
       } else {
         const created = await base44.entities.Datasheet.create(payload);
         setData({ ...created });
+        putTemplate(created);
       }
-      await loadTemplates();
       notify(tr("Шаблон «{0}» сохранён", data.model?.trim() || name), "success");
     } catch (e) {
       notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
@@ -1189,12 +1197,9 @@ export default function DatasheetConstructor() {
       if (name && name.trim()) {
         try {
           const payload = { ...data, name: name.trim(), model: name.trim(), is_template: true };
-          if (data.id) {
-            await base44.entities.Datasheet.update(data.id, payload);
-          } else {
-            await base44.entities.Datasheet.create(payload);
-          }
-          await loadTemplates();
+          putTemplate(data.id
+            ? await base44.entities.Datasheet.update(data.id, payload)
+            : await base44.entities.Datasheet.create(payload));
         } catch (e) {
           notify(tr("Не удалось сохранить исходник: ") + (e.message || e), "error");
         }
@@ -1879,8 +1884,7 @@ export default function DatasheetConstructor() {
     const { id, created_date, updated_date, created_by_id, ...rest } = t;
     const dup = { ...rest, model: model.trim(), is_template: true };
     try {
-      await base44.entities.Datasheet.create(dup);
-      await loadTemplates();
+      putTemplate(await base44.entities.Datasheet.create(dup));
     } catch (e) {
       notify(tr("Не удалось дублировать: ") + (e.message || e), "error");
     }
@@ -1910,7 +1914,7 @@ export default function DatasheetConstructor() {
         dirtyBooksRef.current.delete(tab.id);
         removeSheetsRef.current(sheetsRef.current.filter((x) => x.bookId === tab.id).map((x) => x.id), { dropBook: tab.id });
       }
-      await loadTemplates();
+      dropTemplate(t.id);
     } catch (e) {
       notify(tr("Не удалось удалить: ") + (e.message || e), "error");
     }
@@ -1922,7 +1926,7 @@ export default function DatasheetConstructor() {
       if (data.id === t.id) setData({ ...data, model: newModel });
       // Открытая книга этого шаблона получает то же имя во вкладке.
       if (t.book) setBooks((prev) => prev.map((x) => (x.templateId === t.id ? { ...x, name: newModel, auto: false } : x)));
-      await loadTemplates();
+      patchTemplate(t.id, { model: newModel });
     } catch (e) {
       notify(tr("Не удалось изменить модель: ") + (e.message || e), "error");
     }
@@ -1971,8 +1975,7 @@ export default function DatasheetConstructor() {
         if (effect.type === "export") await handleConfirmExport(exportReadyRef.current.holes, exportReadyRef.current.splitOpts, effect.format);
         if (effect.type === "save_template") {
           const { id, created_date, updated_date, created_by_id, ...rest } = effect.data;
-          await base44.entities.Datasheet.create({ ...rest, name: effect.name, model: effect.name, is_template: true });
-          await loadTemplates();
+          putTemplate(await base44.entities.Datasheet.create({ ...rest, name: effect.name, model: effect.name, is_template: true }));
         }
       }
     })().catch((e) => notify(tr("Ошибка экспорта: ") + (e.message || e), "error"));
@@ -2499,7 +2502,7 @@ export default function DatasheetConstructor() {
     if (!linked || (linked.model || "") === name) return;
     try {
       await base44.entities.Datasheet.update(linked.id, { model: name });
-      await loadTemplates();
+      patchTemplate(linked.id, { model: name });
     } catch (e) {
       notify(tr("Не удалось изменить модель: ") + (e.message || e), "error");
     }
@@ -2551,7 +2554,7 @@ export default function DatasheetConstructor() {
         });
       }
       setBooks((prev) => prev.map((x) => (x.id === bookId ? { ...x, name, auto: false, templateId: saved?.id ?? existing?.id ?? null } : x)));
-      await loadTemplates();
+      putTemplate(saved);
       notify(tr("Книга «{0}»: сохранено вкладок — {1}", name, chosen.length), "success");
       return true;
     } catch (e) {
@@ -2583,7 +2586,7 @@ export default function DatasheetConstructor() {
     let name = book.name;
     if (id) {
       try {
-        await base44.entities.Datasheet.update(id, { model: name, book: { sheets: pages } });
+        putTemplate(await base44.entities.Datasheet.update(id, { model: name, book: { sheets: pages } }));
         return true;
       } catch (e) {
         if (!/404|not.?found|tapılmadı/i.test(String(e?.message || e))) throw e;
@@ -2597,7 +2600,7 @@ export default function DatasheetConstructor() {
       name: BOOK_GROUP, model: name, is_template: true, book: { sheets: pages },
     });
     setBooks((prev) => prev.map((x) => (x.id === bookId ? { ...x, name, templateId: saved?.id ?? null } : x)));
-    loadTemplates();
+    putTemplate(saved);
     return true;
   };
   const flushAutoSave = async () => {

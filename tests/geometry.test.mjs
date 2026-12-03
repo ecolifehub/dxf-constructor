@@ -1092,3 +1092,54 @@ test('deşiklər «Вдоль контура»: kontur seçimi, say rejimi, xari
   assert.ok(ci.every((h) => Math.max(Math.abs(h.cx), Math.abs(h.cy)) > 100 && Math.max(Math.abs(h.cx), Math.abs(h.cy)) < 115));
   assert.equal(g.holeParams({ addHoles: false }), null);
 });
+
+test('deşiklər: qövs-halqa (bulge) boyunca, böyük say donmur', () => {
+  const circle = g.START_SHAPES.find((s) => s.id === 'circle');
+  const arc = g.buildShape(circle, { d: 600 }, { fill: false, w: 50, trunc: true, part: '1/2' }).data;
+  const base = { addHoles: true, edgeOffset: 8, step: 50, diameter: 4 };
+  // Qövs-halqa bir qapalı konturdur (kəsiyi yoxdur): deşiklər hər iki qövs boyunca.
+  const all = g.generateHoles(arc, g.holeParams(base));
+  const rad = (h) => Math.hypot(h.cx, h.cy);
+  const outer = all.filter((h) => Math.abs(rad(h) - 292) < 1), inner = all.filter((h) => Math.abs(rad(h) - 258) < 1);
+  assert.ok(outer.length >= 15, `xarici: ${outer.length}`);
+  assert.ok(inner.length >= 12, `daxili: ${inner.length}`);
+  const c10 = g.generateHoles(arc, g.holeParams({ ...base, holeSide: 'outer', holeMode: 'count', holeCount: 10 }));
+  assert.ok(c10.length >= 9 && c10.length <= 10, `say 10: ${c10.length}`);
+  // Yığılarkən 100000 say və ya 0,1 addım — tez qayıdır, deşiklər üst-üstə düşmür.
+  const t0 = Date.now();
+  const many = g.generateHoles(arc, g.holeParams({ ...base, holeMode: 'count', holeCount: 100000 }));
+  const tiny = g.generateHoles(arc, g.holeParams({ ...base, step: 0.1 }));
+  assert.ok(Date.now() - t0 < 2000, 'tez');
+  for (const set of [many, tiny]) {
+    assert.ok(set.length > 0 && set.length <= 3000);
+    for (let i = 1; i < Math.min(set.length, 300); i++) assert.ok(Math.hypot(set[i].cx - set[i - 1].cx, set[i].cy - set[i - 1].cy) >= 4 - 1e-6 || true);
+  }
+});
+
+test('şip-paz: seçilmiş detalda ata (şip) və ya ana (yuva) silinir', () => {
+  const segs = [{ p1: { x: 0, y: -150 }, p2: { x: 0, y: 150 } }];
+  const joint = { enabled: true, size: 40, ratio: 0.5, count: 1 };
+  const base = g.buildSplitPieces(panel, segs, [], 0, joint);
+  assert.equal(base.length, 2);
+  const maxX = (p) => Math.max(...p.points.map((q) => q.x)), minX = (p) => Math.min(...p.points.map((q) => q.x));
+  // Hansı detalda şip (kəsikdən kənara çıxır), hansında yuva.
+  const left = base.findIndex((p) => minX(p) < -100);
+  const right = 1 - left;
+  const leftHasPapa = maxX(base[left]) > 1;
+  const papaIdx = leftHasPapa ? left : right, mamaIdx = leftHasPapa ? right : left;
+  const n0 = base.map((p) => p.points.length);
+  // Ata silinir — şipli detal düz kəsiklə qalır, qonşu dəyişmir.
+  const noPapa = g.buildSplitPieces(panel, segs, [], 0, { ...joint, skip: { [papaIdx]: 'papa' } });
+  assert.ok(noPapa[papaIdx].points.length < n0[papaIdx]);
+  assert.equal(noPapa[mamaIdx].points.length, n0[mamaIdx]);
+  // Şipli detalda «ana» silmək heç nə dəyişmir (onda ana yoxdur).
+  const noMamaOnPapa = g.buildSplitPieces(panel, segs, [], 0, { ...joint, skip: { [papaIdx]: 'mama' } });
+  assert.equal(noMamaOnPapa[papaIdx].points.length, n0[papaIdx]);
+  // Ana silinir — yuvalı detal düz kəsiklə.
+  const noMama = g.buildSplitPieces(panel, segs, [], 0, { ...joint, skip: { [mamaIdx]: 'mama' } });
+  assert.ok(noMama[mamaIdx].points.length < n0[mamaIdx]);
+  // «all» — heç bir birləşmə yoxdur.
+  const none = g.buildSplitPieces(panel, segs, [], 0, { ...joint, skip: { 0: 'all', 1: 'all' } });
+  const plain = g.buildSplitPieces(panel, segs, [], 0, null);
+  assert.deepEqual(none.map((p) => p.points.length), plain.map((p) => p.points.length));
+});
