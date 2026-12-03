@@ -1402,6 +1402,9 @@ test('deşiklər: künclərdə simmetrik və mərkəzdən', () => {
   const cc = g.generateHoles(ci, g.holeParams({ ...base, holeCorners: false, holeFrom: 'center', edgeOffset: 200, holeMode: 'count', holeCount: 6 }));
   assert.equal(cc.length, 6);
   assert.ok(cc.every((h) => Math.abs(Math.hypot(h.cx, h.cy) - 200) < 1e-6));
+  // Əlavə sıra da mərkəzdən: dairədə radius 100.
+  const c2 = g.generateHoles(ci, g.holeParams({ ...base, holeCorners: false, holeFrom: 'center', edgeOffset: 200, holeMode: 'count', holeCount: 6, holeRows: [{ from: 'center', edgeOffset: 100, mode: 'count', count: 4, diameter: 10 }] }));
+  assert.equal(c2.filter((h) => Math.abs(Math.hypot(h.cx, h.cy) - 100) < 1e-6).length, 4);
   const rc = g.generateHoles(rect, g.holeParams({ ...base, holeFrom: 'center', edgeOffset: 100 }));
   assert.ok(has(rc, -150, -100) && has(rc, 150, 100));
   assert.ok(rc.every((h) => Math.min(Math.abs(Math.abs(h.cy) - 100), Math.abs(Math.abs(h.cx) - 150)) < 1e-6));

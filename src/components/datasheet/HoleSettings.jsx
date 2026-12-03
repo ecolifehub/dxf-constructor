@@ -46,9 +46,12 @@ export default function HoleSettings({ es, set, split, idPrefix = "holes", small
   const setRows = (next) => set({ holeRows: next });
   const setRow = (i, patch) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const addRow = () => {
-    const prev = rows.length ? rows[rows.length - 1] : { edgeOffset: Number(es.edgeOffset) || 4, step: es.step, diameter: es.diameter, mode: es.holeMode, count: es.holeCount };
-    const off = (Number(prev.edgeOffset) || 0) + Math.max(10, (Number(prev.diameter || es.diameter) || 2) * 3);
-    setRows([...rows, { edgeOffset: Math.round(off * 100) / 100, step: prev.step ?? 50, diameter: prev.diameter ?? es.diameter, mode: prev.mode || "step", count: prev.count ?? 8 }]);
+    const prev = rows.length ? rows[rows.length - 1] : { edgeOffset: Number(es.edgeOffset) || 4, step: es.step, diameter: es.diameter, mode: es.holeMode, count: es.holeCount, from: es.holeFrom };
+    const from = prev.from === "center" ? "center" : "edge";
+    const gap = Math.max(10, (Number(prev.diameter || es.diameter) || 2) * 3);
+    // От центра следующий ряд ближе к центру, от края — дальше от края.
+    const off = from === "center" ? Math.max(0, (Number(prev.edgeOffset) || 0) - gap) : (Number(prev.edgeOffset) || 0) + gap;
+    setRows([...rows, { edgeOffset: Math.round(off * 100) / 100, step: prev.step ?? 50, diameter: prev.diameter ?? es.diameter, mode: prev.mode || "step", count: prev.count ?? 8, from }]);
   };
   const diameter = (
     <Field small={small} label={tr("Ø, мм")} title={tr("Диаметр отверстий")} value={es.diameter} onChange={(v) => set({ diameter: v })} />
@@ -96,15 +99,18 @@ export default function HoleSettings({ es, set, split, idPrefix = "holes", small
           {rows.map((r, i) => (
             <div key={i} className="space-y-1.5 rounded-md border border-zinc-200 p-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium">{tr("Ряд {0} — от внешнего края", i + 2)}</span>
+                <span className="text-[11px] font-medium">{r.from === "center" ? tr("Ряд {0} — от центра", i + 2) : tr("Ряд {0} — от внешнего края", i + 2)}</span>
                 <button type="button" onClick={() => setRows(rows.filter((_, j) => j !== i))} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Удалить ряд")} title={tr("Удалить ряд")}><X className="h-3.5 w-3.5" /></button>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Seg small value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
+                <Seg small value={r.from === "center" ? "center" : "edge"} onChange={(v) => setRow(i, { from: v })} options={FROM} />
                 <span className="w-24"><Field small signed label={tr("Сдвиг, мм")} title={tr("Сдвиг ряда вдоль контура")} value={r.shift ?? 0} onChange={(v) => setRow(i, { shift: v })} /></span>
               </div>
               <div className="grid grid-cols-3 gap-2">
-                <Field small label={tr("От края, мм")} title={tr("От внешнего края до центра отверстия")} value={r.edgeOffset} onChange={(v) => setRow(i, { edgeOffset: v })} />
+                {r.from === "center"
+                  ? <Field small label={tr("От центра, мм")} title={tr("От центра фигуры до ряда отверстий")} value={r.edgeOffset} onChange={(v) => setRow(i, { edgeOffset: v })} />
+                  : <Field small label={tr("От края, мм")} title={tr("От внешнего края до центра отверстия")} value={r.edgeOffset} onChange={(v) => setRow(i, { edgeOffset: v })} />}
                 {r.mode === "count"
                   ? <Field small label={tr("Кол-во, шт")} title={tr("Отверстий в ряду, поровну")} value={r.count ?? 8} onChange={(v) => setRow(i, { count: v })} />
                   : <Field small label={tr("Шаг, мм")} title={tr("Расстояние между центрами отверстий")} value={r.step} onChange={(v) => setRow(i, { step: v })} />}
@@ -113,7 +119,7 @@ export default function HoleSettings({ es, set, split, idPrefix = "holes", small
             </div>
           ))}
           <button type="button" onClick={addRow} className="flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline">
-            <Plus className="h-3.5 w-3.5" /> {tr("Добавить ряд от внешнего края")}
+            <Plus className="h-3.5 w-3.5" /> {tr("Добавить ряд")}
           </button>
         </div>
       )}

@@ -304,7 +304,7 @@ export function holeParams(es) {
     corners: !!es.holeCorners, fromCenter: es.holeFrom === "center",
     rows: (Array.isArray(es.holeRows) ? es.holeRows : []).map((r) => ({
       edgeOffset: n(r.edgeOffset), step: n(r.step), diameter: n(r.diameter) || n(es.diameter),
-      side: "outer", count: cnt(r.mode, r.count), shift: n(r.shift),
+      side: "outer", count: cnt(r.mode, r.count), shift: n(r.shift), fromCenter: r.from === "center",
     })),
     edits: es.holeEdits || null,
   };
