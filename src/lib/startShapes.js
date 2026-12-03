@@ -87,6 +87,25 @@ export const START_SHAPE_SPECS = [
     name: (v) => `${tr("Многоугольник")} ${v.n}×${v.side}`,
   },
   {
+    id: "star",
+    label: "Звезда",
+    fields: [["n", "Число лучей", 5, { min: 3, max: 50, integer: true }], ["d", "Диаметр по вершинам", 800], ["di", "Внутренний диаметр", 400]],
+    canFrame: true,
+    canRound: true,
+    // Скругление/скос — всех углов или только наружных вершин (лучей).
+    star: true,
+    limit: ({ d, di }) => Math.min(d, di) / 6,
+    build: ({ n, d, di }) => {
+      const pts = [];
+      for (let i = 0; i < 2 * n; i++) {
+        const r = (i % 2 ? Math.min(di, d * 0.999) : d) / 2, a = Math.PI / 2 + (i * Math.PI) / n;
+        pts.push({ x: Math.round(r * Math.cos(a) * 1e6) / 1e6, y: Math.round(r * Math.sin(a) * 1e6) / 1e6 });
+      }
+      return { construction_type: "custom", custom_contour: { polygons: [{ outer: pts, holes: [] }] }, side_lengths: [], angles: [], filled: true, width_mm: 0 };
+    },
+    name: (v) => `${tr("Звезда")} ${v.n}×Ø${v.d}`,
+  },
+  {
     id: "ovoid",
     label: "Яйцо",
     fields: [["width", "Ширина", 600], ["height", "Высота", 900]],
@@ -123,12 +142,13 @@ export const START_SHAPE_SPECS = [
   },
 ];
 
-export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, chamfer: false, chamferSize: 30, trunc: false, part: "1/2", cap: false, inscribe: false, cd: 800 };
+export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, chamfer: false, chamferSize: 30, starTips: false, trunc: false, part: "1/2", cap: false, inscribe: false, cd: 800 };
 
 // Углы замкнутого многоугольника: mode "concave" — скругление внутрь (дуга
 // радиуса size с центром в вершине, «обратное» скругление), "chamfer" — скос
 // (срез на size от вершины по обеим сторонам). → точки контура (дуги — bulge).
-export function cornerContour(verts, mode, size) {
+// which(i) — какие вершины менять (у звезды можно только наружные вершины).
+export function cornerContour(verts, mode, size, which = () => true) {
   const n = verts.length;
   const r6 = (v) => Math.round(v * 1e6) / 1e6;
   const out = [];
@@ -140,7 +160,7 @@ export function cornerContour(verts, mode, size) {
     const theta = Math.acos(Math.max(-1, Math.min(1, u.x * v.x + u.y * v.y)));
     // Отступ от вершины не больше половины ребра — соседние углы не сходятся.
     const t = Math.min(Math.abs(size), l1 * 0.499, l2 * 0.499);
-    if (!(t > 0.01) || theta < 1e-3 || Math.PI - theta < 1e-3) { out.push({ x: r6(cur.x), y: r6(cur.y) }); continue; }
+    if (!which(i) || !(t > 0.01) || theta < 1e-3 || Math.PI - theta < 1e-3) { out.push({ x: r6(cur.x), y: r6(cur.y) }); continue; }
     const p1 = { x: r6(cur.x + u.x * t), y: r6(cur.y + u.y * t) };
     const p2 = { x: r6(cur.x + v.x * t), y: r6(cur.y + v.y * t) };
     if (mode === "concave") {
@@ -248,6 +268,40 @@ export function buildShape(spec, values, options = {}) {
   let data = spec.build(values);
   let name = spec.name(values);
   if (spec.canInscribe && o.inscribe && Number(o.cd) > 0) name += ` ${tr("в Ø{0}", o.cd)}`;
+  // Звезда: контур уже произвольный; скругление (наружу — дугами, внутрь —
+  // минусом) или скос всех углов либо только вершин лучей (чётные точки).
+  if (spec.star) {
+    let pts = data.custom_contour.polygons[0].outer;
+    const which = o.starTips ? (i) => i % 2 === 0 : () => true;
+    const R = Number(o.radius) || 0;
+    if (o.chamfer && Number(o.chamferSize) > 0) {
+      pts = cornerContour(pts, "chamfer", Number(o.chamferSize), which);
+      name += ` ${tr("скос")} ${o.chamferSize}`;
+    } else if (o.round && R < 0) {
+      pts = cornerContour(pts, "concave", -R, which);
+      name += ` R−${-R}`;
+    } else if (o.round && R > 0) {
+      for (let i = pts.length - 1; i >= 0; i--) {
+        if (!which(i)) continue;
+        pts = filletVertex(pts, true, i, R) || pts; // ребро укорачивается — соседний угол не налезает
+      }
+      name += ` R${R}`;
+    }
+    if ((o.round || o.chamfer) && o.starTips) name += ` (${tr("вершины")})`;
+    let custom = { ...data, custom_contour: { polygons: [{ outer: pts, holes: [] }] } };
+    if (!o.fill && o.w > 0) {
+      const w = Math.max(0.5, o.w);
+      let res = setFigureFill(custom, false, w);
+      // Рамка шире радиуса скругления: внутренний контур — от острой звезды
+      // (как у скруглённого многоугольника: внутри углы острые).
+      if (!res.data) {
+        const sharp = setFigureFill(data, false, w);
+        if (sharp.data) res = { data: { ...custom, frame_width_mm: w, custom_contour: { polygons: [{ outer: pts, holes: sharp.data.custom_contour.polygons[0].holes }] } } };
+      }
+      if (res.data) { custom = res.data; name += ` ${tr("рамка")} ${o.w}`; }
+    }
+    return { data: custom, name };
+  }
   // Скос углов или скругление внутрь (отрицательный радиус): произвольный
   // контур с дугами; рамка — внутренний контур на W (setFigureFill).
   const trunc = spec.canTrunc && o.trunc;

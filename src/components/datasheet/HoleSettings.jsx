@@ -4,14 +4,15 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
+import { holeEditsKey, holeParams } from "@/lib/dxfHoles";
 
 // Один блок «Отверстия»: вдоль контура и у линий реза (бывшая «оптимизация»).
 // Диаметр общий для обоих видов.
-function Field({ label, title, value, onChange, small }) {
+function Field({ label, title, value, onChange, small, signed = false }) {
   return (
     <div className="min-w-0 space-y-0.5" title={title}>
       <Label className="block truncate text-[11px] text-muted-foreground">{label}</Label>
-      <CalcInput min={0} className={small ? "h-7 px-2 text-xs" : "h-8 px-2"} value={value} onChange={(e) => onChange(e.target.value)} />
+      <CalcInput min={signed ? undefined : 0} className={small ? "h-7 px-2 text-xs" : "h-8 px-2"} value={value} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
 }
@@ -36,6 +37,9 @@ export default function HoleSettings({ es, set, split, idPrefix = "holes", small
   const contour = !!es.addHoles;
   const atCuts = !!es.optimizeHoles;
   const text = small ? "text-xs" : "text-sm";
+  // Сдвинутые мышью отверстия (действуют, пока параметры те же).
+  const movedCount = es.holeEdits && es.holeEdits.moves && es.holeEdits.key === holeEditsKey(holeParams(es))
+    ? Object.keys(es.holeEdits.moves).length : 0;
   // Дополнительные ряды отверстий: отступ от внешнего края.
   const rows = Array.isArray(es.holeRows) ? es.holeRows : [];
   const setRows = (next) => set({ holeRows: next });
@@ -70,13 +74,25 @@ export default function HoleSettings({ es, set, split, idPrefix = "holes", small
               : <Field small={small} label={tr("Шаг, мм")} title={tr("Расстояние между центрами отверстий")} value={es.step} onChange={(v) => set({ step: v })} />}
             {diameter}
           </div>
+          <div className="grid grid-cols-2 items-end gap-2">
+            <Field small={small} signed label={tr("Сдвиг по контуру, мм")} title={tr("Все отверстия ряда сдвигаются вдоль контура (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => set({ holeShift: v })} />
+            {movedCount > 0 && (
+              <button type="button" onClick={() => set({ holeEdits: null })} className="pb-1.5 text-left text-[11px] text-blue-700 hover:underline">
+                {tr("Вернуть на места ({0})", movedCount)}
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] leading-snug text-muted-foreground">{tr("Отдельное отверстие можно перетащить мышью на чертеже. При смене параметров отверстия встают на места заново.")}</p>
           {rows.map((r, i) => (
             <div key={i} className="space-y-1.5 rounded-md border border-zinc-200 p-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium">{tr("Ряд {0} — от внешнего края", i + 2)}</span>
                 <button type="button" onClick={() => setRows(rows.filter((_, j) => j !== i))} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Удалить ряд")} title={tr("Удалить ряд")}><X className="h-3.5 w-3.5" /></button>
               </div>
-              <Seg small value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
+              <div className="flex flex-wrap items-center gap-2">
+                <Seg small value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
+                <span className="w-24"><Field small signed label={tr("Сдвиг, мм")} title={tr("Сдвиг ряда вдоль контура")} value={r.shift ?? 0} onChange={(v) => setRow(i, { shift: v })} /></span>
+              </div>
               <div className="grid grid-cols-3 gap-2">
                 <Field small label={tr("От края, мм")} title={tr("От внешнего края до центра отверстия")} value={r.edgeOffset} onChange={(v) => setRow(i, { edgeOffset: v })} />
                 {r.mode === "count"

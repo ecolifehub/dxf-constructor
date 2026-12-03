@@ -24,6 +24,7 @@ const ICONS = {
   ovoid: <Icon><path d="M12 3C7.5 3 5 9 5 13.5a7 7 0 0 0 14 0C19 9 16.5 3 12 3Z" /></Icon>,
   zigzag: <Icon><path d="M3 16 8 8l4 8 4-8 5 8" /></Icon>,
   snake: <Icon><path d="M3 12c0-4 4-4 4.5 0S12 16 12 12s4-4 4.5 0 4.5 4 4.5 0" /></Icon>,
+  star: <Icon><path d="M12 2.5 14.6 9 21.5 9.3 16.1 13.6 18 20.5 12 16.6 6 20.5 7.9 13.6 2.5 9.3 9.4 9Z" /></Icon>,
 };
 
 export const START_SHAPES = START_SHAPE_SPECS.map((s) => ({ ...s, icon: ICONS[s.id] }));
@@ -94,7 +95,7 @@ function SizeForm({ shape, onCreate, onBack }) {
       }
       nums[r.k] = v;
     }
-    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, chamfer: canChamfer && opts.chamfer, chamferSize: nums.chamferSize, trunc: opts.trunc, part: opts.part, cap: false, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
+    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, chamfer: canChamfer && opts.chamfer, chamferSize: nums.chamferSize, starTips: !!shape.star && opts.starTips, trunc: opts.trunc, part: opts.part, cap: false, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
     onCreate(data, name);
   };
   const focusNext = (i) => {
@@ -168,6 +169,20 @@ function SizeForm({ shape, onCreate, onBack }) {
           {shape.canTrunc && <Check2 on={opts.trunc} label={tr("Усечённый")} onClick={() => toggle("trunc")} />}
           {canRound && <Check2 on={opts.round} label={tr("Скруглить углы")} onClick={() => toggle("round")} />}
           {canChamfer && <Check2 on={opts.chamfer} label={tr("Скосить углы")} onClick={() => toggle("chamfer")} />}
+          {shape.star && (opts.round || opts.chamfer) && (
+            <div className="flex w-full items-center gap-2 text-xs text-zinc-600">
+              {tr("Какие углы")}
+              <div className="inline-flex overflow-hidden rounded-md border border-zinc-300">
+                {[[false, "Все углы"], [true, "Только вершины"]].map(([v, label]) => (
+                  <button
+                    key={label} type="button" onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setOpts((o) => ({ ...o, starTips: v }))}
+                    className={`border-l border-zinc-300 px-2 py-0.5 first:border-l-0 ${opts.starTips === v ? "bg-zinc-900 text-white" : "bg-white hover:bg-zinc-50"}`}
+                  >{tr(label)}</button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
       {shape.canFrame && !opts.fill && (

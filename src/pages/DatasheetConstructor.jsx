@@ -756,7 +756,7 @@ export default function DatasheetConstructor() {
   // «Деление» и шип-паз действуют сразу на все выделенные фигуры: линии реза задаются от
   // габарита каждой фигуры (центр/край + сдвиг), поэтому подходят и фигурам разного размера.
   // История линий реза и положение кусков остаются у каждой фигуры свои.
-  const SHARED_SPLIT_KEYS = ["split", "cutLines", "gap", "jointEnabled", "jointShape", "jointSize", "jointCount", "jointRatio", "symMode", "addHoles", "edgeOffset", "step", "diameter", "holeSide", "holeMode", "holeCount", "holeRows"];
+  const SHARED_SPLIT_KEYS = ["split", "cutLines", "gap", "jointEnabled", "jointShape", "jointSize", "jointCount", "jointRatio", "symMode", "addHoles", "edgeOffset", "step", "diameter", "holeSide", "holeMode", "holeCount", "holeRows", "holeShift"];
   const figureSize = (figure) => {
     try {
       const { bbox } = getPreviewData(figure.data, null);

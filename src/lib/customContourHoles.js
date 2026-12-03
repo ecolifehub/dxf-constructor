@@ -44,7 +44,9 @@ export function customContourHoles(contour, params) {
     const n = count > 0 ? Math.min(count, Math.floor(perim / (2 * r))) : 0;
     const st = count > 0 ? (n > 0 ? perim / n : 0) : step;
     if (!(st > 0)) continue;
-    let distance = st / 2, placed = 0;
+    // Сдвиг вдоль контура: начало ряда переносится, ряд идёт по кругу.
+    const shift = Number(params.shift) || 0;
+    let distance = (((st / 2 + shift) % st) + st) % st, placed = 0;
     for (let i = 0; i < ring.length && holes.length < MAX_HOLES; i++) {
       const a = ring[i], b = ring[(i + 1) % ring.length];
       const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);

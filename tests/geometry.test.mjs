@@ -23,7 +23,7 @@ await build({
       export * as align from '@/lib/drawAlign';
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
       export { buildSplitPieces } from '@/lib/dxfSplit';
-      export { generateHoles, holeParams } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, holeEditsKey } from '@/lib/dxfHoles';
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
@@ -641,7 +641,7 @@ test('qeyd: şriftin ölçüsü saxlanır və 8–48 aralığına salınır', ()
 
 test('fiqur menyusu: hər fiqur və variantları («Doldur», «Künclər yumru») düzgün bir DXF obyektidir', () => {
   const ids = g.START_SHAPES.map((s) => s.id);
-  assert.deepEqual(ids, ['triangle', 'rect', 'circle', 'ellipse', 'polygon', 'ovoid', 'zigzag', 'snake'], 'kvadrat, yumru künclü, çərçivə, halqa — ayrıca yox');
+  assert.deepEqual(ids, ['triangle', 'rect', 'circle', 'ellipse', 'polygon', 'star', 'ovoid', 'zigzag', 'snake'], 'kvadrat, yumru künclü, çərçivə, halqa — ayrıca yox');
   for (const shape of g.START_SHAPES) {
     const values = Object.fromEntries(shape.fields.map(([k, , v]) => [k, v]));
     const combos = [{ fill: true }, ...(shape.canFrame ? [{ fill: false, w: 40 }] : []), ...(shape.canRound ? [{ round: true, radius: 30 }, { fill: false, w: 40, round: true, radius: 30 }] : [])];
@@ -1174,4 +1174,50 @@ test('fiqur yaradanda: mənfi radius — içəri yumrulanma, «Скосить у
   // Çoxbucaqlı: içəri yumrulanma.
   const hex = g.buildShape(g.START_SHAPES.find((s) => s.id === 'polygon'), { n: 6, side: 400 }, { fill: true, round: true, radius: -40 });
   assert.equal(hex.data.custom_contour.polygons[0].outer.length, 12);
+});
+
+test('«Звезда»: yumrulanma bütün künclərdə və ya yalnız təpələrdə, faska, çərçivə', () => {
+  const star = g.START_SHAPES.find((s) => s.id === 'star');
+  const v = { n: 5, d: 800, di: 400 };
+  const plain = g.buildShape(star, v, { fill: true });
+  const p0 = plain.data.custom_contour.polygons[0].outer;
+  assert.equal(p0.length, 10);
+  assert.ok(Math.abs(Math.hypot(p0[0].x, p0[0].y) - 400) < 1e-6 && Math.abs(Math.hypot(p0[1].x, p0[1].y) - 200) < 1e-6);
+  const all = g.buildShape(star, v, { fill: true, round: true, radius: 20 }).data.custom_contour.polygons[0].outer;
+  assert.equal(all.length, 20);
+  const tips = g.buildShape(star, v, { fill: true, round: true, radius: 20, starTips: true });
+  const tp = tips.data.custom_contour.polygons[0].outer;
+  assert.equal(tp.length, 15);
+  assert.match(tips.name, /R20/);
+  // Daxili künclər iti qalır: 200 radiuslu nöqtələr dəyişməyib.
+  assert.equal(tp.filter((p) => Math.abs(Math.hypot(p.x, p.y) - 200) < 1e-6).length, 5);
+  const ch = g.buildShape(star, v, { fill: true, chamfer: true, chamferSize: 15, starTips: true }).data.custom_contour.polygons[0].outer;
+  assert.equal(ch.length, 15);
+  assert.ok(ch.every((p) => !p.bulge));
+  const cc = g.buildShape(star, v, { fill: true, round: true, radius: -15 }).data.custom_contour.polygons[0].outer;
+  assert.equal(cc.length, 20);
+  const fr = g.buildShape(star, v, { fill: false, w: 30 });
+  assert.equal(fr.data.custom_contour.polygons[0].holes.length, 1);
+});
+
+test('deşiklər: kontur boyu sürüşmə və siçanla ayrıca deşiyin yerdəyişməsi', () => {
+  const sq = { construction_type: 'square', side_lengths: [400, 400, 400, 400], angles: [90, 90, 90, 90], filled: true };
+  const es = { addHoles: true, edgeOffset: 10, step: 50, diameter: 4, holeMode: 'count', holeCount: 8 };
+  const a = g.generateHoles(sq, g.holeParams(es));
+  const b = g.generateHoles(sq, g.holeParams({ ...es, holeShift: 20 }));
+  assert.equal(a.length, 8); assert.equal(b.length, 8);
+  // Sürüşmə: deşiklər eyni kontur üzərində, amma başqa yerlərdə.
+  const near = (h, set) => set.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < 1e-6);
+  assert.ok(b.some((h) => !near(h, a)));
+  assert.ok(b.every((h) => Math.abs(Math.max(Math.abs(h.cx), Math.abs(h.cy)) - 190) < 1e-6));
+  // Ayrıca deşik: 3-cü deşik (+5, −7) sürüşür, qalanları yerində.
+  const params = g.holeParams(es);
+  const edits = { key: g.holeEditsKey(params), count: 8, moves: { 3: { dx: 5, dy: -7 } } };
+  const m = g.generateHoles(sq, g.holeParams({ ...es, holeEdits: edits }));
+  assert.ok(Math.abs(m[3].cx - a[3].cx - 5) < 1e-9 && Math.abs(m[3].cy - a[3].cy + 7) < 1e-9);
+  assert.deepEqual(m.filter((_, i) => i !== 3), a.filter((_, i) => i !== 3));
+  // Parametrlər dəyişəndə əl ilə sürüşmə tətbiq olunmur.
+  const changed = g.generateHoles(sq, g.holeParams({ ...es, holeCount: 9, holeEdits: edits }));
+  assert.equal(changed.length, 9);
+  assert.deepEqual(changed, g.generateHoles(sq, g.holeParams({ ...es, holeCount: 9 })));
 });

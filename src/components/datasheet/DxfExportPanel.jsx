@@ -6,7 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Trash2, Scissors, Move, Undo2, Redo2, Copy, MousePointer } from "lucide-react";
 import HoleSettings from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
-import { getPreviewData, generateHoles, holeParams } from "@/lib/dxfHoles";
+import { getPreviewData, generateHoles, holeParams, baseHoles, holeEditsKey } from "@/lib/dxfHoles";
 import SplitLineButtons from "./SplitLineButtons";
 import EmailSendPanel from "./EmailSendPanel";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap, cutLinesKey } from "@/lib/dxfSplit";
@@ -740,6 +740,32 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       if (selectedPieceIndex != null) updatePieceTransform(selectedPieceIndex, { angle: Math.round(newAngle * 100) / 100 });
     };
     interactionRef.current.snapshotPieceTransforms = snapshotPieceTransforms;
+    // Перетаскивание отдельного отверстия: сдвиг от его автоматического места
+    // хранится в holeEdits (пока параметры отверстий те же).
+    // pickMm — допуск попадания (≈ 8 пикселей экрана в мм).
+    interactionRef.current.onHoleDown = (mmX, mmY, pickMm = 0) => {
+      if (!params || interactionMode !== "select") return null;
+      const shown = generateHoles(data, params);
+      const base = baseHoles(data, params);
+      if (!shown.length || shown.length !== base.length) return null;
+      let best = -1, bd = Infinity;
+      shown.forEach((h, i) => { const d = Math.hypot(h.cx - mmX, h.cy - mmY); if (d < bd) { bd = d; best = i; } });
+      const tolMm = Math.max((shown[best]?.r || 0) * 1.2, pickMm || Math.max(geomW, geomH) * 0.006);
+      if (best < 0 || bd > tolMm) return null;
+      const h = shown[best];
+      interactionRef.current.holeDrag = { index: best, base, grab: { x: mmX - h.cx, y: mmY - h.cy }, key: holeEditsKey(params) };
+      return "drag-hole";
+    };
+    interactionRef.current.onHoleDrag = (mmX, mmY) => {
+      const hd = interactionRef.current.holeDrag;
+      if (!hd) return;
+      const b = hd.base[hd.index];
+      const cur = es.holeEdits;
+      const prev = cur && cur.key === hd.key && cur.count === hd.base.length ? cur.moves || {} : {};
+      const r2 = (v) => Math.round(v * 100) / 100;
+      const moves = { ...prev, [hd.index]: { dx: r2(mmX - hd.grab.x - b.cx), dy: r2(mmY - hd.grab.y - b.cy) } };
+      set({ holeEdits: { key: hd.key, count: hd.base.length, moves } });
+    };
     interactionRef.current.onModelDown = (mmX, mmY, ctrlKey) => {
       interactionRef.current.draggingLineId = null;
       interactionRef.current.draggingLine = null;
