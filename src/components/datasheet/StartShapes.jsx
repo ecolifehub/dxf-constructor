@@ -46,7 +46,7 @@ function Check2({ on, label, onClick }) {
 // Enter — следующее поле, на последнем — создать.
 function SizeForm({ shape, onCreate, onBack }) {
   const [values, setValues] = useState(() => Object.fromEntries(shape.fields.map(([k, , v]) => [k, String(v)])));
-  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius), cd: String(DEFAULT_SHAPE_OPTIONS.cd) });
+  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius), chamferSize: String(DEFAULT_SHAPE_OPTIONS.chamferSize), cd: String(DEFAULT_SHAPE_OPTIONS.cd) });
   const [error, setError] = useState("");
   const refs = useRef({});
   // Видимые поля по порядку: размеры, затем W (без заливки) и радиус (скругление).
@@ -55,6 +55,8 @@ function SizeForm({ shape, onCreate, onBack }) {
   // «Скруглить углы»; радиус по умолчанию W/2 — круглые концы (D = W).
   const ringArc = shape.canTrunc && opts.trunc && !opts.fill;
   const canRound = shape.canRound || (shape.canTrunc && opts.trunc);
+  // Скос углов — у многоугольников (не у круга).
+  const canChamfer = !!shape.canRound;
   const rows = [
     // «Вписать в окружность»: поле стороны заменяет диаметр окружности.
     ...shape.fields.flatMap(([k, label, , o]) => (shape.canInscribe && opts.inscribe && k === "side"
@@ -62,7 +64,9 @@ function SizeForm({ shape, onCreate, onBack }) {
       : [{ k, label, o: o || {}, opt: false }])),
     ...(shape.canFrame && !opts.fill ? [{ k: "w", label: shape.circle ? "Ширина кольца (W)" : "Ширина рамки (W)", o: {}, opt: true }] : []),
     ...(shape.canTrunc && opts.trunc ? [{ k: "part", label: "Часть (1/2 или 180°)", o: {}, opt: true, text: true }] : []),
-    ...(canRound && opts.round ? [{ k: "radius", label: "Радиус углов", o: {}, opt: true }] : []),
+    // Минус — скругление внутрь (у многоугольников; у усечённого круга — только наружу).
+    ...(canRound && opts.round ? [{ k: "radius", label: canChamfer ? "Радиус углов (− внутрь)" : "Радиус углов", o: canChamfer ? { min: -100000, nonZero: true } : {}, opt: true }] : []),
+    ...(canChamfer && opts.chamfer ? [{ k: "chamferSize", label: "Скос, мм", o: {}, opt: true }] : []),
   ];
   useEffect(() => {
     refs.current[rows[0].k]?.focus();
@@ -83,14 +87,14 @@ function SizeForm({ shape, onCreate, onBack }) {
       }
       const v = num(r.opt ? opts[r.k] : values[r.k]);
       const min = r.o.min ?? 0.1, max = r.o.max ?? 100000;
-      if (!Number.isFinite(v) || v < min || v > max || (r.o.integer && !Number.isInteger(v))) {
+      if (!Number.isFinite(v) || v < min || v > max || (r.o.nonZero && Math.abs(v) < 0.1) || (r.o.integer && !Number.isInteger(v))) {
         setError(r.o.integer ? tr("Целое число от {0} до {1}", min, max) : tr("Введите положительное число"));
         refs.current[r.k]?.focus();
         return;
       }
       nums[r.k] = v;
     }
-    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, trunc: opts.trunc, part: opts.part, cap: false, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
+    const { data, name } = buildShape(shape, nums, { fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, chamfer: canChamfer && opts.chamfer, chamferSize: nums.chamferSize, trunc: opts.trunc, part: opts.part, cap: false, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
     onCreate(data, name);
   };
   const focusNext = (i) => {
@@ -103,6 +107,9 @@ function SizeForm({ shape, onCreate, onBack }) {
   const toggle = (key) => {
     setOpts((o) => {
       const next = { ...o, [key]: !o[key] };
+      // Скругление и скос — одно из двух.
+      if (key === "round" && next.round) next.chamfer = false;
+      if (key === "chamfer" && next.chamfer) next.round = false;
       // Дуга-кольцо: при включении скругления радиус = W/2 (круглые концы).
       if (key === "round" && next.round && ringArc) {
         const w = evalNumber(o.w);
@@ -113,7 +120,7 @@ function SizeForm({ shape, onCreate, onBack }) {
     setError("");
     // Появившееся поле (W или радиус) — сразу под курсор.
     setTimeout(() => {
-      const k = key === "fill" ? "w" : key === "trunc" ? "part" : key === "inscribe" ? (opts.inscribe ? "side" : "cd") : "radius";
+      const k = key === "fill" ? "w" : key === "trunc" ? "part" : key === "inscribe" ? (opts.inscribe ? "side" : "cd") : key === "chamfer" ? "chamferSize" : "radius";
       refs.current[k]?.focus();
       refs.current[k]?.select();
     }, 0);
@@ -160,6 +167,7 @@ function SizeForm({ shape, onCreate, onBack }) {
           {shape.canInscribe && <Check2 on={opts.inscribe} label={tr("Вписать в окружность")} onClick={() => toggle("inscribe")} />}
           {shape.canTrunc && <Check2 on={opts.trunc} label={tr("Усечённый")} onClick={() => toggle("trunc")} />}
           {canRound && <Check2 on={opts.round} label={tr("Скруглить углы")} onClick={() => toggle("round")} />}
+          {canChamfer && <Check2 on={opts.chamfer} label={tr("Скосить углы")} onClick={() => toggle("chamfer")} />}
         </div>
       )}
       {shape.canFrame && !opts.fill && (

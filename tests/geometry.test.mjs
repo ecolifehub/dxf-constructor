@@ -1143,3 +1143,35 @@ test('şip-paz: seçilmiş detalda ata (şip) və ya ana (yuva) silinir', () => 
   const plain = g.buildSplitPieces(panel, segs, [], 0, null);
   assert.deepEqual(none.map((p) => p.points.length), plain.map((p) => p.points.length));
 });
+
+test('fiqur yaradanda: mənfi radius — içəri yumrulanma, «Скосить углы» — faska', () => {
+  const rectSpec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const areaOf = (pts) => {
+    const poly = g.polyOf({ points: pts, closed: true });
+    let a = 0;
+    for (let i = 0; i < poly.length; i++) { const p = poly[i], q = poly[(i + 1) % poly.length]; a += p.x * q.y - q.x * p.y; }
+    return Math.abs(a / 2);
+  };
+  const concave = g.buildShape(rectSpec, { length: 1000, height: 500 }, { fill: true, round: true, radius: -50 });
+  const co = concave.data.custom_contour.polygons[0].outer;
+  assert.equal(co.length, 8);
+  // 4 künc dörddə bir dairə qədər kəsilir: 500000 − π·50².
+  assert.ok(Math.abs(areaOf(co) - (500000 - Math.PI * 2500)) < 50, `içəri: ${areaOf(co)}`);
+  assert.match(concave.name, /R−50/);
+  // Müsbət radius əvvəlki kimi — parametrik.
+  const convex = g.buildShape(rectSpec, { length: 1000, height: 500 }, { fill: true, round: true, radius: 50 });
+  assert.equal(convex.data.construction_type, 'polygon');
+  assert.equal(convex.data.corner_radius_mm, 50);
+  // Faska 30: 4 üçbucaq kəsilir.
+  const ch = g.buildShape(rectSpec, { length: 1000, height: 500 }, { fill: true, chamfer: true, chamferSize: 30 });
+  const cho = ch.data.custom_contour.polygons[0].outer;
+  assert.equal(cho.length, 8);
+  assert.ok(cho.every((p) => !p.bulge));
+  assert.ok(Math.abs(areaOf(cho) - (500000 - 4 * 450)) < 1e-3);
+  // Çərçivə W 50 — içəri kontur (kəsik).
+  const fr = g.buildShape(rectSpec, { length: 1000, height: 500 }, { fill: false, w: 50, chamfer: true, chamferSize: 30 });
+  assert.equal(fr.data.custom_contour.polygons[0].holes.length, 1);
+  // Çoxbucaqlı: içəri yumrulanma.
+  const hex = g.buildShape(g.START_SHAPES.find((s) => s.id === 'polygon'), { n: 6, side: 400 }, { fill: true, round: true, radius: -40 });
+  assert.equal(hex.data.custom_contour.polygons[0].outer.length, 12);
+});

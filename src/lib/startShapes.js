@@ -2,11 +2,15 @@
 // фигуры и название. Значки — в StartShapes.jsx.
 // Варианты фигуры задаются в окне размеров (как в левой панели):
 //  - «Залить» — сплошная пластина; снять — рамка с кантом W внутрь;
-//  - «Скруглить углы» — радиус углов (прямоугольник, треугольник, многоугольник).
+//  - «Скруглить углы» — радиус углов (прямоугольник, треугольник, многоугольник);
+//    отрицательный радиус — скругление внутрь (дуга с центром в вершине);
+//  - «Скосить углы» — срез углов на заданное расстояние.
 // Квадрат, скруглённый прямоугольник и рамка — это тот же прямоугольник,
 // кольцо — круг без заливки.
 import { tr } from "@/lib/i18n";
 import { filletVertex } from "@/lib/drawShapes";
+import { getContours } from "@/lib/dxfHoles";
+import { setFigureFill } from "@/lib/figureFill";
 
 const rect = (length, width) => ({
   construction_type: "polygon",
@@ -119,7 +123,35 @@ export const START_SHAPE_SPECS = [
   },
 ];
 
-export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, trunc: false, part: "1/2", cap: false, inscribe: false, cd: 800 };
+export const DEFAULT_SHAPE_OPTIONS = { fill: true, w: 50, round: false, radius: 50, chamfer: false, chamferSize: 30, trunc: false, part: "1/2", cap: false, inscribe: false, cd: 800 };
+
+// Углы замкнутого многоугольника: mode "concave" — скругление внутрь (дуга
+// радиуса size с центром в вершине, «обратное» скругление), "chamfer" — скос
+// (срез на size от вершины по обеим сторонам). → точки контура (дуги — bulge).
+export function cornerContour(verts, mode, size) {
+  const n = verts.length;
+  const r6 = (v) => Math.round(v * 1e6) / 1e6;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const prev = verts[(i - 1 + n) % n], cur = verts[i], next = verts[(i + 1) % n];
+    const l1 = Math.hypot(prev.x - cur.x, prev.y - cur.y), l2 = Math.hypot(next.x - cur.x, next.y - cur.y);
+    const u = { x: (prev.x - cur.x) / (l1 || 1), y: (prev.y - cur.y) / (l1 || 1) };
+    const v = { x: (next.x - cur.x) / (l2 || 1), y: (next.y - cur.y) / (l2 || 1) };
+    const theta = Math.acos(Math.max(-1, Math.min(1, u.x * v.x + u.y * v.y)));
+    // Отступ от вершины не больше половины ребра — соседние углы не сходятся.
+    const t = Math.min(Math.abs(size), l1 * 0.499, l2 * 0.499);
+    if (!(t > 0.01) || theta < 1e-3 || Math.PI - theta < 1e-3) { out.push({ x: r6(cur.x), y: r6(cur.y) }); continue; }
+    const p1 = { x: r6(cur.x + u.x * t), y: r6(cur.y + u.y * t) };
+    const p2 = { x: r6(cur.x + v.x * t), y: r6(cur.y + v.y * t) };
+    if (mode === "concave") {
+      // Дуга с центром в вершине выгибается внутрь фигуры — против поворота.
+      const turn = -u.x * v.y + u.y * v.x;
+      p1.bulge = r6(-Math.sign(turn) * Math.tan(theta / 4));
+    }
+    out.push(p1, p2);
+  }
+  return out;
+}
 
 // Сторона правильного n-угольника, вписанного в окружность диаметра d.
 export const inscribedSide = (n, d) => d * Math.sin(Math.PI / Math.max(3, Math.round(n) || 3));
@@ -216,6 +248,26 @@ export function buildShape(spec, values, options = {}) {
   let data = spec.build(values);
   let name = spec.name(values);
   if (spec.canInscribe && o.inscribe && Number(o.cd) > 0) name += ` ${tr("в Ø{0}", o.cd)}`;
+  // Скос углов или скругление внутрь (отрицательный радиус): произвольный
+  // контур с дугами; рамка — внутренний контур на W (setFigureFill).
+  const trunc = spec.canTrunc && o.trunc;
+  const cornerMode = !trunc && spec.canRound
+    ? (o.chamfer && Number(o.chamferSize) > 0 ? "chamfer" : o.round && Number(o.radius) < 0 ? "concave" : null)
+    : null;
+  if (cornerMode) {
+    const outer = (getContours(data) || []).find((c) => c.role === "outer" && c.closed !== false);
+    if (outer && outer.points?.length >= 3) {
+      const size = cornerMode === "chamfer" ? Number(o.chamferSize) : Math.abs(Number(o.radius));
+      const pts = cornerContour(outer.points, cornerMode, size);
+      let custom = { construction_type: "custom", custom_contour: { polygons: [{ outer: pts, holes: [] }] }, side_lengths: [], angles: [], filled: true, width_mm: 0 };
+      name += cornerMode === "chamfer" ? ` ${tr("скос")} ${o.chamferSize}` : ` R−${size}`;
+      if (spec.canFrame && !o.fill && o.w > 0) {
+        const res = setFigureFill(custom, false, Math.max(0.5, Math.min(o.w, limit)));
+        if (res.data) { custom = res.data; name += ` ${tr("рамка")} ${o.w}`; }
+      }
+      return { data: custom, name };
+    }
+  }
   if (spec.canRound && o.round && o.radius > 0) {
     data = { ...data, rounded_corners: true, corner_radius_mm: Math.min(o.radius, limit) };
     name += ` R${o.radius}`;
