@@ -25,6 +25,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { generateHoles, holeParams, holeEditsKey } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
+      export { createReverseContour, figureOnPlane } from '@/lib/reverseContour';
       export { buildCustomContourGroup } from '@/lib/customContour3d';
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
@@ -1656,4 +1657,16 @@ test('qalınlıq: custom kontur 3D-də vərəq qalınlığında, qalınlıqsız 
   };
   assert.equal(size(g.buildCustomContourGroup(contour, 0x3b82f6, 3)), 3);
   assert.equal(size(g.buildCustomContourGroup(contour, 0x3b82f6)), 0);
+});
+
+test('reverse: vərəqdən kənardakı fiqurlar qalır, içəridəkilər negativə çevrilir', () => {
+  const plane = { width: 1000, height: 1000 };
+  const sq = (x, y) => ({ data: { construction_type: 'custom', custom_contour: { polygons: [{ outer: [{ x: -50, y: -50 }, { x: 50, y: -50 }, { x: 50, y: 50 }, { x: -50, y: 50 }], holes: [] }] } }, transform: { offsetX: x, offsetY: y, angle: 0 } });
+  assert.equal(g.figureOnPlane(sq(0, 0), plane), true);
+  assert.equal(g.figureOnPlane(sq(900, 0), plane), false, 'tam kənarda');
+  assert.equal(g.figureOnPlane(sq(480, 0), plane), false, 'qismən kənarda');
+  // Kənardakı fiqur negativi pozmur: vərəq + bir deşik.
+  const { polygons } = g.createReverseContour([sq(0, 0), sq(900, 0)], plane);
+  assert.equal(polygons.length, 1);
+  assert.equal(polygons[0].holes.length, 1);
 });

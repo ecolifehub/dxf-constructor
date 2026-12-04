@@ -22,7 +22,7 @@ import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } f
 import { collectFiles } from "@/lib/fileOut";
 import ExportMenu from "@/components/datasheet/ExportMenu";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
-import { createReverseContour } from '@/lib/reverseContour';
+import { createReverseContour, figureOnPlane } from '@/lib/reverseContour';
 import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDialog';
 import NestPanel from '@/components/datasheet/NestPanel';
 import CutToolsPanel from '@/components/datasheet/CutToolsPanel';
@@ -1251,7 +1251,9 @@ export default function DatasheetConstructor() {
         fig.isReverse = true;
         return fig;
       });
-      setFigures(newFigures);
+      // Фигуры за пределами рабочей области не пропадают — остаются как были.
+      const outside = figures.filter((f) => !figureOnPlane(f, workPlane));
+      setFigures([...newFigures, ...outside]);
       setActiveIndex(0);
       setViewResetVersion((v) => v + 1);
       setCustomView(false);

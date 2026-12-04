@@ -36,3 +36,14 @@ export function createReverseContour(figures, workPlane) {
   if (!polygons.length) throw new Error(tr("После вычитания фигур на площадке не осталось материала."));
   return { polygons };
 }
+// Фигура целиком на рабочей плоскости? Фигуры за краем (целиком или частью)
+// «Реверс» оставляет как есть — негатив строится только из листа.
+export function figureOnPlane(figure, workPlane) {
+  const w = Number(workPlane?.width), h = Number(workPlane?.height);
+  if (!(w > 0 && h > 0)) return true;
+  let regions;
+  try { regions = figureRegions(figure); } catch { return true; }
+  if (!regions.length) return true;
+  const eps = 1e-6;
+  return regions.every((r) => r.outer.every((p) => Math.abs(p.x) <= w / 2 + eps && Math.abs(p.y) <= h / 2 + eps));
+}
