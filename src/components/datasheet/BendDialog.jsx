@@ -68,9 +68,12 @@ function FoldPreview({ model, progress, color }) {
   const sceneRef = useRef(null);
   const viewRef = useRef(null);
   const [full, setFull] = useState(false);
-  const [views, setViews] = useState(false);
-  const viewsRef = useRef(false);
+  // 2D-виды: null — 3D; иначе { single, zoom, px, py, dims } (общий объект с ref,
+  // его меняют и обработчики мыши без перерисовки React).
+  const [views, setViews] = useState(null);
+  const viewsRef = useRef(null);
   const [dims, setDims] = useState(null);
+  const [showDims, setShowDims] = useState(() => { try { return localStorage.getItem("dxf.bendDims") !== "0"; } catch { return true; } });
   useEffect(() => {
     const onChange = () => {
       const on = document.fullscreenElement === ref.current;
@@ -136,7 +139,7 @@ function FoldPreview({ model, progress, color }) {
       scene.add(mesh, edges);
       items.push({ face: f, geo, flat, edges, mesh, mat: mesh.material });
     });
-    const st = { scene, camera, renderer, items, mount, place: () => {} };
+    const st = { scene, camera, renderer, items, mount, place: () => {}, openView: (key) => setViewsState({ single: key }) };
     sceneRef.current = st;
     const fb = model.faces.length ? foldedBounds(model, 1) : { minX: -50, maxX: 50, minY: -50, maxY: 50, minZ: 0, maxZ: 10 };
     const c = toScene({ x: (fb.minX + fb.maxX) / 2, y: (fb.minY + fb.maxY) / 2, z: (fb.minZ + fb.maxZ) / 2 });
@@ -145,21 +148,49 @@ function FoldPreview({ model, progress, color }) {
     const view = (viewRef.current && Math.abs(viewRef.current.size - size) < 1e-6) ? viewRef.current : (viewRef.current = { ...home, size });
     const bg = scene.background;
     // 2D-виды: ортогональные проекции в одном масштабе (изометрия — своём).
+    // viewsRef.current = { single: ключ вида | null, zoom, px, py, dims }.
+    const basis = (v) => {
+      const dir = new THREE.Vector3(...v.dir).normalize();
+      const up = new THREE.Vector3(...v.up);
+      const right = new THREE.Vector3().crossVectors(up, dir).normalize();
+      return { dir, right, up: new THREE.Vector3().crossVectors(dir, right) };
+    };
+    const thick = model.mat?.t || 1;
     const placeViews = () => {
+      const vs = viewsRef.current;
       const cw = mount.clientWidth, ch = mount.clientHeight;
       if (!cw || !ch) return;
       const box = new THREE.Box3();
       for (const it of items) { it.geo.computeBoundingBox(); box.union(it.geo.boundingBox); }
       if (box.isEmpty()) return;
       const size3 = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
-      const cellW = cw / VIEW_COLS, cellH = ch / VIEW_ROWS;
-      const ext = (v) => {
-        if (v.iso) return null;
-        return [size3[v.axes[0]], size3[v.axes[1]]];
+      const corners = [];
+      for (let i = 0; i < 8; i++) corners.push(new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(center));
+      const extent = (bs) => {
+        let r0 = Infinity, r1 = -Infinity, u0 = Infinity, u1 = -Infinity;
+        for (const p of corners) { const r = p.dot(bs.right), u = p.dot(bs.up); r0 = Math.min(r0, r); r1 = Math.max(r1, r); u0 = Math.min(u0, u); u1 = Math.max(u1, u); }
+        return { r0, r1, u0, u1, w: r1 - r0, h: u1 - u0 };
       };
-      let scale = Infinity;
-      for (const v of ORTHO_VIEWS) { const e = ext(v); if (e) scale = Math.min(scale, (cellW * 0.8) / Math.max(e[0], 1e-6), (cellH * 0.62) / Math.max(e[1], 1e-6)); }
+      const single = vs.single ? ORTHO_VIEWS.find((v) => v.key === vs.single) : null;
+      const list = single ? [single] : ORTHO_VIEWS;
+      const cols = single ? 1 : VIEW_COLS, rows = single ? 1 : VIEW_ROWS;
+      const cellW = cw / cols, cellH = ch / rows;
+      // Общий масштаб ортогональных видов в сетке; отдельный вид — по себе.
+      let common = Infinity;
+      for (const v of ORTHO_VIEWS) {
+        if (v.iso) continue;
+        const e = extent(basis(v));
+        common = Math.min(common, (cellW * 0.7) / Math.max(e.w, 1e-6), (cellH * 0.5) / Math.max(e.h, 1e-6));
+      }
       const far = size3.length() * 4 + 10;
+      // Точки рёбер — для цепных размеров.
+      const edgePts = [];
+      if (single && vs.dims && !single.iso) {
+        for (const it of items) {
+          const arr = it.edges.geometry.attributes.position?.array || [];
+          for (let i = 0; i < arr.length; i += 3) edgePts.push(new THREE.Vector3(arr[i], arr[i + 1], arr[i + 2]).sub(center));
+        }
+      }
       for (const it of items) { it.mesh.material = paperMat; it.edges.material = inkMat; }
       scene.background = null; // фон — clearColor (белый), иначе второй проход стирает первый
       renderer.setScissorTest(false);
@@ -167,28 +198,25 @@ function FoldPreview({ model, progress, color }) {
       renderer.setClearColor(0xffffff, 1);
       renderer.clear();
       renderer.setScissorTest(true);
-      ORTHO_VIEWS.forEach((v, k) => {
-        const col = k % VIEW_COLS, row = Math.floor(k / VIEW_COLS);
-        const x = col * cellW, y = ch - (row + 1) * cellH;
-        const dir = new THREE.Vector3(...v.dir).normalize();
-        let sc = scale;
-        if (v.iso) {
-          // Габарит в плоскости экрана изометрии — по 8 углам коробки.
-          const up = new THREE.Vector3(...v.up), right = new THREE.Vector3().crossVectors(up, dir).normalize(), up2 = new THREE.Vector3().crossVectors(dir, right);
-          let w = 0, h = 0;
-          for (let i = 0; i < 8; i++) {
-            const p = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(center);
-            w = Math.max(w, Math.abs(p.dot(right))); h = Math.max(h, Math.abs(p.dot(up2)));
-          }
-          sc = Math.min((cellW * 0.42) / Math.max(w, 1e-6), (cellH * 0.34) / Math.max(h, 1e-6));
-        }
-        const hw = cellW / 2 / sc, hh = cellH / 2 / sc;
-        // Изображение чуть выше середины клетки: внизу подпись.
-        const shift = (cellH * 0.06) / sc;
-        ortho.left = -hw; ortho.right = hw; ortho.top = hh - shift; ortho.bottom = -hh - shift;
+      const overlay = [];
+      list.forEach((v, k) => {
+        const col = k % cols, row = Math.floor(k / cols);
+        const x = col * cellW, yTop = row * cellH, y = ch - (row + 1) * cellH;
+        const bs = basis(v);
+        const e = extent(bs);
+        let sc;
+        if (single) sc = Math.min((cellW * 0.7) / Math.max(e.w, 1e-6), (cellH * 0.62) / Math.max(e.h, 1e-6)) * vs.zoom;
+        else if (v.iso) sc = Math.min((cellW * 0.84) / Math.max(e.w, 1e-6), (cellH * 0.62) / Math.max(e.h, 1e-6));
+        else sc = common;
+        const px = single ? vs.px : 0, py = single ? vs.py : 0;
+        const lift = single ? 0 : cellH * 0.06; // в сетке — выше середины, внизу подпись
+        // Окно камеры (мм): точка (r, u) → пиксель клетки x = cellW/2 + px + r·sc,
+        // y (сверху) = cellH/2 + py − lift − u·sc.
+        ortho.left = (-cellW / 2 - px) / sc; ortho.right = (cellW / 2 - px) / sc;
+        ortho.top = (cellH / 2 + py - lift) / sc; ortho.bottom = (-cellH / 2 + py - lift) / sc;
         ortho.near = 0.1; ortho.far = far * 2;
-        ortho.position.copy(center).addScaledVector(dir, far);
-        ortho.up.set(...v.up);
+        ortho.position.copy(center).addScaledVector(bs.dir, far);
+        ortho.up.copy(bs.up);
         ortho.lookAt(center);
         ortho.updateProjectionMatrix();
         renderer.setViewport(x, y, cellW, cellH);
@@ -205,14 +233,46 @@ function FoldPreview({ model, progress, color }) {
         renderer.render(scene, ortho);
         for (const it of items) it.mesh.visible = true;
         renderer.autoClear = true;
+        const X = (r) => x + cellW / 2 + px + r * sc, Y = (u) => yTop + cellH / 2 + py - lift - u * sc;
+        const cell = { key: v.key, label: v.label, x, y: yTop, w: cellW, h: cellH, text: v.iso ? null : `${fmtMm(e.w)} × ${fmtMm(e.h)}`, hd: [], vd: [] };
+        if (vs.dims && !v.iso) {
+          const box2 = { l: X(e.r0), r: X(e.r1), t: Y(e.u1), b: Y(e.u0) };
+          cell.box = box2;
+          // Цепочка: координаты рёбер, сгруппированные (толщина листа и дуги гиба — одна группа).
+          const chain = (vals, lo, hi) => {
+            if (!vals.length) return [];
+            vals.sort((p, q) => p - q);
+            const tol = thick * 1.05 + 0.05;
+            const groups = [[vals[0]]];
+            for (let i = 1; i < vals.length; i++) {
+              if (vals[i] - vals[i - 1] <= tol) groups[groups.length - 1].push(vals[i]);
+              else groups.push([vals[i]]);
+            }
+            const marks = groups.map((g, i) => (i === 0 ? lo : i === groups.length - 1 ? hi : g.reduce((s0, q) => s0 + q, 0) / g.length));
+            if (marks.length < 3 || marks.length > 14) return [];
+            const out = [];
+            for (let i = 1; i < marks.length; i++) out.push([marks[i - 1], marks[i]]);
+            return out;
+          };
+          const rs = edgePts.map((q) => q.dot(bs.right)), us = edgePts.map((q) => q.dot(bs.up));
+          const cr = chain(rs, e.r0, e.r1), cu = chain(us, e.u0, e.u1);
+          const gapPx = single ? 18 : 12;
+          let off = gapPx;
+          if (cr.length) { for (const [a0, a1] of cr) cell.hd.push({ x1: X(a0), x2: X(a1), y: box2.b + off, v: fmtMm(a1 - a0) }); off += gapPx; }
+          cell.hd.push({ x1: box2.l, x2: box2.r, y: box2.b + off, v: fmtMm(e.w), main: true });
+          off = gapPx;
+          if (cu.length) { for (const [a0, a1] of cu) cell.vd.push({ y1: Y(a1), y2: Y(a0), x: box2.r + off, v: fmtMm(a1 - a0) }); off += gapPx; }
+          cell.vd.push({ y1: box2.t, y2: box2.b, x: box2.r + off, v: fmtMm(e.h), main: true });
+        }
+        overlay.push(cell);
       });
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, cw, ch);
       for (const it of items) { it.mesh.material = it.mat; it.edges.material = edgeMat; }
       scene.background = bg;
-      const next = ORTHO_VIEWS.map((v) => (v.iso ? null : `${fmtMm(size3[v.axes[0]])} × ${fmtMm(size3[v.axes[1]])}`));
-      next.push(`${fmtMm(size3.x)} × ${fmtMm(size3.z)} × ${fmtMm(size3.y)}`);
-      const key = next.join("|");
+      const total = `${fmtMm(size3.x)} × ${fmtMm(size3.z)} × ${fmtMm(size3.y)}`;
+      const next = { cells: overlay, total, cols, rows };
+      const key = JSON.stringify(next);
       if (st.dimsKey !== key) { st.dimsKey = key; setDims(next); }
     };
     const place = () => {
@@ -235,11 +295,19 @@ function FoldPreview({ model, progress, color }) {
     ro.observe(mount);
     let drag = null;
     const el = renderer.domElement;
-    const down = (e) => { if (viewsRef.current) return; drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; el.setPointerCapture(e.pointerId); };
+    const local = (e) => { const r = el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    const down = (e) => {
+      drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pan: e.button === 2 || e.shiftKey };
+      el.setPointerCapture(e.pointerId);
+    };
     const move = (e) => {
       if (!drag) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (drag.pan) {
+      const vs = viewsRef.current;
+      if (vs) {
+        // Виды: в сетке не двигается; отдельный вид — сдвиг мышью.
+        if (vs.single) { vs.px += dx; vs.py += dy; }
+      } else if (drag.pan) {
         const k = view.dist * 0.0011;
         view.tx -= dx * Math.cos(view.yaw) * k;
         view.tz += dx * Math.sin(view.yaw) * k;
@@ -251,10 +319,41 @@ function FoldPreview({ model, progress, color }) {
       drag.x = e.clientX; drag.y = e.clientY;
       place();
     };
-    const up = () => { drag = null; };
-    const wheel = (e) => { if (viewsRef.current) return; e.preventDefault(); view.dist = Math.min(size * 200, Math.max(size * 0.005, view.dist * (e.deltaY > 0 ? 1.12 : 0.89))); place(); };
+    const up = (e) => {
+      const d = drag;
+      drag = null;
+      const vs = viewsRef.current;
+      // Щелчок по виду в сетке — открыть его отдельно.
+      if (vs && !vs.single && d && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 5) {
+        const p = local(e);
+        const k = Math.floor(p.y / (mount.clientHeight / VIEW_ROWS)) * VIEW_COLS + Math.floor(p.x / (mount.clientWidth / VIEW_COLS));
+        if (ORTHO_VIEWS[k]) st.openView?.(ORTHO_VIEWS[k].key);
+      }
+    };
+    const wheel = (e) => {
+      const vs = viewsRef.current;
+      if (vs) {
+        if (!vs.single) return;
+        e.preventDefault();
+        // Масштаб к курсору: точка под мышью остаётся на месте.
+        const p = local(e);
+        const mx = p.x - mount.clientWidth / 2, my = p.y - mount.clientHeight / 2;
+        const z = Math.min(200, Math.max(0.2, vs.zoom * (e.deltaY > 0 ? 0.89 : 1.12)));
+        const f = z / vs.zoom;
+        vs.px = mx - (mx - vs.px) * f;
+        vs.py = my - (my - vs.py) * f;
+        vs.zoom = z;
+        place();
+        return;
+      }
+      e.preventDefault(); view.dist = Math.min(size * 200, Math.max(size * 0.005, view.dist * (e.deltaY > 0 ? 1.12 : 0.89))); place();
+    };
     const menu = (e) => e.preventDefault();
-    const reset = () => { Object.assign(view, home); place(); };
+    const reset = () => {
+      const vs = viewsRef.current;
+      if (vs) { if (vs.single) { vs.zoom = 1; vs.px = 0; vs.py = 0; place(); } return; }
+      Object.assign(view, home); place();
+    };
     el.addEventListener("dblclick", reset);
     el.addEventListener("pointerdown", down);
     el.addEventListener("pointermove", move);
@@ -289,42 +388,110 @@ function FoldPreview({ model, progress, color }) {
     }
     st.place();
   }, [model, color, progress]);
-  const showViews = (on) => {
-    viewsRef.current = on;
-    setViews(on);
+  function setViewsState(patch) {
+    if (patch === null) viewsRef.current = null;
+    else {
+      const cur = viewsRef.current || { single: null, zoom: 1, px: 0, py: 0, dims: showDims };
+      viewsRef.current = Object.assign(cur, patch, "single" in patch ? { zoom: 1, px: 0, py: 0 } : {});
+    }
+    setViews(viewsRef.current ? { ...viewsRef.current } : null);
     sceneRef.current?.place();
+  }
+  const showViews = (on) => setViewsState(on ? { single: null } : null);
+  const toggleDims = (on) => {
+    setShowDims(on);
+    try { localStorage.setItem("dxf.bendDims", on ? "1" : "0"); } catch { /* нет хранилища */ }
+    if (viewsRef.current) setViewsState({ dims: on });
   };
+  const single = views?.single ? ORTHO_VIEWS.find((v) => v.key === views.single) : null;
+  const arrowId = useMemo(() => `dimArrow${Math.random().toString(36).slice(2, 8)}`, []);
   const toggleFull = () => {
     if (document.fullscreenElement) document.exitFullscreen?.();
     else ref.current?.requestFullscreen?.();
   };
   return (
-    <div ref={ref} className={`relative h-[260px] w-full overflow-hidden ${views ? "cursor-default" : "cursor-grab"} rounded-md border border-zinc-200 bg-[#f1f4f9] sm:h-[400px] [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:rounded-none`}>
+    <div ref={ref} className={`relative h-[260px] w-full overflow-hidden ${views && !views.single ? "cursor-pointer" : "cursor-grab"} rounded-md border border-zinc-200 bg-[#f1f4f9] sm:h-[400px] [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:rounded-none`}>
       {document.fullscreenEnabled !== false && (
         <button type="button" onClick={toggleFull} title={full ? tr("Выйти из полного экрана (Esc)") : tr("На весь экран")} className="absolute right-2 top-2 z-10 rounded-md border border-zinc-200 bg-white/90 p-1.5 text-zinc-600 hover:text-zinc-900">
           {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
         </button>
       )}
-      <div className="absolute left-2 top-2 z-10 flex overflow-hidden rounded-md border border-zinc-300 bg-white/90 text-[11px]">
-        {[[false, "3D"], [true, "Виды 2D"]].map(([on, label]) => (
-          <button
-            key={label} type="button" onClick={() => showViews(on)}
-            title={on ? tr("Проекции со всех сторон в одном масштабе — проверить, правильно ли согнуто") : tr("Вращаемая 3D-модель")}
-            className={`px-2 py-0.5 ${views === on ? "bg-zinc-900 text-white" : "text-zinc-700 hover:bg-zinc-100"}`}
-          >{tr(label)}</button>
-        ))}
-      </div>
-      {views ? (
-        <div className="pointer-events-none absolute inset-0 z-[5] grid" style={{ gridTemplateColumns: `repeat(${VIEW_COLS}, 1fr)`, gridTemplateRows: `repeat(${VIEW_ROWS}, 1fr)` }}>
-          {[...ORTHO_VIEWS, { key: "total", label: "Габарит" }].map((v, k) => (
-            <div key={v.key} className="relative border-b border-r border-zinc-200">
-              <div className={`absolute inset-x-0 bottom-1 text-center text-[10px] leading-tight text-zinc-600 ${v.key === "total" ? "top-1/2 -translate-y-1/2 bottom-auto" : ""}`}>
-                <div className="font-medium">{tr(v.label)}</div>
-                {dims?.[k] && <div className="tabular-nums text-zinc-500">{dims[k]} {tr("мм")}</div>}
-              </div>
-            </div>
+      <div className="absolute left-2 top-2 z-10 flex flex-wrap items-center gap-1.5 pr-10 text-[11px]">
+        <div className="flex overflow-hidden rounded-md border border-zinc-300 bg-white/90">
+          {[[false, "3D"], [true, "Виды 2D"]].map(([on, label]) => (
+            <button
+              key={label} type="button" onClick={() => showViews(on)}
+              title={on ? tr("Проекции со всех сторон в одном масштабе — проверить, правильно ли согнуто") : tr("Вращаемая 3D-модель")}
+              className={`px-2 py-0.5 ${!!views === on ? "bg-zinc-900 text-white" : "text-zinc-700 hover:bg-zinc-100"}`}
+            >{tr(label)}</button>
           ))}
         </div>
+        {views && (
+          <label className="flex cursor-pointer items-center gap-1 rounded-md border border-zinc-300 bg-white/90 px-1.5 py-0.5 text-zinc-700">
+            <input type="checkbox" className="h-3 w-3" checked={showDims} onChange={(e) => toggleDims(e.target.checked)} />
+            {tr("Размеры")}
+          </label>
+        )}
+        {single && (
+          <>
+            <button type="button" onClick={() => setViewsState({ single: null })} className="rounded-md border border-zinc-300 bg-white/90 px-2 py-0.5 text-zinc-700 hover:bg-zinc-100">← {tr("Все виды")}</button>
+            <div className="flex overflow-hidden rounded-md border border-zinc-300 bg-white/90">
+              {ORTHO_VIEWS.map((v) => (
+                <button key={v.key} type="button" onClick={() => setViewsState({ single: v.key })}
+                  className={`border-l border-zinc-200 px-1.5 py-0.5 first:border-l-0 ${views.single === v.key ? "bg-zinc-900 text-white" : "text-zinc-700 hover:bg-zinc-100"}`}
+                >{tr(v.label)}</button>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+      {views ? (
+        <>
+          <svg className="pointer-events-none absolute inset-0 z-[5] h-full w-full" style={{ fontFamily: "inherit" }}>
+            <defs>
+              <marker id={arrowId} viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 1.5 L10 5 L0 8.5 Z" fill="#2563eb" />
+              </marker>
+            </defs>
+            {(dims?.cells || []).map((c) => (
+              <g key={c.key}>
+                {!single && <rect x={c.x} y={c.y} width={c.w} height={c.h} fill="none" stroke="#e4e4e7" />}
+                {c.box && c.hd.map((d, i) => (
+                  <g key={`h${i}`} stroke="#2563eb" strokeWidth="0.8" fill="none">
+                    <path d={`M${d.x1} ${c.box.b + 2} V${d.y + 3} M${d.x2} ${c.box.b + 2} V${d.y + 3}`} strokeOpacity="0.45" />
+                    <line x1={d.x1} y1={d.y} x2={d.x2} y2={d.y} markerStart={`url(#${arrowId})`} markerEnd={`url(#${arrowId})`} />
+                    <text x={(d.x1 + d.x2) / 2} y={d.y - 2.5} textAnchor="middle" fontSize={single ? 11 : 9} fill="#1d4ed8" stroke="white" strokeWidth="3" paintOrder="stroke" fontWeight={d.main ? 600 : 400}>{d.v}</text>
+                  </g>
+                ))}
+                {c.box && c.vd.map((d, i) => (
+                  <g key={`v${i}`} stroke="#2563eb" strokeWidth="0.8" fill="none">
+                    <path d={`M${c.box.r + 2} ${d.y1} H${d.x + 3} M${c.box.r + 2} ${d.y2} H${d.x + 3}`} strokeOpacity="0.45" />
+                    <line x1={d.x} y1={d.y1} x2={d.x} y2={d.y2} markerStart={`url(#${arrowId})`} markerEnd={`url(#${arrowId})`} />
+                    <text x={d.x - 2.5} y={(d.y1 + d.y2) / 2} textAnchor="middle" fontSize={single ? 11 : 9} fill="#1d4ed8" stroke="white" strokeWidth="3" paintOrder="stroke" fontWeight={d.main ? 600 : 400} transform={`rotate(-90 ${d.x - 2.5} ${(d.y1 + d.y2) / 2})`}>{d.v}</text>
+                  </g>
+                ))}
+              </g>
+            ))}
+          </svg>
+          <div className="pointer-events-none absolute inset-0 z-[6]">
+            {(dims?.cells || []).filter(() => !single).map((c) => (
+              <div key={c.key} className="absolute text-center text-[10px] leading-tight text-zinc-600" style={{ left: c.x, width: c.w, top: c.y + c.h - 28 }}>
+                <div className="font-medium">{tr(c.label)}</div>
+                {c.text && <div className="tabular-nums text-zinc-500">{c.text} {tr("мм")}</div>}
+              </div>
+            ))}
+            {!single && dims && (
+              <div className="absolute text-center text-[10px] leading-tight text-zinc-600" style={{ left: `${((VIEW_COLS * VIEW_ROWS - 1) % VIEW_COLS) * (100 / VIEW_COLS)}%`, width: `${100 / VIEW_COLS}%`, top: "75%" }}>
+                <div className="font-medium">{tr("Габарит")}</div>
+                <div className="tabular-nums text-zinc-500">{dims.total} {tr("мм")}</div>
+              </div>
+            )}
+          </div>
+          <div className={`pointer-events-none absolute z-10 rounded bg-white/80 px-2 py-0.5 text-right text-[10px] text-zinc-500 ${single ? "bottom-2 right-2" : "right-11 top-2.5"}`}>
+            {single && dims?.cells?.[0]?.text && <div className="tabular-nums text-zinc-700">{tr(single.label)}: {dims.cells[0].text} {tr("мм")}</div>}
+            {single ? tr("Колесо — масштаб · тянуть — сдвиг · 2×клик — сброс") : tr("Щёлкните вид — открыть отдельно")}
+          </div>
+        </>
       ) : (
         <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-white/80 px-2 py-0.5 text-[10px] text-zinc-500">{tr("Вращать · ПКМ/Shift — сдвиг · колесо — масштаб · 2×клик — сброс")}</div>
       )}
