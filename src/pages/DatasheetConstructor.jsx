@@ -3392,6 +3392,7 @@ export default function DatasheetConstructor() {
               onTrimAt={handleTrimAt}
               onPaintAt={handlePaintAt}
               nestMarks={nestMarks}
+              highlightFigureIds={nestOpen ? selectedFigureIdList : []}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}
@@ -3986,6 +3987,7 @@ export default function DatasheetConstructor() {
               onTrimAt={handleTrimAt}
               onPaintAt={handlePaintAt}
               nestMarks={nestMarks}
+              highlightFigureIds={nestOpen ? selectedFigureIdList : []}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}

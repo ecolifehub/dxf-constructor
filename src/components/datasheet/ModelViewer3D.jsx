@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
 import { generateHoles, getContours, holeParams, roundedContourPoints } from "@/lib/dxfHoles";
 import { chamferSpecs, holeChamfer } from "@/lib/holeChamfer";
+import { figureRegions } from "@/lib/reverseContour";
 import { figureBounds } from "@/lib/placement";
 import { computeFigurePieces } from "@/lib/figurePieces";
 import { transformPiece } from "@/lib/pieceTransform";
@@ -325,6 +326,8 @@ export default function ModelViewer3D({
   onTrimAt = () => {},
   onPaintAt = null,
   nestMarks = [],
+  // Подсветка фигур (панель «Заполнить»: щелчок по строке) — заливка, контур, рамка.
+  highlightFigureIds = [],
   drawSelectedVertex = null,
   onSelectVertex,
   drawTool = null,
@@ -3524,6 +3527,44 @@ export default function ModelViewer3D({
     }
 
 
+    if (highlightFigureIds.length && !drawMode && !hasObjects) {
+      const HL = 0xf59e0b;
+      const fillMat = new THREE.MeshBasicMaterial({ color: HL, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
+      const lineMat = new THREE.LineBasicMaterial({ color: 0xd97706, depthTest: false });
+      const y = topY + 0.9;
+      const toV = (p) => new THREE.Vector3(p.x * commonScale, y, p.y * commonScale);
+      for (const f of figures) {
+        if (!highlightFigureIds.includes(f.id)) continue;
+        let regions = [];
+        try { regions = figureRegions(f); } catch { regions = []; }
+        if (!regions.length) continue;
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (const r of regions) {
+          const shape = new THREE.Shape(r.outer.map((p) => new THREE.Vector2(p.x, p.y)));
+          shape.holes = (r.holes || []).map((h) => new THREE.Path(h.map((p) => new THREE.Vector2(p.x, p.y))));
+          const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape), fillMat);
+          fill.rotation.x = Math.PI / 2;
+          fill.scale.set(commonScale, commonScale, 1);
+          fill.position.y = y;
+          fill.renderOrder = 30;
+          overlayGroup.add(fill);
+          for (const ring of [r.outer, ...(r.holes || [])]) {
+            const ln = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ring.map(toV)), lineMat);
+            ln.renderOrder = 31;
+            overlayGroup.add(ln);
+          }
+          for (const p of r.outer) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+        }
+        // Рамка с запасом — заметна и у маленькой детали.
+        const pad = Math.max(Math.max(x1 - x0, y1 - y0) * 0.15, 20);
+        const frame = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([
+          { x: x0 - pad, y: y0 - pad }, { x: x1 + pad, y: y0 - pad }, { x: x1 + pad, y: y1 + pad }, { x: x0 - pad, y: y1 + pad },
+        ].map(toV)), lineMat);
+        frame.renderOrder = 31;
+        overlayGroup.add(frame);
+      }
+    }
+
     // Top view looks from below; the overlay (at topY, +Y) is behind the model,
     // so in top view render it on top without depth testing to keep it visible.
     if (viewAngle === "top") {
@@ -3541,7 +3582,7 @@ export default function ModelViewer3D({
     // «убегает» от курсора.
     if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool, JSON.stringify(selectedFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
