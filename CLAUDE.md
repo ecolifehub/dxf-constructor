@@ -17,7 +17,7 @@
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
-- **İndiki vəziyyət (2026-12-04, PR #43-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19, #21, #22, #23, #24, #26, #27, #28, #29, #30, #31, #32, #33, #34, #35, #36, #37, #38, #39, #40, #41, #42, #43). Açıq PR: #25 (helper agents, başqa sessiya). Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
+- **İndiki vəziyyət (2026-12-04, PR #45-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19, #21, #22, #23, #24, #26, #27, #28, #29, #30, #31, #32, #33, #34, #35, #36, #37, #38, #39, #40, #41, #42, #43, #45). Açıq PR: #25 (helper agents, başqa sessiya). Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
 - **İş axını:** `main`-dən branch aç (sessiyaya verilən branch artıq merge olunubsa, onu `main`-dən yenidən başlat), dəyişiklik et, `npm test` + `npm run lint` + `npm run build`, PR aç, sınaq saytı yenilənəndən sonra `node scripts/sinaq-yoxlama.cjs` (AI dəyişibsə həm də `node scripts/sinaq-yoxlama.cjs ai`) işlət, nəticəni istifadəçiyə göstər, "deploy et"-i gözlə.
 - **Sınaq saytına giriş:** istifadəçi adı `sinaq` (yalnız sınaq Worker-inin `DXF_USERS`-ində). Parol repoda saxlanmır — lazım olanda istifadəçidən bir dəfə soruş və skriptə `DXF_PASS` mühit dəyişəni kimi ver. Canlı saytın parolu Claude-da yoxdur: canlı yoxlama `/dxf/login` 200 cavabı və Cloudflare-dəki aktiv versiya ilədir.
 - **Yeni hesabın cloud mühitində bir dəfə lazım olanlar:**
@@ -28,7 +28,7 @@
   1. E-poçt: Resend qurulmayıb. İstifadəçi `RESEND_API_KEY`, `EMAIL_FROM` secret-lərini yazıb `ecolife.az` domenini Resend-də təsdiqləyəndə işləyəcək; kod hazırdır.
   2. İxrac fayl adları (kirill hərfli) real Windows-da yoxlanmayıb; headless Chromium-da "download" kimi düşür.
   3. `typecheck` xətaları və köhnə Supabase kodu (~130 KB: `src/lib/supabase.js`, `src/api/supabaseClient.js`, Login/Register/UserManagement səhifələri) — istifadəçi qərar verməyib.
-  4. «Гибка» — CAD auditi (2026-12-04, SolidWorks/Inventor ilə müqayisə): BA/K/4 mövqe 90°-də düzgündür; düzəldilməli: qutu küncündə künc kəsiyi (zonalar metalda kəsişir, «künc yastı qalır» hack-i modeli cırır), polkaların toqquşması yoxlanmır, BD/OSSB göstərilmir, «Материал внутри/снаружи» 90°-dən fərqli bucaqda tg(θ/2) olmalıdır, paralel zonaların üst-üstə düşməsi, «В сборе» əsasın sistemində deyil, K > 0,5 xəbərdarlığı. Növbəti PR-da (`bendChecks`, `cutReliefs`, `bendDeduction`, `foldedSize`).
+  4. «Гибка»: CAD auditinin qalanı — qutu generatoru hazır məmulun xarici/daxili ölçülərinə görə (BD kompensasiyası; istifadəçidən ölçülərin xarici yoxsa daxili olduğu soruşulub, cavab yoxdur), «В сборе»-də polkaların toqquşması (künclərdən başqa).
 
 ## Layihə
 - Cloudflare Worker `ecolife-dxf`: `ecolife.az/dxf*`, `www.ecolife.az/dxf*`, `dxf.ecolife.az/*` (`wrangler.jsonc`, `worker/`).
@@ -36,7 +36,7 @@
 - Secret-lər: `DXF_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
 - GitHub repo secret-i: `CLOUDFLARE_API_TOKEN` (workflow deploy üçün).
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
-- Testlər `tests/` qovluğundadır: `npm test` (183 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
+- Testlər `tests/` qovluğundadır: `npm test` (198 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.
 - Lokal işə salma: `npm run dev` → `http://localhost:5173/dxf/`. Giriş `data/users.txt`, AI isə `data/ai.env` faylındandır (git-ə düşmür).
 - Giriş səhifəsində «Məni yadda saxla» (`remember`, susmaya görə seçilib): seçiləndə sessiya cookie-si 30 gün (`REMEMBER_SECONDS`), seçilməyəndə brauzer bağlananda silinir və token 1 gün etibarlıdır (`server/auth.mjs`).
 - Ofis Windows serveri (`deploy/windows`) silinib, sayt yalnız Cloudflare-dədir.
@@ -90,6 +90,7 @@
 - Model adları ünvana görə fərqlidir: `bedrock-mantle` ünvanında K3/K3.1 yoxdur. Mövcud modelləri administrator «AI модель» panelindəki «Список» ilə görür (`GET/POST /dxf/api/ai/models`); xəta mətni Worker loglarında (`wrangler tail`) görünür.
 
 ## Görülmüş işlər (son)
+- **PR #45** (2026-12-04): «Гибка» CAD qaydaları ilə (SolidWorks/Inventor): `bendZoneStart` tg(θ/2) ilə, `bendDeduction` (BA/BD/OSSB göstərilir), `foldedSize` (əsasın sistemində), `bendChecks` → `overlaps` (zonalar metalda kəsişir, paralel xətlər), `corners` (qutu küncü: polkalar arası boşluq, künc kəsiyi — zonaların kəsişməsi + `c`, polkalar `g` zazora qədər), `ends` (xətt metalın içində bitir: kəsiyin küncündən başlayırsa yanındakı «qulaqcıq» qövsün başlanğıcına qədər kəsilir `trim`, başqa halda xəttin ucunda yarıq, dərinlik ≥ 2·en ki `collapseSlots` oxusun); `cutReliefs` konturda kəsir (DXF-ə düşür); «Разгрузки автоматически» (`bend_auto_relief`, susmaya görə açıq), `bend_relief_c`, `bend_corner_gap`. Görünüşlərdə üzlər arası tikiş çəkilmir (`foldEdges`), xəttin ucunda üz ucdan da kəsilir və təpə öz zolağı ilə əyilir (`stripRef`, `foldFacePoint(..., ref)`). R və K verilməyibsə qalınlığa görə (`kAuto`: R = T, K R/T cədvəli), T dəyişəndə avtomatik, «R и K по толщине»; susmaya görə qalınlıq 1 mm (`DEFAULT_THICKNESS`).
 - **PR #43** (2026-12-04): 3D-də deşiklər susmaya görə deşilmiş; fiqurları vərəqdən kənara daşımaq; «Сохранить» → «Выделенное — в шаблон»; «Реверс» kənardakı fiqurları silmir; deşik sürüşməsi mm/°; «Заполнить» — körpücüklər (3 rejim, çərçivə), iş müstəvisinə doldurma, fırladılmış fiqur, boşluqsuz düzülüş, davam/yenidən, «Влезет» analitikası; bir neçə fiqurun «Свойства»-sı; «Гибка»-da 2D görünüşlər, ölçülər, tam ekran.
 - **PR #41** (2026-12-04): e-poçt pəncərəsi (yuxarıya bax) və yükləmə/e-poçt ayrılması; `EmailSendPanel` silindi. Real göndəriş sınaq/canlıda yoxlanmayıb (parol/secret Claude-da yoxdur): istifadəçi hər formatla test məktubu göndərir.
 - **PR #40** (2026-12-03, canlıdadır): vərəq qalınlığı (3D) və deşiklərin faskası.
