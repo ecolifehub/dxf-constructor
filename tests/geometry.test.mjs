@@ -1845,7 +1845,19 @@ test('əymə: metalın içində bitən xətt — əymə boşaltması (yarıq xə
     assert.equal(ch.ends.length, 2, `${pos}: iki uc`);
     const polygons = g.bend.cutReliefs(d, ch.ends.map((e) => e.ring));
     const R2 = g.bend.bendRegions({ ...d, construction_type: 'custom', custom_contour: { polygons } });
-    assert.equal(g.bend.bendChecks(g.bend.foldModel(R2, [line], { ...mat, pos })).ends.length, 0, `${pos}: yarıqdan sonra`);
+    const m2 = g.bend.foldModel(R2, [line], { ...mat, pos });
+    assert.equal(g.bend.bendChecks(m2).ends.length, 0, `${pos}: yarıqdan sonra`);
+    // Yarıq ancaq qonşu metala gedir (polkada pillə yoxdur).
+    for (const e of ch.ends) assert.ok(e.ring.every((p) => p.y >= -150 - 1e-9), `${pos}: yarıq polkaya girmir`);
+    // Xəttin ucundan kənardakı yastı metal əyilmir (uc zolağı ayrıca kəsilir).
+    for (const f of m2.faces) for (const sp of g.bend.faceStrips(f, 8)) {
+      const r = g.bend.stripRef(sp);
+      if (Math.abs(r.x) < 400) continue;
+      for (const p of sp.outer) {
+        const q = g.bend.foldFacePoint(f, { x: p.x, y: p.y, z: 0 }, mat, 1, r);
+        if (f === m2.faces[m2.base]) assert.ok(Math.abs(q.z) < 1e-6, `${pos}: yastı metal (${p.x}, ${p.y}) → z ${q.z}`);
+      }
+    }
   }
   // Qutunun xətləri kənardan kənara — uc boşaltması lazım deyil.
   const box = g.buildShape(rect, { length: 400, height: 300 }, { fill: true, cornerCut: true, cutA: 50, cutB: 50, slot: 0, relief: [0, 0, 0, 0] }).data;

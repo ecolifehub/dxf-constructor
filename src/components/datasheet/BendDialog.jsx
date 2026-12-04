@@ -10,7 +10,7 @@ import { notify } from "@/lib/dialogs";
 import { evalNumber } from "@/lib/calc";
 import {
   autoBendLines, bendMaterial, bendAllowance, bendRegions, bendSnapPoints, bendCuts, clipLineAt, faceStrips,
-  foldFacePoint, foldModel, foldedBounds, lineNormalSign, nearestOnContour, newBendId, onSeam, sameBendLine, shiftLine, bendZoneStart, bendChecks, cutReliefs, bendDeduction, foldedSize,
+  foldFacePoint, foldModel, foldedBounds, lineNormalSign, nearestOnContour, newBendId, onSeam, sameBendLine, shiftLine, bendZoneStart, bendChecks, cutReliefs, bendDeduction, foldedSize, stripRef,
 } from "@/lib/bend";
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
 
@@ -43,6 +43,42 @@ function dropSeamWalls(geo, seams) {
   }
   geo.dispose();
   return out;
+}
+
+// Рёбра согнутой грани (как EdgesGeometry, порог 20°), но без кромок по швам:
+// стык с соседней гранью по линии гиба и стыки полосок — это один лист,
+// а не ребро («слом» посреди дуги на видах).
+function foldEdges(geo, flat, seams, deg = 20) {
+  const pos = geo.attributes.position.array;
+  const q = (i) => `${Math.round(pos[i] * 1e4)},${Math.round(pos[i + 1] * 1e4)},${Math.round(pos[i + 2] * 1e4)}`;
+  const map = new Map();
+  const cosT = Math.cos((deg * Math.PI) / 180);
+  const v = (i) => new THREE.Vector3(pos[i], pos[i + 1], pos[i + 2]);
+  for (let i = 0; i < pos.length; i += 9) {
+    const a = v(i), b = v(i + 3), c = v(i + 6);
+    const n = new THREE.Vector3().subVectors(c, b).cross(new THREE.Vector3().subVectors(a, b));
+    if (n.lengthSq() < 1e-20) continue;
+    n.normalize();
+    for (const [x, y] of [[i, i + 3], [i + 3, i + 6], [i + 6, i]]) {
+      const kx = q(x), ky = q(y);
+      if (kx === ky) continue;
+      const key = kx < ky ? kx + "|" + ky : ky + "|" + kx;
+      const e = map.get(key);
+      if (e) e.n.push(n);
+      else map.set(key, { x, y, n: [n] });
+    }
+  }
+  const out = [];
+  for (const e of map.values()) {
+    if (e.n.length === 1) {
+      const p1 = { x: flat[e.x], y: flat[e.x + 1] }, p2 = { x: flat[e.y], y: flat[e.y + 1] };
+      if (seams.length && seams.some((sm) => onSeam(p1, [sm]) && onSeam(p2, [sm]))) continue;
+    } else if (e.n.length === 2 && e.n[0].dot(e.n[1]) > cosT) continue;
+    out.push(pos[e.x], pos[e.x + 1], pos[e.x + 2], pos[e.y], pos[e.y + 1], pos[e.y + 2]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(out, 3));
+  return g;
 }
 
 // Плоская деталь → three.js: x вправо, толщина вверх (Y), y развёртки — вглубь (−Z).
@@ -125,7 +161,13 @@ function FoldPreview({ model, progress, color }) {
           path.closePath();
           shape.holes.push(path);
         }
-        return new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false, curveSegments: 1 });
+        const eg = new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false, curveSegments: 1 });
+        // Центр полоски у каждой вершины: у конца линии общая вершина гнётся
+        // вместе со своей полоской, а не с соседним плоским металлом.
+        const r = stripRef(sp), n = eg.attributes.position.count, ref = new Float32Array(n * 2);
+        for (let k = 0; k < n; k++) { ref[k * 2] = r.x; ref[k * 2 + 1] = r.y; }
+        eg.setAttribute("ref", new THREE.BufferAttribute(ref, 2));
+        return eg;
       });
       if (!geos.length) return;
       const merged = geos.length > 1 ? mergeGeometries(geos) : geos[0];
@@ -137,7 +179,7 @@ function FoldPreview({ model, progress, color }) {
       const mesh = new THREE.Mesh(geo, i === model.base ? baseMat : mat);
       const edges = new THREE.LineSegments(new THREE.BufferGeometry(), edgeMat);
       scene.add(mesh, edges);
-      items.push({ face: f, geo, flat, edges, mesh, mat: mesh.material });
+      items.push({ face: f, geo, flat, ref: geo.attributes.ref?.array, edges, mesh, mat: mesh.material, seams: strips.seams || [] });
     });
     const st = { scene, camera, renderer, items, mount, place: () => {}, openView: (key) => setViewsState({ single: key }) };
     sceneRef.current = st;
@@ -381,14 +423,15 @@ function FoldPreview({ model, progress, color }) {
     for (const it of st.items) {
       const pos = it.geo.attributes.position.array;
       for (let i = 0; i < pos.length; i += 3) {
-        const q = foldFacePoint(it.face, { x: it.flat[i], y: it.flat[i + 1], z: it.flat[i + 2] }, mat, progress);
+        const r = it.ref ? { x: it.ref[(i / 3) * 2], y: it.ref[(i / 3) * 2 + 1] } : undefined;
+        const q = foldFacePoint(it.face, { x: it.flat[i], y: it.flat[i + 1], z: it.flat[i + 2] }, mat, progress, r);
         pos[i] = q.x; pos[i + 1] = q.z; pos[i + 2] = -q.y;
       }
       it.geo.attributes.position.needsUpdate = true;
       it.geo.computeVertexNormals();
       it.geo.computeBoundingSphere();
       it.edges.geometry.dispose();
-      it.edges.geometry = new THREE.EdgesGeometry(it.geo, 20);
+      it.edges.geometry = foldEdges(it.geo, it.flat, it.seams);
     }
     st.place();
   }, [model, color, progress]);

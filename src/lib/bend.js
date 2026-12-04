@@ -473,7 +473,9 @@ function bendMap(q, b, mat, progress, rigid) {
 
 // Точка грани после гибки: сначала своя половина зон дочерних гибов (у края
 // грани), затем свой гиб, затем гибы предков (как жёсткое движение).
-export function foldFacePoint(face, p, mat, progress = 1) {
+// ref — точка полоски, к которой относится вершина (центр полоски): у конца
+// линии одна вершина общая для гнущейся полоски и плоского металла за концом.
+export function foldFacePoint(face, p, mat, progress = 1, ref = p) {
   let q = { x: p.x, y: p.y, z: p.z || 0 };
   const own = face.own;
   const sOwn = own ? (p.x - own.a.x) * own.n.x + (p.y - own.a.y) * own.n.y : Infinity;
@@ -484,7 +486,7 @@ export function foldFacePoint(face, p, mat, progress = 1) {
     // гибов (угол коробки), металл остаётся плоским — иначе он гнулся бы только по одной.
     const hits = (face.kids || []).filter((c) => {
       const s = (p.x - c.a.x) * c.n.x + (p.y - c.a.y) * c.n.y;
-      const tt = (p.x - c.a.x) * c.k.x + (p.y - c.a.y) * c.k.y;
+      const tt = (ref.x - c.a.x) * c.k.x + (ref.y - c.a.y) * c.k.y;
       // Напротив прорези металл отрезан — не тянется за гибом.
       if ((c.gaps || []).some(([g0, g1]) => tt > g0 + 1e-6 && tt < g1 - 1e-6)) return false;
       return s > c.z0 - 1e-9 && s <= 1e-9 && tt >= -1e-6 && tt <= c.L + 1e-6;
@@ -520,26 +522,47 @@ export function faceStrips(face, steps = 6) {
   };
   if (face.own) cuts(face.own, Math.max(0, face.own.z0), face.own.z0 + face.own.ba);
   for (const c of face.kids || []) cuts(c, c.z0, Math.min(0, c.z0 + c.ba));
+  // Конец линии внутри грани (металл за концом отделён разгрузкой): грань
+  // режется и поперёк — по концу линии, иначе полоски зоны тянулись бы
+  // в соседний плоский металл (перекошенные треугольники у конца гиба).
+  const endSegs = [];
+  const ends = (b, lo, hi) => {
+    if (!(b.ba > 0) || !(hi > lo + 1e-9)) return;
+    const P = (t, sv) => ({ x: b.a.x + b.k.x * t + b.n.x * sv, y: b.a.y + b.k.y * t + b.n.y * sv });
+    for (const t of [0, b.L]) {
+      const m = (lo + hi) / 2;
+      if (!inside(P(t - 0.01, m), [face]) || !inside(P(t + 0.01, m), [face])) continue;
+      endSegs.push({ p1: P(t, lo), p2: P(t, hi) });
+    }
+  };
+  if (face.own) ends(face.own, Math.max(0, face.own.z0), face.own.z0 + face.own.ba);
+  for (const c of face.kids || []) ends(c, c.z0, Math.min(0, c.z0 + c.ba));
   // Швы (внутренние стенки полосок и стык граней по линии гиба) — не рисуются.
   const seams = [...segs];
   for (const b of [face.own, ...(face.kids || [])].filter(Boolean)) seams.push({ p1: b.a, p2: { x: b.a.x + b.k.x * b.L, y: b.a.y + b.k.y * b.L } });
-  const out = segs.length
-    ? splitBySegments({ outer: face.outer, holes: face.holes || [] }, segs).filter((f) => f.outer && f.outer.length >= 3)
+  const all = [...segs, ...endSegs];
+  const out = all.length
+    ? splitBySegments({ outer: face.outer, holes: face.holes || [] }, all).filter((f) => f.outer && f.outer.length >= 3)
     : [{ outer: face.outer, holes: face.holes || [] }];
   out.seams = seams;
   return out;
 }
 
 // Габарит согнутой детали (мм).
+export const stripRef = (sp) => {
+  const o = sp.outer || [];
+  return { x: o.reduce((a, p) => a + p.x, 0) / (o.length || 1), y: o.reduce((a, p) => a + p.y, 0) / (o.length || 1) };
+};
+
 export function foldedBounds(model, progress = 1) {
   const mat = model.mat || BEND_DEFAULTS;
   const b = { minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity };
-  for (const f of model.faces) for (const sp of faceStrips(f, 6)) for (const p of sp.outer) for (const z of [0, mat.t]) {
-    const q = foldFacePoint(f, { x: p.x, y: p.y, z }, mat, progress);
+  for (const f of model.faces) for (const sp of faceStrips(f, 6)) { const r = stripRef(sp); for (const p of sp.outer) for (const z of [0, mat.t]) {
+    const q = foldFacePoint(f, { x: p.x, y: p.y, z }, mat, progress, r);
     b.minX = Math.min(b.minX, q.x); b.maxX = Math.max(b.maxX, q.x);
     b.minY = Math.min(b.minY, q.y); b.maxY = Math.max(b.maxY, q.y);
     b.minZ = Math.min(b.minZ, q.z); b.maxZ = Math.max(b.maxZ, q.z);
-  }
+  } }
   return b;
 }
 
@@ -558,13 +581,13 @@ export function foldedSize(model, progress = 1) {
   });
   const v = { x: -u.y, y: u.x };
   const b = { u0: Infinity, u1: -Infinity, v0: Infinity, v1: -Infinity, z0: Infinity, z1: -Infinity };
-  for (const f of model.faces) for (const sp of faceStrips(f, 18)) for (const p of sp.outer) for (const z of [0, mat.t]) {
-    const q = foldFacePoint(f, { x: p.x, y: p.y, z }, mat, progress);
+  for (const f of model.faces) for (const sp of faceStrips(f, 18)) { const r = stripRef(sp); for (const p of sp.outer) for (const z of [0, mat.t]) {
+    const q = foldFacePoint(f, { x: p.x, y: p.y, z }, mat, progress, r);
     const a = q.x * u.x + q.y * u.y, c = q.x * v.x + q.y * v.y;
     b.u0 = Math.min(b.u0, a); b.u1 = Math.max(b.u1, a);
     b.v0 = Math.min(b.v0, c); b.v1 = Math.max(b.v1, c);
     b.z0 = Math.min(b.z0, q.z); b.z1 = Math.max(b.z1, q.z);
-  }
+  } }
   return { x: b.u1 - b.u0, y: b.v1 - b.v0, z: b.z1 - b.z0 };
 }
 
@@ -741,22 +764,27 @@ export function bendChecks(model, opts = {}) {
     for (const end of [0, 1]) {
       // Если в конце линии угол с другим гибом — это угол коробки (см. corners).
       if (corners.some((c0) => c0.lines.includes(b.li) && Math.hypot(c0.at.x - P(end ? b.L : 0, 0).x, c0.at.y - P(end ? b.L : 0, 0).y) < probe + b.ba + c + 1)) continue;
-      let hit = null;
+      const hits = [];
       const tEnd = end ? b.L : 0;
-      for (let i = 1; i <= 8 && !hit; i++) for (let j = 1; j <= 8 && !hit; j++) {
+      for (let i = 1; i <= 8; i++) for (let j = 1; j <= 8; j++) {
         const t = end ? b.L + (probe * i) / 8 : -(probe * i) / 8;
         const sv = lo + ((hi - lo) * j) / 9;
         const q = P(t, sv);
         if (!((parent && inside(q, [parent])) || inside(q, [child]))) continue;
         // Металл за концом отделён резом (прорезь, паз, кромка) — разгрузка уже есть.
         if (cutBetween(P(tEnd, sv), q, cutSegs)) continue;
-        hit = q;
+        hits.push(sv);
       }
-      if (!hit) continue;
+      if (!hits.length) continue;
       // Паз по центру конца линии: узкий паз (≤ 3 мм) гибка считает резом по
-      // его оси — ось совпадает с концом линии.
+      // его оси — ось совпадает с концом линии. Глубина — только в ту сторону
+      // от линии, где за её концом есть металл (обычно от угла выреза в
+      // соседний металл): по другую сторону паз оставил бы лишнюю ступеньку.
+      const s0 = hits.some((v) => v < 0) ? Math.min(lo, 0) - c : 0;
+      const s1 = hits.some((v) => v > 0) ? Math.max(hi, 0) + c : 0;
+      if (!(s1 > s0)) continue;
       const t0 = tEnd - w / 2, t1 = tEnd + w / 2;
-      const ring = [P(t0, lo - c), P(t1, lo - c), P(t1, hi + c), P(t0, hi + c)];
+      const ring = [P(t0, s0), P(t1, s0), P(t1, s1), P(t0, s1)];
       ends.push({ line: b.li, end, at: P(end ? b.L : 0, 0), ring });
     }
   });
