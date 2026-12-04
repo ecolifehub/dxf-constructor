@@ -219,14 +219,41 @@ const cellFor = (source, gap) => {
   const b = bounds(source);
   return Math.max(b.maxX - b.minX, b.maxY - b.minY, 1) + gap;
 };
+// Сдвиг вниз, затем влево, пока можно (шаг не больше половины меньшей
+// стороны — деталь не «перепрыгивает» через соседей).
+function slideDownLeft(source, c, regions, ok) {
+  const b0 = bounds(regions);
+  const s0 = Math.max(Math.min(b0.maxX - b0.minX, b0.maxY - b0.minY) / 2, 0.1);
+  let x = c.x, y = c.y;
+  for (let round = 0; round < 8; round++) {
+    let moved = false;
+    for (const [dx, dy] of [[0, -1], [-1, 0]]) {
+      let s = s0;
+      for (let guard = 0; guard < 400 && s >= 0.02; guard++) {
+        const r = transformed(source, c.angle, x + dx * s, y + dy * s);
+        if (ok(r)) { x += dx * s; y += dy * s; regions = r; moved = true; } else s /= 2;
+      }
+    }
+    if (!moved) break;
+  }
+  return { x, y, regions };
+}
 // Раскладка одной детали в основу; placed — общий список уже лежащих деталей.
 function packInto(source, target, gap, angles, placed, limit = Infinity, prep = null, lattice = false) {
   const p = prep || prepTarget(target);
   const tb = bounds(target), out = [];
+  const ok = (regions) => fits(regions, p, gap) && !overlaps(regions, placed, gap);
   for (const c of candidatesFor(source, tb, gap, angles, lattice)) {
     if (out.length >= limit) break;
-    const regions = transformed(source, c.angle, c.x, c.y);
-    if (fits(regions, p, gap) && !overlaps(regions, placed, gap)) {
+    let regions = transformed(source, c.angle, c.x, c.y);
+    if (ok(regions)) {
+      // Деталь прижимается вниз и влево до упора: сетка позиций не совпадает
+      // с краями уже лежащих деталей и вырезов — без этого остаются щели.
+      // Решётку (соты) не трогаем — она уже плотная.
+      if (!lattice) {
+        const pos = slideDownLeft(source, c, regions, ok);
+        c.x = pos.x; c.y = pos.y; regions = pos.regions;
+      }
       const item = { ...c, regions, bounds: bounds(regions) };
       placed.add(item);
       out.push(item);
@@ -290,6 +317,7 @@ export function nestRegions(items, targets, gap = 2) {
     const left = new Map(list.map((it) => [it.key, it.limit]));
     const placements = [];
     let area = 0;
+    let box = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
     const order = [...list].sort((a, b) => (v.order === "big" ? b.area - a.area : a.area - b.area));
     for (const t of bases) {
       const placed = makePlaced(cell);
@@ -299,12 +327,14 @@ export function nestRegions(items, targets, gap = 2) {
         const got = packInto(it.regions, t.regions, clearance, v.angles, placed, limit, preps.get(t.key), v.lattice);
         left.set(it.key, limit - got.length);
         area += got.length * it.area;
+        for (const g of got) box = { minX: Math.min(box.minX, g.bounds.minX), maxX: Math.max(box.maxX, g.bounds.maxX), minY: Math.min(box.minY, g.bounds.minY), maxY: Math.max(box.maxY, g.bounds.maxY) };
         for (const g of got) placements.push({ itemKey: it.key, targetKey: t.key, x: Math.round(g.x * 100) / 100, y: Math.round(g.y * 100) / 100, angle: g.angle });
       }
     }
-    if (!best || area > best.area + 1e-6) best = { area, placements };
-    // Все заказанные количества уже разложены — дальше искать незачем.
-    if (list.every((it) => Number.isFinite(it.limit)) && [...left.values()].every((n) => n <= 0)) break;
+    // Больше площади — лучше; при равной — компактнее (меньше общий габарит).
+    const spread = placements.length ? (box.maxX - box.minX) * (box.maxY - box.minY) : 0;
+    if (!best || area > best.area + 1e-6 || (Math.abs(area - best.area) <= 1e-6 && spread < best.spread * 0.999)) best = { area, spread, placements };
+    // Все варианты сравниваются: при одинаковом количестве важна компактность.
   }
   const counts = {};
   for (const p of best.placements) counts[p.itemKey] = (counts[p.itemKey] || 0) + 1;

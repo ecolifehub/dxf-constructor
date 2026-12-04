@@ -994,6 +994,25 @@ test('doldurma: düzgün altıbucaqlı pətək kimi düzülür, dairələr şahm
   assert.equal(rect.counts.r, 120);
 });
 
+test('doldurma: boşluqsuz — növbə ilə ikinci partiya əvvəlkilərə sıxılır, eyni sayda kompakt variant', () => {
+  const sq = (w, h, x = 0, y = 0) => [{ outer: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }], holes: [] }];
+  const gap = 2;
+  // Əsas 1000×1000; birinci partiya — 37 ədəd 90×33 (sıranın ortasında qurtarır).
+  const T = sq(1000, 1000);
+  const first = g.nest.nestRegions([{ key: 'a', regions: sq(90, 33), count: 37 }], [{ key: 'T', regions: T }], gap);
+  assert.equal(first.counts.a, 37);
+  const top1 = Math.max(...first.placements.map((p) => p.y + (p.angle ? 90 : 33)));
+  // Eyni say: hamısı aşağı sıralarda (qarışıq dönmə ilə dağınıq deyil).
+  assert.ok(top1 < 4 * 35 + 10, `birinci partiyanın hündürlüyü: ${top1}`);
+  // İkinci partiya: əvvəlkilər kəsik (maneə) kimi.
+  const holes = first.placements.map((p) => (p.angle ? sq(33, 90, p.x - 33, p.y) : sq(90, 33, p.x, p.y))[0].outer);
+  const second = g.nest.nestRegions([{ key: 'b', regions: sq(40, 25), count: 20 }], [{ key: 'T', regions: [{ outer: T[0].outer, holes }] }], gap);
+  assert.equal(second.counts.b, 20);
+  // Ən aşağı yeni detal əvvəlkilərin üstünə zazorla düşür (boş zolaq yoxdur).
+  const low = Math.min(...second.placements.map((p) => p.y - (p.angle ? 0 : 0)));
+  assert.ok(low <= top1 + gap + 0.1, `boşluq: ${low - top1}`);
+});
+
 test('hamarlama: bir dairənin qövsləri birləşir, qapalı dörd qövs — bütöv dairə', () => {
   const q = Math.tan(Math.PI / 8); // 90° qövs
   const four = [{ x: 100, y: 0, bulge: q }, { x: 0, y: 100, bulge: q }, { x: -100, y: 0, bulge: q }, { x: 0, y: -100, bulge: q }];
