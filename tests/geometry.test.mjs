@@ -1848,7 +1848,7 @@ test('əymə: metalın içində bitən xətt — əymə boşaltması (yarıq xə
     const m2 = g.bend.foldModel(R2, [line], { ...mat, pos });
     assert.equal(g.bend.bendChecks(m2).ends.length, 0, `${pos}: yarıqdan sonra`);
     // Yarıq ancaq qonşu metala gedir (polkada pillə yoxdur).
-    for (const e of ch.ends) assert.ok(e.ring.every((p) => p.y >= -150 - 1e-9), `${pos}: yarıq polkaya girmir`);
+    for (const e of ch.ends) assert.ok(e.ring.every((p) => p.y >= -150.05), `${pos}: kəsik polkaya girmir`);
     // Xəttin ucundan kənardakı yastı metal əyilmir (uc zolağı ayrıca kəsilir).
     for (const f of m2.faces) for (const sp of g.bend.faceStrips(f, 8)) {
       const r = g.bend.stripRef(sp);
@@ -1859,6 +1859,20 @@ test('əymə: metalın içində bitən xətt — əymə boşaltması (yarıq xə
       }
     }
   }
+  // Kiçik radius (R = 1): «Материал снаружи»-da yarıq dayaz olmamalıdır (dar yarıq kimi oxunur).
+  for (const pos of ['center', 'inside', 'outside']) for (const ln of [line, { a: { x: 400, y: -150 }, b: { x: 400, y: 150 }, angle: 90 }]) {
+    const m1 = { t: 3, r: 1, k: 0.44 };
+    const ch = g.bend.bendChecks(g.bend.foldModel(R, [ln], { ...m1, pos }));
+    assert.equal(ch.ends.length, 2, `R1 ${pos}`);
+    const polygons = g.bend.cutReliefs(d, ch.ends.map((e) => e.ring));
+    const R2 = g.bend.bendRegions({ ...d, construction_type: 'custom', custom_contour: { polygons } });
+    assert.equal(g.bend.bendChecks(g.bend.foldModel(R2, [ln], { ...m1, pos })).ends.length, 0, `R1 ${pos}: yarıqdan sonra`);
+  }
+  // R və K verilməyibsə — qalınlığa görə.
+  const am = g.bend.bendMaterial({ bend_t: 1 });
+  assert.deepEqual([am.t, am.r, am.k, am.autoR, am.autoK], [1, 1, 0.44, true, true]);
+  assert.equal(g.bend.bendMaterial({ bend_t: 2, bend_r: 0.5 }).k, 0.33);
+  assert.equal(g.bend.bendMaterial({ bend_t: 1, bend_r: 6 }).k, 0.5);
   // Qutunun xətləri kənardan kənara — uc boşaltması lazım deyil.
   const box = g.buildShape(rect, { length: 400, height: 300 }, { fill: true, cornerCut: true, cutA: 50, cutB: 50, slot: 0, relief: [0, 0, 0, 0] }).data;
   const lines = g.bend.autoBendLines(g.bend.bendRegions(box)).map((l) => ({ ...l, angle: 90 }));

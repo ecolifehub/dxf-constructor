@@ -332,13 +332,23 @@ function interiorPoint(face) {
 // внутри (наружная сторона полки по линии), "outside" — материал снаружи
 // (внутренняя сторона полки по линии), "bendOut" — гиб снаружи (зона начинается на линии).
 export const BEND_POSITIONS = ["center", "inside", "outside", "bendOut"];
-export const BEND_DEFAULTS = { t: 3, r: 3, k: 0.44, pos: "center" };
+export const BEND_DEFAULTS = { t: 1, r: 1, k: 0.44, pos: "center" };
+// K-фактор по R/T, если не задан (типичная таблица для стали, гибка в воздухе):
+// R/T < 0,5 — 0,33; < 1 — 0,38; 1…3 — 0,44; 3…5 — 0,47; больше — 0,5.
+export function kAuto(r, t) {
+  const q = t > 0 ? r / t : 1;
+  return q < 0.5 ? 0.33 : q < 1 ? 0.38 : q < 3 ? 0.44 : q < 5 ? 0.47 : 0.5;
+}
 export function bendMaterial(data) {
   const num = (v, d) => (Number(v) >= 0 && v !== "" && v != null ? Number(v) : d);
   // Толщина гиба — своя или толщина листа фигуры.
   const t = Number(data?.bend_t) > 0 ? Number(data.bend_t) : Number(data?.thickness_mm) > 0 ? Number(data.thickness_mm) : BEND_DEFAULTS.t;
   const pos = BEND_POSITIONS.includes(data?.bend_pos) ? data.bend_pos : "center";
-  return { t, r: num(data?.bend_r, t), k: Math.min(1, num(data?.bend_k, BEND_DEFAULTS.k)), pos };
+  // R и K не заданы — по толщине: R = T, K — по R/T (kAuto).
+  const r = num(data?.bend_r, t);
+  const autoR = !(Number(data?.bend_r) >= 0 && data?.bend_r !== "" && data?.bend_r != null);
+  const autoK = !(Number(data?.bend_k) >= 0 && data?.bend_k !== "" && data?.bend_k != null);
+  return { t, r, k: Math.min(1, num(data?.bend_k, kAuto(r, t))), pos, autoR, autoK };
 }
 // Начало зоны гиба от линии (в сторону дочерней грани — плюс). ang — угол
 // гиба (рад). «Материал внутри / снаружи» — на линии виртуальный острый угол
@@ -780,8 +790,29 @@ export function bendChecks(model, opts = {}) {
       // его оси — ось совпадает с концом линии. Глубина — только в ту сторону
       // от линии, где за её концом есть металл (обычно от угла выреза в
       // соседний металл): по другую сторону паз оставил бы лишнюю ступеньку.
-      const s0 = hits.some((v) => v < 0) ? Math.min(lo, 0) - c : 0;
-      const s1 = hits.some((v) => v > 0) ? Math.max(hi, 0) + c : 0;
+      // Глубина не меньше 2·w: иначе паз — не «узкий паз» (collapseSlots), а
+      // вырез, и линия укорачивается до его края (конец снова в металле).
+      // Металл за концом только со стороны основания, а продолжение линии —
+      // свободная кромка (линия от угла выреза, «ушко» рядом с полкой):
+      // ушко обрезается до начала дуги (s = начало зоны). Иначе плоское ушко
+      // выступает за касательную гиба — лишний «язычок» на видах и в детали.
+      const sz = Math.min(lo, 0);
+      if (sz < -1e-6 && !hits.some((v) => v > 0)) {
+        const out = end ? 1 : -1;
+        let E = 0;
+        for (let d = 0.25; d <= M; d += Math.max(0.25, d * 0.02)) {
+          const q = P(tEnd + out * d, sz / 2);
+          if (!(model.regions || []).some((r) => inside(q, [r]))) break;
+          E = d;
+        }
+        const ta = tEnd, tb = tEnd + out * (E + 1);
+        const ring = [P(ta, sz), P(tb, sz), P(tb, 0.02), P(ta, 0.02)];
+        ends.push({ line: b.li, end, at: P(tEnd, 0), ring, trim: true });
+        continue;
+      }
+      const dMin = 2 * w + 0.01;
+      const s0 = hits.some((v) => v < 0) ? Math.min(Math.min(lo, 0) - c, -dMin) : 0;
+      const s1 = hits.some((v) => v > 0) ? Math.max(Math.max(hi, 0) + c, dMin) : 0;
       if (!(s1 > s0)) continue;
       const t0 = tEnd - w / 2, t1 = tEnd + w / 2;
       const ring = [P(t0, s0), P(t1, s0), P(t1, s1), P(t0, s1)];

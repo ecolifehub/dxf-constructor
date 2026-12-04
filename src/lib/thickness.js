@@ -1,7 +1,7 @@
 // Толщина листа детали (data.thickness_mm) — для 3D: деталь выдавливается на
 // эту толщину. Последняя введённая толщина запоминается для новых фигур.
 const KEY = "dxf.thickness";
-export const DEFAULT_THICKNESS = 3;
+export const DEFAULT_THICKNESS = 1;
 
 export function defaultThickness() {
   try {

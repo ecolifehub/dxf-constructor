@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { rememberThickness } from "@/lib/thickness";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Maximize2, Minimize2, Pause, Play, Trash2, ArrowUp, ArrowDown, Wand2, Copy, MoveVertical, Scan } from "lucide-react";
@@ -1055,18 +1056,23 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
                 </label>
                 <label className="space-y-0.5 text-[11px] text-zinc-500" title={tr("Толщина материала")}>
                   <span className="block">{tr("Толщина T, мм")}</span>
-                  <NumBox className="w-full" value={mat.t} onCommit={(v) => { if (v > 0) setMat({ bend_t: v, thickness_mm: v }); }} />
+                  <NumBox className="w-full" value={mat.t} onCommit={(v) => { if (v > 0) { rememberThickness(v); setMat({ bend_t: v, thickness_mm: v, bend_r: undefined, bend_k: undefined }); } }} />
                 </label>
-                <label className="space-y-0.5 text-[11px] text-zinc-500" title={tr("Внутренний радиус гиба (обычно равен толщине)")}>
-                  <span className="block">{tr("Радиус R внутр., мм")}</span>
+                <label className="space-y-0.5 text-[11px] text-zinc-500" title={tr("Внутренний радиус гиба. Не задан — равен толщине; меняется вместе с T")}>
+                  <span className="block">{tr("Радиус R внутр., мм")}{mat.autoR && <span className="text-emerald-600"> · {tr("авто")}</span>}</span>
                   <NumBox className="w-full" value={mat.r} onCommit={(v) => { if (v >= 0) setMat({ bend_r: v }); }} />
                 </label>
                 <label className="space-y-0.5 text-[11px] text-zinc-500" title={tr("Положение нейтрального слоя от внутренней стороны (доля толщины): сталь 0,33–0,5")}>
-                  <span className="block">{tr("K-фактор")}</span>
+                  <span className="block">{tr("K-фактор")}{mat.autoK && <span className="text-emerald-600"> · {tr("авто")}</span>}</span>
                   <NumBox className="w-full" value={mat.k} onCommit={(v) => { if (v >= 0 && v <= 1) setMat({ bend_k: v }); }} title={tr("Обычно 0,3–0,5")} />
                 </label>
               </div>
               <div className="space-y-0.5 text-xs text-zinc-600">
+                {!(mat.autoR && mat.autoK) && (
+                  <button type="button" className="text-[11px] text-blue-600 hover:underline" onClick={() => setMat({ bend_r: undefined, bend_k: undefined })} title={tr("R = T, K-фактор по отношению R/T (типичные значения для стали)")}>
+                    {tr("R и K по толщине")}
+                  </button>
+                )}
                 <div>{tr("Граней: {0}, линий гиба: {1}", model.faces.length, lines.length)}</div>
                 {fb && lines.length > 0 && <div title={tr("Наружный габарит в системе основания (вдоль его длинной кромки), с радиусами гибов")}>{tr("В сборе: {0} × {1} × {2} мм", fmt(fb.x), fmt(fb.y), fmt(fb.z))}</div>}
                 {(angles.length ? angles : [90]).map((a) => {
