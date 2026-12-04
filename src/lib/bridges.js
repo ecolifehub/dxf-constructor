@@ -52,7 +52,10 @@ function ringInfo(ring) {
   for (const f of flat) {
     f.box = { minX: Math.min(f.p.x, f.q.x), maxX: Math.max(f.p.x, f.q.x), minY: Math.min(f.p.y, f.q.y), maxY: Math.max(f.p.y, f.q.y) };
   }
-  return { ring, edges, starts, total, flat };
+  // Направление обхода (по мелким отрезкам) — чтобы знать, где «наружу».
+  let area2 = 0;
+  for (const f of flat) area2 += f.p.x * f.q.y - f.q.x * f.p.y;
+  return { ring, edges, starts, total, flat, ccw: area2 > 0 };
 }
 const pointAt = (info, s) => {
   let d = ((s % info.total) + info.total) % info.total;
@@ -114,6 +117,19 @@ export function outerRings(data) {
   return out;
 }
 
+// Все контуры основы (наружный и вырезы) — за них держатся детали.
+export function frameRings(data) {
+  const out = [];
+  for (const c of getContours(data, true)) {
+    if (c.kind === "circle") { out.push(circleRing(c.cx, c.cy, c.r)); continue; }
+    if (!c.points || c.closed === false) continue;
+    const pts = c.rounded && c.radius > 0 ? roundedContourPoints(c.points, c.radius) : c.points;
+    const full = getFullCircle(pts);
+    out.push(full ? circleRing(full.cx, full.cy, full.r) : pts);
+  }
+  return out;
+}
+
 // Локальные мм фигуры ↔ координаты листа (как в DXF: поворот, затем сдвиг).
 export function toSheet(p, t) {
   const ang = ((Number(t?.angle) || 0) * Math.PI) / 180, c = Math.cos(ang), s = Math.sin(ang);
@@ -132,7 +148,7 @@ export function figureBridges(es) {
   const b = es && es.bridges;
   const count = Math.floor(Number(b?.count) || 0), width = Number(b?.width) || 0;
   const gap = Number(b?.gap);
-  return count > 0 && width > 0 ? { count, width, gap: Number.isFinite(gap) && gap > 0 ? gap : 2 } : null;
+  return count > 0 && width > 0 ? { count, width, gap: Number.isFinite(gap) && gap > 0 ? gap : 2, frame: !!b.frame } : null;
 }
 
 const boxOf = (pts) => pts.reduce((b, p) => ({ minX: Math.min(b.minX, p.x), maxX: Math.max(b.maxX, p.x), minY: Math.min(b.minY, p.y), maxY: Math.max(b.maxY, p.y) }), { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity });
@@ -149,7 +165,7 @@ function facingRuns(A, B, maxGap) {
     for (const b of B.flat) {
       if (!boxesNear(a.box, b.box, maxGap)) continue;
       const bx = b.q.x - b.p.x, by = b.q.y - b.p.y, lb = Math.hypot(bx, by);
-      if (lb < EPS || (ux * bx + uy * by) / lb > -cosTol) continue; // встречные стороны
+      if (lb < EPS || Math.abs((ux * bx + uy * by) / lb) < cosTol) continue; // стороны почти параллельны
       // Проекция b на прямую a.
       const t1 = (b.p.x - a.p.x) * ux + (b.p.y - a.p.y) * uy, t2 = (b.q.x - a.p.x) * ux + (b.q.y - a.p.y) * uy;
       const t0 = Math.max(0, Math.min(t1, t2)), tEnd = Math.min(la, Math.max(t1, t2));
@@ -178,25 +194,20 @@ function facingRuns(A, B, maxGap) {
   return runs;
 }
 
-// Места перемычек на участках: n штук поровну, от концов участка (углов) — отступ.
-function bridgeSpots(runs, n, w) {
-  const margin = w * 1.5;
-  const usable = runs.map(([a, b]) => [a + margin, b - margin]).filter(([a, b]) => b - a >= 0);
-  const L = usable.reduce((s, [a, b]) => s + (b - a), 0);
-  if (!usable.length) return [];
-  n = Math.max(1, Math.min(n, Math.floor(L / (3 * w)) + 1));
-  const out = [];
-  for (let k = 0; k < n; k++) {
-    let d = ((k + 0.5) / n) * L;
-    for (const [a, b] of usable) {
-      if (d <= b - a + EPS) { out.push(a + d); break; }
-      d -= b - a;
-    }
-  }
-  return out;
+
+// Наружу от контура в точке s (единичный вектор).
+function outwardAt(info, s) {
+  const a = pointAt(info, s - 0.05), b = pointAt(info, s + 0.05);
+  const tx = b.x - a.x, ty = b.y - a.y, l = Math.hypot(tx, ty) || 1;
+  return info.ccw ? { x: ty / l, y: -tx / l } : { x: -ty / l, y: tx / l };
 }
+const angleBetween = (u, v) => Math.acos(Math.max(-1, Math.min(1, u.x * v.x + u.y * v.y)));
 
 // Все перемычки листа. figures — фигуры модели (transform в мм листа).
+// count — перемычек на каждую деталь, по разным сторонам. Сначала детали
+// связываются в одно целое (по самым длинным общим сторонам), потом каждая
+// добирает недостающие — со сторон, где перемычек ещё нет. Фигура с
+// bridges.frame (основа «Куда») держит соседние детали за свои контуры.
 // → { list: [{ ia, ib, w, quad: [a1, b1, b2, a2] }], gaps: Map(индекс → [{ p, w }]) }
 export function computeBridges(figures) {
   const parts = [];
@@ -205,37 +216,92 @@ export function computeBridges(figures) {
     if (!b) return;
     const es = f.exportState || {};
     if (es.split && es.cutLines && es.cutLines.length) return;
-    for (const ring of outerRings(f.data || {})) {
+    const rings = b.frame ? frameRings(f.data || {}) : outerRings(f.data || {});
+    for (const ring of rings) {
       const sheet = ring.map((p) => toSheet(p, f.transform));
       if (sheet.length < 2) continue;
       const info = ringInfo(sheet);
       if (!(info.total > 0)) continue;
-      parts.push({ i, b, info, box: boxOf(info.flat.flatMap((x) => [x.p, x.q])) });
+      parts.push({ i, b, frame: !!b.frame, info, box: boxOf(info.flat.flatMap((x) => [x.p, x.q])) });
     }
   });
-  const list = [], gaps = new Map();
-  const addGap = (i, p, w) => { if (!gaps.has(i)) gaps.set(i, []); gaps.get(i).push({ p, w }); };
+  // Кандидаты: середина каждого участка, где две детали смотрят друг на
+  // друга; на длинных участках — ещё два места (запасные).
+  const cands = [];
   for (let x = 0; x < parts.length; x++) {
     for (let y = x + 1; y < parts.length; y++) {
-      const A = parts[x], B = parts[y];
-      if (A.i === B.i) continue;
-      const w = Math.min(A.b.width, B.b.width), n = Math.min(A.b.count, B.b.count);
+      let A = parts[x], B = parts[y];
+      if (A.i === B.i || (A.frame && B.frame)) continue;
+      if (A.frame) [A, B] = [B, A]; // участок всегда считается по детали
+      const w = Math.min(A.b.width, B.b.width);
       const maxGap = Math.max(A.b.gap, B.b.gap) * 1.5 + 0.5;
       if (!boxesNear(A.box, B.box, maxGap)) continue;
-      for (const sA of bridgeSpots(facingRuns(A.info, B.info, maxGap), n, w)) {
-        const pa = pointAt(A.info, sA);
-        const { s: sB, d } = nearestOn(B.info, pa);
-        if (!(d <= maxGap) || d < 1e-3) continue;
-        const pb = pointAt(B.info, sB);
-        const a1 = pointAt(A.info, sA - w / 2), a2 = pointAt(A.info, sA + w / 2);
-        let b1 = pointAt(B.info, sB - w / 2), b2 = pointAt(B.info, sB + w / 2);
-        // Конец A соединяется с ближним концом B (контуры идут навстречу).
-        if (Math.hypot(a1.x - b1.x, a1.y - b1.y) > Math.hypot(a1.x - b2.x, a1.y - b2.y)) [b1, b2] = [b2, b1];
-        list.push({ ia: A.i, ib: B.i, w, quad: [a1, b1, b2, a2] });
-        addGap(A.i, pa, w);
-        addGap(B.i, pb, w);
+      for (const [r0, r1] of facingRuns(A.info, B.info, maxGap)) {
+        const a = r0 + w * 1.5, b = r1 - w * 1.5;
+        if (b - a < 0) continue;
+        const len = r1 - r0;
+        const spots = [[(a + b) / 2, 0]];
+        if (b - a > w * 12) spots.push([a + (b - a) / 4, 1], [a + (3 * (b - a)) / 4, 1]);
+        for (const [sA, rank] of spots) {
+          const pa = pointAt(A.info, sA);
+          const { s: sB, d } = nearestOn(B.info, pa);
+          if (!(d <= maxGap) || d < 1e-3) continue;
+          cands.push({ A, B, w, sA, sB, len, rank, nA: outwardAt(A.info, sA), nB: outwardAt(B.info, sB) });
+        }
       }
     }
+  }
+  // Узлы — фигуры (кольца одной фигуры — один узел).
+  const root = new Map();
+  const find = (k) => { while (root.get(k) !== k) { root.set(k, root.get(root.get(k))); k = root.get(k); } return k; };
+  for (const p of parts) root.set(p.i, p.i);
+  const chosen = new Set();
+  const normals = new Map(); // фигура → направления её перемычек
+  const take = (c) => {
+    chosen.add(c);
+    for (const [part, n] of [[c.A, c.nA], [c.B, c.nB]]) {
+      if (!normals.has(part.i)) normals.set(part.i, []);
+      normals.get(part.i).push(n);
+    }
+  };
+  // 1) Связать всё в одно целое: самые длинные общие стороны первыми.
+  for (const c of [...cands].filter((c) => c.rank === 0).sort((a, b) => b.len - a.len)) {
+    const ra = find(c.A.i), rb = find(c.B.i);
+    if (ra === rb) continue;
+    root.set(ra, rb);
+    take(c);
+  }
+  // 2) Добрать до count на деталь — со сторон, где перемычек ещё нет.
+  const ids = [...new Set(parts.filter((p) => !p.frame).map((p) => p.i))];
+  for (const id of ids) {
+    const need = parts.find((p) => p.i === id).b.count;
+    for (let guard = 0; guard < 32 && (normals.get(id) || []).length < need; guard++) {
+      let best = null, bestScore = -Infinity;
+      for (const c of cands) {
+        if (chosen.has(c) || (c.A.i !== id && c.B.i !== id)) continue;
+        const n = c.A.i === id ? c.nA : c.nB;
+        const spread = Math.min(Math.PI, ...(normals.get(id) || []).map((m) => angleBetween(n, m)));
+        // Уже занятое место рядом — не годится.
+        const near = [...chosen].some((o) => (o.A === c.A && Math.abs(o.sA - c.sA) < c.w * 4) || (o.B === c.B && Math.abs(o.sB - c.sB) < c.w * 4));
+        if (near) continue;
+        const score = spread * 1000 - c.rank * 100 + Math.min(c.len, 99);
+        if (score > bestScore) { bestScore = score; best = c; }
+      }
+      if (!best) break;
+      take(best);
+    }
+  }
+  const list = [], gaps = new Map();
+  const addGap = (i, p, w) => { if (!gaps.has(i)) gaps.set(i, []); gaps.get(i).push({ p, w }); };
+  for (const c of chosen) {
+    const { A, B, w, sA, sB } = c;
+    const a1 = pointAt(A.info, sA - w / 2), a2 = pointAt(A.info, sA + w / 2);
+    let b1 = pointAt(B.info, sB - w / 2), b2 = pointAt(B.info, sB + w / 2);
+    // Конец A соединяется с ближним концом B.
+    if (Math.hypot(a1.x - b1.x, a1.y - b1.y) > Math.hypot(a1.x - b2.x, a1.y - b2.y)) [b1, b2] = [b2, b1];
+    list.push({ ia: A.i, ib: B.i, w, quad: [a1, b1, b2, a2] });
+    addGap(A.i, pointAt(A.info, sA), w);
+    addGap(B.i, pointAt(B.info, sB), w);
   }
   return { list, gaps };
 }

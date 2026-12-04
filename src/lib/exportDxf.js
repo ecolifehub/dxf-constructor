@@ -545,7 +545,8 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
   let bridges = null, bridgeData = null, bridgeColor = null;
   const bridgeRunsAll = [];
   const pushBridged = (data, role, base, ring) => {
-    const runs = role === "outer" && bridges ? ringRunsWithGaps(ring, bridges) : null;
+    // У основы («все + основа») разрываются и вырезы.
+    const runs = bridges ? ringRunsWithGaps(ring, bridges) : null;
     if (!runs) return false;
     bridgeRunsAll.push(...runs);
     // Общий контур — в слое и цвете фигуры (её инструмент или цвет).
@@ -608,7 +609,7 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
           push(data, role, base, (layer, color) => circle(center.x, center.y, c.r, layer, color));
         } else if (c.ellipse) {
           const axisPts = ellipseAxisPoints(0, 0, c.ellipse.rx, c.ellipse.ry).map((p) => dxfPt(p, t));
-          if (role === "outer" && bridges) {
+          if (bridges) {
             // Эллипс — дугами (как в ellipseEntity), чтобы разрыв лёг на кривую.
             const dense = ellipsePolyline(axisPts, 720);
             if (dense.length >= 8 && pushBridged(data, role, base, fitCurve(dense, { tol: 0.01, closed: true, cornerDeg: 179 }))) continue;

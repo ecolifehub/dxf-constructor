@@ -26,7 +26,7 @@ import { createReverseContour, figureOnPlane } from '@/lib/reverseContour';
 import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDialog';
 import NestPanel from '@/components/datasheet/NestPanel';
 import CutToolsPanel from '@/components/datasheet/CutToolsPanel';
-import { figureCenter, modelNestJob, nestCapacities, nestMarksFor } from '@/lib/nestFill';
+import { applyBridgeFlags, figureCenter, modelNestJob, nestCapacities, nestMarksFor } from '@/lib/nestFill';
 import { figureRegions } from '@/lib/reverseContour';
 import { NEST_WARN_COUNT } from '@/lib/autoNest';
 import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
@@ -1337,6 +1337,26 @@ export default function DatasheetConstructor() {
     }
     nestKnownRef.current = new Set(ids);
   }, [figures, nestOpen]);
+  // Перемычки: режим и отметки в таблице; после раскладки правка настроек
+  // сразу меняет перемычки на листе.
+  const [nestBridgeItems, setNestBridgeItems] = useState({});
+  const bridgeSettings = () => ({
+    count: Math.floor(evalNumber(nestBridges.count) || 0),
+    width: evalNumber(nestBridges.width) || 0,
+    gap: evalNumber(nestGap) || 0,
+    mode: nestBridges.mode || "nest",
+    items: nestBridgeItems,
+    targetIds: Object.entries(nestRoles).filter(([, r]) => r === "target").map(([id]) => id),
+  });
+  const bridgeKey = JSON.stringify([nestBridges, nestBridgeItems, nestGap, nestRoles]);
+  useEffect(() => {
+    if (!nestOpen || !nestSession) return;
+    setFigures((prev) => {
+      const next = applyBridgeFlags(prev, bridgeSettings());
+      return next.every((f, i) => f === prev[i]) ? prev : next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridgeKey]);
   // Аналитика: сколько ещё каждой детали поместится в свободное место при
   // заданных количествах остальных «Что». Пересчёт после каждой правки полей
   // и после раскладки (с задержкой — расчёт тяжёлый).
@@ -1392,19 +1412,19 @@ export default function DatasheetConstructor() {
       const total = res.results.length;
       if (!total) throw new Error(tr("Выбранные макеты не помещаются в доступную область основы."));
       const group = `nest-${Date.now()}`;
-      const bc = Math.floor(evalNumber(nestBridges.count) || 0), bw = evalNumber(nestBridges.width) || 0;
-      const bridges = evalNumber(nestGap) > 0 && bc > 0 && bw > 0 ? { count: bc, width: bw, gap: evalNumber(nestGap) } : null;
       const copies = res.results.map(({ sourceId, targetId, transform }) => {
         const source = figures.find((f) => f.id === sourceId);
         const copy = makeFigure(source.data);
         copy.transform = transform;
         copy.color = source.color;
-        copy.exportState = { ...(source.exportState || DEFAULT_EXPORT_STATE), ...(bridges ? { bridges } : {}) };
+        copy.exportState = { ...(source.exportState || DEFAULT_EXPORT_STATE) };
+        if (copy.exportState.bridges?.auto) delete copy.exportState.bridges;
         copy.nestingGroup = group;
+        copy.nestSourceId = sourceId;
         copy.nestingTargetId = targetId;
         return copy;
       });
-      setFigures((prev) => [...(redoGroups ? prev.filter((f) => !redoGroups.has(f.nestingGroup)) : prev), ...copies]);
+      setFigures((prev) => applyBridgeFlags([...(redoGroups ? prev.filter((f) => !redoGroups.has(f.nestingGroup)) : prev), ...copies], bridgeSettings()));
       const byId = {};
       for (const r of res.results) byId[r.sourceId] = (byId[r.sourceId] || 0) + 1;
       setNestSession((prev) => {
@@ -1466,6 +1486,7 @@ export default function DatasheetConstructor() {
       onPick={(id, add) => { const fi = figures.findIndex((f) => f.id === id); if (fi >= 0) pickFigure(fi, add ? "toggle" : "single"); }}
       gap={nestGap} onGap={setNestGap}
       bridges={nestBridges} onBridges={setNestBridges}
+      bridgeItems={nestBridgeItems} onBridgeItem={(id, on) => setNestBridgeItems((prev) => ({ ...prev, [id]: on }))}
       busy={nestBusy} error={nestError} onRun={runNest} session={nestSession}
       caps={nestCaps} capsBusy={nestCapsBusy} onClose={() => setNestOpen(false)}
     />

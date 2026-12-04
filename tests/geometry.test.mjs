@@ -42,7 +42,7 @@ await build({
       export * as closeSmooth from '@/lib/drawCloseSmooth';
       export * as dedupe from '@/lib/drawDedupe';
       export * as nest from '@/lib/autoNest';
-      export { modelNestJob, nestCapacities } from '@/lib/nestFill';
+      export { modelNestJob, nestCapacities, applyBridgeFlags } from '@/lib/nestFill';
       export * as link from '@/lib/dxfLink';
       export * as info from '@/lib/objectInfo';
       export * as fill from '@/lib/figureFill';
@@ -1017,6 +1017,22 @@ test('doldurma: analitika — boş yerə daha nə qədər sığar', () => {
   assert.equal(withA.a, 60, 'öz sayı nəzərə alınmır');
   // Əsas yoxdursa — boş.
   assert.deepEqual(g.nestCapacities([a, b, t], { a: 'source' }, {}, 0, ['a']), {});
+});
+
+test('körpücük rejimləri: düzülənlər / işarələnənlər / hamısı + əsas', () => {
+  const t = { id: 't', exportState: {} }, a = { id: 'a', exportState: {} }, b = { id: 'b', exportState: {} };
+  const ca = { id: 'ca', nestingGroup: 'g', nestSourceId: 'a', exportState: {} }, cb = { id: 'cb', nestingGroup: 'g', nestSourceId: 'b', exportState: {} };
+  const figs = [t, a, b, ca, cb];
+  const on = (list) => list.filter((f) => f.exportState.bridges).map((f) => f.id + (f.exportState.bridges.frame ? '*' : ''));
+  const base = { count: 2, width: 0.5, gap: 2, targetIds: ['t'] };
+  assert.deepEqual(on(g.applyBridgeFlags(figs, { ...base, mode: 'nest' })), ['ca', 'cb']);
+  assert.deepEqual(on(g.applyBridgeFlags(figs, { ...base, mode: 'selected', items: { b: true } })), ['cb']);
+  const all = g.applyBridgeFlags(figs, { ...base, mode: 'all' });
+  assert.deepEqual(on(all), ['t*', 'a', 'b', 'ca', 'cb']);
+  // Rejim dəyişəndə panelin qoyduqları silinir, əl ilə qoyulan qalır.
+  const manual = all.map((f) => (f.id === 'a' ? { ...f, exportState: { bridges: { count: 1, width: 1 } } } : f));
+  assert.deepEqual(on(g.applyBridgeFlags(manual, { ...base, mode: 'nest' })), ['a', 'ca', 'cb']);
+  assert.deepEqual(on(g.applyBridgeFlags(all, { ...base, count: 0, mode: 'all' })), []);
 });
 
 test('doldurma: boşluqsuz — növbə ilə ikinci partiya əvvəlkilərə sıxılır, eyni sayda kompakt variant', () => {

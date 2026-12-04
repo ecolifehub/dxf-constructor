@@ -284,12 +284,26 @@ test('körpücüklər: qonşu detallar N enində zolaqla bir ümumi kontur olur'
   const dxf = entitiesOnly(buildDxfMulti(row, [], 0));
   assert.equal(entityCount(dxf, 'POLYLINE'), 1, 'bir ümumi kontur');
   assert.match(dxf, /\n70\n1\n/, 'qapalı');
-  // 2×2 tor: 4 körpücük, xarici kontur + içəridə aralıq (iki qapalı kontur).
+  // 2×2 tor, hər detala 1: hamısını bir yerə bağlamaq üçün 3 körpücük, bir kontur.
   const grid = [rect(0, 0), rect(102, 0), rect(0, 52), rect(102, 52)];
-  assert.equal(computeBridges(grid).list.length, 4);
+  assert.equal(computeBridges(grid).list.length, 3);
   const g2 = entitiesOnly(buildDxfMulti(grid, [], 0));
-  assert.equal(entityCount(g2, 'POLYLINE'), 2);
-  assert.equal((g2.match(/\n70\n1\n/g) || []).length, 2);
+  assert.equal(entityCount(g2, 'POLYLINE'), 1);
+  // Hər detala 2 — müxtəlif tərəflərdən (bir tərəfdə iki yox).
+  const two = grid.map((f) => ({ ...f, exportState: { bridges: { count: 2, width: 0.5, gap: 2 } } }));
+  const net2 = computeBridges(two);
+  assert.equal(net2.list.length, 4);
+  const sides = (i) => net2.list.filter((b) => b.ia === i || b.ib === i).map((b) => { const p = b.ia === i ? b.quad[0] : b.quad[1]; const f = two[i].transform; return Math.abs(p.x - f.offsetX) < 1e-6 || Math.abs(p.x - f.offsetX - 100) < 1e-6 ? 'x' : 'y'; });
+  for (let i = 0; i < 4; i++) assert.deepEqual(sides(i).sort(), ['x', 'y'], `detal ${i}: ${sides(i)}`);
+  // Əsas («все + основа»): tək detal çərçivəyə müxtəlif tərəflərdən bağlanır.
+  const frame = { data: custom([{ x: -2, y: -2 }, { x: 102, y: -2 }, { x: 102, y: 300 }, { x: -2, y: 300 }]), transform: {}, exportState: { bridges: { count: 2, width: 0.5, gap: 2, frame: true } } };
+  const lone = { ...rect(0, 0), exportState: { bridges: { count: 2, width: 0.5, gap: 2 } } };
+  const nf = computeBridges([frame, lone]);
+  assert.equal(nf.list.length, 2);
+  const fd = entitiesOnly(buildDxfMulti([frame, lone], [], 0));
+  // İki körpücük: ümumi kontur + aralarda qalan cib (ikisi də qapalı).
+  assert.equal(entityCount(fd, 'POLYLINE'), 2);
+  assert.equal((fd.match(/\n70\n1\n/g) || []).length, 2);
   // Uzaq detal körpücüksüz, öz konturu ilə qalır.
   const far = entitiesOnly(buildDxfMulti([...row, rect(500, 0)], [], 0));
   assert.equal(entityCount(far, 'POLYLINE'), 2);

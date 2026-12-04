@@ -117,3 +117,26 @@ export function materialPoint(regions) {
   return best || c;
 }
 export const figureCenter = (f) => materialPoint(figureRegions(f));
+
+// Перемычки по настройкам панели «Заполнить» (флаг auto — поставлены панелью):
+// mode "nest" — все разложенные детали; "selected" — разложенные копии
+// отмеченных в таблице деталей (items[id]); "all" — все фигуры листа, основы
+// («Куда», targetIds) держат детали за свои контуры (frame).
+export function applyBridgeFlags(figures, { count, width, gap, mode = "nest", items = {}, targetIds = [] }) {
+  const on = count > 0 && width > 0 && gap > 0;
+  return figures.map((f) => {
+    const isCopy = !!f.nestingGroup;
+    const want = on && (mode === "all" || (mode === "selected" ? isCopy && !!items[f.nestSourceId] : isCopy));
+    const cur = f.exportState?.bridges;
+    if (want) {
+      const next = { count, width, gap, frame: mode === "all" && targetIds.map(String).includes(String(f.id)), auto: true };
+      if (cur && cur.count === next.count && cur.width === next.width && cur.gap === next.gap && !!cur.frame === next.frame && cur.auto) return f;
+      return { ...f, exportState: { ...(f.exportState || {}), bridges: next } };
+    }
+    if (cur && cur.auto) {
+      const { bridges: _drop, ...rest } = f.exportState;
+      return { ...f, exportState: rest };
+    }
+    return f;
+  });
+}
