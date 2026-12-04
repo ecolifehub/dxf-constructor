@@ -7,7 +7,7 @@ import { tr } from "@/lib/i18n";
 // Панель «Заполнить» (модель и рисунок): голубой — что раскладываем (с
 // количеством; пусто — сколько поместится), фиолетовый — куда (несколько основ
 // заполняются по очереди). Роли — кнопками в строке или из выделения на листе.
-export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, gap, onGap, busy, error, onRun, onClose }) {
+export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, busy, error, onRun, onClose }) {
   const sources = items.filter((it) => roles[it.id] === "source");
   const targets = items.filter((it) => roles[it.id] === "target");
   const rows = items; // уже по площади, большие сверху
@@ -42,8 +42,13 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
         </div>
         <div className="divide-y divide-zinc-100 rounded-md border border-zinc-200">
           {rows.map((it) => (
-            <div key={it.id} className="flex items-center gap-1.5 px-2 py-1">
-              <span className="min-w-0 flex-1 truncate" title={it.name}>{it.name}</span>
+            <div key={it.id} className={`flex items-center gap-1.5 px-2 py-1 ${selectedIds.includes(it.id) ? "bg-amber-50" : ""}`}>
+              {/* Щелчок по названию — фигура выделяется на столе (Ctrl — добавить к выделению). */}
+              <button
+                type="button" onClick={(e) => onPick?.(it.id, e.ctrlKey || e.metaKey || e.shiftKey)}
+                className={`min-w-0 flex-1 truncate rounded px-1 text-left hover:bg-zinc-100 ${selectedIds.includes(it.id) ? "font-semibold text-amber-800" : ""}`}
+                title={tr("Показать на столе: {0}", it.name)}
+              >{it.name}</button>
               {roleBtn(it, "source")}
               {roleBtn(it, "target")}
               {roles[it.id] === "source" ? (

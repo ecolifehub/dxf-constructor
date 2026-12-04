@@ -1402,6 +1402,8 @@ export default function DatasheetConstructor() {
       onRole={setNestRole} onCount={(id, v) => setNestCounts((prev) => ({ ...prev, [id]: v }))}
       onMarkSelected={markNestSelected}
       selectedCount={selectedFigureIdList.length}
+      selectedIds={selectedFigureIdList}
+      onPick={(id, add) => { const fi = figures.findIndex((f) => f.id === id); if (fi >= 0) pickFigure(fi, add ? "toggle" : "single"); }}
       gap={nestGap} onGap={setNestGap}
       busy={nestBusy} error={nestError} onRun={runNest} onClose={() => setNestOpen(false)}
     />

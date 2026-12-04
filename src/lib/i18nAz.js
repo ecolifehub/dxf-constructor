@@ -797,6 +797,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Показать на столе: {0}": "Masada göstər: {0}",
   "Нет замкнутых контуров для шаблона. Замкните их («Замкнуть и сгладить»).": "Şablon üçün qapalı kontur yoxdur. Onları qapadın («Замкнуть и сгладить»).",
   "Выделите фигуры, которые нужно сохранить в шаблон.": "Şablona saxlanacaq fiqurları seçin.",
   "У выделенных фигур нет замкнутых контуров.": "Seçilmiş fiqurların qapalı konturu yoxdur.",
