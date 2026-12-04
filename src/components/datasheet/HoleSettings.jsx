@@ -126,9 +126,9 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
               : <Field small={small} label={tr("Шаг, мм")} title={tr("Расстояние между центрами отверстий")} value={es.step} onChange={(v) => set({ step: v })} />}
             {diameter}
           </div>
-          <div className="grid grid-cols-2 items-end gap-2">
-            <div className="flex min-w-0 items-end gap-1">
-              <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex items-end gap-1">
+              <div className="w-36">
                 <Field small={small} signed label={es.holeShiftUnit === "deg" ? tr("Сдвиг по контуру, °") : tr("Сдвиг по контуру, мм")} title={es.holeShiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход; у круга — точный угол (можно с минусом)") : tr("Все отверстия ряда сдвигаются вдоль контура (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => set({ holeShift: v })} />
               </div>
               <span className="pb-1"><Seg small value={es.holeShiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => set({ holeShiftUnit: v })} options={SHIFT_UNITS} /></span>
