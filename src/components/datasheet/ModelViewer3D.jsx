@@ -2243,23 +2243,11 @@ export default function ModelViewer3D({
         const dxmm = (s.x - m.startScene.x) / cs;
         const dzmm = (s.z - m.startScene.z) / cs;
         const figs = stateRef.current.figures || [];
-        const wp = stateRef.current.workPlane || {};
-        const wpW = Number(wp.width) || 0;
-        const wpH = Number(wp.height) || 0;
+        // Фигуры можно уносить за пределы листа (без ограничения).
         for (let i = 0; i < figs.length; i++) {
           const so = m.startOffsets[i] || { offsetX: 0, offsetY: 0 };
-          let nx = so.offsetX + dxmm;
-          let ny = so.offsetY + dzmm;
-          if (wpW > 0 && wpH > 0) {
-            const b = getMmBounds(figs[i]?.data);
-            const hw = (b.maxX - b.minX) / 2;
-            const hh = (b.maxY - b.minY) / 2;
-            const lo = (stateRef.current.layoutOffsets || [])[i] || { x: 0, y: 0 };
-            const limX = Math.max(wpW / 2 - hw - Math.abs(lo.x), 0);
-            const limY = Math.max(wpH / 2 - hh - Math.abs(lo.y), 0);
-            nx = Math.max(-limX, Math.min(limX, nx));
-            ny = Math.max(-limY, Math.min(limY, ny));
-          }
+          const nx = so.offsetX + dxmm;
+          const ny = so.offsetY + dzmm;
           onUpdateTransform(i, {
             offsetX: Math.round(nx * 100) / 100,
             offsetY: Math.round(ny * 100) / 100,
@@ -2272,39 +2260,11 @@ export default function ModelViewer3D({
         if (!s) return;
         const df = stateRef.current.draggingFigure;
         const cs = stateRef.current.commonScale || 1;
-        let dx = (s.x - df.startScene.x) / cs;
-        let dz = (s.z - df.startScene.z) / cs;
-        const wp = stateRef.current.workPlane || {};
-        const wpW = Number(wp.width) || 0;
-        const wpH = Number(wp.height) || 0;
-        const figs = stateRef.current.figures || figures;
-        // Один сдвиг для всей группы: никто не выходит за лист, взаимное
-        // расположение не меняется.
-        const lim = (so) => {
-          const b = getMmBounds(figs[so.i]?.data);
-          const lo = (stateRef.current.layoutOffsets || [])[so.i] || { x: 0, y: 0 };
-          return {
-            x: Math.max(wpW / 2 - (b.maxX - b.minX) / 2 - Math.abs(lo.x), 0),
-            y: Math.max(wpH / 2 - (b.maxY - b.minY) / 2 - Math.abs(lo.y), 0),
-          };
-        };
-        if (wpW > 0 && wpH > 0) {
-          let x0 = -Infinity, x1 = Infinity, y0 = -Infinity, y1 = Infinity;
-          for (const so of df.starts) {
-            const l = lim(so);
-            x0 = Math.max(x0, -l.x - so.x); x1 = Math.min(x1, l.x - so.x);
-            y0 = Math.max(y0, -l.y - so.y); y1 = Math.min(y1, l.y - so.y);
-          }
-          if (x0 <= x1) dx = Math.max(x0, Math.min(x1, dx));
-          if (y0 <= y1) dz = Math.max(y0, Math.min(y1, dz));
-        }
+        const dx = (s.x - df.startScene.x) / cs;
+        const dz = (s.z - df.startScene.z) / cs;
+        // За пределы листа — можно: взаимное расположение группы не меняется.
         for (const so of df.starts) {
-          let nx = so.x + dx, ny = so.y + dz;
-          if (wpW > 0 && wpH > 0 && df.starts.length === 1) {
-            const l = lim(so);
-            nx = Math.max(-l.x, Math.min(l.x, nx));
-            ny = Math.max(-l.y, Math.min(l.y, ny));
-          }
+          const nx = so.x + dx, ny = so.y + dz;
           onUpdateTransform(so.i, { offsetX: Math.round(nx * 100) / 100, offsetY: Math.round(ny * 100) / 100 });
         }
         return;
@@ -3577,7 +3537,9 @@ export default function ModelViewer3D({
     }
 
     rebuildBg();
-    if (fitCamera) fitCamera(overallBox);
+    // Пока фигуру тащат, вид не подстраивается: иначе за краем листа фигура
+    // «убегает» от курсора.
+    if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox);
      
   }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool, JSON.stringify(selectedFigureIds)]);
 
