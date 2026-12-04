@@ -286,6 +286,10 @@ function FoldPreview({ model, progress, color }) {
     const resize = () => {
       const cw = mount.clientWidth, ch = mount.clientHeight;
       if (!cw || !ch) return;
+      // Новый размер окна (полный экран) — отдельный вид заново вписывается.
+      const vs = viewsRef.current;
+      if (vs && (st.lastW !== cw || st.lastH !== ch) && st.lastW) { vs.zoom = 1; vs.px = 0; vs.py = 0; }
+      st.lastW = cw; st.lastH = ch;
       renderer.setSize(cw, ch, false);
       camera.aspect = cw / ch;
       camera.updateProjectionMatrix();
@@ -412,11 +416,11 @@ function FoldPreview({ model, progress, color }) {
   return (
     <div ref={ref} className={`relative h-[260px] w-full overflow-hidden ${views && !views.single ? "cursor-pointer" : "cursor-grab"} rounded-md border border-zinc-200 bg-[#f1f4f9] sm:h-[400px] [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:rounded-none`}>
       {document.fullscreenEnabled !== false && (
-        <button type="button" onClick={toggleFull} title={full ? tr("Выйти из полного экрана (Esc)") : tr("На весь экран")} className="absolute right-2 top-2 z-10 rounded-md border border-zinc-200 bg-white/90 p-1.5 text-zinc-600 hover:text-zinc-900">
+        <button type="button" onClick={toggleFull} title={full ? tr("Выйти из полного экрана (Esc)") : tr("На весь экран")} className="absolute right-2 top-2 z-20 rounded-md border border-zinc-200 bg-white/90 p-1.5 text-zinc-600 hover:text-zinc-900">
           {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
         </button>
       )}
-      <div className="absolute left-2 top-2 z-10 flex flex-wrap items-center gap-1.5 pr-10 text-[11px]">
+      <div className="absolute left-2 right-12 top-2 z-10 flex flex-wrap items-center gap-1.5 text-[11px] pointer-events-none [&>*]:pointer-events-auto">
         <div className="flex overflow-hidden rounded-md border border-zinc-300 bg-white/90">
           {[[false, "3D"], [true, "Виды 2D"]].map(([on, label]) => (
             <button
