@@ -29,6 +29,9 @@
   2. İxrac fayl adları (kirill hərfli) real Windows-da yoxlanmayıb; headless Chromium-da "download" kimi düşür.
   3. `typecheck` xətaları və köhnə Supabase kodu (~130 KB: `src/lib/supabase.js`, `src/api/supabaseClient.js`, Login/Register/UserManagement səhifələri) — istifadəçi qərar verməyib.
 
+## CAD-mühəndis skill-i
+- Həndəsəyə toxunan hər tapşırıqdan əvvəl `.claude/skills/cad-engineer/SKILL.md`-i oxu: iş qaydası (əvvəlcə ədədi test, sonra düzəliş, ekran görüntüsü, rəqəmlərlə hesabat), koordinat/DXF qaydaları, metal əymə düsturları, texnoloji normalar (istifadəçi dolduracaq) və xəta jurnalı. Yeni növ xəta tapılanda jurnala əlavə et.
+
 ## Layihə
 - Cloudflare Worker `ecolife-dxf`: `ecolife.az/dxf*`, `www.ecolife.az/dxf*`, `dxf.ecolife.az/*` (`wrangler.jsonc`, `worker/`).
 - Sınaq Worker-i: `ecolife-dxf-test` (`env.test`, workers.dev). Cloudflare hesabı: `2c70a60bc085fbfd87c84fb96be613da`.
