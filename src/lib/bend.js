@@ -6,6 +6,7 @@
 import { getSplittablePolygon, splitBySegments, pointInPolygon } from "@/lib/dxfSplit";
 import { getContours } from "@/lib/dxfHoles";
 import { arcFromBulge } from "@/lib/contourArcs";
+import { subtractRegions } from "@/lib/polygonDifference";
 
 const EPS = 1e-6;
 const sub = (p, q) => ({ x: p.x - q.x, y: p.y - q.y });
@@ -74,9 +75,9 @@ function collapseSlots(ring, slits) {
   return pts;
 }
 
-function stripSlits(ring0, slits) {
+function stripSlits(ring0, slits, collapse = true) {
   const same = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) < 1e-6;
-  const ring = collapseSlots(ring0, slits);
+  const ring = collapse ? collapseSlots(ring0, slits) : ring0;
   let pts = ring.filter((p, i) => !same(p, ring[(i + 1) % ring.length]) || ring.length < 2);
   let changed = true;
   while (changed && pts.length >= 3) {
@@ -331,20 +332,41 @@ function interiorPoint(face) {
 // внутри (наружная сторона полки по линии), "outside" — материал снаружи
 // (внутренняя сторона полки по линии), "bendOut" — гиб снаружи (зона начинается на линии).
 export const BEND_POSITIONS = ["center", "inside", "outside", "bendOut"];
-export const BEND_DEFAULTS = { t: 3, r: 3, k: 0.44, pos: "center" };
+export const BEND_DEFAULTS = { t: 1, r: 1, k: 0.44, pos: "center" };
+// K-фактор по R/T, если не задан (типичная таблица для стали, гибка в воздухе):
+// R/T < 0,5 — 0,33; < 1 — 0,38; 1…3 — 0,44; 3…5 — 0,47; больше — 0,5.
+export function kAuto(r, t) {
+  const q = t > 0 ? r / t : 1;
+  return q < 0.5 ? 0.33 : q < 1 ? 0.38 : q < 3 ? 0.44 : q < 5 ? 0.47 : 0.5;
+}
 export function bendMaterial(data) {
   const num = (v, d) => (Number(v) >= 0 && v !== "" && v != null ? Number(v) : d);
   // Толщина гиба — своя или толщина листа фигуры.
   const t = Number(data?.bend_t) > 0 ? Number(data.bend_t) : Number(data?.thickness_mm) > 0 ? Number(data.thickness_mm) : BEND_DEFAULTS.t;
   const pos = BEND_POSITIONS.includes(data?.bend_pos) ? data.bend_pos : "center";
-  return { t, r: num(data?.bend_r, t), k: Math.min(1, num(data?.bend_k, BEND_DEFAULTS.k)), pos };
+  // R и K не заданы — по толщине: R = T, K — по R/T (kAuto).
+  const r = num(data?.bend_r, t);
+  const autoR = !(Number(data?.bend_r) >= 0 && data?.bend_r !== "" && data?.bend_r != null);
+  const autoK = !(Number(data?.bend_k) >= 0 && data?.bend_k !== "" && data?.bend_k != null);
+  return { t, r, k: Math.min(1, num(data?.bend_k, kAuto(r, t))), pos, autoR, autoK };
 }
-// Начало зоны гиба от линии (в сторону дочерней грани — плюс).
-export function bendZoneStart(ba, mat) {
-  if (mat.pos === "inside") return -(mat.r + mat.t);
-  if (mat.pos === "outside") return -mat.r;
+// Начало зоны гиба от линии (в сторону дочерней грани — плюс). ang — угол
+// гиба (рад). «Материал внутри / снаружи» — на линии виртуальный острый угол
+// наружной / внутренней стороны полки: отступ (R+T)·tg(θ/2) и R·tg(θ/2), как в
+// SolidWorks/Inventor (для 90° — R+T и R). Для θ > 170° (подгибка) tg ограничен.
+export const halfTan = (ang) => Math.tan(Math.min(Math.abs(Number(ang) || 0), (170 * Math.PI) / 180) / 2);
+export function bendZoneStart(ba, mat, ang = Math.PI / 2) {
+  if (mat.pos === "inside") return -(mat.r + mat.t) * halfTan(ang);
+  if (mat.pos === "outside") return -mat.r * halfTan(ang);
   if (mat.pos === "bendOut") return 0;
   return -ba / 2;
+}
+// Наружный отступ OSSB = (R+T)·tg(θ/2) и вычет BD = 2·OSSB − BA (для θ ≤ 90°;
+// больше 90° — OSSB по виртуальному острому углу так же, как в SolidWorks).
+export function bendDeduction(angleDeg, mat) {
+  const ang = Math.abs(Number(angleDeg) || 0) * Math.PI / 180;
+  const ossb = (mat.r + mat.t) * halfTan(ang);
+  return { ba: bendAllowance(angleDeg, mat), ossb, bd: 2 * ossb - bendAllowance(angleDeg, mat) };
 }
 export const bendAllowance = (angleDeg, mat) => (Math.abs(Number(angleDeg) || 0) * Math.PI / 180) * (mat.r + mat.k * mat.t);
 
@@ -414,7 +436,7 @@ export function foldModel(regions, lines, opts = {}) {
       const n = e.side > 0 ? { x: -k.y, y: k.x } : { x: k.y, y: -k.x };
       const deg = Number(l.angle) || 0;
       const ba = bendAllowance(deg, mat);
-      const bend = { a: { x: c.a.x, y: c.a.y }, gaps: c.gaps || [], k, n, L, ang: Math.abs(deg) * Math.PI / 180, up: deg >= 0, ba, z0: bendZoneStart(ba, mat), li: e.li };
+      const bend = { a: { x: c.a.x, y: c.a.y }, gaps: c.gaps || [], k, n, L, ang: Math.abs(deg) * Math.PI / 180, up: deg >= 0, ba, z0: bendZoneStart(ba, mat, Math.abs(deg) * Math.PI / 180), li: e.li };
       faces[e.to].own = bend;
       faces[e.to].chain = [...faces[i].chain, bend];
       faces[i].kids.push(bend);
@@ -427,7 +449,7 @@ export function foldModel(regions, lines, opts = {}) {
   // Линии, которые не разделили деталь (не доходят до краёв или идут по кромке).
   const used = new Set(adj.flat().map((e) => e.li));
   const unused = valid.map((l, i) => (used.has(i) ? null : l.id ?? i)).filter((v) => v != null);
-  return { faces, base: root, lines: valid, errors, mat, unused };
+  return { faces, base: root, lines: valid, errors, mat, unused, regions };
 }
 
 // Один гиб на доле progress: угол φ = θ·progress, зона на развёртке та же (BA),
@@ -461,7 +483,9 @@ function bendMap(q, b, mat, progress, rigid) {
 
 // Точка грани после гибки: сначала своя половина зон дочерних гибов (у края
 // грани), затем свой гиб, затем гибы предков (как жёсткое движение).
-export function foldFacePoint(face, p, mat, progress = 1) {
+// ref — точка полоски, к которой относится вершина (центр полоски): у конца
+// линии одна вершина общая для гнущейся полоски и плоского металла за концом.
+export function foldFacePoint(face, p, mat, progress = 1, ref = p) {
   let q = { x: p.x, y: p.y, z: p.z || 0 };
   const own = face.own;
   const sOwn = own ? (p.x - own.a.x) * own.n.x + (p.y - own.a.y) * own.n.y : Infinity;
@@ -472,7 +496,7 @@ export function foldFacePoint(face, p, mat, progress = 1) {
     // гибов (угол коробки), металл остаётся плоским — иначе он гнулся бы только по одной.
     const hits = (face.kids || []).filter((c) => {
       const s = (p.x - c.a.x) * c.n.x + (p.y - c.a.y) * c.n.y;
-      const tt = (p.x - c.a.x) * c.k.x + (p.y - c.a.y) * c.k.y;
+      const tt = (ref.x - c.a.x) * c.k.x + (ref.y - c.a.y) * c.k.y;
       // Напротив прорези металл отрезан — не тянется за гибом.
       if ((c.gaps || []).some(([g0, g1]) => tt > g0 + 1e-6 && tt < g1 - 1e-6)) return false;
       return s > c.z0 - 1e-9 && s <= 1e-9 && tt >= -1e-6 && tt <= c.L + 1e-6;
@@ -508,27 +532,339 @@ export function faceStrips(face, steps = 6) {
   };
   if (face.own) cuts(face.own, Math.max(0, face.own.z0), face.own.z0 + face.own.ba);
   for (const c of face.kids || []) cuts(c, c.z0, Math.min(0, c.z0 + c.ba));
+  // Конец линии внутри грани (металл за концом отделён разгрузкой): грань
+  // режется и поперёк — по концу линии, иначе полоски зоны тянулись бы
+  // в соседний плоский металл (перекошенные треугольники у конца гиба).
+  const endSegs = [];
+  const ends = (b, lo, hi) => {
+    if (!(b.ba > 0) || !(hi > lo + 1e-9)) return;
+    const P = (t, sv) => ({ x: b.a.x + b.k.x * t + b.n.x * sv, y: b.a.y + b.k.y * t + b.n.y * sv });
+    for (const t of [0, b.L]) {
+      const m = (lo + hi) / 2;
+      if (!inside(P(t - 0.01, m), [face]) || !inside(P(t + 0.01, m), [face])) continue;
+      endSegs.push({ p1: P(t, lo), p2: P(t, hi) });
+    }
+  };
+  if (face.own) ends(face.own, Math.max(0, face.own.z0), face.own.z0 + face.own.ba);
+  for (const c of face.kids || []) ends(c, c.z0, Math.min(0, c.z0 + c.ba));
   // Швы (внутренние стенки полосок и стык граней по линии гиба) — не рисуются.
   const seams = [...segs];
   for (const b of [face.own, ...(face.kids || [])].filter(Boolean)) seams.push({ p1: b.a, p2: { x: b.a.x + b.k.x * b.L, y: b.a.y + b.k.y * b.L } });
-  const out = segs.length
-    ? splitBySegments({ outer: face.outer, holes: face.holes || [] }, segs).filter((f) => f.outer && f.outer.length >= 3)
+  const all = [...segs, ...endSegs];
+  const out = all.length
+    ? splitBySegments({ outer: face.outer, holes: face.holes || [] }, all).filter((f) => f.outer && f.outer.length >= 3)
     : [{ outer: face.outer, holes: face.holes || [] }];
   out.seams = seams;
   return out;
 }
 
 // Габарит согнутой детали (мм).
+export const stripRef = (sp) => {
+  const o = sp.outer || [];
+  return { x: o.reduce((a, p) => a + p.x, 0) / (o.length || 1), y: o.reduce((a, p) => a + p.y, 0) / (o.length || 1) };
+};
+
 export function foldedBounds(model, progress = 1) {
   const mat = model.mat || BEND_DEFAULTS;
   const b = { minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity };
-  for (const f of model.faces) for (const sp of faceStrips(f, 6)) for (const p of sp.outer) for (const z of [0, mat.t]) {
-    const q = foldFacePoint(f, { x: p.x, y: p.y, z }, mat, progress);
+  for (const f of model.faces) for (const sp of faceStrips(f, 6)) { const r = stripRef(sp); for (const p of sp.outer) for (const z of [0, mat.t]) {
+    const q = foldFacePoint(f, { x: p.x, y: p.y, z }, mat, progress, r);
     b.minX = Math.min(b.minX, q.x); b.maxX = Math.max(b.maxX, q.x);
     b.minY = Math.min(b.minY, q.y); b.maxY = Math.max(b.maxY, q.y);
     b.minZ = Math.min(b.minZ, q.z); b.maxZ = Math.max(b.maxZ, q.z);
-  }
+  } }
   return b;
+}
+
+// Размер в сборе в системе основания (как габарит детали в CAD): оси — вдоль
+// самой длинной кромки основания и поперёк, высота — от плоскости основания.
+// Не зависит от того, как деталь повёрнута на эскизе.
+export function foldedSize(model, progress = 1) {
+  const mat = model.mat || BEND_DEFAULTS;
+  const baseFace = model.faces[model.base];
+  if (!baseFace) return null;
+  let u = { x: 1, y: 0 }, best = -1;
+  const ring = baseFace.outer;
+  ring.forEach((p, i) => {
+    const q = ring[(i + 1) % ring.length], d = Math.hypot(q.x - p.x, q.y - p.y);
+    if (d > best + 1e-9) { best = d; u = { x: (q.x - p.x) / d, y: (q.y - p.y) / d }; }
+  });
+  const v = { x: -u.y, y: u.x };
+  const b = { u0: Infinity, u1: -Infinity, v0: Infinity, v1: -Infinity, z0: Infinity, z1: -Infinity };
+  for (const f of model.faces) for (const sp of faceStrips(f, 18)) { const r = stripRef(sp); for (const p of sp.outer) for (const z of [0, mat.t]) {
+    const q = foldFacePoint(f, { x: p.x, y: p.y, z }, mat, progress, r);
+    const a = q.x * u.x + q.y * u.y, c = q.x * v.x + q.y * v.y;
+    b.u0 = Math.min(b.u0, a); b.u1 = Math.max(b.u1, a);
+    b.v0 = Math.min(b.v0, c); b.v1 = Math.max(b.v1, c);
+    b.z0 = Math.min(b.z0, q.z); b.z1 = Math.max(b.z1, q.z);
+  } }
+  return { x: b.u1 - b.u0, y: b.v1 - b.v0, z: b.z1 - b.z0 };
+}
+
+// ---- Проверки гибки (как в CAD) ----
+const dot = (a, b) => a.x * b.x + a.y * b.y;
+const polyArea = (poly) => Math.abs(area(poly));
+// Полоса зоны гиба b на развёртке: s ∈ [lo, hi] поперёк линии, вдоль — по отрезку.
+function bandQuad(b, lo, hi) {
+  const P = (t, sv) => ({ x: b.a.x + b.k.x * t + b.n.x * sv, y: b.a.y + b.k.y * t + b.n.y * sv });
+  return [P(0, lo), P(b.L, lo), P(b.L, hi), P(0, hi)];
+}
+// Пересечение выпуклых многоугольников (Сазерленд — Ходжман).
+function clipConvex(subject, clip) {
+  const ccw = area(clip) > 0;
+  const inHalf = (p, a, b) => { const c = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x); return ccw ? c >= -1e-12 : c <= 1e-12; };
+  const cut = (p, q, a, b) => {
+    const d1 = { x: q.x - p.x, y: q.y - p.y }, d2 = { x: b.x - a.x, y: b.y - a.y };
+    const den = d1.x * d2.y - d1.y * d2.x;
+    if (Math.abs(den) < 1e-15) return p;
+    const t = ((a.x - p.x) * d2.y - (a.y - p.y) * d2.x) / den;
+    return { x: p.x + d1.x * t, y: p.y + d1.y * t };
+  };
+  let out = subject;
+  for (let i = 0; i < clip.length && out.length; i++) {
+    const a = clip[i], b = clip[(i + 1) % clip.length];
+    const inp = out;
+    out = [];
+    for (let j = 0; j < inp.length; j++) {
+      const p = inp[j], q = inp[(j + 1) % inp.length];
+      const pin = inHalf(p, a, b), qin = inHalf(q, a, b);
+      if (pin) out.push(p);
+      if (pin !== qin) out.push(cut(p, q, a, b));
+    }
+  }
+  return out;
+}
+const inGap = (b, p) => {
+  const tt = (p.x - b.a.x) * b.k.x + (p.y - b.a.y) * b.k.y;
+  return (b.gaps || []).some(([g0, g1]) => tt > g0 + 1e-6 && tt < g1 - 1e-6);
+};
+// Части зон гиба, лежащие на грани: своя — s ∈ [max(0, z0), z0 + BA],
+// у дочерних — s ∈ [z0, min(0, z0 + BA)].
+function faceZones(face) {
+  const out = [];
+  const o = face.own;
+  if (o && o.z0 + o.ba > Math.max(0, o.z0) + 1e-9) out.push({ b: o, lo: Math.max(0, o.z0), hi: o.z0 + o.ba });
+  for (const c of face.kids || []) if (Math.min(0, c.z0 + c.ba) > c.z0 + 1e-9) out.push({ b: c, lo: c.z0, hi: Math.min(0, c.z0 + c.ba) });
+  return out;
+}
+// Пересечение прямых двух гибов: точка и параметры вдоль каждой.
+function lineCross(A, B) {
+  const den = A.k.x * B.k.y - A.k.y * B.k.x;
+  if (Math.abs(den) < 1e-9) return null;
+  const w = sub(B.a, A.a);
+  const ta = (w.x * B.k.y - w.y * B.k.x) / den;
+  const tb = (w.x * A.k.y - w.y * A.k.x) / den;
+  return { p: { x: A.a.x + A.k.x * ta, y: A.a.y + A.k.y * ta }, ta, tb };
+}
+// Точка по координатам (sA, sB) поперёк двух непараллельных гибов.
+function fromST(A, B, sa, sb) {
+  const r1 = sa + dot(A.a, A.n), r2 = sb + dot(B.a, B.n);
+  const den = A.n.x * B.n.y - A.n.y * B.n.x;
+  return { x: (r1 * B.n.y - r2 * A.n.y) / den, y: (A.n.x * r2 - B.n.x * r1) / den };
+}
+
+// Отрезок p→q пересекает (или касается) какой-нибудь рез.
+function cutBetween(p, q, segs) {
+  const d1 = sub(q, p);
+  for (const [a, b] of segs) {
+    const d2 = sub(b, a), den = d1.x * d2.y - d1.y * d2.x;
+    if (Math.abs(den) < 1e-12) continue;
+    const w = sub(a, p);
+    const t = (w.x * d2.y - w.y * d2.x) / den, u = (w.x * d1.y - w.y * d1.x) / den;
+    if (t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) return true;
+  }
+  return false;
+}
+
+// Проверки после построения модели:
+//  overlaps — зоны двух гибов пересекаются в металле (угол без разгрузки или
+//    параллельные гибы ближе BA): модель здесь не может согнуться;
+//  corners — углы, где сходятся два гиба одной грани: зазор между полками
+//    (gap < 0 — полки заходят друг в друга), нужна ли разгрузка и её контур;
+//  opts: c — зазор разгрузки (по умолч. 0,5·T), g — зазор между полками (0,3 мм).
+export function bendChecks(model, opts = {}) {
+  const mat = model.mat || BEND_DEFAULTS;
+  const c = Number(opts.c) >= 0 ? Number(opts.c) : 0.5 * mat.t;
+  const g = Number(opts.g) >= 0 ? Number(opts.g) : 0.3;
+  const overlaps = [], corners = [];
+  const faces = model.faces || [];
+  // Габарит детали — для «бесконечных» сторон разгрузки.
+  let M = 10;
+  for (const f of faces) for (const p of f.outer) M = Math.max(M, Math.abs(p.x) * 4, Math.abs(p.y) * 4);
+  faces.forEach((face, fi) => {
+    const zs = faceZones(face);
+    for (let i = 0; i < zs.length; i++) for (let j = i + 1; j < zs.length; j++) {
+      const A = zs[i], B = zs[j];
+      const poly = clipConvex(bandQuad(A.b, A.lo, A.hi), bandQuad(B.b, B.lo, B.hi));
+      if (poly.length < 3 || polyArea(poly) < 1e-6) continue;
+      // Пробы внутри пересечения: металл грани, не напротив прорезей.
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const p of poly) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); }
+      const N = 14, hits = [];
+      const cx = poly.reduce((s0, p) => s0 + p.x, 0) / poly.length, cy = poly.reduce((s0, p) => s0 + p.y, 0) / poly.length;
+      const probes = [{ x: cx, y: cy }];
+      for (let a = 0; a <= N; a++) for (let b = 0; b <= N; b++) probes.push({ x: minX + ((maxX - minX) * (a + 0.5)) / (N + 1), y: minY + ((maxY - minY) * (b + 0.5)) / (N + 1) });
+      for (const p of probes) {
+        if (clipConvex([p, { x: p.x + 1e-9, y: p.y }, { x: p.x, y: p.y + 1e-9 }], poly).length < 3) continue;
+        if (!inside(p, [face]) || inGap(A.b, p) || inGap(B.b, p)) continue;
+        hits.push(p);
+      }
+      if (!hits.length) continue;
+      const parallel = Math.abs(A.b.k.x * B.b.k.y - A.b.k.y * B.b.k.x) < 1e-6;
+      const dist = parallel ? Math.abs(dot(sub(B.b.a, A.b.a), A.b.n)) : null;
+      overlaps.push({ face: fi, lines: [A.b.li, B.b.li], parallel, dist, poly, at: { x: hits.reduce((s0, p) => s0 + p.x, 0) / hits.length, y: hits.reduce((s0, p) => s0 + p.y, 0) / hits.length } });
+    }
+    // Углы: два дочерних гиба грани, сходящиеся концами.
+    const kids = face.kids || [];
+    for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) {
+      const A = kids[i], B = kids[j];
+      const x = lineCross(A, B);
+      if (!x) continue;
+      const reach = Math.max(A.ba, B.ba) + c + 2 * mat.t + 1;
+      const nearEnd = (t, L) => Math.min(Math.abs(t), Math.abs(t - L)) <= reach;
+      if (!nearEnd(x.ta, A.L) || !nearEnd(x.tb, B.L)) continue;
+      // Угол — в сторону обеих полок (n обоих гибов от точки пересечения).
+      const fa = faces.find((f) => f.own === A), fb = faces.find((f) => f.own === B);
+      const sA = (p) => dot(sub(p, A.a), A.n), sB = (p) => dot(sub(p, B.a), B.n);
+      // Где должна кончаться полка соседа: виртуальный острый угол внутренней стороны.
+      const eA = A.z0 + mat.r * halfTan(A.ang), eB = B.z0 + mat.r * halfTan(B.ang);
+      const near = (s0, b) => s0 > b.z0 - b.ba - 3 * mat.t;
+      // Боковая кромка полки A (за зоной гиба A) по отношению к гибу B, и наоборот.
+      const edgeOf = (f, own, other, sOwn, sOther) => {
+        if (!f) return null;
+        let m = -Infinity;
+        for (const p of f.outer) if (sOwn(p) > own.z0 + own.ba - 1e-6 && near(sOther(p), other)) m = Math.max(m, sOther(p));
+        return m === -Infinity ? null : m;
+      };
+      const mA = edgeOf(fa, A, B, sA, sB), mB = edgeOf(fb, B, A, sB, sA);
+      // Зазор между полками: отрицательный — полки заходят друг в друга.
+      const gaps = [mA != null ? eB - mA : null, mB != null ? eA - mB : null].filter((v) => v != null);
+      const gapMin = gaps.length ? Math.min(...gaps) : null;
+      const zoneHit = overlaps.some((o) => o.face === fi && o.lines.includes(A.li) && o.lines.includes(B.li));
+      const need = zoneHit || (gapMin != null && gapMin < g - 1e-6);
+      // Разгрузка (координаты поперёк гибов): пересечение зон + зазор c,
+      // полки обрезаются до eB − g / eA − g (зазор g между полками).
+      const a0 = A.z0 - c, a1 = A.z0 + A.ba, b0 = B.z0 - c, b1 = B.z0 + B.ba;
+      const tA = Math.min(a1, Math.max(a0, eA - g)), tB = Math.min(b1, Math.max(b0, eB - g));
+      const st = [[a0, b0], [a1, b0], [a1, tB], [M, tB], [M, M], [tA, M], [tA, b1], [a0, b1]];
+      const ring = st.map(([u, w]) => fromST(A, B, u, w));
+      corners.push({ face: fi, lines: [A.li, B.li], at: x.p, gap: gapMin, zoneHit, need, ring });
+    }
+  });
+  // Концы гибов: линия кончается, а металл продолжается за её концом в полосе
+  // зоны гиба (лист шире линии, линия до внутреннего угла выреза). Металл зоны
+  // гнётся, соседний — нет: без разгрузки гиба (паз у конца линии, как
+  // «Разгрузка гиба» в SolidWorks) металл там рвётся.
+  // Паз: ширина w = max(c, 0,5) за концом линии, глубина — вся зона + c.
+  const ends = [];
+  const w = Math.max(c, 0.5);
+  // Резы листа: кромки контуров и прорези.
+  const cutSegs = [];
+  for (const r of model.regions || []) {
+    for (const ring of [r.outer, ...(r.holes || [])]) ring.forEach((p, i) => cutSegs.push([p, ring[(i + 1) % ring.length]]));
+    for (const sl of r.slits || []) cutSegs.push([sl.a, sl.b]);
+  }
+  faces.forEach((child) => {
+    const b = child.own;
+    if (!b) return;
+    const parent = faces.find((f) => (f.kids || []).includes(b));
+    const lo = b.z0, hi = b.z0 + b.ba;
+    const P = (t, sv) => ({ x: b.a.x + b.k.x * t + b.n.x * sv, y: b.a.y + b.k.y * t + b.n.y * sv });
+    const probe = Math.max(w, 1);
+    for (const end of [0, 1]) {
+      // Если в конце линии угол с другим гибом — это угол коробки (см. corners).
+      if (corners.some((c0) => c0.lines.includes(b.li) && Math.hypot(c0.at.x - P(end ? b.L : 0, 0).x, c0.at.y - P(end ? b.L : 0, 0).y) < probe + b.ba + c + 1)) continue;
+      const hits = [];
+      const tEnd = end ? b.L : 0;
+      for (let i = 1; i <= 8; i++) for (let j = 1; j <= 8; j++) {
+        const t = end ? b.L + (probe * i) / 8 : -(probe * i) / 8;
+        const sv = lo + ((hi - lo) * j) / 9;
+        const q = P(t, sv);
+        if (!((parent && inside(q, [parent])) || inside(q, [child]))) continue;
+        // Металл за концом отделён резом (прорезь, паз, кромка) — разгрузка уже есть.
+        if (cutBetween(P(tEnd, sv), q, cutSegs)) continue;
+        hits.push(sv);
+      }
+      if (!hits.length) continue;
+      // Паз по центру конца линии: узкий паз (≤ 3 мм) гибка считает резом по
+      // его оси — ось совпадает с концом линии. Глубина — только в ту сторону
+      // от линии, где за её концом есть металл (обычно от угла выреза в
+      // соседний металл): по другую сторону паз оставил бы лишнюю ступеньку.
+      // Глубина не меньше 2·w: иначе паз — не «узкий паз» (collapseSlots), а
+      // вырез, и линия укорачивается до его края (конец снова в металле).
+      // Металл за концом только со стороны основания, а продолжение линии —
+      // свободная кромка (линия от угла выреза, «ушко» рядом с полкой):
+      // ушко обрезается до начала дуги (s = начало зоны). Иначе плоское ушко
+      // выступает за касательную гиба — лишний «язычок» на видах и в детали.
+      const sz = Math.min(lo, 0);
+      if (sz < -1e-6 && !hits.some((v) => v > 0)) {
+        const out = end ? 1 : -1;
+        let E = 0;
+        for (let d = 0.25; d <= M; d += Math.max(0.25, d * 0.02)) {
+          const q = P(tEnd + out * d, sz / 2);
+          if (!(model.regions || []).some((r) => inside(q, [r]))) break;
+          E = d;
+        }
+        const ta = tEnd, tb = tEnd + out * (E + 1);
+        const ring = [P(ta, sz), P(tb, sz), P(tb, 0.02), P(ta, 0.02)];
+        ends.push({ line: b.li, end, at: P(tEnd, 0), ring, trim: true });
+        continue;
+      }
+      const dMin = 2 * w + 0.01;
+      const s0 = hits.some((v) => v < 0) ? Math.min(Math.min(lo, 0) - c, -dMin) : 0;
+      const s1 = hits.some((v) => v > 0) ? Math.max(Math.max(hi, 0) + c, dMin) : 0;
+      if (!(s1 > s0)) continue;
+      const t0 = tEnd - w / 2, t1 = tEnd + w / 2;
+      const ring = [P(t0, s0), P(t1, s0), P(t1, s1), P(t0, s1)];
+      ends.push({ line: b.li, end, at: P(end ? b.L : 0, 0), ring });
+    }
+  });
+  return { overlaps, corners, ends, c, g };
+}
+
+// Нулевые прорези (шипы контура) теряются при вычитании — снимаем и
+// возвращаем после: шип от точки на новом контуре до своей вершины.
+function putSpike(regions, a, tip) {
+  if (!inside(tip, regions)) return;
+  let best = null;
+  regions.forEach((r, ri) => [r.outer, ...r.holes].forEach((ring, hi) => ring.forEach((p, i) => {
+    const q = ring[(i + 1) % ring.length];
+    const d1 = sub(a, tip), d2 = sub(q, p);
+    const den = d1.x * d2.y - d1.y * d2.x;
+    if (Math.abs(den) < 1e-12) return;
+    const w = sub(p, tip);
+    const t = (w.x * d2.y - w.y * d2.x) / den, u = (w.x * d1.y - w.y * d1.x) / den;
+    if (t < 1e-9 || t > 1 + 1e-6 || u < -1e-9 || u > 1 + 1e-9) return;
+    if (!best || t < best.t) best = { t, ri, hi, i, u, at: { x: tip.x + d1.x * t, y: tip.y + d1.y * t } };
+  })));
+  if (!best) return;
+  const r = regions[best.ri];
+  const ring = best.hi === 0 ? r.outer : r.holes[best.hi - 1];
+  const P = { x: best.at.x, y: best.at.y };
+  const ins = best.u > 1 - 1e-9 ? [P, { x: tip.x, y: tip.y }] : [P, { x: tip.x, y: tip.y }, { ...P }];
+  // Точка на вершине — шип от неё (вершина уже есть, повтор после шипа).
+  if (best.u < 1e-9) ring.splice(best.i + 1, 0, { x: tip.x, y: tip.y }, { ...ring[best.i] });
+  else if (best.u > 1 - 1e-9) ring.splice(best.i + 2, 0, { x: tip.x, y: tip.y }, { ...ring[(best.i + 1) % ring.length] });
+  else ring.splice(best.i + 1, 0, ...ins);
+}
+
+// Вырезать разгрузки (кольца) из контура фигуры → polygons для custom_contour
+// (ломаные; нулевые прорези сохраняются).
+export function cutReliefs(data, rings) {
+  const shape = data ? getSplittablePolygon(data) : null;
+  if (!shape) return null;
+  const regs = shape.regions ? shape.regions.map((r) => ({ outer: r.outer, holes: r.holes || [] })) : [{ outer: shape.outer, holes: shape.holes || [] }];
+  const spikes = [];
+  const clean = regs.map((r) => ({
+    outer: stripSlits(r.outer.map((p) => ({ x: p.x, y: p.y })), spikes, false),
+    holes: r.holes.map((h) => stripSlits(h.map((p) => ({ x: p.x, y: p.y })), spikes, false)).filter((h) => h.length >= 3),
+  }));
+  const res = subtractRegions(clean, rings.map((ring) => ({ outer: ring, holes: [] })));
+  if (!res.length) return null;
+  const out = res.map((r) => ({ outer: r.outer.map((p) => ({ x: p.x, y: p.y })), holes: (r.holes || []).map((h) => h.map((p) => ({ x: p.x, y: p.y }))) }));
+  for (const sp of spikes) putSpike(out, sp.a, sp.b);
+  const r6 = (v) => Math.round(v * 1e6) / 1e6;
+  return out.map((r) => ({ outer: r.outer.map((p) => ({ x: r6(p.x), y: r6(p.y) })), holes: r.holes.map((h) => h.map((p) => ({ x: r6(p.x), y: r6(p.y) }))) }));
 }
 
 // Перенос линии гиба на d мм перпендикулярно (влево от a→b — плюс; для

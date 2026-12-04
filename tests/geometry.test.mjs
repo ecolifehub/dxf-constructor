@@ -1803,3 +1803,101 @@ test('reverse: vərəqdən kənardakı fiqurlar qalır, içəridəkilər negativ
   assert.equal(polygons.length, 1);
   assert.equal(polygons[0].holes.length, 1);
 });
+
+test('əymə (CAD auditi): qutu küncü — zonaların kəsişməsi, polkaların toqquşması, künc kəsiyi', () => {
+  const mat = { t: 3, r: 3, k: 0.44 };
+  const rect = g.START_SHAPES.find((s) => s.id === 'rect');
+  for (const [relief, label] of [[[0, 0, 0, 0], 'kəsiksiz'], [[10, 10, 10, 10], 'yarıqlı']]) {
+    const box = g.buildShape(rect, { length: 400, height: 300 }, { fill: true, cornerCut: true, cutA: 50, cutB: 50, slot: 0, relief }).data;
+    const lines = g.bend.autoBendLines(g.bend.bendRegions(box)).map((l) => ({ ...l, angle: 90 }));
+    // Polkalar arası boşluq (mm): mənfi — bir-birinə girir. SolidWorks ilə əl hesabı.
+    const want = { center: -0.393, inside: -3, outside: 0, bendOut: 3 };
+    for (const pos of Object.keys(want)) {
+      const m = g.bend.foldModel(g.bend.bendRegions(box), lines, { ...mat, pos });
+      const ch = g.bend.bendChecks(m, { c: 1.5, g: 0.3 });
+      assert.equal(ch.corners.length, 4, `${label} ${pos}: künclər`);
+      for (const c of ch.corners) assert.ok(Math.abs(c.gap - want[pos]) < 0.01, `${label} ${pos}: boşluq ${c.gap}`);
+      if (label === 'kəsiksiz') assert.equal(ch.overlaps.length, pos === 'bendOut' ? 0 : 4, `${label} ${pos}: zonalar`);
+      const need = ch.corners.filter((c) => c.need);
+      if (pos === 'bendOut') { assert.equal(need.length, 0); continue; }
+      // Künc kəsiyindən sonra: zonalar kəsişmir, boşluq = g, yarıqlar qalır.
+      const polygons = g.bend.cutReliefs(box, need.map((c) => c.ring));
+      const d2 = { ...box, construction_type: 'custom', custom_contour: { polygons } };
+      const R2 = g.bend.bendRegions(d2);
+      assert.equal(R2.flatMap((r) => r.slits).length, g.bend.bendRegions(box).flatMap((r) => r.slits).length, `${label} ${pos}: yarıqlar`);
+      const ch2 = g.bend.bendChecks(g.bend.foldModel(R2, lines, { ...mat, pos }), { c: 1.5, g: 0.3 });
+      assert.equal(ch2.overlaps.length, 0, `${label} ${pos}: kəsikdən sonra zonalar`);
+      for (const c of ch2.corners) { assert.ok(Math.abs(c.gap - 0.3) < 0.01, `${label} ${pos}: kəsikdən sonra boşluq ${c.gap}`); assert.equal(c.need, false); }
+    }
+  }
+});
+
+test('əymə: metalın içində bitən xətt — əymə boşaltması (yarıq xəttin ucunda)', () => {
+  const mat = { t: 3, r: 3, k: 0.44 };
+  const rect = g.START_SHAPES.find((s) => s.id === 'rect');
+  // İstifadəçinin detalı: 1000×500, künc kəsikləri 100, bir xətt kəsiklərin küncündən küncünə.
+  const d = g.buildShape(rect, { length: 1000, height: 500 }, { fill: true, cornerCut: true, cutA: 100, cutB: 100, slot: 0, relief: [0, 0, 0, 0] }).data;
+  const R = g.bend.bendRegions(d);
+  const line = { a: { x: -400, y: -150 }, b: { x: 400, y: -150 }, angle: 90 };
+  for (const pos of ['center', 'inside', 'outside', 'bendOut']) {
+    const ch = g.bend.bendChecks(g.bend.foldModel(R, [line], { ...mat, pos }));
+    if (pos === 'bendOut') { assert.equal(ch.ends.length, 0, 'bendOut: zona xəttdən kənarda'); continue; }
+    assert.equal(ch.ends.length, 2, `${pos}: iki uc`);
+    const polygons = g.bend.cutReliefs(d, ch.ends.map((e) => e.ring));
+    const R2 = g.bend.bendRegions({ ...d, construction_type: 'custom', custom_contour: { polygons } });
+    const m2 = g.bend.foldModel(R2, [line], { ...mat, pos });
+    assert.equal(g.bend.bendChecks(m2).ends.length, 0, `${pos}: yarıqdan sonra`);
+    // Yarıq ancaq qonşu metala gedir (polkada pillə yoxdur).
+    for (const e of ch.ends) assert.ok(e.ring.every((p) => p.y >= -150.05), `${pos}: kəsik polkaya girmir`);
+    // Xəttin ucundan kənardakı yastı metal əyilmir (uc zolağı ayrıca kəsilir).
+    for (const f of m2.faces) for (const sp of g.bend.faceStrips(f, 8)) {
+      const r = g.bend.stripRef(sp);
+      if (Math.abs(r.x) < 400) continue;
+      for (const p of sp.outer) {
+        const q = g.bend.foldFacePoint(f, { x: p.x, y: p.y, z: 0 }, mat, 1, r);
+        if (f === m2.faces[m2.base]) assert.ok(Math.abs(q.z) < 1e-6, `${pos}: yastı metal (${p.x}, ${p.y}) → z ${q.z}`);
+      }
+    }
+  }
+  // Kiçik radius (R = 1): «Материал снаружи»-da yarıq dayaz olmamalıdır (dar yarıq kimi oxunur).
+  for (const pos of ['center', 'inside', 'outside']) for (const ln of [line, { a: { x: 400, y: -150 }, b: { x: 400, y: 150 }, angle: 90 }]) {
+    const m1 = { t: 3, r: 1, k: 0.44 };
+    const ch = g.bend.bendChecks(g.bend.foldModel(R, [ln], { ...m1, pos }));
+    assert.equal(ch.ends.length, 2, `R1 ${pos}`);
+    const polygons = g.bend.cutReliefs(d, ch.ends.map((e) => e.ring));
+    const R2 = g.bend.bendRegions({ ...d, construction_type: 'custom', custom_contour: { polygons } });
+    assert.equal(g.bend.bendChecks(g.bend.foldModel(R2, [ln], { ...m1, pos })).ends.length, 0, `R1 ${pos}: yarıqdan sonra`);
+  }
+  // R və K verilməyibsə — qalınlığa görə.
+  const am = g.bend.bendMaterial({ bend_t: 1 });
+  assert.deepEqual([am.t, am.r, am.k, am.autoR, am.autoK], [1, 1, 0.44, true, true]);
+  assert.equal(g.bend.bendMaterial({ bend_t: 2, bend_r: 0.5 }).k, 0.33);
+  assert.equal(g.bend.bendMaterial({ bend_t: 1, bend_r: 6 }).k, 0.5);
+  // Qutunun xətləri kənardan kənara — uc boşaltması lazım deyil.
+  const box = g.buildShape(rect, { length: 400, height: 300 }, { fill: true, cornerCut: true, cutA: 50, cutB: 50, slot: 0, relief: [0, 0, 0, 0] }).data;
+  const lines = g.bend.autoBendLines(g.bend.bendRegions(box)).map((l) => ({ ...l, angle: 90 }));
+  assert.equal(g.bend.bendChecks(g.bend.foldModel(g.bend.bendRegions(box), lines, { ...mat, pos: 'center' })).ends.length, 0);
+});
+
+test('əymə (CAD auditi): paralel zonalar, tg(θ/2), BD/OSSB, əsasın sistemində ölçü', () => {
+  const mat = { t: 3, r: 3, k: 0.44 };
+  const plate = (w, h, rot = (p) => p) => [{ outer: [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }].map(rot), holes: [], slits: [] }];
+  const vline = (x, angle, rot = (p) => p) => ({ a: rot({ x, y: 0 }), b: rot({ x, y: 100 }), angle });
+  // Paralel xətlər 4 mm aralı (BA 6,786) — xəta; 20 mm — yox.
+  const near = g.bend.bendChecks(g.bend.foldModel(plate(400, 100), [vline(200, 90), vline(204, -90)], { ...mat, pos: 'center' }));
+  assert.equal(near.overlaps.length, 1); assert.equal(near.overlaps[0].parallel, true); assert.ok(Math.abs(near.overlaps[0].dist - 4) < 1e-9);
+  assert.equal(g.bend.bendChecks(g.bend.foldModel(plate(400, 100), [vline(200, 90), vline(220, -90)], { ...mat, pos: 'center' })).overlaps.length, 0);
+  // 45°, «Материал внутри»: virtual iti künc xəttin üstündə → X = 300 + (polka + OSSB)·cos45.
+  const m45 = g.bend.foldModel(plate(350, 100), [vline(300, 45)], { ...mat, pos: 'inside' });
+  const b45 = g.bend.foldedBounds(m45);
+  const ossb = 6 * Math.tan(Math.PI / 8), ba = (Math.PI / 4) * (3 + 0.44 * 3);
+  const flat = 50 - (-ossb + ba);
+  assert.ok(Math.abs(b45.maxX - b45.minX - (300 + (flat + ossb) * Math.SQRT1_2)) < 0.01, `45°: ${b45.maxX - b45.minX}`);
+  // BD / OSSB (90°): BA 6,786, OSSB 6, BD 5,214.
+  const d = g.bend.bendDeduction(90, mat);
+  assert.ok(Math.abs(d.ba - 6.786) < 1e-3 && Math.abs(d.ossb - 6) < 1e-9 && Math.abs(d.bd - 5.214) < 1e-3);
+  // 30° fırladılmış L: ölçü əsasın sistemində 300 × 100 × 55,214.
+  const a = Math.PI / 6, rot = (p) => ({ x: p.x * Math.cos(a) - p.y * Math.sin(a), y: p.x * Math.sin(a) + p.y * Math.cos(a) });
+  const sz = g.bend.foldedSize(g.bend.foldModel(plate(350, 100, rot), [vline(300, 90, rot)], { ...mat, pos: 'inside' }));
+  assert.ok(Math.abs(sz.x - 300) < 0.01 && Math.abs(sz.y - 100) < 0.01 && Math.abs(sz.z - 55.214) < 0.01, JSON.stringify(sz));
+});
