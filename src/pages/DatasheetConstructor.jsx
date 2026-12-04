@@ -1273,6 +1273,10 @@ export default function DatasheetConstructor() {
   // Перемычки на разложенных деталях (при зазоре > 0): количество и ширина, мм.
   const [nestBridges, setNestBridges] = useStoredState("dxf.nestBridges2", { count: "1", width: "0.5" }, (v) => v && typeof v === "object");
   const [nestBusy, setNestBusy] = useState(false);
+  // Раскладки, сделанные с этой открытой панелью: группы копий и сколько
+  // разложено — для «Продолжить» / «Пересчитать всё».
+  const [nestSession, setNestSession] = useState(null);
+  useEffect(() => { if (!nestOpen) setNestSession(null); }, [nestOpen]);
   const [nestError, setNestError] = useState("");
   const nestItems = (() => {
     if (!nestOpen || drawMode) return [];
@@ -1318,6 +1322,7 @@ export default function DatasheetConstructor() {
     }
     setNestRoles(roles);
     setNestCounts({});
+    setNestSession(null);
     setNestOpen(true);
   };
   useEffect(() => { setNestOpen(false); }, [drawMode, currentSheetId]);
@@ -1332,13 +1337,29 @@ export default function DatasheetConstructor() {
     }
     nestKnownRef.current = new Set(ids);
   }, [figures, nestOpen]);
-  const runNest = async () => {
+  // mode: "continue" — разложенное остаётся препятствием, новое ложится в
+  // свободное место; "redo" — копии этой панели убираются и всё (с новыми
+  // значениями) раскладывается заново.
+  const runNest = async (mode = "continue") => {
     setNestBusy(true);
     setNestError("");
     try {
       await new Promise((resolve) => setTimeout(resolve, 30));
       const counts = Object.fromEntries(Object.entries(nestCounts).map(([k, v]) => [k, evalNumber(v)]));
-      const res = modelNestJob(figures, nestRoles, counts, evalNumber(nestGap));
+      const redoGroups = mode === "redo" && nestSession ? new Set(nestSession.groups) : null;
+      const base = redoGroups ? figures.filter((f) => !redoGroups.has(f.nestingGroup)) : figures;
+      // «Продолжить»: из заданного количества вычитается уже разложенное этой
+      // панелью — докладывается остаток; «Что» без количества заполняет
+      // оставшееся место.
+      const done = !redoGroups && nestSession ? nestSession.placedBy || {} : {};
+      const roles = { ...nestRoles };
+      for (const [id, role] of Object.entries(nestRoles)) {
+        if (role !== "source" || !(Number(counts[id]) > 0)) continue;
+        const left = Math.floor(counts[id]) - (done[id] || 0);
+        if (left > 0) counts[id] = left; else delete roles[id];
+      }
+      if (!Object.values(roles).includes("source")) throw new Error(tr("Заданное количество уже разложено — увеличьте его, добавьте модель или нажмите «Пересчитать всё заново»."));
+      const res = modelNestJob(base, roles, counts, evalNumber(nestGap));
       const total = res.results.length;
       if (!total) throw new Error(tr("Выбранные макеты не помещаются в доступную область основы."));
       const group = `nest-${Date.now()}`;
@@ -1354,20 +1375,25 @@ export default function DatasheetConstructor() {
         copy.nestingTargetId = targetId;
         return copy;
       });
-      setFigures((prev) => [...prev, ...copies]);
+      setFigures((prev) => [...(redoGroups ? prev.filter((f) => !redoGroups.has(f.nestingGroup)) : prev), ...copies]);
+      const byId = {};
+      for (const r of res.results) byId[r.sourceId] = (byId[r.sourceId] || 0) + 1;
+      setNestSession((prev) => {
+        if (redoGroups || !prev) return { groups: [group], placed: total, placedBy: byId };
+        const placedBy = { ...(prev.placedBy || {}) };
+        for (const [k, n] of Object.entries(byId)) placedBy[k] = (placedBy[k] || 0) + n;
+        return { groups: [...prev.groups, group], placed: prev.placed + total, placedBy };
+      });
       const notes = [];
       for (const it of nestItems) {
         const want = Number(counts[it.id]) > 0 ? Math.floor(counts[it.id]) : null;
-        if (nestRoles[it.id] !== "source") continue;
+        if (roles[it.id] !== "source") continue;
         const got = res.counts[it.id] || 0;
         notes.push(want && got < want ? tr("«{0}»: поместилось {1} из {2}.", it.name, got, want) : `«${it.name}»: ${got}`);
       }
       if (total > NEST_WARN_COUNT) notes.push(tr("Размещено {0} деталей — работа с листом может замедлиться.", total));
-      notify([tr("Размещено деталей: {0}.", total), ...notes, tr("Можно продолжить: добавьте следующую модель (шаблон или «+ Фигура») — она станет «Что», уже разложенное останется препятствием.")].join("\n"), "success");
-      // По очереди: панель остаётся открытой, основы («Куда») остаются,
-      // разложенные модели снимаются с «Что».
-      setNestRoles((prev) => Object.fromEntries(Object.entries(prev).filter(([, role]) => role === "target")));
-      setNestCounts({});
+      notify([tr("Размещено деталей: {0}.", total), ...notes, tr("Значения остаются: измените их или добавьте модель и нажмите «Продолжить» (в свободное место) или «Пересчитать всё».")].join("\n"), "success");
+      // Панель остаётся открытой, роли и количества не сбрасываются.
     } catch (e) {
       setNestError(e.message || tr("Не удалось выполнить раскладку."));
     } finally {
@@ -1411,7 +1437,7 @@ export default function DatasheetConstructor() {
       onPick={(id, add) => { const fi = figures.findIndex((f) => f.id === id); if (fi >= 0) pickFigure(fi, add ? "toggle" : "single"); }}
       gap={nestGap} onGap={setNestGap}
       bridges={nestBridges} onBridges={setNestBridges}
-      busy={nestBusy} error={nestError} onRun={runNest} onClose={() => setNestOpen(false)}
+      busy={nestBusy} error={nestError} onRun={runNest} session={nestSession} onClose={() => setNestOpen(false)}
     />
   ) : null;
   // Заполнение — только в модели (DXF); в «Рисовании» кнопки нет.

@@ -7,7 +7,7 @@ import { tr } from "@/lib/i18n";
 // Панель «Заполнить» (модель и рисунок): голубой — что раскладываем (с
 // количеством; пусто — сколько поместится), фиолетовый — куда (несколько основ
 // заполняются по очереди). Роли — кнопками в строке или из выделения на листе.
-export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, busy, error, onRun, onClose }) {
+export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, busy, error, onRun, session = null, onClose }) {
   const sources = items.filter((it) => roles[it.id] === "source");
   const targets = items.filter((it) => roles[it.id] === "target");
   const rows = items; // уже по площади, большие сверху
@@ -86,11 +86,32 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
         )}
         {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
       </div>
-      <div className="border-t border-zinc-100 px-3 py-2">
-        <Button className="w-full gap-1.5" disabled={busy || !sources.length || !targets.length} onClick={onRun}>
-          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-          {busy ? tr("Раскладка…") : !sources.length ? tr("Отметьте, что раскладывать") : !targets.length ? tr("Отметьте, куда раскладывать") : tr("Заполнить ({0} → {1})", sources.length, targets.length)}
-        </Button>
+      <div className="space-y-1.5 border-t border-zinc-100 px-3 py-2">
+        {(() => {
+          const blocked = busy || !sources.length || !targets.length;
+          const label = !sources.length ? tr("Отметьте, что раскладывать") : !targets.length ? tr("Отметьте, куда раскладывать") : null;
+          if (!session) {
+            return (
+              <Button className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("continue")}>
+                {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                {busy ? tr("Раскладка…") : label || tr("Заполнить ({0} → {1})", sources.length, targets.length)}
+              </Button>
+            );
+          }
+          // После раскладки: продолжить в свободное место или пересчитать всё заново.
+          return (
+            <>
+              <p className="text-[11px] text-zinc-500">{tr("Разложено: {0}. Измените значения или добавьте модель:", session.placed)}</p>
+              <Button className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("continue")} title={tr("Разложенное остаётся, новые детали ложатся в свободное место")}>
+                {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                {busy ? tr("Раскладка…") : label || tr("Продолжить с места остановки")}
+              </Button>
+              <Button variant="outline" className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("redo")} title={tr("Разложенное этой панелью убирается, всё раскладывается заново с текущими значениями")}>
+                {tr("Пересчитать всё заново")}
+              </Button>
+            </>
+          );
+        })()}
       </div>
     </div>
   );
