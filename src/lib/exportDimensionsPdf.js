@@ -8,6 +8,7 @@ import { computeFigureExport, pieceBounds } from "./figureExport";
 import { objectPolyline, objectMetrics, isCircleObject } from "./drawObjects";
 import { tr } from "@/lib/i18n";
 import { NOTE_FONT_DEFAULT, clampNoteFont, noteBlocks } from "./sheetNotes";
+import { deliverFile } from "./fileOut";
 
 const num = (v) => Number(v) || 0;
 
@@ -411,7 +412,7 @@ export async function exportDimensionsPdf(data, holes = [], splitOpts = null, fi
     tableY += 5;
   }
 
-  if (filename) pdf.save(filename);
+  if (filename) deliverFile(pdf.output("blob"), filename);
   return pdf;
 }
 
@@ -497,7 +498,7 @@ export async function exportDrawObjectsPdf(objects = [], filename = "datasheet.p
     if (tableY > pageH - 10) { pdf.addPage(); tableY = 20; }
   });
 
-  if (filename) pdf.save(filename);
+  if (filename) deliverFile(pdf.output("blob"), filename);
   return pdf;
 }
 
@@ -743,6 +744,6 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
     }
   }
 
-  if (filename) pdf.save(filename);
+  if (filename) deliverFile(pdf.output("blob"), filename);
   return pdf;
 }

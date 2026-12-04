@@ -7,6 +7,7 @@ import { getContours, roundedContourPoints } from "./dxfHoles";
 import { objectMetrics, isCircleObject } from "./drawObjects";
 import { tr } from "@/lib/i18n";
 import { noteBlocks } from "./sheetNotes";
+import { deliverFile } from "./fileOut";
 
 const num = (v) => Number(v) || 0;
 const r1 = (v) => Math.round(num(v) * 10) / 10;
@@ -141,7 +142,7 @@ export async function exportBookPdf(entries, { bookName = "", filename = "book.p
     pdf.text(`${i} / ${total}`, pdf.internal.pageSize.getWidth() - 10, pdf.internal.pageSize.getHeight() - 6, { align: "right" });
   }
   pdf.setTextColor(0);
-  pdf.save(filename);
+  deliverFile(pdf.output("blob"), filename);
 }
 
 // ---- Excel ----
@@ -234,5 +235,5 @@ export async function exportBookXlsx(entries, { bookName = "", filename = "book.
   };
   add(tr("Сводка"), summary);
   for (const s of sheets) add(s.name, s.rows);
-  XLSX.writeFile(wb, filename);
+  deliverFile(new Blob([XLSX.write(wb, { bookType: "xlsx", type: "array" })], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename);
 }

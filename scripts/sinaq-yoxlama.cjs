@@ -168,7 +168,7 @@ async function ui() {
   // Kitab PDF və Excel kimi ixrac olunur: «İxrac» menyusu → «Bütün kitab».
   const files = [];
   page.on('download', (d) => files.push(d));
-  await right.getByRole('button', { name: /^(İxrac|Экспорт)/ }).first().click();
+  await right.getByRole('button', { name: /^(İxrac|Экспорт|Yüklə|Скачать)/ }).first().click();
   await page.getByRole('button', { name: /Bütün kitab|Вся книга/ }).click();
   for (const n of ['PDF', 'Excel']) {
     const c = page.getByRole('checkbox', { name: n });

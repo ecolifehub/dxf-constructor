@@ -3,6 +3,7 @@
 import { COLOR_LAYER_PREFIX } from "./colorLayers";
 import { buildDrawDxf, buildDxf, buildDxfMulti } from "./exportDxf";
 import { CUT_TOOLS } from "./cutTools";
+import { deliverFile } from "./fileOut";
 
 const UNITS_PER_MM = 40;
 // Наибольшее отклонение хорды от кривой, мм.
@@ -248,14 +249,7 @@ export function buildPltDraw(objects, opts = {}) {
 
 export function savePltFile(content, filename = "datasheet.plt") {
   const blob = new Blob([content], { type: "application/octet-stream" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  deliverFile(blob, filename);
 }
 
 export function exportPlt(data, filename = "datasheet.plt", holes = [], splitOpts = null, opts = {}) {

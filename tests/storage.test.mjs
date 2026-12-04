@@ -169,3 +169,19 @@ test('e-poçt: pis ünvan, çox alıcı və qadağan fayl adı rədd edilir', as
   assert.equal((await call(api, 'POST', '/api/email/send', { to: Array.from({ length: 11 }, (_, i) => `u${i}@b.az`), subject: 's' })).status, 400);
   assert.equal((await call(api, 'POST', '/api/email/send', { to: ['a@b.az'], subject: 's', attachments: [{ filename: 'virus.exe', content: 'AA==' }] })).status, 400);
 });
+
+test('e-poçt: boş başlıq susmaya görə, xlsx/json əlavələr və sətir sonu', async () => {
+  const sent = [];
+  const api = createEmail({ RESEND_API_KEY: 'k', EMAIL_FROM: 'a@b.az' }, async (url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, status: 200 }; });
+  const res = await call(api, 'POST', '/api/email/send', {
+    to: ['a@b.az'],
+    subject: '   ',
+    text: 'bir\niki',
+    attachments: [{ filename: 'x.xlsx', content: 'AA==' }, { filename: 'k.dxfbook.json', content: 'AA==' }],
+  });
+  assert.equal(res.status, 200);
+  assert.equal(sent[0].subject, 'DXF Konstruktor');
+  assert.ok(sent[0].html.includes('white-space:pre-wrap'));
+  assert.ok(sent[0].text.startsWith('bir\niki'));
+  assert.equal(sent[0].attachments.length, 2);
+});

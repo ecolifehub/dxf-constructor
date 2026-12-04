@@ -10,6 +10,7 @@ import { cutTool, cutToolLayer, figureTool, getToolPrefs, hasFigureTools, orderC
 import { computeFigurePieces } from "./figurePieces";
 import { computeFigureExport } from "./figureExport";
 import { colorLayer, isMulticolor } from "./colorLayers";
+import { deliverFile } from "./fileOut";
 
 function transformPt(p, t) {
   if (!t) return { x: p.x, y: p.y };
@@ -487,14 +488,7 @@ export function getDxfBlob(data, holes = [], splitOpts = null) {
 
 export function exportDxf(data, filename = "datasheet.dxf", holes = [], splitOpts = null) {
   const blob = getDxfBlob(data, holes, splitOpts);
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  deliverFile(blob, filename);
 }
 
 function figureEntities(data, t, entities = "") {
@@ -656,14 +650,7 @@ export function buildDrawDxf(objects = [], { layers = {} } = {}) {
 
 export function exportDrawObjects(objects = [], filename = "datasheet.dxf", opts = {}) {
   const blob = new Blob([buildDrawDxf(objects, opts)], { type: "application/dxf" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  deliverFile(blob, filename);
 }
 
 // «DXF выбранной» и «Только детали» отдают активную фигуру, остальные виды — весь лист.
@@ -673,12 +660,5 @@ export function exportsAllFigures(viewMode, figureCount) {
 
 export function exportDxfMulti(figures, filename = "datasheet.dxf", activeHoles = [], activeIndex = 0) {
   const blob = new Blob([buildDxfMulti(figures, activeHoles, activeIndex)], { type: "application/dxf" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  deliverFile(blob, filename);
 }

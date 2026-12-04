@@ -1,6 +1,7 @@
 // Книга файлом: перенос между сайтами (тестовый → основной), резервная копия,
 // передача коллеге. Внутри — те же проекты листов, что хранятся в «Книгах».
 import { tr } from "@/lib/i18n";
+import { deliverFile } from "./fileOut";
 
 export const BOOK_FILE_FORMAT = "dxf-constructor/book";
 export const BOOK_FILE_EXT = ".dxfbook.json";
@@ -37,12 +38,5 @@ export function parseBookFile(text) {
 }
 
 export function downloadText(text, filename, type = "application/json") {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  deliverFile(new Blob([text], { type }), filename);
 }
