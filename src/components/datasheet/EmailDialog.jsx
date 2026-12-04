@@ -81,10 +81,7 @@ export default function EmailDialog({ open, onOpenChange, collect, formats = ["d
       .then((body) => setConfigured(Boolean(body?.configured)))
       .catch(() => setConfigured(false));
     base44.entities.EmailRecipient.list("-created_date", 200)
-      .then((list) => {
-        setSaved(list);
-        setSelected((prev) => new Set([...prev, ...list.map((r) => r.email)]));
-      })
+      .then((list) => setSaved(list)) // saxlanmış ünvanlar susmaya görə seçilmir: yalnız əl ilə
       .catch((e) => console.error(e));
   }, [open]);
 
