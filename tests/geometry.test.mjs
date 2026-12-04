@@ -1370,6 +1370,31 @@ test('deşiklər: kontur boyu sürüşmə və siçanla ayrıca deşiyin yerdəyi
   assert.deepEqual(changed, g.generateHoles(sq, g.holeParams({ ...es, holeCount: 9 })));
 });
 
+test('deşiklər: kontur boyu sürüşmə dərəcə ilə', () => {
+  const circ = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 0 };
+  const es = { addHoles: true, edgeOffset: 20, step: 50, diameter: 6, holeMode: 'count', holeCount: 8 };
+  const ang = (h) => (((Math.atan2(h.cy, h.cx) * 180) / Math.PI) % 360 + 360) % 360;
+  const a = g.generateHoles(circ, g.holeParams(es)).map(ang).sort((x, y) => x - y);
+  const b = g.generateHoles(circ, g.holeParams({ ...es, holeShift: 22.5, holeShiftUnit: 'deg' })).map(ang).sort((x, y) => x - y);
+  assert.equal(b.length, 8);
+  // Dairədə dəqiq bucaq: hər deşik 22,5° dönür.
+  for (const x of b) assert.ok(a.some((y) => Math.abs((((x - y - 22.5) % 360) + 540) % 360 - 180) < 1e-6));
+  // Kvadratda 90° = perimetrin dörddə biri (mm ilə eyni nəticə).
+  const sq = { construction_type: 'square', side_lengths: [400, 400, 400, 400], angles: [90, 90, 90, 90], filled: true };
+  const es2 = { addHoles: true, edgeOffset: 10, step: 70, diameter: 4 };
+  const deg = g.generateHoles(sq, g.holeParams({ ...es2, holeShift: 90, holeShiftUnit: 'deg' }));
+  const mm = g.generateHoles(sq, g.holeParams({ ...es2, holeShift: 380 }));
+  assert.equal(deg.length, mm.length);
+  const near = (h, set) => set.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < 1e-6);
+  assert.ok(deg.every((h) => near(h, mm)));
+  // Sıralarda da: shiftUnit 'deg'.
+  const p = g.holeParams({ ...es, holeRows: [{ edgeOffset: 60, mode: 'count', count: 4, diameter: 5, shift: 45, shiftUnit: 'deg' }] });
+  assert.equal(p.rows[0].shiftDeg, 45); assert.equal(p.rows[0].shift, 0);
+  const r2 = g.generateHoles(circ, p).filter((h) => h.row === 1).map(ang).sort((x, y) => x - y);
+  assert.equal(r2.length, 4);
+  assert.ok(r2.every((x) => Math.abs(((x - 45) % 90 + 90) % 90) < 1e-6 || Math.abs(((x - 45) % 90 + 90) % 90 - 90) < 1e-6));
+});
+
 test('deşiklər: künclərdə simmetrik və mərkəzdən', () => {
   const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
   const has = (hs, x, y) => hs.some((h) => Math.hypot(h.cx - x, h.cy - y) < 0.05);

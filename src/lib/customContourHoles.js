@@ -91,7 +91,8 @@ export function customContourHoles(contour, params) {
     const st = count > 0 ? (n > 0 ? perim / n : 0) : step;
     if (!(st > 0)) continue;
     // Сдвиг вдоль контура: начало ряда переносится, ряд идёт по кругу.
-    const shift = Number(params.shift) || 0;
+    // Сдвиг в градусах — доля периметра ряда (360° — полный обход).
+    const shift = (Number(params.shift) || 0) + ((Number(params.shiftDeg) || 0) / 360) * perim;
     // По количеству — первое отверстие по центру нижней стороны: ряд симметричен.
     const s0 = count > 0 ? bottomCenterS(ring) : st / 2;
     let distance = (((s0 + shift) % st) + st) % st, placed = 0;
