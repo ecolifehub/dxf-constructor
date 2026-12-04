@@ -1043,6 +1043,36 @@ export default function DatasheetConstructor() {
       notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
     }
   };
+  // «Сохранить» → «Выделенное в шаблон»: выделенные фигуры (в «Рисовании» —
+  // выделенные объекты, если их нет — весь рисунок) — новый готовый шаблон.
+  const selectionTemplate = () => {
+    if (drawMode) {
+      const pool = drawSelectedIds.length ? drawObjects.filter((o) => drawSelectedIds.includes(o.id)) : drawObjects;
+      const closed = pool.filter((o) => !o.hidden && (o.closed || o.ellipse));
+      if (!closed.length) throw new Error(tr("Нет замкнутых контуров для шаблона. Замкните их («Замкнуть и сгладить»)."));
+      return { dxf: buildDrawDxf(closed), name: closed.length === 1 && closed[0].name ? closed[0].name : sheets.find((x) => x.id === currentSheetId)?.name };
+    }
+    const figs = isEmptyProject ? [] : selectedFigureIndices.map((i) => figures[i]).filter(Boolean);
+    if (!figs.length) throw new Error(tr("Выделите фигуры, которые нужно сохранить в шаблон."));
+    // Контуры фигур в координатах листа (с поворотом и сдвигом), дуги — дугами.
+    const closed = figureLinkObjects(figs).filter((o) => !o.hidden && (o.closed || o.ellipse));
+    if (!closed.length) throw new Error(tr("У выделенных фигур нет замкнутых контуров."));
+    const one = figs.length === 1 ? (figs[0].data.model || figs[0].data.name) : "";
+    return { dxf: buildDrawDxf(closed), name: one || sheets.find((x) => x.id === currentSheetId)?.name };
+  };
+  const saveSelectionTemplate = async () => {
+    let made;
+    try { made = selectionTemplate(); } catch (e) { notify(e.message || String(e), "error"); return; }
+    const name = await promptDialog({ title: tr("Выделенное — в шаблон"), description: tr("Название шаблона — так он будет виден в «Готовых шаблонах»."), defaultValue: made.name || tr("Шаблон"), confirmText: tr("Сохранить") });
+    if (!name || !name.trim()) return;
+    try {
+      await base44.entities.DxfTemplate.create(templateRecord(made.dxf, name.trim()));
+      await loadDxfTemplates();
+      notify(tr("Шаблон «{0}» сохранён в «Готовые шаблоны».", name.trim()), "success");
+    } catch (e) {
+      notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
+    }
+  };
   // Изменить форму шаблона: он открывается на новой вкладке в «Рисовании»,
   // сверху — «Сохранить шаблон» / «Отмена».
   const [templateEdit, setTemplateEdit] = useState(null);
@@ -3712,10 +3742,25 @@ export default function DatasheetConstructor() {
               : autoState.status === "saved" ? <><CheckCircle2 className="h-3 w-3 text-emerald-600" />{tr("Сохранено")}</>
               : <><CheckCircle2 className="h-3 w-3" />{tr("Автосохранение")}</>}
           </span>
-          <Button onClick={handleSave} disabled={saving} className="gap-1.5">
-            <Save className="w-4 h-4" />
-            {saving ? tr("Сохранение…") : tr("Сохранить")}
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button disabled={saving} className="gap-1.5" title={tr("Сохранить книгу или выделенные фигуры в шаблон")}>
+                <Save className="w-4 h-4" />
+                {saving ? tr("Сохранение…") : tr("Сохранить")}
+                <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-72">
+              <DropdownMenuItem onSelect={handleSave} className="flex-col items-start gap-0">
+                <span className="font-medium">{tr("Книгу")}</span>
+                <span className="text-[11px] text-zinc-500">{tr("Вся книга со всеми листами — в «Книги»")}</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={saveSelectionTemplate} className="flex-col items-start gap-0">
+                <span className="font-medium">{tr("Выделенное — в шаблон")}</span>
+                <span className="text-[11px] text-zinc-500">{drawMode ? tr("Выделенные контуры рисунка (нет выделения — весь рисунок) — в «Готовые шаблоны»") : tr("Выделенные фигуры (Ctrl+клик, рамка) — в «Готовые шаблоны»")}</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           <div className="h-6 w-px bg-zinc-200 mx-1" />
           {languageSwitch}
