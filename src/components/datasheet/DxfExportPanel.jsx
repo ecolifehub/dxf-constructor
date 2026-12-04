@@ -6,9 +6,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Trash2, Scissors, Move, Undo2, Redo2, Copy, MousePointer } from "lucide-react";
 import HoleSettings from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
+import { collectFiles } from "@/lib/fileOut";
 import { getPreviewData, generateHoles, holeParams, baseHoles, holeEditsKey } from "@/lib/dxfHoles";
 import SplitLineButtons from "./SplitLineButtons";
-import EmailSendPanel from "./EmailSendPanel";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap, cutLinesKey } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
 import { tr } from "@/lib/i18n";
@@ -1009,6 +1009,8 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         onPltPensChange={(v) => set({ pltPens: v })}
         disabled={split && splittable && cutLines.length > 0 && selectedPieces.length === 0}
         onExport={({ scope, formats }) => (scope === "book" ? onExportBook?.(formats) : handleExport(formats))}
+        collect={({ scope, formats }) => collectFiles(async () => (scope === "book" ? onExportBook?.(formats) : handleExport(formats)))}
+        modelName={data.model}
       />
 
       <div className="flex items-center gap-1">
@@ -1535,7 +1537,6 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         )}
       </div>
 
-      <EmailSendPanel data={data} holes={exportHoles} splitOpts={exportSplitOpts} />
     </div>
   );
 }

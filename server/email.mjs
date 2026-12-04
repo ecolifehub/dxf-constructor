@@ -3,9 +3,9 @@
 // Qurulmayıbsa status "configured: false" qaytarır və interfeys göndərişi bağlayır.
 
 const MAX_RECIPIENTS = 10;
-const MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 const EMAIL = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[A-Za-z]{2,}$/;
-const FILE = /^[^\\/:*?"<>|\u0000-\u001f]{1,120}\.(pdf|dxf|plt)$/i;
+const FILE = /^[^\\/:*?"<>|\u0000-\u001f]{1,120}\.(pdf|dxf|plt|xlsx|json)$/i;
 
 const json = (status, body) => new Response(JSON.stringify(body), {
   status,
@@ -20,8 +20,8 @@ export function createEmail(env = {}, fetchImpl = fetch) {
   async function send(input, user) {
     const to = Array.isArray(input?.to) ? [...new Set(input.to.map((e) => String(e).trim()))] : [];
     if (!to.length || to.length > MAX_RECIPIENTS || !to.every((e) => EMAIL.test(e))) return json(400, { error: 'bad_recipients' });
-    const subject = String(input.subject || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
-    if (!subject) return json(400, { error: 'bad_subject' });
+    // Boş başlıq — susmaya görə (interfeys adətən özü doldurur).
+    const subject = String(input.subject || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200) || 'DXF Konstruktor';
     const files = Array.isArray(input.attachments) ? input.attachments : [];
     let size = 0;
     for (const f of files) {
@@ -30,7 +30,9 @@ export function createEmail(env = {}, fetchImpl = fetch) {
     }
     if (size > MAX_ATTACHMENT_BYTES) return json(413, { error: 'too_large' });
     const note = String(input.text || '').slice(0, 2000);
-    const html = `<p>${escapeHtml(note || subject)}</p><p style="color:#666">DXF Konstruktor · ${escapeHtml(user.username)}</p>`;
+    const body = note || subject;
+    const html = `<p style="white-space:pre-wrap">${escapeHtml(body)}</p><p style="color:#666">DXF Konstruktor · ${escapeHtml(user.username)}</p>`;
+    const text = `${body}\n\nDXF Konstruktor · ${user.username}`;
 
     const results = [];
     // Hər ünvana ayrıca məktub: alıcılar bir-birinin ünvanını görmür.
@@ -38,7 +40,7 @@ export function createEmail(env = {}, fetchImpl = fetch) {
       const res = await fetchImpl('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: env.EMAIL_FROM, to: [address], subject, html, attachments: files.map((f) => ({ filename: f.filename, content: f.content })) }),
+        body: JSON.stringify({ from: env.EMAIL_FROM, to: [address], subject, html, text, attachments: files.map((f) => ({ filename: f.filename, content: f.content })) }),
       });
       if (!res.ok) console.error(`E-poçt göndərilmədi: ${res.status}`);
       results.push({ to: address, ok: res.ok });

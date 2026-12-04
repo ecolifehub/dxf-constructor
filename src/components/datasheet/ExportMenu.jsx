@@ -1,10 +1,11 @@
 import React, { useState } from "react";
-import { ChevronDown, Download } from "lucide-react";
+import { ChevronDown, Download, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { tr } from "@/lib/i18n";
+import EmailDialog from "./EmailDialog";
 
 const LABELS = { dxf: "DXF", plt: "PLT", pdf: "PDF", xlsx: "Excel", book: tr("Файл книги") };
 // Книгу можно выгрузить в PDF, Excel и файлом книги (перенос на другой сайт,
@@ -17,8 +18,9 @@ const validChoice = (v) => v && typeof v === "object" && (v.scope === "sheet" ||
 // Меню экспорта: что выгружать (лист или вся книга) и в каких форматах.
 // formats — форматы, доступные для листа; выбор запоминается в браузере.
 // inline — без всплывающего окна: галочки и «Скачать» прямо на месте (телефон).
-export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheets = 0, pltPens, onPltPensChange, disabled, onExport, inline = false }) {
+export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheets = 0, pltPens, onPltPensChange, disabled, onExport, inline = false, collect, modelName = "" }) {
   const [open, setOpen] = useState(false);
+  const [mailOpen, setMailOpen] = useState(false);
   const [choice, setChoice] = useStoredState("dxf.exportChoice", DEFAULT_CHOICE, validChoice);
   const scope = bookSheets > 0 ? choice.scope : "sheet";
   const allowed = (f) => formats.includes(f) && (scope === "sheet" ? !BOOK_ONLY.includes(f) : BOOK_FORMATS.includes(f));
@@ -91,19 +93,40 @@ export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheet
         </Button>
     </>
   );
-  if (inline) return <div className={`space-y-4 ${disabled ? "pointer-events-none opacity-50" : ""}`}>{body}</div>;
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button className="w-full gap-1.5" disabled={disabled}>
-          {tr("Экспорт")}
-          <span className="truncate text-[11px] font-normal opacity-70">{picked.map((f) => LABELS[f]).join(" + ")}</span>
-          <ChevronDown className="h-3.5 w-3.5" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-64 space-y-3 p-3">
+  // Почта — отдельное действие: окно с форматами, адресами, темой, текстом и предпросмотром.
+  const mail = collect && (
+    <>
+      <Button type="button" variant="outline" className="gap-1.5" disabled={disabled} onClick={() => setMailOpen(true)} title={tr("Отправить на почту")}>
+        <Mail className="h-4 w-4" />
+        {tr("Почта")}
+      </Button>
+      {mailOpen && <EmailDialog open={mailOpen} onOpenChange={setMailOpen} collect={collect} formats={formats} bookSheets={bookSheets} modelName={modelName} />}
+    </>
+  );
+  if (inline) {
+    return (
+      <div className={`space-y-4 ${disabled ? "pointer-events-none opacity-50" : ""}`}>
         {body}
-      </PopoverContent>
-    </Popover>
+        {mail && <div className="flex [&>button]:w-full">{mail}</div>}
+      </div>
+    );
+  }
+  return (
+    <div className="flex gap-1.5">
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button className="min-w-0 flex-1 gap-1.5" disabled={disabled}>
+            <Download className="h-4 w-4 shrink-0" />
+            {tr("Скачать")}
+            <span className="truncate text-[11px] font-normal opacity-70">{picked.map((f) => LABELS[f]).join(" + ")}</span>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-64 space-y-3 p-3">
+          {body}
+        </PopoverContent>
+      </Popover>
+      {mail}
+    </div>
   );
 }

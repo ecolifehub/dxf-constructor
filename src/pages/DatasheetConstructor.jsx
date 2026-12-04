@@ -19,6 +19,7 @@ import { insertAt, loadStashed, stashImages, takeStashed } from "@/lib/imageStas
 import { DXF_TEMPLATE_LIMIT, builtinDxfTemplates, readTemplateDxf, templateFigureData } from "@/lib/dxfTemplates";
 import { buildPltDraw, exportPlt, exportPltMulti, savePltFile } from "@/lib/exportPlt";
 import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } from "@/lib/exportDimensionsPdf";
+import { collectFiles } from "@/lib/fileOut";
 import ExportMenu from "@/components/datasheet/ExportMenu";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
 import { createReverseContour } from '@/lib/reverseContour';
@@ -3469,7 +3470,7 @@ export default function DatasheetConstructor() {
                       ? tr("Замкнутых областей в рисунке: {0} — столько фигур будет в модели.", drawRegionCount)
                       : tr("В рисунке нет замкнутых областей.")}
                   </p>
-                  <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
+                  <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} collect={(req) => collectFiles(() => handleDrawExport(req))} modelName={data.model} />
                 </div>
                 <div className="border-t border-zinc-200 pt-3">
                   <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
@@ -3566,6 +3567,12 @@ export default function DatasheetConstructor() {
               else if (req.scope === "book") await handleExportBook(req.formats);
               else await handleConfirmExport(exportReadyRef.current.holes, exportReadyRef.current.splitOpts, req.formats);
             }}
+            collect={(req) => collectFiles(async () => {
+              if (drawMode) await handleDrawExport(req);
+              else if (req.scope === "book") await handleExportBook(req.formats);
+              else await handleConfirmExport(exportReadyRef.current.holes, exportReadyRef.current.splitOpts, req.formats);
+            })}
+            modelName={data.model}
           />
           <p className="mt-3 text-[11px] leading-snug text-zinc-500">
             {drawMode ? tr("В файл уходят все видимые контуры и отрезки как независимые объекты.") : tr("Выгружается текущий вид листа: фигуры, отверстия и деление на части.")}
@@ -4032,7 +4039,7 @@ export default function DatasheetConstructor() {
                     : tr("В рисунке нет замкнутых областей.")}
                 </p>
                 <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground pt-1">{tr("Экспорт всего видимого")}</div>
-                <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} />
+                <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} collect={(req) => collectFiles(() => handleDrawExport(req))} modelName={data.model} />
                 <p className="text-[11px] leading-tight text-zinc-500">
                   {tr("В файл уходят все видимые контуры и отрезки как независимые объекты.")}
                 </p>
