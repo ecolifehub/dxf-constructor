@@ -48,11 +48,29 @@ function dropSeamWalls(geo, seams) {
 // Плоская деталь → three.js: x вправо, толщина вверх (Y), y развёртки — вглубь (−Z).
 const toScene = (q) => new THREE.Vector3(q.x, q.z, -q.y);
 
+// 2D-виды (чертёж): направление взгляда (откуда смотрим, в координатах сцены:
+// Y — вверх, Z — к зрителю «спереди»), вектор «вверх», оси габарита.
+// Сетка 4×2; восьмая клетка — общий габарит.
+const ORTHO_VIEWS = [
+  { key: "front", label: "Спереди", dir: [0, 0, 1], up: [0, 1, 0], axes: ["x", "y"] },
+  { key: "back", label: "Сзади", dir: [0, 0, -1], up: [0, 1, 0], axes: ["x", "y"] },
+  { key: "left", label: "Слева", dir: [-1, 0, 0], up: [0, 1, 0], axes: ["z", "y"] },
+  { key: "right", label: "Справа", dir: [1, 0, 0], up: [0, 1, 0], axes: ["z", "y"] },
+  { key: "top", label: "Сверху", dir: [0, 1, 0], up: [0, 0, -1], axes: ["x", "z"] },
+  { key: "bottom", label: "Снизу", dir: [0, -1, 0], up: [0, 0, -1], axes: ["x", "z"] },
+  { key: "iso", label: "Изометрия", dir: [1, 0.82, 1], up: [0, 1, 0], iso: true },
+];
+const VIEW_COLS = 4, VIEW_ROWS = 2;
+const fmtMm = (v) => String(Math.round(v * 10) / 10).replace(".", ",");
+
 function FoldPreview({ model, progress, color }) {
   const ref = useRef(null);
   const sceneRef = useRef(null);
   const viewRef = useRef(null);
   const [full, setFull] = useState(false);
+  const [views, setViews] = useState(false);
+  const viewsRef = useRef(false);
+  const [dims, setDims] = useState(null);
   useEffect(() => {
     const onChange = () => {
       const on = document.fullscreenElement === ref.current;
@@ -84,6 +102,11 @@ function FoldPreview({ model, progress, color }) {
     const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.15, side: THREE.DoubleSide });
     const baseMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.72), roughness: 0.5, metalness: 0.15, side: THREE.DoubleSide });
     const edgeMat = new THREE.LineBasicMaterial({ color: 0x1e293b });
+    // Для 2D-видов: белые грани (закрывают невидимые рёбра) и чёрные линии.
+    const paperMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    const inkMat = new THREE.LineBasicMaterial({ color: 0x0f172a });
+    const hiddenMat = new THREE.LineBasicMaterial({ color: 0xb6c0cf, depthFunc: THREE.GreaterDepth, depthWrite: false });
+    const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 1e7);
     const t = model.mat?.t || 1;
     // Грань → полоски по зонам гиба → одна геометрия; вершины гнутся на каждом шаге.
     const items = [];
@@ -111,7 +134,7 @@ function FoldPreview({ model, progress, color }) {
       const mesh = new THREE.Mesh(geo, i === model.base ? baseMat : mat);
       const edges = new THREE.LineSegments(new THREE.BufferGeometry(), edgeMat);
       scene.add(mesh, edges);
-      items.push({ face: f, geo, flat, edges });
+      items.push({ face: f, geo, flat, edges, mesh, mat: mesh.material });
     });
     const st = { scene, camera, renderer, items, mount, place: () => {} };
     sceneRef.current = st;
@@ -120,7 +143,80 @@ function FoldPreview({ model, progress, color }) {
     const size = Math.max(fb.maxX - fb.minX, fb.maxY - fb.minY, fb.maxZ - fb.minZ, 1);
     const home = { yaw: -0.6, pitch: 0.55, dist: size * 1.9, tx: c.x, ty: c.y, tz: c.z };
     const view = (viewRef.current && Math.abs(viewRef.current.size - size) < 1e-6) ? viewRef.current : (viewRef.current = { ...home, size });
+    const bg = scene.background;
+    // 2D-виды: ортогональные проекции в одном масштабе (изометрия — своём).
+    const placeViews = () => {
+      const cw = mount.clientWidth, ch = mount.clientHeight;
+      if (!cw || !ch) return;
+      const box = new THREE.Box3();
+      for (const it of items) { it.geo.computeBoundingBox(); box.union(it.geo.boundingBox); }
+      if (box.isEmpty()) return;
+      const size3 = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
+      const cellW = cw / VIEW_COLS, cellH = ch / VIEW_ROWS;
+      const ext = (v) => {
+        if (v.iso) return null;
+        return [size3[v.axes[0]], size3[v.axes[1]]];
+      };
+      let scale = Infinity;
+      for (const v of ORTHO_VIEWS) { const e = ext(v); if (e) scale = Math.min(scale, (cellW * 0.8) / Math.max(e[0], 1e-6), (cellH * 0.62) / Math.max(e[1], 1e-6)); }
+      const far = size3.length() * 4 + 10;
+      for (const it of items) { it.mesh.material = paperMat; it.edges.material = inkMat; }
+      scene.background = null; // фон — clearColor (белый), иначе второй проход стирает первый
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, cw, ch);
+      renderer.setClearColor(0xffffff, 1);
+      renderer.clear();
+      renderer.setScissorTest(true);
+      ORTHO_VIEWS.forEach((v, k) => {
+        const col = k % VIEW_COLS, row = Math.floor(k / VIEW_COLS);
+        const x = col * cellW, y = ch - (row + 1) * cellH;
+        const dir = new THREE.Vector3(...v.dir).normalize();
+        let sc = scale;
+        if (v.iso) {
+          // Габарит в плоскости экрана изометрии — по 8 углам коробки.
+          const up = new THREE.Vector3(...v.up), right = new THREE.Vector3().crossVectors(up, dir).normalize(), up2 = new THREE.Vector3().crossVectors(dir, right);
+          let w = 0, h = 0;
+          for (let i = 0; i < 8; i++) {
+            const p = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(center);
+            w = Math.max(w, Math.abs(p.dot(right))); h = Math.max(h, Math.abs(p.dot(up2)));
+          }
+          sc = Math.min((cellW * 0.42) / Math.max(w, 1e-6), (cellH * 0.34) / Math.max(h, 1e-6));
+        }
+        const hw = cellW / 2 / sc, hh = cellH / 2 / sc;
+        // Изображение чуть выше середины клетки: внизу подпись.
+        const shift = (cellH * 0.06) / sc;
+        ortho.left = -hw; ortho.right = hw; ortho.top = hh - shift; ortho.bottom = -hh - shift;
+        ortho.near = 0.1; ortho.far = far * 2;
+        ortho.position.copy(center).addScaledVector(dir, far);
+        ortho.up.set(...v.up);
+        ortho.lookAt(center);
+        ortho.updateProjectionMatrix();
+        renderer.setViewport(x, y, cellW, cellH);
+        renderer.setScissor(x, y, cellW, cellH);
+        // Видимое (белый металл + чёрные рёбра), затем невидимые рёбра —
+        // светлые, только там, где они за металлом (GreaterDepth).
+        renderer.render(scene, ortho);
+        renderer.autoClear = false;
+        for (const it of items) { it.mesh.visible = false; it.edges.material = hiddenMat; }
+        renderer.render(scene, ortho);
+        // Видимые рёбра ещё раз поверх: у тонкого листа скрытое ребро
+        // (внутренняя грань) лежит в тех же пикселях.
+        for (const it of items) it.edges.material = inkMat;
+        renderer.render(scene, ortho);
+        for (const it of items) it.mesh.visible = true;
+        renderer.autoClear = true;
+      });
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, cw, ch);
+      for (const it of items) { it.mesh.material = it.mat; it.edges.material = edgeMat; }
+      scene.background = bg;
+      const next = ORTHO_VIEWS.map((v) => (v.iso ? null : `${fmtMm(size3[v.axes[0]])} × ${fmtMm(size3[v.axes[1]])}`));
+      next.push(`${fmtMm(size3.x)} × ${fmtMm(size3.z)} × ${fmtMm(size3.y)}`);
+      const key = next.join("|");
+      if (st.dimsKey !== key) { st.dimsKey = key; setDims(next); }
+    };
     const place = () => {
+      if (viewsRef.current) { placeViews(); return; }
       const { yaw, pitch, dist, tx, ty, tz } = view;
       camera.position.set(tx + dist * Math.sin(yaw) * Math.cos(pitch), ty + dist * Math.sin(pitch), tz + dist * Math.cos(yaw) * Math.cos(pitch));
       camera.lookAt(tx, ty, tz);
@@ -139,7 +235,7 @@ function FoldPreview({ model, progress, color }) {
     ro.observe(mount);
     let drag = null;
     const el = renderer.domElement;
-    const down = (e) => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; el.setPointerCapture(e.pointerId); };
+    const down = (e) => { if (viewsRef.current) return; drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; el.setPointerCapture(e.pointerId); };
     const move = (e) => {
       if (!drag) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -156,7 +252,7 @@ function FoldPreview({ model, progress, color }) {
       place();
     };
     const up = () => { drag = null; };
-    const wheel = (e) => { e.preventDefault(); view.dist = Math.min(size * 200, Math.max(size * 0.005, view.dist * (e.deltaY > 0 ? 1.12 : 0.89))); place(); };
+    const wheel = (e) => { if (viewsRef.current) return; e.preventDefault(); view.dist = Math.min(size * 200, Math.max(size * 0.005, view.dist * (e.deltaY > 0 ? 1.12 : 0.89))); place(); };
     const menu = (e) => e.preventDefault();
     const reset = () => { Object.assign(view, home); place(); };
     el.addEventListener("dblclick", reset);
@@ -169,7 +265,7 @@ function FoldPreview({ model, progress, color }) {
       ro.disconnect();
       renderer.dispose();
       scene.traverse((o) => o.geometry?.dispose());
-      [mat, baseMat, edgeMat].forEach((m) => m.dispose());
+      [mat, baseMat, edgeMat, paperMat, inkMat, hiddenMat].forEach((m) => m.dispose());
       mount.removeChild(el);
       sceneRef.current = null;
     };
@@ -193,18 +289,45 @@ function FoldPreview({ model, progress, color }) {
     }
     st.place();
   }, [model, color, progress]);
+  const showViews = (on) => {
+    viewsRef.current = on;
+    setViews(on);
+    sceneRef.current?.place();
+  };
   const toggleFull = () => {
     if (document.fullscreenElement) document.exitFullscreen?.();
     else ref.current?.requestFullscreen?.();
   };
   return (
-    <div ref={ref} className="relative h-[260px] w-full cursor-grab overflow-hidden rounded-md border border-zinc-200 bg-[#f1f4f9] sm:h-[400px] [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:rounded-none">
+    <div ref={ref} className={`relative h-[260px] w-full overflow-hidden ${views ? "cursor-default" : "cursor-grab"} rounded-md border border-zinc-200 bg-[#f1f4f9] sm:h-[400px] [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:rounded-none`}>
       {document.fullscreenEnabled !== false && (
         <button type="button" onClick={toggleFull} title={full ? tr("Выйти из полного экрана (Esc)") : tr("На весь экран")} className="absolute right-2 top-2 z-10 rounded-md border border-zinc-200 bg-white/90 p-1.5 text-zinc-600 hover:text-zinc-900">
           {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
         </button>
       )}
-      <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-white/80 px-2 py-0.5 text-[10px] text-zinc-500">{tr("Вращать · ПКМ/Shift — сдвиг · колесо — масштаб · 2×клик — сброс")}</div>
+      <div className="absolute left-2 top-2 z-10 flex overflow-hidden rounded-md border border-zinc-300 bg-white/90 text-[11px]">
+        {[[false, "3D"], [true, "Виды 2D"]].map(([on, label]) => (
+          <button
+            key={label} type="button" onClick={() => showViews(on)}
+            title={on ? tr("Проекции со всех сторон в одном масштабе — проверить, правильно ли согнуто") : tr("Вращаемая 3D-модель")}
+            className={`px-2 py-0.5 ${views === on ? "bg-zinc-900 text-white" : "text-zinc-700 hover:bg-zinc-100"}`}
+          >{tr(label)}</button>
+        ))}
+      </div>
+      {views ? (
+        <div className="pointer-events-none absolute inset-0 z-[5] grid" style={{ gridTemplateColumns: `repeat(${VIEW_COLS}, 1fr)`, gridTemplateRows: `repeat(${VIEW_ROWS}, 1fr)` }}>
+          {[...ORTHO_VIEWS, { key: "total", label: "Габарит" }].map((v, k) => (
+            <div key={v.key} className="relative border-b border-r border-zinc-200">
+              <div className={`absolute inset-x-0 bottom-1 text-center text-[10px] leading-tight text-zinc-600 ${v.key === "total" ? "top-1/2 -translate-y-1/2 bottom-auto" : ""}`}>
+                <div className="font-medium">{tr(v.label)}</div>
+                {dims?.[k] && <div className="tabular-nums text-zinc-500">{dims[k]} {tr("мм")}</div>}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-white/80 px-2 py-0.5 text-[10px] text-zinc-500">{tr("Вращать · ПКМ/Shift — сдвиг · колесо — масштаб · 2×клик — сброс")}</div>
+      )}
     </div>
   );
 }

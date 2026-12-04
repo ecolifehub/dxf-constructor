@@ -42,6 +42,7 @@ await build({
       export * as closeSmooth from '@/lib/drawCloseSmooth';
       export * as dedupe from '@/lib/drawDedupe';
       export * as nest from '@/lib/autoNest';
+      export * as bridges from '@/lib/bridges';
       export { modelNestJob, nestCapacities, applyBridgeFlags } from '@/lib/nestFill';
       export * as link from '@/lib/dxfLink';
       export * as info from '@/lib/objectInfo';
@@ -1035,7 +1036,7 @@ test('doldurma: analitika — boş yerə daha nə qədər sığar', () => {
   assert.deepEqual(g.nestCapacities([a, b, t], { a: 'source' }, {}, 0, ['a']), {});
 });
 
-test('körpücük rejimləri: düzülənlər / işarələnənlər / hamısı + əsas', () => {
+test('körpücük rejimləri: düzülənlər / işarələnənlər / hamısı', () => {
   const t = { id: 't', exportState: {} }, a = { id: 'a', exportState: {} }, b = { id: 'b', exportState: {} };
   const ca = { id: 'ca', nestingGroup: 'g', nestSourceId: 'a', exportState: {} }, cb = { id: 'cb', nestingGroup: 'g', nestSourceId: 'b', exportState: {} };
   const figs = [t, a, b, ca, cb];
@@ -1044,11 +1045,42 @@ test('körpücük rejimləri: düzülənlər / işarələnənlər / hamısı + �
   assert.deepEqual(on(g.applyBridgeFlags(figs, { ...base, mode: 'nest' })), ['ca', 'cb']);
   assert.deepEqual(on(g.applyBridgeFlags(figs, { ...base, mode: 'selected', items: { b: true } })), ['cb']);
   const all = g.applyBridgeFlags(figs, { ...base, mode: 'all' });
-  assert.deepEqual(on(all), ['t*', 'a', 'b', 'ca', 'cb']);
+  assert.deepEqual(on(all), ['a', 'b', 'ca', 'cb'], 'əsas körpücüksüz');
   // Rejim dəyişəndə panelin qoyduqları silinir, əl ilə qoyulan qalır.
   const manual = all.map((f) => (f.id === 'a' ? { ...f, exportState: { bridges: { count: 1, width: 1 } } } : f));
   assert.deepEqual(on(g.applyBridgeFlags(manual, { ...base, mode: 'nest' })), ['a', 'ca', 'cb']);
   assert.deepEqual(on(g.applyBridgeFlags(all, { ...base, count: 0, mode: 'all' })), []);
+});
+
+test('körpücük: «Все + рамка» — detalların ətrafında zazor qədər çərçivə', () => {
+  const t = rectFigure('t', 1000, 600), a = rectFigure('a', 100, 50, 3000, 0);
+  const c1 = { ...rectFigure('c1', 100, 50, -200, 0), nestingGroup: 'g', nestSourceId: 'a', color: '#ef4444' };
+  const c2 = { ...rectFigure('c2', 100, 50, 100, 100), nestingGroup: 'g', nestSourceId: 'a' };
+  let seq = 0;
+  const opts = { count: 1, width: 0.5, gap: 2, mode: 'all', targetIds: ['t'], makeFrame: (data) => ({ id: 'F' + (++seq), data, transform: {}, exportState: {} }) };
+  const res = g.applyBridgeFlags([t, a, c1, c2], opts);
+  const frame = res.find((f) => f.nestFrame);
+  assert.ok(frame && res[0] === frame, 'çərçivə ilk');
+  assert.equal(frame.exportState.bridges.frame, true);
+  assert.equal(frame.color, '#ef4444');
+  // Габарит деталей: x −250…150, y −25…125 → +2 мм с каждой стороны.
+  const xs = frame.data.custom_contour.polygons[0].outer.map((p) => p.x + frame.transform.offsetX);
+  const ys = frame.data.custom_contour.polygons[0].outer.map((p) => p.y + frame.transform.offsetY);
+  assert.deepEqual([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)], [-252, 152, -27, 127]);
+  // Kənardakı model (a) və əsas daxil deyil.
+  assert.deepEqual(res.filter((f) => f.exportState?.bridges && !f.nestFrame).map((f) => f.id), ['c1', 'c2']);
+  // Təkrar: eyni çərçivə yenilənir, yenisi yaranmır; rejim dəyişəndə silinir.
+  const again = g.applyBridgeFlags(res, opts);
+  assert.equal(again.filter((f) => f.nestFrame).length, 1);
+  assert.equal(seq, 1);
+  assert.equal(g.applyBridgeFlags(res, { ...opts, mode: 'nest' }).filter((f) => f.nestFrame).length, 0);
+  // Çərçivə doldurmada maneə deyil.
+  const job = g.modelNestJob([...res, { ...rectFigure('s', 50, 50, 3000, 500) }], { s: 'source', t: 'target' }, { s: 5 }, 2);
+  assert.equal(job.results.length, 5);
+  // Körpücüklər: hər detal çərçivəyə bağlanır.
+  const net = g.bridges.computeBridges(res);
+  const fi = res.indexOf(frame);
+  assert.ok(net.list.some((b) => b.ia === fi || b.ib === fi), 'çərçivəyə körpücük');
 });
 
 test('doldurma: boşluqsuz — növbə ilə ikinci partiya əvvəlkilərə sıxılır, eyni sayda kompakt variant', () => {

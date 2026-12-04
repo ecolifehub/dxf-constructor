@@ -44,7 +44,8 @@ function nestBases(figures, targets, plane) {
 // Модель: фигуры. roles { id: "source" | "target" }, counts { id: n }.
 // plane — рабочая плоскость (если «Куда» не выбрано).
 // → { results: [{ sourceId, targetId, transform }], counts }
-export function modelNestJob(figures, roles, counts, gap, plane = null) {
+export function modelNestJob(allFigures, roles, counts, gap, plane = null) {
+  const figures = allFigures.filter((f) => !f.nestFrame);
   const sources = figures.filter((f) => roles[f.id] === "source");
   const targets = figures.filter((f) => roles[f.id] === "target");
   // Деталь раскладывается в своём повороте (как она лежит на листе),
@@ -70,7 +71,8 @@ const turn = (p, deg) => { const a = (deg * Math.PI) / 180, c = Math.cos(a), sn 
 // место основ, если сначала разложить остальные «Что» с заданным количеством.
 // ids — для каких фигур считать; counts — числа (пусто — без ограничения).
 // → { id: n } (null — не удалось посчитать).
-export function nestCapacities(figures, roles, counts, gap, ids, plane = null) {
+export function nestCapacities(allFigures, roles, counts, gap, ids, plane = null) {
+  const figures = allFigures.filter((f) => !f.nestFrame);
   const targets = figures.filter((f) => roles[f.id] === "target");
   const regionsOf = (f) => figureRegions({ ...f, transform: { offsetX: 0, offsetY: 0, angle: Number(f.transform?.angle) || 0 } });
   const bases0 = nestBases(figures, targets, plane);
@@ -140,14 +142,39 @@ export const figureCenter = (f) => materialPoint(figureRegions(f));
 // mode "nest" — все разложенные детали; "selected" — разложенные копии
 // отмеченных в таблице деталей (items[id]); "all" — все фигуры листа, основы
 // («Куда», targetIds) держат детали за свои контуры (frame).
-export function applyBridgeFlags(figures, { count, width, gap, mode = "nest", items = {}, targetIds = [] }) {
+// Рамка вокруг деталей (режим «Все + рамка»): прямоугольный контур с
+// отступом gap от габарита деталей, детали крепятся к нему перемычками.
+export function frameData(parts, gap) {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const f of parts) {
+    let regions = [];
+    try { regions = figureRegions(f); } catch { /* пропуск */ }
+    for (const r of regions) for (const p of r.outer) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); }
+  }
+  if (!(maxX > minX && maxY > minY)) return null;
+  const w = maxX - minX + 2 * gap, h = maxY - minY + 2 * gap;
+  const r6 = (v) => Math.round(v * 1e6) / 1e6;
+  return {
+    data: {
+      construction_type: "custom", filled: true,
+      custom_contour: { polygons: [{ outer: [{ x: r6(-w / 2), y: r6(-h / 2) }, { x: r6(w / 2), y: r6(-h / 2) }, { x: r6(w / 2), y: r6(h / 2) }, { x: r6(-w / 2), y: r6(h / 2) }], holes: [] }] },
+    },
+    transform: { offsetX: r6((minX + maxX) / 2), offsetY: r6((minY + maxY) / 2), angle: 0 },
+  };
+}
+
+// Перемычки от панели «Заполнить» (auto: true) — ставятся и снимаются
+// только у фигур, которые она пометила. mode: "nest" — разложенные копии,
+// "selected" — копии отмеченных деталей (items { sourceId: true }),
+// "all" — все фигуры (кроме основ «Куда») + рамка вокруг них
+// (makeFrame(data) → новая фигура; без неё рамка не создаётся).
+export function applyBridgeFlags(figures, { count, width, gap, mode = "nest", items = {}, targetIds = [], makeFrame = null }) {
   const on = count > 0 && width > 0 && gap > 0;
-  return figures.map((f) => {
-    const isCopy = !!f.nestingGroup;
-    const want = on && (mode === "all" || (mode === "selected" ? isCopy && !!items[f.nestSourceId] : isCopy));
+  const targets = new Set(targetIds.map(String));
+  const flag = (f, want, frame = false) => {
     const cur = f.exportState?.bridges;
     if (want) {
-      const next = { count, width, gap, frame: mode === "all" && targetIds.map(String).includes(String(f.id)), auto: true };
+      const next = { count, width, gap, frame, auto: true };
       if (cur && cur.count === next.count && cur.width === next.width && cur.gap === next.gap && !!cur.frame === next.frame && cur.auto) return f;
       return { ...f, exportState: { ...(f.exportState || {}), bridges: next } };
     }
@@ -156,5 +183,29 @@ export function applyBridgeFlags(figures, { count, width, gap, mode = "nest", it
       return { ...f, exportState: rest };
     }
     return f;
+  };
+  const oldFrame = figures.find((f) => f.nestFrame);
+  // «Все»: если есть основы — только фигуры внутри них (исходная модель
+  // сбоку от листа не в счёт); без основ — все фигуры листа.
+  const outersOf = (f) => { try { return figureRegions(f).map((r) => r.outer); } catch { return []; } };
+  const targetOuters = mode === "all" ? figures.filter((f) => targets.has(String(f.id))).flatMap(outersOf) : [];
+  const inTargets = (f) => !targetOuters.length || outersOf(f).some((ring) => targetOuters.some((t) => contains(centerOf(ring), t)));
+  const rest = figures.filter((f) => !f.nestFrame).map((f) => {
+    const isCopy = !!f.nestingGroup;
+    const want = on && (mode === "all" ? !targets.has(String(f.id)) && inTargets(f) : mode === "selected" ? isCopy && !!items[f.nestSourceId] : isCopy);
+    return flag(f, want);
   });
+  if (!(on && mode === "all")) return oldFrame ? rest : (rest.length === figures.length && rest.every((f, k) => f === figures[k]) ? figures : rest);
+  const parts = rest.filter((f) => f.exportState?.bridges?.auto);
+  const fd = frameData(parts, gap);
+  if (!fd || (!oldFrame && !makeFrame)) return rest;
+  let frame = oldFrame;
+  const same = frame && JSON.stringify(frame.data.custom_contour) === JSON.stringify(fd.data.custom_contour)
+    && frame.transform?.offsetX === fd.transform.offsetX && frame.transform?.offsetY === fd.transform.offsetY;
+  if (!frame) frame = { ...makeFrame(fd.data), nestFrame: true };
+  if (!same) frame = { ...frame, data: { ...frame.data, ...fd.data }, transform: fd.transform };
+  frame = { ...frame, color: parts[0]?.color ?? frame.color ?? null };
+  frame = flag(frame, true, true);
+  // Рамка — первой: под деталями.
+  return [frame, ...rest];
 }

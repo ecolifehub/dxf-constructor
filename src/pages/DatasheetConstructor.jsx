@@ -254,6 +254,7 @@ function parseCarry(raw) {
       fig.color = f.color ?? null;
       fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
       fig.isReverse = f.isReverse === true;
+      if (f.nestFrame) fig.nestFrame = true;
       return fig;
     });
     return {
@@ -296,12 +297,13 @@ function restoreFigures(list = []) {
     fig.color = f.color ?? null;
     fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
     fig.isReverse = f.isReverse === true;
+    if (f.nestFrame) fig.nestFrame = true;
     return fig;
   });
 }
 
 const serializeFigures = (figures = []) => figures.map((f) => ({
-  data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true,
+  data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}),
 }));
 
 const isEmptyFigures = (figures = []) => figures.every((f) => f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length);
@@ -1182,7 +1184,7 @@ export default function DatasheetConstructor() {
           model: name,
           is_template: true,
           project: {
-            figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true })),
+            figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}) })),
             workPlane,
             activeIndex,
           },
@@ -1282,7 +1284,7 @@ export default function DatasheetConstructor() {
     if (!nestOpen || drawMode) return [];
     return figures
       .map((f, i) => ({ f, i }))
-      .filter(({ f }) => !f.nestingGroup)
+      .filter(({ f }) => !f.nestingGroup && !f.nestFrame)
       .map(({ f, i }) => {
         let area = 0;
         try { area = figureRegions(f).reduce((s, r) => s + Math.abs(polygonArea(r.outer)) - (r.holes || []).reduce((h, x) => h + Math.abs(polygonArea(x)), 0), 0); } catch { /* пусто */ }
@@ -1312,7 +1314,7 @@ export default function DatasheetConstructor() {
     const roles = Object.fromEntries(ids.map((id) => [id, "source"]));
     // Куда: негативы (после «Реверса») сразу основа; иначе — самая крупная
     // из невыделенных фигур.
-    const free = figures.filter((f) => !f.nestingGroup && !roles[f.id]);
+    const free = figures.filter((f) => !f.nestingGroup && !f.nestFrame && !roles[f.id]);
     const negatives = free.filter((f) => f.isReverse);
     if (negatives.length) negatives.forEach((f) => { roles[f.id] = "target"; });
     else if (free.length && ids.length) {
@@ -1333,7 +1335,7 @@ export default function DatasheetConstructor() {
   // становится «Что» — так заполнение продолжается по очереди.
   const nestKnownRef = useRef(new Set());
   useEffect(() => {
-    const ids = figures.filter((f) => !f.nestingGroup).map((f) => f.id);
+    const ids = figures.filter((f) => !f.nestingGroup && !f.nestFrame).map((f) => f.id);
     if (nestOpen) {
       const fresh = ids.filter((id) => !nestKnownRef.current.has(id));
       if (fresh.length) setNestRoles((prev) => ({ ...prev, ...Object.fromEntries(fresh.map((id) => [id, "source"])) }));
@@ -1350,6 +1352,7 @@ export default function DatasheetConstructor() {
     mode: nestBridges.mode || "nest",
     items: nestBridgeItems,
     targetIds: Object.entries(nestRoles).filter(([, r]) => r === "target").map(([id]) => id),
+    makeFrame: (data) => makeFigure({ ...data, model: tr("Рамка заполнения") }),
   });
   const bridgeKey = JSON.stringify([nestBridges, nestBridgeItems, nestGap, nestRoles]);
   useEffect(() => {
@@ -1519,6 +1522,7 @@ export default function DatasheetConstructor() {
         fig.color = f.color ?? null;
         fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
         fig.isReverse = f.isReverse === true;
+      if (f.nestFrame) fig.nestFrame = true;
         return fig;
       });
       setFigures(restored);
@@ -1880,7 +1884,7 @@ export default function DatasheetConstructor() {
 
   // Всё открытое: текущий лист — живыми данными, остальные — снимками.
   const workspaceSnapshot = () => ({
-    figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse })),
+    figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse, ...(f.nestFrame ? { nestFrame: true } : {}) })),
     activeIndex, workPlane, viewMode, drawObjects: rawDrawObjects, projectTemplateId,
     drawSynced: rawDrawObjects.length > 0 && rawDrawObjects === drawSourceRef.current.objects,
     books,

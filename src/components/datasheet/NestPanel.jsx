@@ -11,7 +11,7 @@ import { tr } from "@/lib/i18n";
 const BRIDGE_MODES = [
   ["nest", "Разложенные", "Все детали, разложенные «Заполнить»"],
   ["selected", "Отмеченные", "Только копии деталей, отмеченных в таблице (колонка «П»)"],
-  ["all", "Все + основа", "Все фигуры листа; детали держатся и за контур основы («Куда»)"],
+  ["all", "Все + рамка", "Все детали (внутри основы, если она выбрана) и рамка вокруг них с отступом, как зазор: детали держатся и за рамку"],
 ];
 
 export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, session = null, caps = {}, capsBusy = false, onClose }) {
