@@ -240,8 +240,10 @@ export function getContours(data, raw = false) {
 // (полшага от концов) или с шагом step (полшага от концов).
 // shift — сдвиг всех отверстий вдоль пути: на замкнутом пути по кругу,
 // на открытом вышедшие за концы отбрасываются.
-export function alongDistances(total, step, count, shift = 0, closed = false) {
+// shiftDeg — сдвиг в градусах: 360° — полный обход (доля длины).
+export function alongDistances(total, step, count, shift = 0, closed = false, shiftDeg = 0) {
   if (!(total > 0)) return [];
+  if (shiftDeg) shift = (Number(shift) || 0) + (shiftDeg / 360) * total;
   let out;
   if (count > 0) {
     const s = total / count;
@@ -259,7 +261,7 @@ export function alongDistances(total, step, count, shift = 0, closed = false) {
 }
 
 // Размещение точек вдоль полилинии: шаг или количество.
-function holesAlongPolyline(pts, step, closed, count = 0, shift = 0) {
+function holesAlongPolyline(pts, step, closed, count = 0, shift = 0, shiftDeg = 0) {
   const holes = [];
   const n = pts.length;
   if (n < 2) return holes;
@@ -274,7 +276,7 @@ function holesAlongPolyline(pts, step, closed, count = 0, shift = 0) {
       total += len;
     }
   }
-  for (const d of alongDistances(total, step, count, shift, closed)) {
+  for (const d of alongDistances(total, step, count, shift, closed, shiftDeg)) {
     let acc = 0;
     for (const seg of segs) {
       if (acc + seg.len >= d - 1e-6) {
@@ -300,11 +302,13 @@ export function holeParams(es) {
   const cnt = (mode, c) => (mode === "count" ? Math.max(0, Math.round(n(c))) : 0);
   return {
     edgeOffset: n(es.edgeOffset), step: n(es.step), diameter: n(es.diameter),
-    side: es.holeSide || "both", count: cnt(es.holeMode, es.holeCount), shift: n(es.holeShift),
+    side: es.holeSide || "both", count: cnt(es.holeMode, es.holeCount),
+    // Сдвиг по контуру: мм или градусы (es.holeShiftUnit = "deg").
+    shift: es.holeShiftUnit === "deg" ? 0 : n(es.holeShift), shiftDeg: es.holeShiftUnit === "deg" ? n(es.holeShift) : 0,
     corners: !!es.holeCorners, fromCenter: es.holeFrom === "center",
     rows: (Array.isArray(es.holeRows) ? es.holeRows : []).map((r) => ({
       edgeOffset: n(r.edgeOffset), step: n(r.step), diameter: n(r.diameter) || n(es.diameter),
-      side: "outer", count: cnt(r.mode, r.count), shift: n(r.shift), fromCenter: r.from === "center",
+      side: "outer", count: cnt(r.mode, r.count), shift: r.shiftUnit === "deg" ? 0 : n(r.shift), shiftDeg: r.shiftUnit === "deg" ? n(r.shift) : 0, fromCenter: r.from === "center",
     })),
     edits: es.holeEdits || null,
   };
@@ -391,6 +395,7 @@ function generateRow(data, params) {
   const { edgeOffset, step, diameter } = params;
   const count = Math.max(0, Math.round(Number(params.count) || 0));
   const shift = Number(params.shift) || 0;
+  const shiftDeg = Number(params.shiftDeg) || 0, shiftRad = (shiftDeg * Math.PI) / 180;
   if (!edgeOffset || !(step || count) || !diameter) return [];
   const r = diameter / 2;
   const type = data.construction_type || "linear";
@@ -413,7 +418,7 @@ function generateRow(data, params) {
         if (!(rr > 0 && rr + r <= R + 1e-9 && rr - r >= Ri - 1e-9) || !want("outer")) return [];
         const n = count || Math.max(1, Math.floor((2 * Math.PI * rr) / Math.max(step, diameter)));
         return Array.from({ length: n }, (_, i) => {
-          const a = (2 * Math.PI * i) / n + shift / rr;
+          const a = (2 * Math.PI * i) / n + shift / rr + shiftRad;
           return { cx: rr * Math.cos(a), cy: rr * Math.sin(a), r };
         });
       }
@@ -433,7 +438,7 @@ function generateRow(data, params) {
     const L = num(data.length_mm);
     const yTop = w / 2 - edgeOffset;
     const yBot = -w / 2 + edgeOffset;
-    for (const d of alongDistances(L, step, count, shift)) {
+    for (const d of alongDistances(L, step, count, shift, false, shiftDeg)) {
       const x = -L / 2 + d;
       if (yTop > 0 && want("outer")) holes.push({ cx: x, cy: yTop, r });
       if (yBot < 0 && want("inner")) holes.push({ cx: x, cy: yBot, r });
@@ -453,7 +458,7 @@ function generateRow(data, params) {
         const rIn = Ri + edgeOffset;
         const placeAlongArc = (radius) => {
           if (radius <= 0) return;
-          for (const d of alongDistances((endAng - startAng) * radius, step, count, shift)) {
+          for (const d of alongDistances((endAng - startAng) * radius, step, count, shift, false, shiftDeg)) {
             const a = startAng + d / radius;
             holes.push({ cx: radius * Math.cos(a), cy: radius * Math.sin(a), r });
           }
@@ -465,7 +470,7 @@ function generateRow(data, params) {
       const ring = (radius) => {
         const n = count || Math.max(1, Math.floor((2 * Math.PI * radius) / step));
         for (let i = 0; i < n; i++) {
-          const a = (2 * Math.PI * i) / n + shift / radius;
+          const a = (2 * Math.PI * i) / n + shift / radius + shiftRad;
           holes.push({ cx: radius * Math.cos(a), cy: radius * Math.sin(a), r });
         }
       };
@@ -486,8 +491,8 @@ function generateRow(data, params) {
       const halfW = w / 2;
       const off = halfW - edgeOffset;
       if (off > 0) {
-        if (want("outer")) for (const p of holesAlongPolyline(offsetPath(c.centerline, off), step, false, count, shift)) holes.push({ cx: p.x, cy: p.y, r });
-        if (want("inner")) for (const p of holesAlongPolyline(offsetPath(c.centerline, -off), step, false, count, shift)) holes.push({ cx: p.x, cy: p.y, r });
+        if (want("outer")) for (const p of holesAlongPolyline(offsetPath(c.centerline, off), step, false, count, shift, shiftDeg)) holes.push({ cx: p.x, cy: p.y, r });
+        if (want("inner")) for (const p of holesAlongPolyline(offsetPath(c.centerline, -off), step, false, count, shift, shiftDeg)) holes.push({ cx: p.x, cy: p.y, r });
       }
     }
     return holes;
@@ -504,7 +509,7 @@ function generateRow(data, params) {
       const offsetPts = c.role === "outer"
         ? offsetPolygon(basePts, -edgeOffset)
         : offsetPolygon(basePts, edgeOffset);
-      for (const p of holesAlongPolyline(offsetPts, step, c.closed, count, shift)) {
+      for (const p of holesAlongPolyline(offsetPts, step, c.closed, count, shift, shiftDeg)) {
         holes.push({ cx: p.x, cy: p.y, r });
       }
     }

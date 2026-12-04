@@ -64,7 +64,7 @@ const Row = ({ label, children }) => (
 // «Свойства»: всё о выделенном (фигура или объекты рисунка) и правка
 // положения, размера, поворота; у фигуры — название и отверстия вдоль контура.
 // rotation === null — у объектов рисунка нет своего угла: поле «Повернуть на».
-export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, onFillet, fill, onFill, shape, onShape, holes, onHoles, thickness, onThickness, onClose }) {
+export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, onFillet, fill, onFill, shape, onShape, holes, onHoles, thickness, onThickness, group = null, onClose }) {
   const [nameText, setNameText] = useState(name || "");
   useEffect(() => { setNameText(name || ""); }, [name]);
   // Панель перетаскивается за заголовок; место запоминается (null — справа сверху).
@@ -117,7 +117,26 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
               />
             </label>
           )}
-          <Group id="pos" title={tr("Положение и размер")} open={!closed.pos} onToggle={toggle} first>
+          {group && (
+            // Несколько фигур: сколько, каких и какую площадь занимают.
+            <Group id="multi" title={tr("Выделено")} open={!closed.multi} onToggle={toggle} first>
+              <div className="space-y-1">
+                <Row label={tr("Количество")}>{group.count}</Row>
+                <Row label={tr("Занимают")}>{fmt(info.width)} × {fmt(info.height)} {tr("мм")}</Row>
+                <Row label={tr("Площадь габарита")}>{fmt((info.width * info.height) / 1e6, 4)} {tr("м²")}</Row>
+                <div className="pt-1 text-zinc-500">{tr("Типы")} ({group.types.length})</div>
+                <div className="max-h-40 space-y-0.5 overflow-auto rounded border border-zinc-100 px-2 py-1">
+                  {group.types.map((t) => (
+                    <div key={t.name} className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate" title={t.name}>{t.name}</span>
+                      <span className="shrink-0 font-mono text-zinc-700">×{t.n}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </Group>
+          )}
+          <Group id="pos" title={tr("Положение и размер")} open={!closed.pos} onToggle={toggle} first={!group}>
             <Grid>
               <NumField stack label={tr("Центр X")} value={info.cx} signed onCommit={(v) => onMove(v - info.cx, 0)} />
               <NumField stack label={tr("Центр Y")} value={info.cy} signed onCommit={(v) => onMove(0, v - info.cy)} />
@@ -129,7 +148,7 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
               {onThickness && <NumField stack label={tr("Толщина листа (3D)")} value={thickness || 0} onCommit={(v) => v > 0 && onThickness(v)} />}
             </Grid>
           </Group>
-          {((fill && onFill) || (onFillet && (info.corners > 0 || shapeR)) || (shape && onShape)) && (
+          {!group && ((fill && onFill) || (onFillet && (info.corners > 0 || shapeR)) || (shape && onShape)) && (
             // Форма: заливка/рамка, углы и параметры, с которыми фигура создана
             // (меню фигур) — правка перестраивает фигуру.
             <Group id="shape" title={shape && onShape ? `${tr("Форма")} · ${shape.title.split(" · ").map((x) => tr(x)).join(" · ")}` : tr("Форма")} open={!closed.shape} onToggle={toggle}>
@@ -156,7 +175,7 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                 : tr("Скругление: 0 — острые углы. Ширина и высота меняются пропорционально. Можно считать: 600*2, 1000/3.")}</p>
             </Group>
           )}
-          <Group id="info" title={tr("Сведения")} open={!closed.info} onToggle={toggle}>
+          {!group && <Group id="info" title={tr("Сведения")} open={!closed.info} onToggle={toggle}>
             <div className="space-y-1">
               <Row label={tr("Габарит")}>{fmt(info.width)} × {fmt(info.height)} {tr("мм")}</Row>
               <Row label={tr("Площадь")}>{fmt(info.area / 100, 2)} {tr("см²")} <span className="text-zinc-400">({fmt(info.area / 1e6, 4)} {tr("м²")})</span></Row>
@@ -166,8 +185,8 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
               {info.angles.length > 0 && <Row label={tr("Углы")}>{summarizeAngles(info.angles)}</Row>}
               {info.radii.length > 0 && <Row label={tr("Дуги")}>{info.radii.map((x) => `R${fmt(x.r)}${x.n > 1 ? ` ×${x.n}` : ""}`).join(", ")}</Row>}
             </div>
-          </Group>
-          {holes && (
+          </Group>}
+          {holes && !group && (
             <Group id="holes" title={`${tr("Отверстия вдоль контура")}${holes.enabled ? ` · ${holes.count}` : ""}`} open={!closed.holes} onToggle={toggle}>
               <label className="flex items-center justify-between gap-2 text-zinc-600">
                 <span className="text-zinc-500">{tr("Включить")}</span>

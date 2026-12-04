@@ -50,6 +50,8 @@ function ChamferFields({ R, d, onChange, issues, small }) {
   );
 }
 const FROM = [["edge", "От края"], ["center", "От центра"]];
+// Сдвиг по контуру: в мм или в градусах (360° — полный обход контура).
+const SHIFT_UNITS = [["mm", "мм"], ["deg", "°"]];
 
 export default function HoleSettings({ es, set, data, split, idPrefix = "holes", small = false }) {
   const contour = !!es.addHoles;
@@ -124,8 +126,13 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
               : <Field small={small} label={tr("Шаг, мм")} title={tr("Расстояние между центрами отверстий")} value={es.step} onChange={(v) => set({ step: v })} />}
             {diameter}
           </div>
-          <div className="grid grid-cols-2 items-end gap-2">
-            <Field small={small} signed label={tr("Сдвиг по контуру, мм")} title={tr("Все отверстия ряда сдвигаются вдоль контура (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => set({ holeShift: v })} />
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex items-end gap-1">
+              <div className="w-36">
+                <Field small={small} signed label={es.holeShiftUnit === "deg" ? tr("Сдвиг по контуру, °") : tr("Сдвиг по контуру, мм")} title={es.holeShiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход; у круга — точный угол (можно с минусом)") : tr("Все отверстия ряда сдвигаются вдоль контура (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => set({ holeShift: v })} />
+              </div>
+              <span className="pb-1"><Seg small value={es.holeShiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => set({ holeShiftUnit: v })} options={SHIFT_UNITS} /></span>
+            </div>
             {movedCount > 0 && (
               <button type="button" onClick={() => set({ holeEdits: null })} className="pb-1.5 text-left text-[11px] text-blue-700 hover:underline">
                 {tr("Вернуть на места ({0})", movedCount)}
@@ -143,7 +150,8 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
               <div className="flex flex-wrap items-center gap-2">
                 <Seg small value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
                 <Seg small value={r.from === "center" ? "center" : "edge"} onChange={(v) => setRow(i, { from: v })} options={FROM} />
-                <span className="w-24"><Field small signed label={tr("Сдвиг, мм")} title={tr("Сдвиг ряда вдоль контура")} value={r.shift ?? 0} onChange={(v) => setRow(i, { shift: v })} /></span>
+                <span className="w-20"><Field small signed label={r.shiftUnit === "deg" ? tr("Сдвиг, °") : tr("Сдвиг, мм")} title={r.shiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход") : tr("Сдвиг ряда вдоль контура")} value={r.shift ?? 0} onChange={(v) => setRow(i, { shift: v })} /></span>
+                <span className="self-end pb-0.5"><Seg small value={r.shiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => setRow(i, { shiftUnit: v })} options={SHIFT_UNITS} /></span>
               </div>
               {rowCounts && rowCounts[i] === 0 && (
                 <p className="text-[11px] leading-snug text-amber-700">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>

@@ -11,6 +11,7 @@ import { computeFigurePieces } from "./figurePieces";
 import { computeFigureExport } from "./figureExport";
 import { colorLayer, isMulticolor } from "./colorLayers";
 import { deliverFile } from "./fileOut";
+import { bridgeLines, circleRing, computeBridges, joinBridged, ringRunsWithGaps } from "./bridges";
 
 function transformPt(p, t) {
   if (!t) return { x: p.x, y: p.y };
@@ -537,11 +538,26 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
     if (Number(p.bulge)) out.bulge = Number(p.bulge);
     return out;
   };
+  // Перемычки между деталями (exportState.bridges): наружные контуры
+  // разрываются, куски собираются, в конце сшиваются с отрезками перемычек
+  // в общие контуры.
+  const net = computeBridges(figures);
+  let bridges = null, bridgeData = null, bridgeColor = null;
+  const bridgeRunsAll = [];
+  const pushBridged = (data, role, base, ring) => {
+    // У основы («все + основа») разрываются и вырезы.
+    const runs = bridges ? ringRunsWithGaps(ring, bridges) : null;
+    if (!runs) return false;
+    bridgeRunsAll.push(...runs);
+    // Общий контур — в слое и цвете фигуры (её инструмент или цвет).
+    if (!bridgeData) { bridgeData = data; bridgeColor = curColor; }
+    return true;
+  };
   const emitPiece = (data, pt, t) => {
     const pts = pt.points || pt.outer;
     if (!pts || pts.length < 3) return;
     const transformedPts = pts.map((p) => dxfPt(p, t));
-    push(data, "outer", 0, (layer, color) => lwpolyline(transformedPts, true, layer, color));
+    if (!pushBridged(data, "outer", 0, transformedPts)) push(data, "outer", 0, (layer, color) => lwpolyline(transformedPts, true, layer, color));
     for (const ih of (pt.innerHoles || [])) {
       const ring = ih.map((p) => dxfPt(p, t));
       push(data, "inner", 0, (layer, color) => lwpolyline(ring, true, layer, color));
@@ -557,6 +573,7 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
     const t = f.transform || {};
     const es = f.exportState || {};
     curColor = multicolor ? colorLayer(f.color) : null;
+    bridges = net.gaps.get(fi) || null;
 
     const hasSplit = es.split && es.cutLines && es.cutLines.length > 0;
     let drawn = false;
@@ -588,9 +605,15 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
         const base = c.role === "inner" ? 2 : 0;
         if (c.kind === "circle") {
           const center = dxfPt({ x: c.cx, y: c.cy }, t);
+          if (pushBridged(data, role, base, circleRing(center.x, center.y, c.r))) continue;
           push(data, role, base, (layer, color) => circle(center.x, center.y, c.r, layer, color));
         } else if (c.ellipse) {
           const axisPts = ellipseAxisPoints(0, 0, c.ellipse.rx, c.ellipse.ry).map((p) => dxfPt(p, t));
+          if (bridges) {
+            // Эллипс — дугами (как в ellipseEntity), чтобы разрыв лёг на кривую.
+            const dense = ellipsePolyline(axisPts, 720);
+            if (dense.length >= 8 && pushBridged(data, role, base, fitCurve(dense, { tol: 0.01, closed: true, cornerDeg: 179 }))) continue;
+          }
           push(data, role, base, (layer, color) => ellipseEntity(axisPts, layer, color));
         } else if (c.points) {
           const basePts = (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
@@ -603,6 +626,8 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
             }
           } else {
             const pts = basePts.map((p) => dxfPt(p, t));
+            const full = c.closed !== false ? getFullCircle(pts) : null;
+            if (c.closed !== false && pushBridged(data, role, base, full ? circleRing(full.cx, full.cy, full.r) : pts)) continue;
             push(data, role, base, (layer, color) => contourEntity(pts, c.closed !== false, layer, color));
           }
         }
@@ -613,6 +638,12 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
         const center = dxfPt({ x: h.cx, y: h.cy }, t);
         push(data, "holes", 1, (layer, color) => circle(center.x, center.y, h.r, layer, color));
       }
+    }
+  }
+  if (bridgeRunsAll.length) {
+    curColor = bridgeColor;
+    for (const c of joinBridged(bridgeRunsAll, bridgeLines(bridgeRunsAll, net.list))) {
+      push(bridgeData, "outer", 0, (layer, color) => polylineR12(c.points, c.closed, layer, color));
     }
   }
   const entities = orderCutEntities(parts).map((e) => e.text).join("");

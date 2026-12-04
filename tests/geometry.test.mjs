@@ -25,6 +25,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { generateHoles, holeParams, holeEditsKey } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
+      export { createReverseContour, figureOnPlane } from '@/lib/reverseContour';
       export { buildCustomContourGroup } from '@/lib/customContour3d';
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
@@ -41,6 +42,8 @@ await build({
       export * as closeSmooth from '@/lib/drawCloseSmooth';
       export * as dedupe from '@/lib/drawDedupe';
       export * as nest from '@/lib/autoNest';
+      export * as bridges from '@/lib/bridges';
+      export { modelNestJob, nestCapacities, applyBridgeFlags } from '@/lib/nestFill';
       export * as link from '@/lib/dxfLink';
       export * as info from '@/lib/objectInfo';
       export * as fill from '@/lib/figureFill';
@@ -993,6 +996,112 @@ test('doldurma: düzgün altıbucaqlı pətək kimi düzülür, dairələr şahm
   assert.equal(rect.counts.r, 120);
 });
 
+test('doldurma: fırladılmış fiqur öz bucağında düzülür', () => {
+  const src = { ...rectFigure('s', 80, 20, 2000, 0), transform: { offsetX: 2000, offsetY: 0, angle: 30 } };
+  const target = rectFigure('t', 600, 400);
+  const res = g.modelNestJob([src, target], { s: 'source', t: 'target' }, { s: 6 }, 2);
+  assert.equal(res.results.length, 6);
+  for (const r of res.results) assert.ok([30, 120].includes(r.transform.angle), `bucaq: ${r.transform.angle}`);
+  const plain = g.modelNestJob([{ ...src, transform: { offsetX: 2000, offsetY: 0, angle: 0 } }, target], { s: 'source', t: 'target' }, { s: 6 }, 2);
+  for (const r of plain.results) assert.ok([0, 90].includes(r.transform.angle));
+});
+
+test('doldurma: «Hara» yoxdursa — iş müstəvisinin boş yeri', () => {
+  const src = rectFigure('s', 100, 100, 3000, 0);
+  const busy = rectFigure('b', 400, 600, -300, 0); // sol 400 mm tutulub
+  const plane = { width: 1000, height: 600 };
+  const res = g.modelNestJob([src, busy], { s: 'source' }, {}, 0, plane);
+  assert.equal(res.results.length, 36);
+  for (const r of res.results) {
+    assert.equal(r.targetId, 'plane');
+    assert.ok(r.transform.offsetX >= -100 + 50 - 1e-6 && r.transform.offsetX <= 450 + 1e-6, `x: ${r.transform.offsetX}`);
+    assert.ok(Math.abs(r.transform.offsetY) <= 250 + 1e-6);
+  }
+  assert.equal(g.nestCapacities([src, busy], { s: 'source' }, {}, 0, ['s'], plane).s, 36);
+  // Müstəvi yoxdursa — heç nə.
+  assert.equal(g.modelNestJob([src, busy], { s: 'source' }, {}, 0).results.length, 0);
+});
+
+test('doldurma: analitika — boş yerə daha nə qədər sığar', () => {
+  const a = rectFigure('a', 100, 100, 3000, 0), b = rectFigure('b', 50, 50, 3000, 500), t = rectFigure('t', 1000, 600);
+  const roles = { a: 'source', b: 'source', t: 'target' };
+  // Saysız: hər biri təkbaşına bütün sahəni doldurur.
+  const free = g.nestCapacities([a, b, t], roles, {}, 0, ['a', 'b']);
+  assert.equal(free.a, 60); assert.equal(free.b, 240);
+  // a = 10 verilib: b üçün qalan yer (600 000 − 100 000) / 2500 = 200.
+  const withA = g.nestCapacities([a, b, t], roles, { a: 10 }, 0, ['a', 'b']);
+  assert.equal(withA.b, 200);
+  assert.equal(withA.a, 60, 'öz sayı nəzərə alınmır');
+  // Əsas yoxdursa — boş.
+  assert.deepEqual(g.nestCapacities([a, b, t], { a: 'source' }, {}, 0, ['a']), {});
+});
+
+test('körpücük rejimləri: düzülənlər / işarələnənlər / hamısı', () => {
+  const t = { id: 't', exportState: {} }, a = { id: 'a', exportState: {} }, b = { id: 'b', exportState: {} };
+  const ca = { id: 'ca', nestingGroup: 'g', nestSourceId: 'a', exportState: {} }, cb = { id: 'cb', nestingGroup: 'g', nestSourceId: 'b', exportState: {} };
+  const figs = [t, a, b, ca, cb];
+  const on = (list) => list.filter((f) => f.exportState.bridges).map((f) => f.id + (f.exportState.bridges.frame ? '*' : ''));
+  const base = { count: 2, width: 0.5, gap: 2, targetIds: ['t'] };
+  assert.deepEqual(on(g.applyBridgeFlags(figs, { ...base, mode: 'nest' })), ['ca', 'cb']);
+  assert.deepEqual(on(g.applyBridgeFlags(figs, { ...base, mode: 'selected', items: { b: true } })), ['cb']);
+  const all = g.applyBridgeFlags(figs, { ...base, mode: 'all' });
+  assert.deepEqual(on(all), ['a', 'b', 'ca', 'cb'], 'əsas körpücüksüz');
+  // Rejim dəyişəndə panelin qoyduqları silinir, əl ilə qoyulan qalır.
+  const manual = all.map((f) => (f.id === 'a' ? { ...f, exportState: { bridges: { count: 1, width: 1 } } } : f));
+  assert.deepEqual(on(g.applyBridgeFlags(manual, { ...base, mode: 'nest' })), ['a', 'ca', 'cb']);
+  assert.deepEqual(on(g.applyBridgeFlags(all, { ...base, count: 0, mode: 'all' })), []);
+});
+
+test('körpücük: «Все + рамка» — detalların ətrafında zazor qədər çərçivə', () => {
+  const t = rectFigure('t', 1000, 600), a = rectFigure('a', 100, 50, 3000, 0);
+  const c1 = { ...rectFigure('c1', 100, 50, -200, 0), nestingGroup: 'g', nestSourceId: 'a', color: '#ef4444' };
+  const c2 = { ...rectFigure('c2', 100, 50, 100, 100), nestingGroup: 'g', nestSourceId: 'a' };
+  let seq = 0;
+  const opts = { count: 1, width: 0.5, gap: 2, mode: 'all', targetIds: ['t'], makeFrame: (data) => ({ id: 'F' + (++seq), data, transform: {}, exportState: {} }) };
+  const res = g.applyBridgeFlags([t, a, c1, c2], opts);
+  const frame = res.find((f) => f.nestFrame);
+  assert.ok(frame && res[0] === frame, 'çərçivə ilk');
+  assert.equal(frame.exportState.bridges.frame, true);
+  assert.equal(frame.color, '#ef4444');
+  // Габарит деталей: x −250…150, y −25…125 → +2 мм с каждой стороны.
+  const xs = frame.data.custom_contour.polygons[0].outer.map((p) => p.x + frame.transform.offsetX);
+  const ys = frame.data.custom_contour.polygons[0].outer.map((p) => p.y + frame.transform.offsetY);
+  assert.deepEqual([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)], [-252, 152, -27, 127]);
+  // Kənardakı model (a) və əsas daxil deyil.
+  assert.deepEqual(res.filter((f) => f.exportState?.bridges && !f.nestFrame).map((f) => f.id), ['c1', 'c2']);
+  // Təkrar: eyni çərçivə yenilənir, yenisi yaranmır; rejim dəyişəndə silinir.
+  const again = g.applyBridgeFlags(res, opts);
+  assert.equal(again.filter((f) => f.nestFrame).length, 1);
+  assert.equal(seq, 1);
+  assert.equal(g.applyBridgeFlags(res, { ...opts, mode: 'nest' }).filter((f) => f.nestFrame).length, 0);
+  // Çərçivə doldurmada maneə deyil.
+  const job = g.modelNestJob([...res, { ...rectFigure('s', 50, 50, 3000, 500) }], { s: 'source', t: 'target' }, { s: 5 }, 2);
+  assert.equal(job.results.length, 5);
+  // Körpücüklər: hər detal çərçivəyə bağlanır.
+  const net = g.bridges.computeBridges(res);
+  const fi = res.indexOf(frame);
+  assert.ok(net.list.some((b) => b.ia === fi || b.ib === fi), 'çərçivəyə körpücük');
+});
+
+test('doldurma: boşluqsuz — növbə ilə ikinci partiya əvvəlkilərə sıxılır, eyni sayda kompakt variant', () => {
+  const sq = (w, h, x = 0, y = 0) => [{ outer: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }], holes: [] }];
+  const gap = 2;
+  // Əsas 1000×1000; birinci partiya — 37 ədəd 90×33 (sıranın ortasında qurtarır).
+  const T = sq(1000, 1000);
+  const first = g.nest.nestRegions([{ key: 'a', regions: sq(90, 33), count: 37 }], [{ key: 'T', regions: T }], gap);
+  assert.equal(first.counts.a, 37);
+  const top1 = Math.max(...first.placements.map((p) => p.y + (p.angle ? 90 : 33)));
+  // Eyni say: hamısı aşağı sıralarda (qarışıq dönmə ilə dağınıq deyil).
+  assert.ok(top1 < 4 * 35 + 10, `birinci partiyanın hündürlüyü: ${top1}`);
+  // İkinci partiya: əvvəlkilər kəsik (maneə) kimi.
+  const holes = first.placements.map((p) => (p.angle ? sq(33, 90, p.x - 33, p.y) : sq(90, 33, p.x, p.y))[0].outer);
+  const second = g.nest.nestRegions([{ key: 'b', regions: sq(40, 25), count: 20 }], [{ key: 'T', regions: [{ outer: T[0].outer, holes }] }], gap);
+  assert.equal(second.counts.b, 20);
+  // Ən aşağı yeni detal əvvəlkilərin üstünə zazorla düşür (boş zolaq yoxdur).
+  const low = Math.min(...second.placements.map((p) => p.y - (p.angle ? 0 : 0)));
+  assert.ok(low <= top1 + gap + 0.1, `boşluq: ${low - top1}`);
+});
+
 test('hamarlama: bir dairənin qövsləri birləşir, qapalı dörd qövs — bütöv dairə', () => {
   const q = Math.tan(Math.PI / 8); // 90° qövs
   const four = [{ x: 100, y: 0, bulge: q }, { x: 0, y: 100, bulge: q }, { x: -100, y: 0, bulge: q }, { x: 0, y: -100, bulge: q }];
@@ -1369,6 +1478,31 @@ test('deşiklər: kontur boyu sürüşmə və siçanla ayrıca deşiyin yerdəyi
   assert.deepEqual(changed, g.generateHoles(sq, g.holeParams({ ...es, holeCount: 9 })));
 });
 
+test('deşiklər: kontur boyu sürüşmə dərəcə ilə', () => {
+  const circ = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 0 };
+  const es = { addHoles: true, edgeOffset: 20, step: 50, diameter: 6, holeMode: 'count', holeCount: 8 };
+  const ang = (h) => (((Math.atan2(h.cy, h.cx) * 180) / Math.PI) % 360 + 360) % 360;
+  const a = g.generateHoles(circ, g.holeParams(es)).map(ang).sort((x, y) => x - y);
+  const b = g.generateHoles(circ, g.holeParams({ ...es, holeShift: 22.5, holeShiftUnit: 'deg' })).map(ang).sort((x, y) => x - y);
+  assert.equal(b.length, 8);
+  // Dairədə dəqiq bucaq: hər deşik 22,5° dönür.
+  for (const x of b) assert.ok(a.some((y) => Math.abs((((x - y - 22.5) % 360) + 540) % 360 - 180) < 1e-6));
+  // Kvadratda 90° = perimetrin dörddə biri (mm ilə eyni nəticə).
+  const sq = { construction_type: 'square', side_lengths: [400, 400, 400, 400], angles: [90, 90, 90, 90], filled: true };
+  const es2 = { addHoles: true, edgeOffset: 10, step: 70, diameter: 4 };
+  const deg = g.generateHoles(sq, g.holeParams({ ...es2, holeShift: 90, holeShiftUnit: 'deg' }));
+  const mm = g.generateHoles(sq, g.holeParams({ ...es2, holeShift: 380 }));
+  assert.equal(deg.length, mm.length);
+  const near = (h, set) => set.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < 1e-6);
+  assert.ok(deg.every((h) => near(h, mm)));
+  // Sıralarda da: shiftUnit 'deg'.
+  const p = g.holeParams({ ...es, holeRows: [{ edgeOffset: 60, mode: 'count', count: 4, diameter: 5, shift: 45, shiftUnit: 'deg' }] });
+  assert.equal(p.rows[0].shiftDeg, 45); assert.equal(p.rows[0].shift, 0);
+  const r2 = g.generateHoles(circ, p).filter((h) => h.row === 1).map(ang).sort((x, y) => x - y);
+  assert.equal(r2.length, 4);
+  assert.ok(r2.every((x) => Math.abs(((x - 45) % 90 + 90) % 90) < 1e-6 || Math.abs(((x - 45) % 90 + 90) % 90 - 90) < 1e-6));
+});
+
 test('deşiklər: künclərdə simmetrik və mərkəzdən', () => {
   const spec = (id) => g.START_SHAPES.find((s) => s.id === id);
   const has = (hs, x, y) => hs.some((h) => Math.hypot(h.cx - x, h.cy - y) < 0.05);
@@ -1656,4 +1790,16 @@ test('qalınlıq: custom kontur 3D-də vərəq qalınlığında, qalınlıqsız 
   };
   assert.equal(size(g.buildCustomContourGroup(contour, 0x3b82f6, 3)), 3);
   assert.equal(size(g.buildCustomContourGroup(contour, 0x3b82f6)), 0);
+});
+
+test('reverse: vərəqdən kənardakı fiqurlar qalır, içəridəkilər negativə çevrilir', () => {
+  const plane = { width: 1000, height: 1000 };
+  const sq = (x, y) => ({ data: { construction_type: 'custom', custom_contour: { polygons: [{ outer: [{ x: -50, y: -50 }, { x: 50, y: -50 }, { x: 50, y: 50 }, { x: -50, y: 50 }], holes: [] }] } }, transform: { offsetX: x, offsetY: y, angle: 0 } });
+  assert.equal(g.figureOnPlane(sq(0, 0), plane), true);
+  assert.equal(g.figureOnPlane(sq(900, 0), plane), false, 'tam kənarda');
+  assert.equal(g.figureOnPlane(sq(480, 0), plane), false, 'qismən kənarda');
+  // Kənardakı fiqur negativi pozmur: vərəq + bir deşik.
+  const { polygons } = g.createReverseContour([sq(0, 0), sq(900, 0)], plane);
+  assert.equal(polygons.length, 1);
+  assert.equal(polygons[0].holes.length, 1);
 });

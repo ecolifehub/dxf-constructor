@@ -22,11 +22,11 @@ import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } f
 import { collectFiles } from "@/lib/fileOut";
 import ExportMenu from "@/components/datasheet/ExportMenu";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
-import { createReverseContour } from '@/lib/reverseContour';
+import { createReverseContour, figureOnPlane } from '@/lib/reverseContour';
 import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDialog';
 import NestPanel from '@/components/datasheet/NestPanel';
 import CutToolsPanel from '@/components/datasheet/CutToolsPanel';
-import { figureCenter, modelNestJob, nestMarksFor } from '@/lib/nestFill';
+import { applyBridgeFlags, figureCenter, modelNestJob, nestCapacities, nestMarksFor } from '@/lib/nestFill';
 import { figureRegions } from '@/lib/reverseContour';
 import { NEST_WARN_COUNT } from '@/lib/autoNest';
 import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
@@ -39,7 +39,7 @@ import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle, edgePathPoints } from '@/lib/contourArcs';
-import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
+import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea, isCircleObject } from '@/lib/drawObjects';
 import { editDimension, filletAll, unfilletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
@@ -254,6 +254,7 @@ function parseCarry(raw) {
       fig.color = f.color ?? null;
       fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
       fig.isReverse = f.isReverse === true;
+      if (f.nestFrame) fig.nestFrame = true;
       return fig;
     });
     return {
@@ -296,12 +297,13 @@ function restoreFigures(list = []) {
     fig.color = f.color ?? null;
     fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
     fig.isReverse = f.isReverse === true;
+    if (f.nestFrame) fig.nestFrame = true;
     return fig;
   });
 }
 
 const serializeFigures = (figures = []) => figures.map((f) => ({
-  data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true,
+  data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}),
 }));
 
 const isEmptyFigures = (figures = []) => figures.every((f) => f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length);
@@ -762,7 +764,7 @@ export default function DatasheetConstructor() {
   // «Деление» и шип-паз действуют сразу на все выделенные фигуры: линии реза задаются от
   // габарита каждой фигуры (центр/край + сдвиг), поэтому подходят и фигурам разного размера.
   // История линий реза и положение кусков остаются у каждой фигуры свои.
-  const SHARED_SPLIT_KEYS = ["split", "cutLines", "gap", "jointEnabled", "jointShape", "jointSize", "jointCount", "jointRatio", "symMode", "addHoles", "edgeOffset", "step", "diameter", "holeSide", "holeMode", "holeCount", "holeRows", "holeShift", "holeCorners", "holeFrom"];
+  const SHARED_SPLIT_KEYS = ["split", "cutLines", "gap", "jointEnabled", "jointShape", "jointSize", "jointCount", "jointRatio", "symMode", "addHoles", "edgeOffset", "step", "diameter", "holeSide", "holeMode", "holeCount", "holeRows", "holeShift", "holeShiftUnit", "holeCorners", "holeFrom"];
   const figureSize = (figure) => {
     try {
       const { bbox } = getPreviewData(figure.data, null);
@@ -1043,6 +1045,36 @@ export default function DatasheetConstructor() {
       notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
     }
   };
+  // «Сохранить» → «Выделенное в шаблон»: выделенные фигуры (в «Рисовании» —
+  // выделенные объекты, если их нет — весь рисунок) — новый готовый шаблон.
+  const selectionTemplate = () => {
+    if (drawMode) {
+      const pool = drawSelectedIds.length ? drawObjects.filter((o) => drawSelectedIds.includes(o.id)) : drawObjects;
+      const closed = pool.filter((o) => !o.hidden && (o.closed || o.ellipse));
+      if (!closed.length) throw new Error(tr("Нет замкнутых контуров для шаблона. Замкните их («Замкнуть и сгладить»)."));
+      return { dxf: buildDrawDxf(closed), name: closed.length === 1 && closed[0].name ? closed[0].name : sheets.find((x) => x.id === currentSheetId)?.name };
+    }
+    const figs = isEmptyProject ? [] : selectedFigureIndices.map((i) => figures[i]).filter(Boolean);
+    if (!figs.length) throw new Error(tr("Выделите фигуры, которые нужно сохранить в шаблон."));
+    // Контуры фигур в координатах листа (с поворотом и сдвигом), дуги — дугами.
+    const closed = figureLinkObjects(figs).filter((o) => !o.hidden && (o.closed || o.ellipse));
+    if (!closed.length) throw new Error(tr("У выделенных фигур нет замкнутых контуров."));
+    const one = figs.length === 1 ? (figs[0].data.model || figs[0].data.name) : "";
+    return { dxf: buildDrawDxf(closed), name: one || sheets.find((x) => x.id === currentSheetId)?.name };
+  };
+  const saveSelectionTemplate = async () => {
+    let made;
+    try { made = selectionTemplate(); } catch (e) { notify(e.message || String(e), "error"); return; }
+    const name = await promptDialog({ title: tr("Выделенное — в шаблон"), description: tr("Название шаблона — так он будет виден в «Готовых шаблонах»."), defaultValue: made.name || tr("Шаблон"), confirmText: tr("Сохранить") });
+    if (!name || !name.trim()) return;
+    try {
+      await base44.entities.DxfTemplate.create(templateRecord(made.dxf, name.trim()));
+      await loadDxfTemplates();
+      notify(tr("Шаблон «{0}» сохранён в «Готовые шаблоны».", name.trim()), "success");
+    } catch (e) {
+      notify(tr("Не удалось сохранить: ") + (e.message || e), "error");
+    }
+  };
   // Изменить форму шаблона: он открывается на новой вкладке в «Рисовании»,
   // сверху — «Сохранить шаблон» / «Отмена».
   const [templateEdit, setTemplateEdit] = useState(null);
@@ -1152,7 +1184,7 @@ export default function DatasheetConstructor() {
           model: name,
           is_template: true,
           project: {
-            figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true })),
+            figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}) })),
             workPlane,
             activeIndex,
           },
@@ -1221,7 +1253,9 @@ export default function DatasheetConstructor() {
         fig.isReverse = true;
         return fig;
       });
-      setFigures(newFigures);
+      // Фигуры за пределами рабочей области не пропадают — остаются как были.
+      const outside = figures.filter((f) => !figureOnPlane(f, workPlane));
+      setFigures([...newFigures, ...outside]);
       setActiveIndex(0);
       setViewResetVersion((v) => v + 1);
       setCustomView(false);
@@ -1238,13 +1272,19 @@ export default function DatasheetConstructor() {
   const [nestRoles, setNestRoles] = useState({});
   const [nestCounts, setNestCounts] = useState({});
   const [nestGap, setNestGap] = useState(2);
+  // Перемычки на разложенных деталях (при зазоре > 0): количество и ширина, мм.
+  const [nestBridges, setNestBridges] = useStoredState("dxf.nestBridges2", { count: "1", width: "0.5" }, (v) => v && typeof v === "object");
   const [nestBusy, setNestBusy] = useState(false);
+  // Раскладки, сделанные с этой открытой панелью: группы копий и сколько
+  // разложено — для «Продолжить» / «Пересчитать всё».
+  const [nestSession, setNestSession] = useState(null);
+  useEffect(() => { if (!nestOpen) setNestSession(null); }, [nestOpen]);
   const [nestError, setNestError] = useState("");
   const nestItems = (() => {
     if (!nestOpen || drawMode) return [];
     return figures
       .map((f, i) => ({ f, i }))
-      .filter(({ f }) => !f.nestingGroup)
+      .filter(({ f }) => !f.nestingGroup && !f.nestFrame)
       .map(({ f, i }) => {
         let area = 0;
         try { area = figureRegions(f).reduce((s, r) => s + Math.abs(polygonArea(r.outer)) - (r.holes || []).reduce((h, x) => h + Math.abs(polygonArea(x)), 0), 0); } catch { /* пусто */ }
@@ -1274,16 +1314,20 @@ export default function DatasheetConstructor() {
     const roles = Object.fromEntries(ids.map((id) => [id, "source"]));
     // Куда: негативы (после «Реверса») сразу основа; иначе — самая крупная
     // из невыделенных фигур.
-    const free = figures.filter((f) => !f.nestingGroup && !roles[f.id]);
+    const free = figures.filter((f) => !f.nestingGroup && !f.nestFrame && !roles[f.id]);
     const negatives = free.filter((f) => f.isReverse);
     if (negatives.length) negatives.forEach((f) => { roles[f.id] = "target"; });
     else if (free.length && ids.length) {
+      // Самая крупная — основа, только если она заметно больше деталей
+      // (вчетверо по габариту); иначе «Куда» пусто — свободная рабочая плоскость.
       const size = (f) => { try { const r = figureRegions(f).flatMap((x) => x.outer); const xs = r.map((p) => p.x), ys = r.map((p) => p.y); return (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys)); } catch { return 0; } };
       const big = [...free].sort((a, b) => size(b) - size(a))[0];
-      if (big) roles[big.id] = "target";
+      const biggestSource = Math.max(0, ...figures.filter((f) => roles[f.id]).map(size));
+      if (big && size(big) >= 4 * biggestSource) roles[big.id] = "target";
     }
     setNestRoles(roles);
     setNestCounts({});
+    setNestSession(null);
     setNestOpen(true);
   };
   useEffect(() => { setNestOpen(false); }, [drawMode, currentSheetId]);
@@ -1291,22 +1335,88 @@ export default function DatasheetConstructor() {
   // становится «Что» — так заполнение продолжается по очереди.
   const nestKnownRef = useRef(new Set());
   useEffect(() => {
-    const ids = figures.filter((f) => !f.nestingGroup).map((f) => f.id);
+    const ids = figures.filter((f) => !f.nestingGroup && !f.nestFrame).map((f) => f.id);
     if (nestOpen) {
       const fresh = ids.filter((id) => !nestKnownRef.current.has(id));
       if (fresh.length) setNestRoles((prev) => ({ ...prev, ...Object.fromEntries(fresh.map((id) => [id, "source"])) }));
     }
     nestKnownRef.current = new Set(ids);
   }, [figures, nestOpen]);
-  const runNest = async () => {
+  // Перемычки: режим и отметки в таблице; после раскладки правка настроек
+  // сразу меняет перемычки на листе.
+  const [nestBridgeItems, setNestBridgeItems] = useState({});
+  const bridgeSettings = () => ({
+    count: Math.floor(evalNumber(nestBridges.count) || 0),
+    width: evalNumber(nestBridges.width) || 0,
+    gap: evalNumber(nestGap) || 0,
+    mode: nestBridges.mode || "nest",
+    items: nestBridgeItems,
+    targetIds: Object.entries(nestRoles).filter(([, r]) => r === "target").map(([id]) => id),
+    makeFrame: (data) => makeFigure({ ...data, model: tr("Рамка заполнения") }),
+  });
+  const bridgeKey = JSON.stringify([nestBridges, nestBridgeItems, nestGap, nestRoles]);
+  useEffect(() => {
+    if (!nestOpen || !nestSession) return;
+    setFigures((prev) => {
+      const next = applyBridgeFlags(prev, bridgeSettings());
+      return next.every((f, i) => f === prev[i]) ? prev : next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridgeKey]);
+  // Аналитика: сколько ещё каждой детали поместится в свободное место при
+  // заданных количествах остальных «Что». Пересчёт после каждой правки полей
+  // и после раскладки (с задержкой — расчёт тяжёлый).
+  const [nestCaps, setNestCaps] = useState({});
+  const [nestCapsBusy, setNestCapsBusy] = useState(false);
+  const nestCapsKey = nestOpen ? JSON.stringify([nestRoles, nestCounts, nestGap, nestSession?.placedBy || null, figures.map((f) => [f.id, f.transform?.offsetX, f.transform?.offsetY, f.transform?.angle]), nestItems.map((it) => it.id), workPlane]) : "";
+  useEffect(() => {
+    if (!nestOpen) { setNestCaps({}); return undefined; }
+    const ids = nestItems.filter((it) => nestRoles[it.id] !== "target").map((it) => it.id).slice(0, 10);
+    if (!ids.length) { setNestCaps({}); return undefined; }
+    setNestCapsBusy(true);
+    const timer = setTimeout(() => {
+      try {
+        const done = nestSession?.placedBy || {};
+        const counts = {};
+        for (const [k, v] of Object.entries(nestCounts)) {
+          const n = evalNumber(v);
+          if (Number(n) > 0) { const left = Math.floor(n) - (done[k] || 0); if (left > 0) counts[k] = left; }
+        }
+        setNestCaps(nestCapacities(figures, nestRoles, counts, evalNumber(nestGap), ids, workPlane));
+      } catch {
+        setNestCaps({});
+      } finally {
+        setNestCapsBusy(false);
+      }
+    }, 500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nestCapsKey]);
+  // mode: "continue" — разложенное остаётся препятствием, новое ложится в
+  // свободное место; "redo" — копии этой панели убираются и всё (с новыми
+  // значениями) раскладывается заново.
+  const runNest = async (mode = "continue") => {
     setNestBusy(true);
     setNestError("");
     try {
       await new Promise((resolve) => setTimeout(resolve, 30));
       const counts = Object.fromEntries(Object.entries(nestCounts).map(([k, v]) => [k, evalNumber(v)]));
-      const res = modelNestJob(figures, nestRoles, counts, evalNumber(nestGap));
+      const redoGroups = mode === "redo" && nestSession ? new Set(nestSession.groups) : null;
+      const base = redoGroups ? figures.filter((f) => !redoGroups.has(f.nestingGroup)) : figures;
+      // «Продолжить»: из заданного количества вычитается уже разложенное этой
+      // панелью — докладывается остаток; «Что» без количества заполняет
+      // оставшееся место.
+      const done = !redoGroups && nestSession ? nestSession.placedBy || {} : {};
+      const roles = { ...nestRoles };
+      for (const [id, role] of Object.entries(nestRoles)) {
+        if (role !== "source" || !(Number(counts[id]) > 0)) continue;
+        const left = Math.floor(counts[id]) - (done[id] || 0);
+        if (left > 0) counts[id] = left; else delete roles[id];
+      }
+      if (!Object.values(roles).includes("source")) throw new Error(tr("Заданное количество уже разложено — увеличьте его, добавьте модель или нажмите «Пересчитать всё заново»."));
+      const res = modelNestJob(base, roles, counts, evalNumber(nestGap), workPlane);
       const total = res.results.length;
-      if (!total) throw new Error(tr("Выбранные макеты не помещаются в доступную область основы."));
+      if (!total) throw new Error(Object.values(roles).includes("target") ? tr("Выбранные макеты не помещаются в доступную область основы.") : tr("Выбранные макеты не помещаются в свободное место рабочей плоскости."));
       const group = `nest-${Date.now()}`;
       const copies = res.results.map(({ sourceId, targetId, transform }) => {
         const source = figures.find((f) => f.id === sourceId);
@@ -1314,24 +1424,31 @@ export default function DatasheetConstructor() {
         copy.transform = transform;
         copy.color = source.color;
         copy.exportState = { ...(source.exportState || DEFAULT_EXPORT_STATE) };
+        if (copy.exportState.bridges?.auto) delete copy.exportState.bridges;
         copy.nestingGroup = group;
+        copy.nestSourceId = sourceId;
         copy.nestingTargetId = targetId;
         return copy;
       });
-      setFigures((prev) => [...prev, ...copies]);
+      setFigures((prev) => applyBridgeFlags([...(redoGroups ? prev.filter((f) => !redoGroups.has(f.nestingGroup)) : prev), ...copies], bridgeSettings()));
+      const byId = {};
+      for (const r of res.results) byId[r.sourceId] = (byId[r.sourceId] || 0) + 1;
+      setNestSession((prev) => {
+        if (redoGroups || !prev) return { groups: [group], placed: total, placedBy: byId };
+        const placedBy = { ...(prev.placedBy || {}) };
+        for (const [k, n] of Object.entries(byId)) placedBy[k] = (placedBy[k] || 0) + n;
+        return { groups: [...prev.groups, group], placed: prev.placed + total, placedBy };
+      });
       const notes = [];
       for (const it of nestItems) {
         const want = Number(counts[it.id]) > 0 ? Math.floor(counts[it.id]) : null;
-        if (nestRoles[it.id] !== "source") continue;
+        if (roles[it.id] !== "source") continue;
         const got = res.counts[it.id] || 0;
         notes.push(want && got < want ? tr("«{0}»: поместилось {1} из {2}.", it.name, got, want) : `«${it.name}»: ${got}`);
       }
       if (total > NEST_WARN_COUNT) notes.push(tr("Размещено {0} деталей — работа с листом может замедлиться.", total));
-      notify([tr("Размещено деталей: {0}.", total), ...notes, tr("Можно продолжить: добавьте следующую модель (шаблон или «+ Фигура») — она станет «Что», уже разложенное останется препятствием.")].join("\n"), "success");
-      // По очереди: панель остаётся открытой, основы («Куда») остаются,
-      // разложенные модели снимаются с «Что».
-      setNestRoles((prev) => Object.fromEntries(Object.entries(prev).filter(([, role]) => role === "target")));
-      setNestCounts({});
+      notify([tr("Размещено деталей: {0}.", total), ...notes, tr("Значения остаются: измените их или добавьте модель и нажмите «Продолжить» (в свободное место) или «Пересчитать всё».")].join("\n"), "success");
+      // Панель остаётся открытой, роли и количества не сбрасываются.
     } catch (e) {
       setNestError(e.message || tr("Не удалось выполнить раскладку."));
     } finally {
@@ -1360,6 +1477,7 @@ export default function DatasheetConstructor() {
       order={validOrder(toolOrder)} onOrder={setToolOrder}
       innerFirst={innerFirst} onInnerFirst={setInnerFirst}
       layers={toolLayers} onLayers={setToolLayers}
+      onBridges={(bridges) => setFigures((prev) => prev.map((f) => (selectedFigureIdList.includes(f.id) ? { ...f, exportState: { ...(f.exportState || DEFAULT_EXPORT_STATE), bridges: { ...(f.exportState?.bridges || {}), ...bridges } } } : f)))}
       onClose={() => setCutPanelOpen(false)}
     />
   ) : null;
@@ -1370,8 +1488,13 @@ export default function DatasheetConstructor() {
       onRole={setNestRole} onCount={(id, v) => setNestCounts((prev) => ({ ...prev, [id]: v }))}
       onMarkSelected={markNestSelected}
       selectedCount={selectedFigureIdList.length}
+      selectedIds={selectedFigureIdList}
+      onPick={(id, add) => { const fi = figures.findIndex((f) => f.id === id); if (fi >= 0) pickFigure(fi, add ? "toggle" : "single"); }}
       gap={nestGap} onGap={setNestGap}
-      busy={nestBusy} error={nestError} onRun={runNest} onClose={() => setNestOpen(false)}
+      bridges={nestBridges} onBridges={setNestBridges}
+      bridgeItems={nestBridgeItems} onBridgeItem={(id, on) => setNestBridgeItems((prev) => ({ ...prev, [id]: on }))}
+      busy={nestBusy} error={nestError} onRun={runNest} session={nestSession}
+      caps={nestCaps} capsBusy={nestCapsBusy} onClose={() => setNestOpen(false)}
     />
   ) : null;
   // Заполнение — только в модели (DXF); в «Рисовании» кнопки нет.
@@ -1399,6 +1522,7 @@ export default function DatasheetConstructor() {
         fig.color = f.color ?? null;
         fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
         fig.isReverse = f.isReverse === true;
+      if (f.nestFrame) fig.nestFrame = true;
         return fig;
       });
       setFigures(restored);
@@ -1760,7 +1884,7 @@ export default function DatasheetConstructor() {
 
   // Всё открытое: текущий лист — живыми данными, остальные — снимками.
   const workspaceSnapshot = () => ({
-    figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse })),
+    figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse, ...(f.nestFrame ? { nestFrame: true } : {}) })),
     activeIndex, workPlane, viewMode, drawObjects: rawDrawObjects, projectTemplateId,
     drawSynced: rawDrawObjects.length > 0 && rawDrawObjects === drawSourceRef.current.objects,
     books,
@@ -3102,6 +3226,14 @@ export default function DatasheetConstructor() {
     const close = () => setPropsOpen(false);
     // Координаты — от центра листа (пересечение центральных осей): X вправо, Y вверх, как в DXF.
     const onSheet = (inf) => (inf ? { ...inf, cx: Math.round(inf.cx * 100) / 100, cy: Math.round(inf.cy * 100) / 100 } : inf);
+    // Несколько выделенных: количество и типы (по названию, одинаковые — вместе).
+    const groupOf = (names) => {
+      if (names.length < 2) return null;
+      const m = new Map();
+      for (const n of names) m.set(n, (m.get(n) || 0) + 1);
+      return { count: names.length, types: [...m].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)) };
+    };
+    const figName = (f) => f.data?.model || f.data?.name || tr("Фигура");
     if (drawMode || linked) {
       const ids = drawSelectedIds;
       const sel = drawObjects.filter((o) => ids.includes(o.id));
@@ -3120,6 +3252,9 @@ export default function DatasheetConstructor() {
           onFillet={(r) => setDrawObjects((prev) => prev.map((o) => (ids.includes(o.id) && o.closed && !o.ellipse
             ? { ...o, points: r > 0 ? filletAll(o.points, true, r) : unfilletAll(o.points, true) }
             : o)))}
+          group={figIds.length > 1
+            ? groupOf(figIds.map((id) => figures.find((f) => f.id === id)).filter(Boolean).map(figName))
+            : !linked ? groupOf(sel.map((o) => (isCircleObject(o) ? tr("Окружность") : o.ellipse ? tr("Эллипс") : o.closed ? tr("Замкнутый контур") : tr("Линия")))) : null}
           holes={fig ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", corners: !!es.holeCorners, from: es.holeFrom === "center" ? "center" : "edge", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(fig.data, es).holes || []).length : 0 } : null}
           onHoles={(patch) => fi >= 0 && updateFigureExportState(fi, patch)}
           onClose={close}
@@ -3159,6 +3294,7 @@ export default function DatasheetConstructor() {
       <PropertiesPanel
         title={one ? (one.data?.model || one.data?.name || tr("Фигура")) : figs.length ? tr("Фигур: {0}", figs.length) : tr("Свойства")}
         info={onSheet(info)}
+        group={groupOf(figs.map(figName))}
         name={one ? (one.data?.model || one.data?.name || "") : null}
         onName={one ? (v) => setFigures((prev) => prev.map((f) => (f.id === one.id ? { ...f, data: { ...f.data, model: v, name: v } } : f))) : null}
         rotation={one ? Number(one.transform?.angle) || 0 : null}
@@ -3358,6 +3494,7 @@ export default function DatasheetConstructor() {
               onTrimAt={handleTrimAt}
               onPaintAt={handlePaintAt}
               nestMarks={nestMarks}
+              highlightFigureIds={nestOpen ? selectedFigureIdList : []}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}
@@ -3712,10 +3849,25 @@ export default function DatasheetConstructor() {
               : autoState.status === "saved" ? <><CheckCircle2 className="h-3 w-3 text-emerald-600" />{tr("Сохранено")}</>
               : <><CheckCircle2 className="h-3 w-3" />{tr("Автосохранение")}</>}
           </span>
-          <Button onClick={handleSave} disabled={saving} className="gap-1.5">
-            <Save className="w-4 h-4" />
-            {saving ? tr("Сохранение…") : tr("Сохранить")}
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button disabled={saving} className="gap-1.5" title={tr("Сохранить книгу или выделенные фигуры в шаблон")}>
+                <Save className="w-4 h-4" />
+                {saving ? tr("Сохранение…") : tr("Сохранить")}
+                <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-72">
+              <DropdownMenuItem onSelect={handleSave} className="flex-col items-start gap-0">
+                <span className="font-medium">{tr("Книгу")}</span>
+                <span className="text-[11px] text-zinc-500">{tr("Вся книга со всеми листами — в «Книги»")}</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={saveSelectionTemplate} className="flex-col items-start gap-0">
+                <span className="font-medium">{tr("Выделенное — в шаблон")}</span>
+                <span className="text-[11px] text-zinc-500">{drawMode ? tr("Выделенные контуры рисунка (нет выделения — весь рисунок) — в «Готовые шаблоны»") : tr("Выделенные фигуры (Ctrl+клик, рамка) — в «Готовые шаблоны»")}</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           <div className="h-6 w-px bg-zinc-200 mx-1" />
           {languageSwitch}
@@ -3937,6 +4089,7 @@ export default function DatasheetConstructor() {
               onTrimAt={handleTrimAt}
               onPaintAt={handlePaintAt}
               nestMarks={nestMarks}
+              highlightFigureIds={nestOpen ? selectedFigureIdList : []}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}
