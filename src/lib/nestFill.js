@@ -43,6 +43,44 @@ export function modelNestJob(figures, roles, counts, gap) {
   };
 }
 
+const turn = (p, deg) => { const a = (deg * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a); return { x: p.x * c - p.y * sn, y: p.x * sn + p.y * c }; };
+
+// Аналитика «Заполнить»: сколько ещё каждой детали поместится в свободное
+// место основ, если сначала разложить остальные «Что» с заданным количеством.
+// ids — для каких фигур считать; counts — числа (пусто — без ограничения).
+// → { id: n } (null — не удалось посчитать).
+export function nestCapacities(figures, roles, counts, gap, ids) {
+  const targets = figures.filter((f) => roles[f.id] === "target");
+  if (!targets.length) return {};
+  const regionsOf = (f) => figureRegions({ ...f, transform: { offsetX: 0, offsetY: 0, angle: Number(f.transform?.angle) || 0 } });
+  const bases0 = targets.map((t) => {
+    const others = figures.filter((f) => f.id !== t.id).flatMap((f) => figureRegions(f).map((r) => r.outer));
+    return { key: t.id, regions: withObstacles(figureRegions(t), others) };
+  });
+  const out = {};
+  for (const id of ids) {
+    try {
+      const self = figures.find((f) => f.id === id);
+      if (!self) continue;
+      // Остальные «Что» с количеством — раскладываются первыми и занимают место.
+      const fixed = figures.filter((f) => f.id !== id && roles[f.id] === "source" && countOf(counts[f.id]));
+      let bases = bases0;
+      if (fixed.length) {
+        const items = fixed.map((f) => ({ key: f.id, regions: regionsOf(f), count: countOf(counts[f.id]) }));
+        const byKey = new Map(items.map((it) => [it.key, it.regions]));
+        const res = nestRegions(items, bases0, gap);
+        const rings = res.placements.flatMap((p) => byKey.get(p.itemKey).map((r) => r.outer.map((q) => { const t = turn(q, p.angle); return { x: t.x + p.x, y: t.y + p.y }; })));
+        bases = bases0.map((b) => ({ key: b.key, regions: withObstacles(b.regions, rings) }));
+      }
+      const res = nestRegions([{ key: id, regions: regionsOf(self), count: null }], bases, gap);
+      out[id] = res.counts[id] || 0;
+    } catch {
+      out[id] = null;
+    }
+  }
+  return out;
+}
+
 // Центры отмеченных объектов — для голубых / фиолетовых кружков.
 export function nestMarksFor(items, roles) {
   return items.filter((it) => roles[it.id]).map((it) => ({ ...it.center, kind: roles[it.id] }));

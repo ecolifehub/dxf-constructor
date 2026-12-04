@@ -7,7 +7,7 @@ import { tr } from "@/lib/i18n";
 // Панель «Заполнить» (модель и рисунок): голубой — что раскладываем (с
 // количеством; пусто — сколько поместится), фиолетовый — куда (несколько основ
 // заполняются по очереди). Роли — кнопками в строке или из выделения на листе.
-export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, busy, error, onRun, session = null, onClose }) {
+export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, busy, error, onRun, session = null, caps = {}, capsBusy = false, onClose }) {
   const sources = items.filter((it) => roles[it.id] === "source");
   const targets = items.filter((it) => roles[it.id] === "target");
   const rows = items; // уже по площади, большие сверху
@@ -24,7 +24,7 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
     );
   };
   return (
-    <div className="absolute right-3 top-3 z-30 flex max-h-[calc(100%-24px)] w-80 flex-col rounded-lg border border-zinc-200 bg-white text-xs shadow-xl" onPointerDown={(e) => e.stopPropagation()}>
+    <div className="absolute right-3 top-3 z-30 flex max-h-[calc(100%-24px)] w-96 max-w-[calc(100%-24px)] flex-col rounded-lg border border-zinc-200 bg-white text-xs shadow-xl" onPointerDown={(e) => e.stopPropagation()}>
       <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
         <LayoutGrid className="h-4 w-4" />
         <span className="flex-1 font-semibold">{tr("Заполнить")}</span>
@@ -39,6 +39,10 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
         <div className="flex gap-1.5">
           <button type="button" disabled={!selectedCount} onClick={() => onMarkSelected("source")} className="flex-1 rounded-md border border-sky-300 px-2 py-1 text-[11px] text-sky-700 hover:bg-sky-50 disabled:opacity-40">{tr("Что ← выделенные")}</button>
           <button type="button" disabled={!selectedCount} onClick={() => onMarkSelected("target")} className="flex-1 rounded-md border border-purple-300 px-2 py-1 text-[11px] text-purple-700 hover:bg-purple-50 disabled:opacity-40">{tr("Куда ← выделенные")}</button>
+        </div>
+        <div className="flex justify-end gap-1.5 px-2 text-[10px] text-zinc-400">
+          <span className="w-16 text-right">{tr("Кол-во")}</span>
+          <span className="w-10 text-right" title={tr("Ещё поместится в свободное место (с учётом количеств остальных «Что»)")}>{tr("Влезет")}</span>
         </div>
         <div className="divide-y divide-zinc-100 rounded-md border border-zinc-200">
           {rows.map((it) => (
@@ -60,6 +64,11 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
                   className="h-6 w-16 px-1 text-right text-[11px]"
                 />
               ) : <span className="w-16" />}
+              {/* Аналитика: сколько ещё поместится в свободное место. */}
+              <span
+                className={`w-10 shrink-0 text-right text-[11px] tabular-nums ${capsBusy ? "text-zinc-300" : "text-emerald-700"}`}
+                title={tr("Ещё поместится в свободное место (с учётом количеств остальных «Что»)")}
+              >{roles[it.id] === "target" ? "" : caps[it.id] == null ? (capsBusy ? "…" : "") : `≤${caps[it.id]}`}</span>
             </div>
           ))}
           {!rows.length && <p className="px-2 py-3 text-center text-zinc-400">{tr("Нет замкнутых контуров.")}</p>}

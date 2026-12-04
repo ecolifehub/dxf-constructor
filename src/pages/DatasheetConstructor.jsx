@@ -26,7 +26,7 @@ import { createReverseContour, figureOnPlane } from '@/lib/reverseContour';
 import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDialog';
 import NestPanel from '@/components/datasheet/NestPanel';
 import CutToolsPanel from '@/components/datasheet/CutToolsPanel';
-import { figureCenter, modelNestJob, nestMarksFor } from '@/lib/nestFill';
+import { figureCenter, modelNestJob, nestCapacities, nestMarksFor } from '@/lib/nestFill';
 import { figureRegions } from '@/lib/reverseContour';
 import { NEST_WARN_COUNT } from '@/lib/autoNest';
 import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
@@ -1337,6 +1337,35 @@ export default function DatasheetConstructor() {
     }
     nestKnownRef.current = new Set(ids);
   }, [figures, nestOpen]);
+  // Аналитика: сколько ещё каждой детали поместится в свободное место при
+  // заданных количествах остальных «Что». Пересчёт после каждой правки полей
+  // и после раскладки (с задержкой — расчёт тяжёлый).
+  const [nestCaps, setNestCaps] = useState({});
+  const [nestCapsBusy, setNestCapsBusy] = useState(false);
+  const nestCapsKey = nestOpen ? JSON.stringify([nestRoles, nestCounts, nestGap, nestSession?.placedBy || null, figures.map((f) => [f.id, f.transform?.offsetX, f.transform?.offsetY, f.transform?.angle]), nestItems.map((it) => it.id)]) : "";
+  useEffect(() => {
+    if (!nestOpen) { setNestCaps({}); return undefined; }
+    const ids = nestItems.filter((it) => nestRoles[it.id] !== "target").map((it) => it.id).slice(0, 10);
+    if (!ids.length || !Object.values(nestRoles).includes("target")) { setNestCaps({}); return undefined; }
+    setNestCapsBusy(true);
+    const timer = setTimeout(() => {
+      try {
+        const done = nestSession?.placedBy || {};
+        const counts = {};
+        for (const [k, v] of Object.entries(nestCounts)) {
+          const n = evalNumber(v);
+          if (Number(n) > 0) { const left = Math.floor(n) - (done[k] || 0); if (left > 0) counts[k] = left; }
+        }
+        setNestCaps(nestCapacities(figures, nestRoles, counts, evalNumber(nestGap), ids));
+      } catch {
+        setNestCaps({});
+      } finally {
+        setNestCapsBusy(false);
+      }
+    }, 500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nestCapsKey]);
   // mode: "continue" — разложенное остаётся препятствием, новое ложится в
   // свободное место; "redo" — копии этой панели убираются и всё (с новыми
   // значениями) раскладывается заново.
@@ -1437,7 +1466,8 @@ export default function DatasheetConstructor() {
       onPick={(id, add) => { const fi = figures.findIndex((f) => f.id === id); if (fi >= 0) pickFigure(fi, add ? "toggle" : "single"); }}
       gap={nestGap} onGap={setNestGap}
       bridges={nestBridges} onBridges={setNestBridges}
-      busy={nestBusy} error={nestError} onRun={runNest} session={nestSession} onClose={() => setNestOpen(false)}
+      busy={nestBusy} error={nestError} onRun={runNest} session={nestSession}
+      caps={nestCaps} capsBusy={nestCapsBusy} onClose={() => setNestOpen(false)}
     />
   ) : null;
   // Заполнение — только в модели (DXF); в «Рисовании» кнопки нет.

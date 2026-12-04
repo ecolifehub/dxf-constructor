@@ -42,7 +42,7 @@ await build({
       export * as closeSmooth from '@/lib/drawCloseSmooth';
       export * as dedupe from '@/lib/drawDedupe';
       export * as nest from '@/lib/autoNest';
-      export { modelNestJob } from '@/lib/nestFill';
+      export { modelNestJob, nestCapacities } from '@/lib/nestFill';
       export * as link from '@/lib/dxfLink';
       export * as info from '@/lib/objectInfo';
       export * as fill from '@/lib/figureFill';
@@ -1003,6 +1003,20 @@ test('doldurma: fırladılmış fiqur öz bucağında düzülür', () => {
   for (const r of res.results) assert.ok([30, 120].includes(r.transform.angle), `bucaq: ${r.transform.angle}`);
   const plain = g.modelNestJob([{ ...src, transform: { offsetX: 2000, offsetY: 0, angle: 0 } }, target], { s: 'source', t: 'target' }, { s: 6 }, 2);
   for (const r of plain.results) assert.ok([0, 90].includes(r.transform.angle));
+});
+
+test('doldurma: analitika — boş yerə daha nə qədər sığar', () => {
+  const a = rectFigure('a', 100, 100, 3000, 0), b = rectFigure('b', 50, 50, 3000, 500), t = rectFigure('t', 1000, 600);
+  const roles = { a: 'source', b: 'source', t: 'target' };
+  // Saysız: hər biri təkbaşına bütün sahəni doldurur.
+  const free = g.nestCapacities([a, b, t], roles, {}, 0, ['a', 'b']);
+  assert.equal(free.a, 60); assert.equal(free.b, 240);
+  // a = 10 verilib: b üçün qalan yer (600 000 − 100 000) / 2500 = 200.
+  const withA = g.nestCapacities([a, b, t], roles, { a: 10 }, 0, ['a', 'b']);
+  assert.equal(withA.b, 200);
+  assert.equal(withA.a, 60, 'öz sayı nəzərə alınmır');
+  // Əsas yoxdursa — boş.
+  assert.deepEqual(g.nestCapacities([a, b, t], { a: 'source' }, {}, 0, ['a']), {});
 });
 
 test('doldurma: boşluqsuz — növbə ilə ikinci partiya əvvəlkilərə sıxılır, eyni sayda kompakt variant', () => {
