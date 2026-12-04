@@ -1270,6 +1270,8 @@ export default function DatasheetConstructor() {
   const [nestRoles, setNestRoles] = useState({});
   const [nestCounts, setNestCounts] = useState({});
   const [nestGap, setNestGap] = useState(2);
+  // Перемычки на разложенных деталях (при зазоре > 0): количество и ширина, мм.
+  const [nestBridges, setNestBridges] = useStoredState("dxf.nestBridges", { count: "", width: "0.5" }, (v) => v && typeof v === "object");
   const [nestBusy, setNestBusy] = useState(false);
   const [nestError, setNestError] = useState("");
   const nestItems = (() => {
@@ -1340,12 +1342,14 @@ export default function DatasheetConstructor() {
       const total = res.results.length;
       if (!total) throw new Error(tr("Выбранные макеты не помещаются в доступную область основы."));
       const group = `nest-${Date.now()}`;
+      const bc = Math.floor(evalNumber(nestBridges.count) || 0), bw = evalNumber(nestBridges.width) || 0;
+      const bridges = evalNumber(nestGap) > 0 && bc > 0 && bw > 0 ? { count: bc, width: bw } : null;
       const copies = res.results.map(({ sourceId, targetId, transform }) => {
         const source = figures.find((f) => f.id === sourceId);
         const copy = makeFigure(source.data);
         copy.transform = transform;
         copy.color = source.color;
-        copy.exportState = { ...(source.exportState || DEFAULT_EXPORT_STATE) };
+        copy.exportState = { ...(source.exportState || DEFAULT_EXPORT_STATE), ...(bridges ? { bridges } : {}) };
         copy.nestingGroup = group;
         copy.nestingTargetId = targetId;
         return copy;
@@ -1392,6 +1396,7 @@ export default function DatasheetConstructor() {
       order={validOrder(toolOrder)} onOrder={setToolOrder}
       innerFirst={innerFirst} onInnerFirst={setInnerFirst}
       layers={toolLayers} onLayers={setToolLayers}
+      onBridges={(bridges) => setFigures((prev) => prev.map((f) => (selectedFigureIdList.includes(f.id) ? { ...f, exportState: { ...(f.exportState || DEFAULT_EXPORT_STATE), bridges } } : f)))}
       onClose={() => setCutPanelOpen(false)}
     />
   ) : null;
@@ -1405,6 +1410,7 @@ export default function DatasheetConstructor() {
       selectedIds={selectedFigureIdList}
       onPick={(id, add) => { const fi = figures.findIndex((f) => f.id === id); if (fi >= 0) pickFigure(fi, add ? "toggle" : "single"); }}
       gap={nestGap} onGap={setNestGap}
+      bridges={nestBridges} onBridges={setNestBridges}
       busy={nestBusy} error={nestError} onRun={runNest} onClose={() => setNestOpen(false)}
     />
   ) : null;

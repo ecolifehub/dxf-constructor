@@ -26,6 +26,7 @@ import { bgAt, bgContains, bgCornerAt, bgCorners, bgResize } from "@/lib/bgImage
 import { useStoredState } from "@/hooks/use-stored-state";
 import { evalNumber } from "@/lib/calc";
 import { cutTool, figureTool, hasEdgeTools } from "@/lib/cutTools";
+import { bridgePoints, figureBridges, outerRings } from "@/lib/bridges";
 
 // Маркер (узел, ручка) постоянного размера на экране: px — радиус в пикселях,
 // r0 — радиус геометрии. Масштаб пересчитывается в каждом кадре.
@@ -3154,6 +3155,22 @@ export default function ModelViewer3D({
           // Фаска — бледное кольцо радиуса фаски.
           const ch = holeChamfer(h, chSpecs);
           if (ch) overlayGroup.add(holeRing({ ...h, r: ch.R }, toScene, topY + 0.5, color, true));
+        }
+      }
+    }
+
+    // Перемычки на внешнем контуре (из «Заполнить»): зелёные кружки в местах
+    // промежутков реза.
+    if (activeParent && !drawMode) {
+      for (let fi = 0; fi < figures.length; fi++) {
+        const fig = figures[fi];
+        const br = figureBridges(fig.exportState);
+        if (!br) continue;
+        if (hideModel && dxfScope === "active" && fi !== activeIndex) continue;
+        const toScene = makeMmToScene(fig, layoutOffsets[fi]);
+        const rr = Math.max(br.width * 1.5, 1.5);
+        for (const ring of outerRings(fig.data)) {
+          for (const p of bridgePoints(ring, br.count, br.width)) overlayGroup.add(holeRing({ cx: p.x, cy: p.y, r: rr }, toScene, topY + 0.6, 0x16a34a));
         }
       }
     }

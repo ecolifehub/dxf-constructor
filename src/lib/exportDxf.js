@@ -11,6 +11,7 @@ import { computeFigurePieces } from "./figurePieces";
 import { computeFigureExport } from "./figureExport";
 import { colorLayer, isMulticolor } from "./colorLayers";
 import { deliverFile } from "./fileOut";
+import { bridgeRuns, circleRing, figureBridges } from "./bridges";
 
 function transformPt(p, t) {
   if (!t) return { x: p.x, y: p.y };
@@ -537,11 +538,19 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
     if (Number(p.bulge)) out.bulge = Number(p.bulge);
     return out;
   };
+  // Перемычки (exportState.bridges): внешний контур уходит открытыми кусками.
+  let bridges = null;
+  const pushBridged = (data, role, base, ring) => {
+    const runs = role === "outer" && bridges ? bridgeRuns(ring, bridges.count, bridges.width) : null;
+    if (!runs) return false;
+    for (const run of runs) push(data, role, base, (layer, color) => polylineR12(run, false, layer, color));
+    return true;
+  };
   const emitPiece = (data, pt, t) => {
     const pts = pt.points || pt.outer;
     if (!pts || pts.length < 3) return;
     const transformedPts = pts.map((p) => dxfPt(p, t));
-    push(data, "outer", 0, (layer, color) => lwpolyline(transformedPts, true, layer, color));
+    if (!pushBridged(data, "outer", 0, transformedPts)) push(data, "outer", 0, (layer, color) => lwpolyline(transformedPts, true, layer, color));
     for (const ih of (pt.innerHoles || [])) {
       const ring = ih.map((p) => dxfPt(p, t));
       push(data, "inner", 0, (layer, color) => lwpolyline(ring, true, layer, color));
@@ -557,6 +566,7 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
     const t = f.transform || {};
     const es = f.exportState || {};
     curColor = multicolor ? colorLayer(f.color) : null;
+    bridges = figureBridges(es);
 
     const hasSplit = es.split && es.cutLines && es.cutLines.length > 0;
     let drawn = false;
@@ -588,9 +598,14 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
         const base = c.role === "inner" ? 2 : 0;
         if (c.kind === "circle") {
           const center = dxfPt({ x: c.cx, y: c.cy }, t);
+          if (pushBridged(data, role, base, circleRing(center.x, center.y, c.r))) continue;
           push(data, role, base, (layer, color) => circle(center.x, center.y, c.r, layer, color));
         } else if (c.ellipse) {
           const axisPts = ellipseAxisPoints(0, 0, c.ellipse.rx, c.ellipse.ry).map((p) => dxfPt(p, t));
+          if (role === "outer" && bridges) {
+            const dense = ellipsePolyline(axisPts, 720);
+            if (dense.length >= 8 && pushBridged(data, role, base, fitCurve(dense, { tol: 0.01, closed: true, cornerDeg: 179 }))) continue;
+          }
           push(data, role, base, (layer, color) => ellipseEntity(axisPts, layer, color));
         } else if (c.points) {
           const basePts = (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
@@ -603,6 +618,8 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
             }
           } else {
             const pts = basePts.map((p) => dxfPt(p, t));
+            const full = c.closed !== false ? getFullCircle(pts) : null;
+            if (c.closed !== false && pushBridged(data, role, base, full ? circleRing(full.cx, full.cy, full.r) : pts)) continue;
             push(data, role, base, (layer, color) => contourEntity(pts, c.closed !== false, layer, color));
           }
         }

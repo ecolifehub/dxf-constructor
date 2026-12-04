@@ -7,7 +7,7 @@ import { tr } from "@/lib/i18n";
 // Панель «Заполнить» (модель и рисунок): голубой — что раскладываем (с
 // количеством; пусто — сколько поместится), фиолетовый — куда (несколько основ
 // заполняются по очереди). Роли — кнопками в строке или из выделения на листе.
-export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, busy, error, onRun, onClose }) {
+export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "", width: "0.5" }, onBridges, busy, error, onRun, onClose }) {
   const sources = items.filter((it) => roles[it.id] === "source");
   const targets = items.filter((it) => roles[it.id] === "target");
   const rows = items; // уже по площади, большие сверху
@@ -68,6 +68,22 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
           <span className="text-zinc-500">{tr("Зазор между деталями, мм")}</span>
           <CalcInput value={gap} onChange={(e) => onGap(e.target.value)} className="h-7 w-20 text-right text-xs" />
         </label>
+        {Number(String(gap).replace(",", ".")) > 0 && onBridges && (
+          <div className="space-y-1 rounded-md border border-zinc-200 p-2" title={tr("Контур детали прорезается не целиком: остаются перемычки, деталь держится в листе")}>
+            <div className="text-[11px] font-medium text-zinc-700">{tr("Перемычки на каждой детали")}</div>
+            <div className="flex items-center gap-2">
+              <label className="flex flex-1 items-center justify-between gap-1">
+                <span className="text-zinc-500">{tr("Кол-во")}</span>
+                <CalcInput aria-label={tr("Количество перемычек")} placeholder="0" value={bridges.count} onChange={(e) => onBridges({ ...bridges, count: e.target.value })} className="h-7 w-14 text-right text-xs" />
+              </label>
+              <label className="flex flex-1 items-center justify-between gap-1">
+                <span className="text-zinc-500">{tr("Ширина, мм")}</span>
+                <CalcInput aria-label={tr("Ширина перемычки, мм")} value={bridges.width} onChange={(e) => onBridges({ ...bridges, width: e.target.value })} className="h-7 w-14 text-right text-xs" />
+              </label>
+            </div>
+            <p className="text-[10px] leading-snug text-zinc-400">{tr("0 — без перемычек. Видны зелёными кружками, в DXF/PLT контур идёт с разрывами.")}</p>
+          </div>
+        )}
         {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
       </div>
       <div className="border-t border-zinc-100 px-3 py-2">

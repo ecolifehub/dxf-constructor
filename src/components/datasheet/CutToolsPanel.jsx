@@ -2,6 +2,8 @@ import React from "react";
 import { ArrowDown, ArrowUp, Paintbrush, X } from "lucide-react";
 import { CUT_TOOLS, cleanLayer, cutTool } from "@/lib/cutTools";
 import { tr } from "@/lib/i18n";
+import { CalcInput } from "@/components/ui/calc-input";
+import { evalNumber } from "@/lib/calc";
 
 const ROLES = [
   ["outer", "Наружный контур"],
@@ -12,7 +14,7 @@ const ROLES = [
 // Режим DXF: инструмент станка для контуров выделенных фигур (наружный,
 // вырезы, отверстия) и порядок резки. Цвет виден в видах DXF, в файле —
 // слой и цвет, в PLT — перо.
-export default function CutToolsPanel({ selected = [], onAssign, order, onOrder, innerFirst, onInnerFirst, layers = {}, onLayers, onClose }) {
+export default function CutToolsPanel({ selected = [], onAssign, order, onOrder, innerFirst, onInnerFirst, layers = {}, onLayers, onBridges, onClose }) {
   const current = (role) => {
     const vals = [...new Set(selected.map((f) => f.data?.cut_tools?.[role] || null))];
     return vals.length === 1 ? vals[0] : "mixed";
@@ -62,6 +64,7 @@ export default function CutToolsPanel({ selected = [], onAssign, order, onOrder,
             </div>
           );
         })}
+        {onBridges && <BridgeFields selected={selected} onBridges={onBridges} />}
         <div className="space-y-1 border-t border-zinc-100 pt-2">
           <div className="text-[11px] font-medium text-zinc-700">{tr("Порядок резки")}</div>
           {order.map((id, i) => {
@@ -88,6 +91,34 @@ export default function CutToolsPanel({ selected = [], onAssign, order, onOrder,
           </label>
           <p className="text-[10px] leading-snug text-zinc-400">{tr("DXF и PLT пишутся в этом порядке: каждый инструмент — свой слой и цвет (в PLT — перо).")}</p>
         </div>
+      </div>
+    </div>
+  );
+}
+
+// Перемычки на наружном контуре выделенных фигур: количество и ширина.
+function BridgeFields({ selected, onBridges }) {
+  const same = (get) => { const v = [...new Set(selected.map(get))]; return v.length === 1 ? String(v[0]) : ""; };
+  const count = same((f) => Number(f.exportState?.bridges?.count) || 0);
+  const width = same((f) => Number(f.exportState?.bridges?.width) || 0.5);
+  const apply = (c, w) => {
+    const cn = evalNumber(c), wn = evalNumber(w);
+    if (!Number.isFinite(cn) || !Number.isFinite(wn)) return;
+    // count 0 — перемычек нет (ширина помнится).
+    onBridges({ count: Math.max(0, Math.floor(cn)), width: Math.max(0, wn) });
+  };
+  return (
+    <div className="space-y-1 border-t border-zinc-100 pt-2" title={tr("Контур детали прорезается не целиком: остаются перемычки, деталь держится в листе")}>
+      <div className="text-[11px] font-medium text-zinc-700">{tr("Перемычки (наружный контур)")}</div>
+      <div className="flex items-center gap-2">
+        <label className="flex flex-1 items-center justify-between gap-1">
+          <span className="text-zinc-500">{tr("Кол-во")}</span>
+          <CalcInput disabled={!selected.length} aria-label={tr("Количество перемычек")} value={count} onChange={(e) => apply(e.target.value, width || 0.5)} className="h-6 w-14 text-right text-[11px]" />
+        </label>
+        <label className="flex flex-1 items-center justify-between gap-1">
+          <span className="text-zinc-500">{tr("Ширина, мм")}</span>
+          <CalcInput disabled={!selected.length} aria-label={tr("Ширина перемычки, мм")} value={width} onChange={(e) => apply(count || 0, e.target.value)} className="h-6 w-14 text-right text-[11px]" />
+        </label>
       </div>
     </div>
   );
