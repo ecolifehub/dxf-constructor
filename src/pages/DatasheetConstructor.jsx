@@ -39,7 +39,7 @@ import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle, edgePathPoints } from '@/lib/contourArcs';
-import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea } from '@/lib/drawObjects';
+import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea, isCircleObject } from '@/lib/drawObjects';
 import { editDimension, filletAll, unfilletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
@@ -3198,6 +3198,14 @@ export default function DatasheetConstructor() {
     const close = () => setPropsOpen(false);
     // Координаты — от центра листа (пересечение центральных осей): X вправо, Y вверх, как в DXF.
     const onSheet = (inf) => (inf ? { ...inf, cx: Math.round(inf.cx * 100) / 100, cy: Math.round(inf.cy * 100) / 100 } : inf);
+    // Несколько выделенных: количество и типы (по названию, одинаковые — вместе).
+    const groupOf = (names) => {
+      if (names.length < 2) return null;
+      const m = new Map();
+      for (const n of names) m.set(n, (m.get(n) || 0) + 1);
+      return { count: names.length, types: [...m].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)) };
+    };
+    const figName = (f) => f.data?.model || f.data?.name || tr("Фигура");
     if (drawMode || linked) {
       const ids = drawSelectedIds;
       const sel = drawObjects.filter((o) => ids.includes(o.id));
@@ -3216,6 +3224,9 @@ export default function DatasheetConstructor() {
           onFillet={(r) => setDrawObjects((prev) => prev.map((o) => (ids.includes(o.id) && o.closed && !o.ellipse
             ? { ...o, points: r > 0 ? filletAll(o.points, true, r) : unfilletAll(o.points, true) }
             : o)))}
+          group={figIds.length > 1
+            ? groupOf(figIds.map((id) => figures.find((f) => f.id === id)).filter(Boolean).map(figName))
+            : !linked ? groupOf(sel.map((o) => (isCircleObject(o) ? tr("Окружность") : o.ellipse ? tr("Эллипс") : o.closed ? tr("Замкнутый контур") : tr("Линия")))) : null}
           holes={fig ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", corners: !!es.holeCorners, from: es.holeFrom === "center" ? "center" : "edge", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(fig.data, es).holes || []).length : 0 } : null}
           onHoles={(patch) => fi >= 0 && updateFigureExportState(fi, patch)}
           onClose={close}
@@ -3255,6 +3266,7 @@ export default function DatasheetConstructor() {
       <PropertiesPanel
         title={one ? (one.data?.model || one.data?.name || tr("Фигура")) : figs.length ? tr("Фигур: {0}", figs.length) : tr("Свойства")}
         info={onSheet(info)}
+        group={groupOf(figs.map(figName))}
         name={one ? (one.data?.model || one.data?.name || "") : null}
         onName={one ? (v) => setFigures((prev) => prev.map((f) => (f.id === one.id ? { ...f, data: { ...f.data, model: v, name: v } } : f))) : null}
         rotation={one ? Number(one.transform?.angle) || 0 : null}
