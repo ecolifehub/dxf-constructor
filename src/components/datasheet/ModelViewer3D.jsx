@@ -366,7 +366,7 @@ export default function ModelViewer3D({
   // Центральные оси листа (начало координат «Свойств» — их пересечение).
   const [showAxes, setShowAxes] = useStoredState("dxf.centerAxes", true, (v) => typeof v === "boolean");
   // Отверстия в 3D: false — красные контуры (как в DXF), true — сквозные в металле.
-  const [holes3d, setHoles3d] = useStoredState("dxf.holes3d", false, (v) => typeof v === "boolean");
+  const [holes3d, setHoles3d] = useStoredState("dxf.holes3d", true, (v) => typeof v === "boolean");
   // Линейки вдоль верхнего и левого края рабочей плоскости (в см) — только в виде сверху.
   const [showRuler, setShowRuler] = useStoredState("dxf.showRuler.v2", true, (v) => typeof v === "boolean");
 
@@ -2932,6 +2932,7 @@ export default function ModelViewer3D({
         const base = new THREE.Color(fig.color || "#3b82f6").multiplyScalar(0.55);
         const maskMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
         const wallMat = new THREE.MeshBasicMaterial({ color: base, side: THREE.BackSide });
+        const edgeMat = new THREE.LineBasicMaterial({ color: new THREE.Color(fig.color || "#3b82f6").multiplyScalar(0.35) });
         // Лате-стенка фаски: обход профиля снизу вверх даёт нормали наружу — видна изнанка.
         const wallMatCh = new THREE.MeshBasicMaterial({ color: base, side: THREE.FrontSide });
         const toScene = makeMmToScene(fig, layoutOffsets[fi]);
@@ -2967,6 +2968,16 @@ export default function ModelViewer3D({
           const wall = new THREE.Mesh(wallGeo, ch ? wallMatCh : wallMat);
           wall.position.set(c.x, (y0 + y1) / 2, c.z);
           overlayGroup.add(wall);
+          // Кромка отверстия (и фаски) на поверхности — линия не тоньше пикселя:
+          // мелкие отверстия видны и на общем виде листа.
+          const edgeR = ch ? ch.R : h.r;
+          const ePts = [];
+          for (let k = 0; k < 48; k++) {
+            const a = (2 * Math.PI * k) / 48;
+            const q = toScene(h.cx + edgeR * Math.cos(a), h.cy + edgeR * Math.sin(a));
+            ePts.push(new THREE.Vector3(q.x, y1 + 0.001, q.z));
+          }
+          overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ePts), edgeMat));
         }
       }
     }
