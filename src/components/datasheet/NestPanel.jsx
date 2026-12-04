@@ -81,7 +81,7 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
                 <CalcInput aria-label={tr("Ширина перемычки, мм")} value={bridges.width} onChange={(e) => onBridges({ ...bridges, width: e.target.value })} className="h-7 w-14 text-right text-xs" />
               </label>
             </div>
-            <p className="text-[10px] leading-snug text-zinc-400">{tr("На каждую пару соседей. 0 — без перемычек. Видны зелёными полосками; в DXF/PLT детали с перемычками — общий контур.")}</p>
+            <p className="text-[10px] leading-snug text-zinc-400">{tr("На каждую пару соседей. 0 — без перемычек. Полоски цвета фигуры; в DXF/PLT детали с перемычками — общий контур в слое фигуры.")}</p>
           </div>
         )}
         {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}

@@ -3159,21 +3159,29 @@ export default function ModelViewer3D({
       }
     }
 
-    // Перемычки между деталями (из «Заполнить»): зелёные полоски через зазор.
+    // Перемычки между деталями (из «Заполнить»): полоски через зазор цветом
+    // контура фигуры (инструмент станка, цвет фигуры или обычный контур).
     if (activeParent && !drawMode && figures.some((f) => f.exportState?.bridges)) {
       const net = computeBridges(figures);
       if (net.list.length) {
-        const fillMat = new THREE.MeshBasicMaterial({ color: 0x16a34a, side: THREE.DoubleSide, depthTest: false });
+        const mats = new Map();
+        const matsFor = (fig) => {
+          const tool = figureTool(fig.data, "outer");
+          const hex = tool ? parseInt(cutTool(tool).hex.slice(1), 16) : fig.color ? parseInt(fig.color.slice(1), 16) : (hideModel ? 0x334155 : 0x3b82f6);
+          if (!mats.has(hex)) mats.set(hex, { fill: new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide, depthTest: false }), line: new THREE.LineBasicMaterial({ color: hex, depthTest: false }) });
+          return mats.get(hex);
+        };
         for (const br of net.list) {
           const fig = figures[br.ia];
+          const m = matsFor(fig);
           if (hideModel && dxfScope === "active" && br.ia !== activeIndex && br.ib !== activeIndex) continue;
           const toScene = makeMmToScene(fig, layoutOffsets[br.ia]);
           const pts = br.quad.map((p) => { const l = toLocal(p, fig.transform); const q = toScene(l.x, l.y); return new THREE.Vector3(q.x, topY + 0.6, q.z); });
           const geom = new THREE.BufferGeometry().setFromPoints([pts[0], pts[1], pts[2], pts[0], pts[2], pts[3]]);
-          const mesh = new THREE.Mesh(geom, fillMat);
+          const mesh = new THREE.Mesh(geom, m.fill);
           mesh.renderOrder = 20;
           overlayGroup.add(mesh);
-          overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x15803d, depthTest: false })));
+          overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), m.line));
         }
       }
     }

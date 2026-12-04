@@ -800,7 +800,7 @@ export const AZ = {
   "Перемычки между деталями": "Detallar arasında körpücüklər",
   "Полоска шириной N через зазор соединяет соседние детали: всё режется одним контуром, детали не проваливаются": "N enində zolaq aralıqdan keçib qonşu detalları birləşdirir: hamısı bir konturla kəsilir, detallar düşmür",
   "Перемычек между каждой парой соседних деталей": "Hər qonşu detal cütü arasında körpücük sayı",
-  "На каждую пару соседей. 0 — без перемычек. Видны зелёными полосками; в DXF/PLT детали с перемычками — общий контур.": "Hər qonşu cüt üçün. 0 — körpücüksüz. Yaşıl zolaqlarla görünür; DXF/PLT-də körpücüklü detallar ümumi konturdur.",
+  "На каждую пару соседей. 0 — без перемычек. Полоски цвета фигуры; в DXF/PLT детали с перемычками — общий контур в слое фигуры.": "Hər qonşu cüt üçün. 0 — körpücüksüz. Zolaqlar fiqurun rəngindədir; DXF/PLT-də körpücüklü detallar fiqurun layında ümumi konturdur.",
   "Количество перемычек": "Körpücüklərin sayı",
   "Ширина перемычки, мм": "Körpücüyün eni, mm",
   "Сдвиг по контуру, °": "Kontur boyu sürüşmə, °",

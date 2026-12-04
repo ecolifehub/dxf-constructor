@@ -304,4 +304,14 @@ test('körpücüklər: qonşu detallar N enində zolaqla bir ümumi kontur olur'
   assert.equal(entityCount(entitiesOnly(buildDxfMulti(plain, [], 0)), 'POLYLINE'), 3);
   // PLT həmin DXF-dən.
   assert.match(buildPltMulti(row, [], 0), /PD/);
+  // Ümumi kontur fiqurun layında və rəngində (rəngli fiqur, alət).
+  const layers = (t) => [...t.matchAll(/\n0\nPOLYLINE\n8\n([^\n]+)\n(?:62\n(\d+)\n)?/g)].map((m) => `${m[1]}|${m[2] || ''}`);
+  const red = row.map((f) => ({ ...f, color: '#ef4444' }));
+  const redPlain = layers(entitiesOnly(buildDxfMulti(red.map((f) => ({ ...f, exportState: {} })), [], 0)));
+  const redBr = layers(entitiesOnly(buildDxfMulti(red, [], 0)));
+  assert.equal(redBr.length, 1);
+  assert.equal(redBr[0], redPlain[0]);
+  assert.match(redBr[0], /^COL_/);
+  const tooled = row.map((f) => ({ ...f, data: { ...f.data, cut_tools: { outer: 't2' } } }));
+  assert.deepEqual(layers(entitiesOnly(buildDxfMulti(tooled, [], 0))), ['ENGRAVE|5']);
 });

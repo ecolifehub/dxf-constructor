@@ -542,13 +542,14 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
   // разрываются, куски собираются, в конце сшиваются с отрезками перемычек
   // в общие контуры.
   const net = computeBridges(figures);
-  let bridges = null, bridgeData = null;
+  let bridges = null, bridgeData = null, bridgeColor = null;
   const bridgeRunsAll = [];
   const pushBridged = (data, role, base, ring) => {
     const runs = role === "outer" && bridges ? ringRunsWithGaps(ring, bridges) : null;
     if (!runs) return false;
     bridgeRunsAll.push(...runs);
-    if (!bridgeData) bridgeData = data;
+    // Общий контур — в слое и цвете фигуры (её инструмент или цвет).
+    if (!bridgeData) { bridgeData = data; bridgeColor = curColor; }
     return true;
   };
   const emitPiece = (data, pt, t) => {
@@ -639,6 +640,7 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
     }
   }
   if (bridgeRunsAll.length) {
+    curColor = bridgeColor;
     for (const c of joinBridged(bridgeRunsAll, bridgeLines(bridgeRunsAll, net.list))) {
       push(bridgeData, "outer", 0, (layer, color) => polylineR12(c.points, c.closed, layer, color));
     }
