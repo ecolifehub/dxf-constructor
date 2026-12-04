@@ -24,6 +24,8 @@ await build({
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { generateHoles, holeParams, holeEditsKey } from '@/lib/dxfHoles';
+      export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
+      export { buildCustomContourGroup } from '@/lib/customContour3d';
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
@@ -1617,4 +1619,41 @@ test('deşiklər: mərkəzdən sıra yalnız metal üzərində (dairə, halqa)',
   // Halqa Ø300, W 20: mərkəz və radius 100 boşluqdadır — heç nə; radius 140 — metalda.
   assert.equal(g.generateHoles(ring(300), g.holeParams(es(100))).length, 0);
   assert.equal(g.generateHoles(ring(300), g.holeParams(es(140))).length, 10);
+});
+
+test('deşiklərin faskası: sıralar üzrə R və dərinlik, uyğunsuzluq xəbərdarlıqları', () => {
+  const disc = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 0, filled: true };
+  const base = { addHoles: true, holeFrom: 'center', holeMode: 'count', edgeOffset: 200, holeCount: 8, diameter: 10,
+    holeRows: [{ from: 'center', mode: 'count', edgeOffset: 100, count: 6, diameter: 8 }] };
+  // Sıra nömrəsi deşikdə saxlanır.
+  const holes = g.generateHoles(disc, g.holeParams(base));
+  assert.equal(holes.filter((h) => h.row === 0).length, 8);
+  assert.equal(holes.filter((h) => h.row === 1).length, 6);
+  // 90°: dərinlik = R − r.
+  const ok = g.chamferIssues(disc, { ...base, holeChamferR: 8, holeChamferD: 3 }, 5);
+  assert.ok(!ok[0].some((m) => m.warn), JSON.stringify(ok[0]));
+  assert.match(JSON.stringify(ok[0][0].args), /\[90,3\]/);
+  assert.equal(Math.round(g.chamferAngle(8, 5, 3)), 90);
+  // R ≤ r — faska olmayacaq; dərinlik qalınlıqdan böyük.
+  assert.ok(g.chamferIssues(disc, { ...base, holeChamferR: 4, holeChamferD: 3 }, 5)[0][0].warn);
+  assert.equal(g.holeChamfer({ r: 5, row: 0 }, g.chamferSpecs({ holeChamferR: 4, holeChamferD: 3 })), null);
+  assert.ok(g.chamferIssues(disc, { ...base, holeChamferR: 8, holeChamferD: 7 }, 5)[0].some((m) => /толщины/.test(m.text)));
+  // Kənardan çıxır (R 120 > kənara 100) və qonşular kəsişir.
+  const big = g.chamferIssues(disc, { ...base, holeChamferR: 120, holeChamferD: 3 }, 5)[0].map((m) => m.text).join('|');
+  assert.match(big, /край/);
+  assert.match(big, /пересекаются/);
+  // İkinci sıranın öz faskası.
+  const r2 = g.chamferIssues(disc, { ...base, holeRows: [{ ...base.holeRows[0], chamferR: 6, chamferD: 2 }] }, 5);
+  assert.equal(r2[0].length, 0);
+  assert.ok(r2[1].length > 0 && !r2[1].some((m) => m.warn));
+});
+
+test('qalınlıq: custom kontur 3D-də vərəq qalınlığında, qalınlıqsız — yastı', () => {
+  const contour = { polygons: [{ outer: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }, { x: 0, y: 50 }], holes: [] }] };
+  const size = (grp) => {
+    const geo = grp.children[0].geometry; geo.computeBoundingBox();
+    const b = geo.boundingBox; return b.max.z - b.min.z;
+  };
+  assert.equal(size(g.buildCustomContourGroup(contour, 0x3b82f6, 3)), 3);
+  assert.equal(size(g.buildCustomContourGroup(contour, 0x3b82f6)), 0);
 });

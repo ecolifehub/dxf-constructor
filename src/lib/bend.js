@@ -334,7 +334,8 @@ export const BEND_POSITIONS = ["center", "inside", "outside", "bendOut"];
 export const BEND_DEFAULTS = { t: 3, r: 3, k: 0.44, pos: "center" };
 export function bendMaterial(data) {
   const num = (v, d) => (Number(v) >= 0 && v !== "" && v != null ? Number(v) : d);
-  const t = Number(data?.bend_t) > 0 ? Number(data.bend_t) : BEND_DEFAULTS.t;
+  // Толщина гиба — своя или толщина листа фигуры.
+  const t = Number(data?.bend_t) > 0 ? Number(data.bend_t) : Number(data?.thickness_mm) > 0 ? Number(data.thickness_mm) : BEND_DEFAULTS.t;
   const pos = BEND_POSITIONS.includes(data?.bend_pos) ? data.bend_pos : "center";
   return { t, r: num(data?.bend_r, t), k: Math.min(1, num(data?.bend_k, BEND_DEFAULTS.k)), pos };
 }

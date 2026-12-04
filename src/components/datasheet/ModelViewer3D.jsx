@@ -3,6 +3,7 @@ import { Ruler, StickyNote, Crosshair, CircleDot } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
 import { generateHoles, getContours, holeParams, roundedContourPoints } from "@/lib/dxfHoles";
+import { chamferSpecs, holeChamfer } from "@/lib/holeChamfer";
 import { figureBounds } from "@/lib/placement";
 import { computeFigurePieces } from "@/lib/figurePieces";
 import { transformPiece } from "@/lib/pieceTransform";
@@ -104,6 +105,7 @@ function dataToBuildParams(data) {
     eggWidth: Number(data.egg_width_mm) || 0, eggHeight: Number(data.egg_height_mm) || 0, eggK: Number(data.egg_sharpness_k) || 0,
     viewAngle: data.view_angle || "iso",
     customContour: data.custom_contour,
+    thickness: Number(data.thickness_mm) || 0,
   };
 }
 
@@ -2928,21 +2930,41 @@ export default function ModelViewer3D({
           });
         });
         const base = new THREE.Color(fig.color || "#3b82f6").multiplyScalar(0.55);
-        const maskMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
+        const maskMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
         const wallMat = new THREE.MeshBasicMaterial({ color: base, side: THREE.BackSide });
+        // Лате-стенка фаски: обход профиля снизу вверх даёт нормали наружу — видна изнанка.
+        const wallMatCh = new THREE.MeshBasicMaterial({ color: base, side: THREE.FrontSide });
         const toScene = makeMmToScene(fig, layoutOffsets[fi]);
+        const chSpecs = chamferSpecs(es);
         for (const h of holes) {
           const c = toScene(h.cx, h.cy), rs = h.r * commonScale;
           if (!(rs > 0)) continue;
-          const mask = new THREE.Mesh(new THREE.CylinderGeometry(rs, rs, hgt, 48), maskMat);
+          // Фаска сверху: конус от радиуса фаски на поверхности до отверстия на глубине.
+          const ch = holeChamfer(h, chSpecs);
+          const top = hgt / 2, bot = -hgt / 2;
+          let maskGeo, wallGeo;
+          if (ch) {
+            const Rs = ch.R * commonScale, ds = ch.d * commonScale;
+            const prof = ds >= hgt
+              ? [[Rs - (Rs - rs) * (hgt / ds), bot], [Rs, top]]
+              : [[rs, bot], [rs, top - ds], [Rs, top]];
+            maskGeo = new THREE.LatheGeometry([[0, bot], ...prof, [0, top]].map(([x, y]) => new THREE.Vector2(x, y)), 48);
+            wallGeo = new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), 48);
+          } else {
+            maskGeo = new THREE.CylinderGeometry(rs, rs, hgt, 48);
+            wallGeo = new THREE.CylinderGeometry(rs, rs, hgt, 48, 1, true);
+          }
+          const mask = new THREE.Mesh(maskGeo, maskMat);
           mask.position.copy(parent.worldToLocal(new THREE.Vector3(c.x, (y0 + y1) / 2, c.z)));
+          // Группа фигуры масштабирована — маска в мировых размерах.
+          mask.scale.set(1 / parent.scale.x, 1 / parent.scale.y, 1 / parent.scale.z);
           // внутри группы фигуры: порядок отрисовки сравнивается внутри группы,
           // маска должна попасть в трафарет раньше металла
           mask.renderOrder = -10;
           mask.raycast = () => {};
           mask.userData.holeMask = true;
           parent.add(mask);
-          const wall = new THREE.Mesh(new THREE.CylinderGeometry(rs, rs, hgt, 48, 1, true), wallMat);
+          const wall = new THREE.Mesh(wallGeo, ch ? wallMatCh : wallMat);
           wall.position.set(c.x, (y0 + y1) / 2, c.z);
           overlayGroup.add(wall);
         }
@@ -2986,14 +3008,14 @@ export default function ModelViewer3D({
     const hasPieces = vizPieces && vizPieces.length > 0;
     // Отверстие — красный контур точно в размер (не пятно): окружность радиуса r
     // в координатах фигуры, через toScene (поворот и сдвиг фигуры).
-    const holeRing = (h, toScene, y, color = 0xdc2626) => {
+    const holeRing = (h, toScene, y, color = 0xdc2626, faint = false) => {
       const n = 48, pts = [];
       for (let i = 0; i < n; i++) {
         const a = (2 * Math.PI * i) / n;
         const pos = toScene(h.cx + h.r * Math.cos(a), h.cy + h.r * Math.sin(a));
         pts.push(new THREE.Vector3(pos.x, y, pos.z));
       }
-      return new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color }));
+      return new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial(faint ? { color, transparent: true, opacity: 0.45 } : { color }));
     };
 
     if (activeParent && !hideModel && ((showHoles && hasHoles) || (showSplit && (hasCuts || hasPieces)))) {
@@ -3152,7 +3174,13 @@ export default function ModelViewer3D({
         const ht = figureTool(fig.data, "holes");
         const color = ht ? parseInt(cutTool(ht).hex.slice(1), 16) : 0xdc2626;
         const toScene = makeMmToScene(fig, layoutOffsets[fi]);
-        for (const h of holes) overlayGroup.add(holeRing(h, toScene, topY + 0.5, color));
+        const chSpecs = chamferSpecs(es);
+        for (const h of holes) {
+          overlayGroup.add(holeRing(h, toScene, topY + 0.5, color));
+          // Фаска — бледное кольцо радиуса фаски.
+          const ch = holeChamfer(h, chSpecs);
+          if (ch) overlayGroup.add(holeRing({ ...h, r: ch.R }, toScene, topY + 0.5, color, true));
+        }
       }
     }
 

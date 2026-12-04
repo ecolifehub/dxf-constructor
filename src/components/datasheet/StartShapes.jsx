@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Lock, LockOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { tr } from "@/lib/i18n";
+import { defaultThickness, rememberThickness } from "@/lib/thickness";
 import { DEFAULT_SHAPE_OPTIONS, START_SHAPE_SPECS, buildShape, parseCirclePart, inscribedSide, canCornerCut as specCornerCut, specFields, triangleOf } from "@/lib/startShapes";
 import { TRI_SIDES } from "@/lib/triangle";
 import { evalNumber } from "@/lib/calc";
@@ -51,7 +52,7 @@ function Check2({ on, label, onClick }) {
 function SizeForm({ shape, onCreate, onBack }) {
   // Значения всех вариантов фигуры (у треугольника у каждого варианта свои поля).
   const [values, setValues] = useState(() => Object.fromEntries([...(shape.kinds || []).flatMap((k) => k.fields), ...shape.fields].map(([k, , v]) => [k, String(v)])));
-  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius), chamferSize: String(DEFAULT_SHAPE_OPTIONS.chamferSize), cd: String(DEFAULT_SHAPE_OPTIONS.cd), cutA: String(DEFAULT_SHAPE_OPTIONS.cutA), cutB: String(DEFAULT_SHAPE_OPTIONS.cutB), slot: String(DEFAULT_SHAPE_OPTIONS.slot), rel0: "0", rel1: "0", rel2: "0", rel3: "0", triKind: "iso", triLocks: (shape.kinds || []).find((k) => k.free)?.locks || [] });
+  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius), chamferSize: String(DEFAULT_SHAPE_OPTIONS.chamferSize), cd: String(DEFAULT_SHAPE_OPTIONS.cd), cutA: String(DEFAULT_SHAPE_OPTIONS.cutA), cutB: String(DEFAULT_SHAPE_OPTIONS.cutB), slot: String(DEFAULT_SHAPE_OPTIONS.slot), rel0: "0", rel1: "0", rel2: "0", rel3: "0", thick: String(defaultThickness()), triKind: "iso", triLocks: (shape.kinds || []).find((k) => k.free)?.locks || [] });
   const [error, setError] = useState("");
   const refs = useRef({});
   // Видимые поля по порядку: размеры, затем W (без заливки) и радиус (скругление).
@@ -102,6 +103,8 @@ function SizeForm({ shape, onCreate, onBack }) {
     ...(canChamfer && opts.chamfer ? [{ k: "chamferSize", label: "Скос, мм", o: {}, opt: true }] : []),
     // Рамка со скосом: скос внутреннего контура — по умолчанию как снаружи, можно изменить (0 — острые).
     ...(canChamfer && opts.chamfer && shape.canFrame && !opts.fill ? [{ k: "innerChamfer", label: "Скос внутри, мм", o: { min: 0 }, opt: true }] : []),
+    // Толщина листа — для 3D (у любой фигуры).
+    { k: "thick", label: "Толщина листа (3D)", o: { min: 0.01, max: 10000 }, opt: true },
   ];
   useEffect(() => {
     refs.current[rows[0].k]?.focus();
@@ -142,7 +145,8 @@ function SizeForm({ shape, onCreate, onBack }) {
       if (free) Object.assign(nums, ...["a", "b", "c", "alpha", "beta", "gamma"].filter((k) => !locks.includes(k)).map((k) => ({ [k]: t[k] })));
     }
     const { data, name } = buildShape(shape, nums, { triKind: kind ? kind.id : undefined, triLocks: free ? locks : undefined, fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, chamfer: canChamfer && opts.chamfer, chamferSize: nums.chamferSize, innerChamfer: opts.innerChamfer == null ? null : nums.innerChamfer, cornerCut: cutOn, cutA: nums.cutA, cutB: nums.cutB, slot: nums.slot, relief: [nums.rel0, nums.rel1, nums.rel2, nums.rel3], starTips: !!shape.star && opts.starTips, trunc: opts.trunc, part: opts.part, cap: false, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
-    onCreate(data, name);
+    rememberThickness(nums.thick);
+    onCreate({ ...data, thickness_mm: nums.thick }, name);
   };
   const focusNext = (i) => {
     const next = rows[i + 1];

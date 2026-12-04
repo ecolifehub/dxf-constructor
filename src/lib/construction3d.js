@@ -91,13 +91,17 @@ function buildTruncatedAnnulusShape(shape, ro, ri, startAng, endAng, cr) {
   return shape;
 }
 
-export function buildConstructionGroup({ type, sides = [], angles = [], radius = 0, length = 0, width = 0, height = 0, lightDirection = "down", roundedCorners = false, cornerRadius = 0, filled = false, circleTruncated = false, truncationMode = "angle", truncationAngle = 0, truncationChord = 0, truncationArc = 0, truncationRound = false, truncationRoundRadius = 0, ellipseRx = 0, ellipseRy = 0, eggWidth = 0, eggHeight = 0, eggK = 0, viewAngle = "iso", bodyColor = null, customContour = null }) {
-  if (type === 'custom') return buildCustomContourGroup(customContour, bodyColor);
+export function buildConstructionGroup({ type, sides = [], angles = [], radius = 0, length = 0, width = 0, height = 0, lightDirection = "down", roundedCorners = false, cornerRadius = 0, filled = false, circleTruncated = false, truncationMode = "angle", truncationAngle = 0, truncationChord = 0, truncationArc = 0, truncationRound = false, truncationRoundRadius = 0, ellipseRx = 0, ellipseRy = 0, eggWidth = 0, eggHeight = 0, eggK = 0, viewAngle = "iso", bodyColor = null, customContour = null, thickness = 0 }) {
+  if (type === 'custom') return buildCustomContourGroup(customContour, bodyColor, thickness);
+  // Толщина листа (thickness_mm): плоская деталь точной толщины, без подсветки
+  // и без минимальной высоты светильника.
+  const exactT = Number(thickness) > 0 && ["circle", "ellipse", "ovoid", "polygon"].includes(type);
+  if (exactT) height = Number(thickness);
   const group = new THREE.Group();
   const bodyMat = new THREE.MeshStandardMaterial({ color: bodyColor || DEFAULT_FIGURE_COLOR_HEX, metalness: 0, roughness: 0.85 });
   const lightMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.95, roughness: 0.3 });
   const t = type || "linear";
-  const ld = (viewAngle === "top") ? "none" : (lightDirection || "down");
+  const ld = (viewAngle === "top" || exactT) ? "none" : (lightDirection || "down");
 
   const addStrip = (geo, pos, rotY) => {
     const s = new THREE.Mesh(geo, lightMat);
@@ -127,11 +131,11 @@ export function buildConstructionGroup({ type, sides = [], angles = [], radius =
     // Eni 0 olan dairə dolu diskdir (DXF-də də belədir): daxili deşik çəkilmir.
     const solidDisc = !(Number(width) > 0);
     const w_mm = Math.max(Number(width) || 0, 4);
-    const h_mm = Math.max(Number(height) || 0, 4);
+    const h_mm = (exactT ? Number(height) : Math.max(Number(height) || 0, 4));
     const scale = 75 / R_outer_mm;
     const Ro = R_outer_mm * scale;
     const Ri = solidDisc ? 0 : Math.max((R_outer_mm - w_mm) * scale, Ro * 0.15);
-    const H = Math.max(h_mm * scale, 2);
+    const H = (exactT ? h_mm * scale : Math.max(h_mm * scale, 2));
     const computeTruncAngleRad = (R_mm, mode, ang, ch, ar) => {
       if (R_mm <= 0) return 0;
       if (mode === "angle") return (ang || 0) * Math.PI / 180;
@@ -177,13 +181,13 @@ export function buildConstructionGroup({ type, sides = [], angles = [], radius =
     const rx_mm = Math.max(Number(ellipseRx) || 0, 10);
     const ry_mm = Math.max(Number(ellipseRy) || 0, 10);
     const w_mm = Math.max(Number(width) || 0, 0);
-    const h_mm = Math.max(Number(height) || 0, 4);
+    const h_mm = (exactT ? Number(height) : Math.max(Number(height) || 0, 4));
     const scale = 150 / Math.max(rx_mm, ry_mm);
     const ax = rx_mm * scale, ay = ry_mm * scale;
     const isFilled = !!filled;
     const bx = Math.max((rx_mm - w_mm) * scale, ax * 0.15);
     const by = Math.max((ry_mm - w_mm) * scale, ay * 0.15);
-    const H = Math.max(h_mm * scale, 2);
+    const H = (exactT ? h_mm * scale : Math.max(h_mm * scale, 2));
     const makeShape = (rxo, ryo, rxi, ryi) => {
       const s = new THREE.Shape();
       s.absellipse(0, 0, rxo, ryo, 0, Math.PI * 2, false, 0);
@@ -226,12 +230,12 @@ export function buildConstructionGroup({ type, sides = [], angles = [], radius =
     const H_mm = Math.max(Number(eggHeight) || 0, 10);
     const K = Number(eggK) || 0;
     const w_mm = Math.max(Number(width) || 0, 0);
-    const h_mm = Math.max(Number(height) || 0, 4);
+    const h_mm = (exactT ? Number(height) : Math.max(Number(height) || 0, 4));
     const scale = 150 / Math.max(W_mm, H_mm);
     const makePoly = (W, H) => ovoidPolygon(W, H, K, 128).map((p) => ({ x: p.x * scale, y: p.y * scale }));
     const outerPts = makePoly(W_mm, H_mm);
     const isFilled = !!filled;
-    const H = Math.max(h_mm * scale, 2);
+    const H = (exactT ? h_mm * scale : Math.max(h_mm * scale, 2));
     const makeShape = (poly) => {
       const s = new THREE.Shape();
       s.moveTo(poly[0].x, poly[0].y);
@@ -313,7 +317,7 @@ export function buildConstructionGroup({ type, sides = [], angles = [], radius =
         }
       }
 
-      const H = 7;
+      const H = exactT ? Number(height) * scale : 7;
       const rounded = !!roundedCorners && Number(cornerRadius) > 0;
       const cr = rounded ? Math.max(Number(cornerRadius) || 0, 0) * scale : 0;
       const shape = fillRoundedPath(new THREE.Shape(), verts, n, rounded ? cr : 0);
@@ -336,7 +340,7 @@ export function buildConstructionGroup({ type, sides = [], angles = [], radius =
         else if (ld === "side_out") mkLight(0.95, 0);
       } else {
         const wScene = Math.max(Number(width) * scale, 2);
-        const hScene = Math.max(Number(height) * scale, 2);
+        const hScene = (exactT ? Number(height) * scale : Math.max(Number(height) * scale, 2));
         const cxC = verts.reduce((s, p) => s + p.x, 0) / n;
         const cyC = verts.reduce((s, p) => s + p.y, 0) / n;
         const outBis = [], sinHalf = [];

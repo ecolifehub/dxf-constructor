@@ -323,12 +323,13 @@ export function baseHoles(data, params) {
 // (rows, от внешнего края). Отверстие, задевающее уже поставленное, не ставится.
 export function generateHoles(data, params) {
   if (!params) return [];
-  const holes = generateRow(data, params);
-  for (const row of params.rows || []) {
+  // row — номер ряда (0 — основной): по нему фаска ряда.
+  const holes = generateRow(data, params).map((h) => ({ ...h, row: 0 }));
+  (params.rows || []).forEach((row, ri) => {
     for (const h of generateRow(data, row)) {
-      if (!holes.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < o.r + h.r - 1e-6)) holes.push(h);
+      if (!holes.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < o.r + h.r - 1e-6)) holes.push({ ...h, row: ri + 1 });
     }
-  }
+  });
   // Ручные сдвиги отдельных отверстий: { key, count, moves: { номер: { dx, dy } } }.
   const ed = params.edits;
   if (ed && ed.moves && ed.count === holes.length && ed.key === holeEditsKey(params)) {

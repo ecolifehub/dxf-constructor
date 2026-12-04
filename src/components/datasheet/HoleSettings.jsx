@@ -5,6 +5,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
 import { generateHoles, holeEditsKey, holeParams } from "@/lib/dxfHoles";
+import { chamferIssues } from "@/lib/holeChamfer";
+import { figureThickness } from "@/lib/thickness";
 
 // Один блок «Отверстия»: вдоль контура и у линий реза (бывшая «оптимизация»).
 // Диаметр общий для обоих видов.
@@ -32,6 +34,21 @@ function Seg({ value, options, onChange, small }) {
 }
 
 const MODES = [["step", "Шаг"], ["count", "Количество"]];
+
+// Фаска ряда: радиус на поверхности листа и глубина; под полями — замечания.
+function ChamferFields({ R, d, onChange, issues, small }) {
+  return (
+    <div className="space-y-1">
+      <div className="grid grid-cols-2 gap-2">
+        <Field small={small} label={tr("Фаска R, мм")} title={tr("Радиус фаски (зенковки) на поверхности листа; 0 — без фаски")} value={R ?? 0} onChange={(v) => onChange({ R: v })} />
+        <Field small={small} label={tr("Глубина фаски, мм")} title={tr("Глубина фаски от поверхности листа")} value={d ?? 0} onChange={(v) => onChange({ d: v })} />
+      </div>
+      {(issues || []).map((m, i) => (
+        <p key={i} className={`text-[11px] leading-snug ${m.warn ? "text-amber-700" : "text-muted-foreground"}`}>{tr(m.text, ...m.args)}</p>
+      ))}
+    </div>
+  );
+}
 const FROM = [["edge", "От края"], ["center", "От центра"]];
 
 export default function HoleSettings({ es, set, data, split, idPrefix = "holes", small = false }) {
@@ -58,6 +75,10 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       }
       return counts;
     } catch { return null; }
+  }, [data, es]);
+  // Замечания по фаскам (по рядам: 0 — основной).
+  const chIssues = useMemo(() => {
+    try { return chamferIssues(data, es, figureThickness(data)); } catch { return []; }
   }, [data, es]);
   const setRows = (next) => set({ holeRows: next });
   const setRow = (i, patch) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -111,6 +132,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
               </button>
             )}
           </div>
+          <ChamferFields small={small} R={es.holeChamferR} d={es.holeChamferD} issues={chIssues[0]} onChange={(c) => set("R" in c ? { holeChamferR: c.R } : { holeChamferD: c.d })} />
           <p className="text-[11px] leading-snug text-muted-foreground">{tr("Отдельное отверстие можно перетащить мышью на чертеже. При смене параметров отверстия встают на места заново.")}</p>
           {rows.map((r, i) => (
             <div key={i} className="space-y-1.5 rounded-md border border-zinc-200 p-2">
@@ -135,6 +157,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                   : <Field small label={tr("Шаг, мм")} title={tr("Расстояние между центрами отверстий")} value={r.step} onChange={(v) => setRow(i, { step: v })} />}
                 <Field small label={tr("Ø, мм")} title={tr("Диаметр отверстий")} value={r.diameter} onChange={(v) => setRow(i, { diameter: v })} />
               </div>
+              <ChamferFields small R={r.chamferR} d={r.chamferD} issues={chIssues[i + 1]} onChange={(c) => setRow(i, "R" in c ? { chamferR: c.R } : { chamferD: c.d })} />
             </div>
           ))}
           <button type="button" onClick={addRow} className="flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline">

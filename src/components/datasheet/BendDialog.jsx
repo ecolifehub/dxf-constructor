@@ -663,7 +663,7 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
                 </label>
                 <label className="space-y-0.5 text-[11px] text-zinc-500" title={tr("Толщина материала")}>
                   <span className="block">{tr("Толщина T, мм")}</span>
-                  <NumBox className="w-full" value={mat.t} onCommit={(v) => { if (v > 0) setMat({ bend_t: v }); }} />
+                  <NumBox className="w-full" value={mat.t} onCommit={(v) => { if (v > 0) setMat({ bend_t: v, thickness_mm: v }); }} />
                 </label>
                 <label className="space-y-0.5 text-[11px] text-zinc-500" title={tr("Внутренний радиус гиба (обычно равен толщине)")}>
                   <span className="block">{tr("Радиус R внутр., мм")}</span>
