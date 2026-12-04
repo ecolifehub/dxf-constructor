@@ -1005,6 +1005,22 @@ test('doldurma: fırladılmış fiqur öz bucağında düzülür', () => {
   for (const r of plain.results) assert.ok([0, 90].includes(r.transform.angle));
 });
 
+test('doldurma: «Hara» yoxdursa — iş müstəvisinin boş yeri', () => {
+  const src = rectFigure('s', 100, 100, 3000, 0);
+  const busy = rectFigure('b', 400, 600, -300, 0); // sol 400 mm tutulub
+  const plane = { width: 1000, height: 600 };
+  const res = g.modelNestJob([src, busy], { s: 'source' }, {}, 0, plane);
+  assert.equal(res.results.length, 36);
+  for (const r of res.results) {
+    assert.equal(r.targetId, 'plane');
+    assert.ok(r.transform.offsetX >= -100 + 50 - 1e-6 && r.transform.offsetX <= 450 + 1e-6, `x: ${r.transform.offsetX}`);
+    assert.ok(Math.abs(r.transform.offsetY) <= 250 + 1e-6);
+  }
+  assert.equal(g.nestCapacities([src, busy], { s: 'source' }, {}, 0, ['s'], plane).s, 36);
+  // Müstəvi yoxdursa — heç nə.
+  assert.equal(g.modelNestJob([src, busy], { s: 'source' }, {}, 0).results.length, 0);
+});
+
 test('doldurma: analitika — boş yerə daha nə qədər sığar', () => {
   const a = rectFigure('a', 100, 100, 3000, 0), b = rectFigure('b', 50, 50, 3000, 500), t = rectFigure('t', 1000, 600);
   const roles = { a: 'source', b: 'source', t: 'target' };

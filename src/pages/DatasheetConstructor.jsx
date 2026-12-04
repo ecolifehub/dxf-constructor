@@ -1316,9 +1316,12 @@ export default function DatasheetConstructor() {
     const negatives = free.filter((f) => f.isReverse);
     if (negatives.length) negatives.forEach((f) => { roles[f.id] = "target"; });
     else if (free.length && ids.length) {
+      // Самая крупная — основа, только если она заметно больше деталей
+      // (вчетверо по габариту); иначе «Куда» пусто — свободная рабочая плоскость.
       const size = (f) => { try { const r = figureRegions(f).flatMap((x) => x.outer); const xs = r.map((p) => p.x), ys = r.map((p) => p.y); return (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys)); } catch { return 0; } };
       const big = [...free].sort((a, b) => size(b) - size(a))[0];
-      if (big) roles[big.id] = "target";
+      const biggestSource = Math.max(0, ...figures.filter((f) => roles[f.id]).map(size));
+      if (big && size(big) >= 4 * biggestSource) roles[big.id] = "target";
     }
     setNestRoles(roles);
     setNestCounts({});
@@ -1362,11 +1365,11 @@ export default function DatasheetConstructor() {
   // и после раскладки (с задержкой — расчёт тяжёлый).
   const [nestCaps, setNestCaps] = useState({});
   const [nestCapsBusy, setNestCapsBusy] = useState(false);
-  const nestCapsKey = nestOpen ? JSON.stringify([nestRoles, nestCounts, nestGap, nestSession?.placedBy || null, figures.map((f) => [f.id, f.transform?.offsetX, f.transform?.offsetY, f.transform?.angle]), nestItems.map((it) => it.id)]) : "";
+  const nestCapsKey = nestOpen ? JSON.stringify([nestRoles, nestCounts, nestGap, nestSession?.placedBy || null, figures.map((f) => [f.id, f.transform?.offsetX, f.transform?.offsetY, f.transform?.angle]), nestItems.map((it) => it.id), workPlane]) : "";
   useEffect(() => {
     if (!nestOpen) { setNestCaps({}); return undefined; }
     const ids = nestItems.filter((it) => nestRoles[it.id] !== "target").map((it) => it.id).slice(0, 10);
-    if (!ids.length || !Object.values(nestRoles).includes("target")) { setNestCaps({}); return undefined; }
+    if (!ids.length) { setNestCaps({}); return undefined; }
     setNestCapsBusy(true);
     const timer = setTimeout(() => {
       try {
@@ -1376,7 +1379,7 @@ export default function DatasheetConstructor() {
           const n = evalNumber(v);
           if (Number(n) > 0) { const left = Math.floor(n) - (done[k] || 0); if (left > 0) counts[k] = left; }
         }
-        setNestCaps(nestCapacities(figures, nestRoles, counts, evalNumber(nestGap), ids));
+        setNestCaps(nestCapacities(figures, nestRoles, counts, evalNumber(nestGap), ids, workPlane));
       } catch {
         setNestCaps({});
       } finally {
@@ -1408,9 +1411,9 @@ export default function DatasheetConstructor() {
         if (left > 0) counts[id] = left; else delete roles[id];
       }
       if (!Object.values(roles).includes("source")) throw new Error(tr("Заданное количество уже разложено — увеличьте его, добавьте модель или нажмите «Пересчитать всё заново»."));
-      const res = modelNestJob(base, roles, counts, evalNumber(nestGap));
+      const res = modelNestJob(base, roles, counts, evalNumber(nestGap), workPlane);
       const total = res.results.length;
-      if (!total) throw new Error(tr("Выбранные макеты не помещаются в доступную область основы."));
+      if (!total) throw new Error(Object.values(roles).includes("target") ? tr("Выбранные макеты не помещаются в доступную область основы.") : tr("Выбранные макеты не помещаются в свободное место рабочей плоскости."));
       const group = `nest-${Date.now()}`;
       const copies = res.results.map(({ sourceId, targetId, transform }) => {
         const source = figures.find((f) => f.id === sourceId);

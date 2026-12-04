@@ -42,12 +42,16 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
         <p className="text-[11px] leading-snug text-zinc-500">
           <span className="mr-1 inline-block h-2.5 w-2.5 rounded-full border-2 border-sky-500 align-middle" />{tr("голубой — что раскладывать")} ·{" "}
           <span className="mr-1 inline-block h-2.5 w-2.5 rounded-full border-2 border-purple-600 align-middle" />{tr("фиолетовый — куда")}.{" "}
-          {tr("Количество пусто — сколько поместится.")}
+          {tr("Количество пусто — сколько поместится.")}{" "}
+          {tr("«Куда» не выбрано — свободное место рабочей плоскости.")}
         </p>
         <div className="flex gap-1.5">
           <button type="button" disabled={!selectedCount} onClick={() => onMarkSelected("source")} className="flex-1 rounded-md border border-sky-300 px-2 py-1 text-[11px] text-sky-700 hover:bg-sky-50 disabled:opacity-40">{tr("Что ← выделенные")}</button>
           <button type="button" disabled={!selectedCount} onClick={() => onMarkSelected("target")} className="flex-1 rounded-md border border-purple-300 px-2 py-1 text-[11px] text-purple-700 hover:bg-purple-50 disabled:opacity-40">{tr("Куда ← выделенные")}</button>
         </div>
+        {!targets.length && sources.length > 0 && (
+          <p className="rounded-md bg-purple-50 px-2 py-1 text-[11px] text-purple-800">{tr("Куда: свободное место рабочей плоскости")}</p>
+        )}
         <div className="flex justify-end gap-1.5 px-2 text-[10px] text-zinc-400">
           <span className="w-16 text-right">{tr("Кол-во")}</span>
           {pickBridges && <span className="w-4 text-center" title={tr("Перемычки у разложенных копий этой детали")}>П</span>}
@@ -121,13 +125,14 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
       </div>
       <div className="space-y-1.5 border-t border-zinc-100 px-3 py-2">
         {(() => {
-          const blocked = busy || !sources.length || !targets.length;
-          const label = !sources.length ? tr("Отметьте, что раскладывать") : !targets.length ? tr("Отметьте, куда раскладывать") : null;
+          const blocked = busy || !sources.length;
+          const label = !sources.length ? tr("Отметьте, что раскладывать") : null;
+          const where = targets.length ? String(targets.length) : tr("рабочая плоскость");
           if (!session) {
             return (
               <Button className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("continue")}>
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                {busy ? tr("Раскладка…") : label || tr("Заполнить ({0} → {1})", sources.length, targets.length)}
+                {busy ? tr("Раскладка…") : label || tr("Заполнить ({0} → {1})", sources.length, where)}
               </Button>
             );
           }

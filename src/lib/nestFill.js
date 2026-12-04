@@ -19,9 +19,32 @@ function withObstacles(regions, obstacleRings) {
   }));
 }
 
+// Ключ основы «рабочая плоскость» — когда «Куда» не выбрано.
+export const PLANE_TARGET = "plane";
+
+// Основы для раскладки: выбранные «Куда» (остальные фигуры внутри — вырезы)
+// или, если «Куда» нет, свободное место рабочей плоскости (все фигуры на ней —
+// препятствия). plane { width, height }, центр — (0, 0).
+function nestBases(figures, targets, plane) {
+  if (targets.length) {
+    return targets.map((t) => {
+      const others = figures.filter((f) => f.id !== t.id).flatMap((f) => figureRegions(f).map((r) => r.outer));
+      return { key: t.id, regions: withObstacles(figureRegions(t), others) };
+    });
+  }
+  const w = Number(plane?.width), h = Number(plane?.height);
+  if (!(w > 0 && h > 0)) return [];
+  const outer = [{ x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 }, { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 }];
+  const rings = figures.flatMap((f) => { try { return figureRegions(f).map((r) => r.outer); } catch { return []; } });
+  // Фигура, частично вылезающая за плоскость, тоже препятствие (центр может быть снаружи).
+  const touches = (ring) => ring.some((p) => Math.abs(p.x) < w / 2 && Math.abs(p.y) < h / 2) || contains(centerOf(ring), outer);
+  return [{ key: PLANE_TARGET, regions: [{ outer, holes: rings.filter(touches) }] }];
+}
+
 // Модель: фигуры. roles { id: "source" | "target" }, counts { id: n }.
+// plane — рабочая плоскость (если «Куда» не выбрано).
 // → { results: [{ sourceId, targetId, transform }], counts }
-export function modelNestJob(figures, roles, counts, gap) {
+export function modelNestJob(figures, roles, counts, gap, plane = null) {
   const sources = figures.filter((f) => roles[f.id] === "source");
   const targets = figures.filter((f) => roles[f.id] === "target");
   // Деталь раскладывается в своём повороте (как она лежит на листе),
@@ -32,10 +55,8 @@ export function modelNestJob(figures, roles, counts, gap) {
     regions: figureRegions({ ...f, transform: { offsetX: 0, offsetY: 0, angle: baseAngle.get(f.id) } }),
     count: countOf(counts[f.id]),
   }));
-  const bases = targets.map((t) => {
-    const others = figures.filter((f) => f.id !== t.id).flatMap((f) => figureRegions(f).map((r) => r.outer));
-    return { key: t.id, regions: withObstacles(figureRegions(t), others) };
-  });
+  const bases = nestBases(figures, targets, plane);
+  if (!bases.length) return { counts: {}, results: [] };
   const res = nestRegions(items, bases, gap);
   return {
     counts: res.counts,
@@ -49,14 +70,11 @@ const turn = (p, deg) => { const a = (deg * Math.PI) / 180, c = Math.cos(a), sn 
 // место основ, если сначала разложить остальные «Что» с заданным количеством.
 // ids — для каких фигур считать; counts — числа (пусто — без ограничения).
 // → { id: n } (null — не удалось посчитать).
-export function nestCapacities(figures, roles, counts, gap, ids) {
+export function nestCapacities(figures, roles, counts, gap, ids, plane = null) {
   const targets = figures.filter((f) => roles[f.id] === "target");
-  if (!targets.length) return {};
   const regionsOf = (f) => figureRegions({ ...f, transform: { offsetX: 0, offsetY: 0, angle: Number(f.transform?.angle) || 0 } });
-  const bases0 = targets.map((t) => {
-    const others = figures.filter((f) => f.id !== t.id).flatMap((f) => figureRegions(f).map((r) => r.outer));
-    return { key: t.id, regions: withObstacles(figureRegions(t), others) };
-  });
+  const bases0 = nestBases(figures, targets, plane);
+  if (!bases0.length) return {};
   const out = {};
   for (const id of ids) {
     try {
