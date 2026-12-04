@@ -698,7 +698,7 @@ function FlatView({ regions, lines, model, mode, selected, snaps, origin, onPick
           })}
           {/* Ошибки гибки: зоны двух гибов пересекаются в металле — красная штриховка;
               металл, который уберёт разгрузка угла, — красный пунктир. */}
-          {checks && (checks.overlaps.length > 0 || checks.corners.some((c) => c.need)) && (
+          {checks && (checks.overlaps.length > 0 || checks.corners.some((c) => c.need) || checks.ends.length > 0) && (
             <>
               <defs>
                 <pattern id="bendErrHatch" width={px * 6} height={px * 6} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -712,6 +712,9 @@ function FlatView({ regions, lines, model, mode, selected, snaps, origin, onPick
               <g clipPath="url(#bendMetalClip)">
                 {checks.corners.filter((c) => c.need).map((c, i) => (
                   <path key={"rl" + i} d={ring(c.ring)} fill="rgba(220,38,38,0.12)" stroke="#dc2626" strokeWidth={px * 1.2} strokeDasharray={`${px * 4} ${px * 3}`} />
+                ))}
+                {checks.ends.map((e, i) => (
+                  <path key={"en" + i} d={ring(e.ring)} fill="rgba(220,38,38,0.25)" stroke="#dc2626" strokeWidth={px * 1.2} strokeDasharray={`${px * 4} ${px * 3}`} />
                 ))}
                 {checks.overlaps.map((o, i) => <path key={"ov" + i} d={ring(o.poly)} fill="url(#bendErrHatch)" stroke="#dc2626" strokeWidth={px} />)}
               </g>
@@ -898,16 +901,30 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
   const checks = useMemo(() => (lines.length ? bendChecks(model, { c: reliefC, g: cornerGap }) : null), [model, lines.length, reliefC, cornerGap]);
   const lineNo = (li) => { const l = model.lines[li]; const k = lines.findIndex((x) => x === l || (l && x.id === l.id)); return k >= 0 ? k + 1 : li + 1; };
   const needCorners = checks ? checks.corners.filter((c) => c.need) : [];
-  const applyRelief = () => {
+  const needEnds = checks ? checks.ends : [];
+  const reliefRings = [...needCorners.map((c) => c.ring), ...needEnds.map((e) => e.ring)];
+  const autoRelief = data?.bend_auto_relief !== false;
+  const applyRelief = (quiet = false) => {
     try {
-      const polygons = cutReliefs(data, needCorners.map((c) => c.ring));
+      const polygons = cutReliefs(data, reliefRings);
       if (!polygons) throw new Error(tr("Не удалось вырезать разгрузку"));
       onChange({ construction_type: "custom", custom_contour: { polygons }, side_lengths: [], angles: [], filled: true, shape_src: undefined });
-      notify(tr("Разгрузка углов вырезана в контуре ({0}) — она попадёт и в DXF.", needCorners.length), "success");
+      notify(tr("Разгрузки вырезаны в контуре (углов: {0}, концов гибов: {1}) — они попадут и в DXF. Отменить — Ctrl+Z.", needCorners.length, needEnds.length), quiet ? "info" : "success");
     } catch (e) {
       notify(e.message || tr("Не удалось вырезать разгрузку"), "error");
     }
   };
+  // Авторазгрузка (как в CAD): нужные разгрузки вырезаются сразу; одна попытка
+  // на каждое сочетание линий и материала — без зацикливания.
+  const autoTried = useRef("");
+  useEffect(() => {
+    if (!open || !autoRelief || !reliefRings.length) return;
+    const key = JSON.stringify([lines, mat, base, reliefC, cornerGap, reliefRings.length]);
+    if (autoTried.current === key) return;
+    autoTried.current = key;
+    applyRelief(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, autoRelief, reliefRings.length, lines, mat, base, reliefC, cornerGap]);
   const angles = [...new Set(lines.map((l) => Math.abs(Number(l.angle) || 0)).filter((a) => a > 0))].sort((a, b) => a - b);
   const loose = model.errors.length;
   const setMat = (patch) => onChange(patch);
@@ -1019,7 +1036,13 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
                 })}
                 {mat.k > 0.5 && <div className="text-amber-700">{tr("K-фактор больше 0,5 — так не бывает (нейтральный слой не дальше середины толщины). Обычно 0,3–0,5.")}</div>}
                 {mat.r === 0 && lines.length > 0 && <div className="text-amber-700">{tr("R = 0 — острый гиб: реальный внутренний радиус не меньше толщины инструмента, проверьте по таблице гибки.")}</div>}
-                {checks && (checks.overlaps.length > 0 || needCorners.length > 0 || checks.corners.some((c) => c.gap != null && c.gap < 0.05)) && (
+                {lines.length > 0 && (
+                  <label className="flex items-center gap-1.5 text-[11px] text-zinc-600" title={tr("Как «Автоматическая разгрузка» в SolidWorks: разгрузки углов и концов гибов сразу вырезаются в контуре (и в DXF)")}>
+                    <input type="checkbox" className="h-3.5 w-3.5" checked={autoRelief} onChange={(e) => onChange({ bend_auto_relief: e.target.checked })} />
+                    {tr("Разгрузки автоматически")}
+                  </label>
+                )}
+                {checks && (checks.overlaps.length > 0 || needCorners.length > 0 || needEnds.length > 0 || checks.corners.some((c) => c.gap != null && c.gap < 0.05)) && (
                   <div className="space-y-1 rounded-md border border-red-200 bg-red-50 p-2 text-[11px] text-red-800">
                     {checks.overlaps.filter((o) => o.parallel).map((o, i) => (
                       <div key={"p" + i}>{tr("Линии {0} и {1}: зоны гиба перекрываются (между линиями {2} мм, нужно не меньше BA) — так согнуть нельзя.", lineNo(o.lines[0]), lineNo(o.lines[1]), fmt(o.dist))}</div>
@@ -1036,7 +1059,10 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
                     {checks.overlaps.filter((o) => !o.parallel && !checks.corners.some((c) => c.lines.includes(o.lines[0]) && c.lines.includes(o.lines[1]))).map((o, i) => (
                       <div key={"x" + i}>{tr("Линии {0} и {1}: зоны гиба пересекаются в металле.", lineNo(o.lines[0]), lineNo(o.lines[1]))}</div>
                     ))}
-                    {needCorners.length > 0 && (
+                    {needEnds.map((e, i) => (
+                      <div key={"e" + i}>{tr("Линия {0}: гиб кончается в металле — без разгрузки гиба (паз у конца линии) металл там рвётся.", lineNo(e.line))}</div>
+                    ))}
+                    {reliefRings.length > 0 && (
                       <div className="flex flex-wrap items-end gap-2 pt-1">
                         <label className="space-y-0.5 text-zinc-600" title={tr("Насколько разгрузка выходит за зоны гиба (в CAD обычно 0,5·T)")}>
                           <span className="block">{tr("Запас разгрузки, мм")}</span>
@@ -1046,8 +1072,8 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
                           <span className="block">{tr("Зазор в углу, мм")}</span>
                           <NumBox className="w-16" value={cornerGap} onCommit={(v) => { if (v >= 0) onChange({ bend_corner_gap: v }); }} />
                         </label>
-                        <Button size="sm" className="h-7 text-xs" onClick={applyRelief} title={tr("Вырезать в контуре детали прямоугольную разгрузку углов (как в SolidWorks/Inventor): металл из пересечения зон гиба убирается, полки укорачиваются до зазора")}>
-                          {tr("Добавить разгрузку углов ({0})", needCorners.length)}
+                        <Button size="sm" className="h-7 text-xs" onClick={() => applyRelief(false)} title={tr("Вырезать в контуре детали разгрузки (как в SolidWorks/Inventor): в углах — металл из пересечения зон гиба, полки укорачиваются до зазора; у концов гибов — паз через всю зону гиба")}>
+                          {tr("Добавить разгрузки ({0})", reliefRings.length)}
                         </Button>
                       </div>
                     )}

@@ -1832,6 +1832,27 @@ test('əymə (CAD auditi): qutu küncü — zonaların kəsişməsi, polkaların
   }
 });
 
+test('əymə: metalın içində bitən xətt — əymə boşaltması (yarıq xəttin ucunda)', () => {
+  const mat = { t: 3, r: 3, k: 0.44 };
+  const rect = g.START_SHAPES.find((s) => s.id === 'rect');
+  // İstifadəçinin detalı: 1000×500, künc kəsikləri 100, bir xətt kəsiklərin küncündən küncünə.
+  const d = g.buildShape(rect, { length: 1000, height: 500 }, { fill: true, cornerCut: true, cutA: 100, cutB: 100, slot: 0, relief: [0, 0, 0, 0] }).data;
+  const R = g.bend.bendRegions(d);
+  const line = { a: { x: -400, y: -150 }, b: { x: 400, y: -150 }, angle: 90 };
+  for (const pos of ['center', 'inside', 'outside', 'bendOut']) {
+    const ch = g.bend.bendChecks(g.bend.foldModel(R, [line], { ...mat, pos }));
+    if (pos === 'bendOut') { assert.equal(ch.ends.length, 0, 'bendOut: zona xəttdən kənarda'); continue; }
+    assert.equal(ch.ends.length, 2, `${pos}: iki uc`);
+    const polygons = g.bend.cutReliefs(d, ch.ends.map((e) => e.ring));
+    const R2 = g.bend.bendRegions({ ...d, construction_type: 'custom', custom_contour: { polygons } });
+    assert.equal(g.bend.bendChecks(g.bend.foldModel(R2, [line], { ...mat, pos })).ends.length, 0, `${pos}: yarıqdan sonra`);
+  }
+  // Qutunun xətləri kənardan kənara — uc boşaltması lazım deyil.
+  const box = g.buildShape(rect, { length: 400, height: 300 }, { fill: true, cornerCut: true, cutA: 50, cutB: 50, slot: 0, relief: [0, 0, 0, 0] }).data;
+  const lines = g.bend.autoBendLines(g.bend.bendRegions(box)).map((l) => ({ ...l, angle: 90 }));
+  assert.equal(g.bend.bendChecks(g.bend.foldModel(g.bend.bendRegions(box), lines, { ...mat, pos: 'center' })).ends.length, 0);
+});
+
 test('əymə (CAD auditi): paralel zonalar, tg(θ/2), BD/OSSB, əsasın sistemində ölçü', () => {
   const mat = { t: 3, r: 3, k: 0.44 };
   const plate = (w, h, rot = (p) => p) => [{ outer: [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }].map(rot), holes: [], slits: [] }];

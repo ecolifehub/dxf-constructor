@@ -439,7 +439,7 @@ export function foldModel(regions, lines, opts = {}) {
   // Линии, которые не разделили деталь (не доходят до краёв или идут по кромке).
   const used = new Set(adj.flat().map((e) => e.li));
   const unused = valid.map((l, i) => (used.has(i) ? null : l.id ?? i)).filter((v) => v != null);
-  return { faces, base: root, lines: valid, errors, mat, unused };
+  return { faces, base: root, lines: valid, errors, mat, unused, regions };
 }
 
 // Один гиб на доле progress: угол φ = θ·progress, зона на развёртке та же (BA),
@@ -630,6 +630,19 @@ function fromST(A, B, sa, sb) {
   return { x: (r1 * B.n.y - r2 * A.n.y) / den, y: (A.n.x * r2 - B.n.x * r1) / den };
 }
 
+// Отрезок p→q пересекает (или касается) какой-нибудь рез.
+function cutBetween(p, q, segs) {
+  const d1 = sub(q, p);
+  for (const [a, b] of segs) {
+    const d2 = sub(b, a), den = d1.x * d2.y - d1.y * d2.x;
+    if (Math.abs(den) < 1e-12) continue;
+    const w = sub(a, p);
+    const t = (w.x * d2.y - w.y * d2.x) / den, u = (w.x * d1.y - w.y * d1.x) / den;
+    if (t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) return true;
+  }
+  return false;
+}
+
 // Проверки после построения модели:
 //  overlaps — зоны двух гибов пересекаются в металле (угол без разгрузки или
 //    параллельные гибы ближе BA): модель здесь не может согнуться;
@@ -705,7 +718,49 @@ export function bendChecks(model, opts = {}) {
       corners.push({ face: fi, lines: [A.li, B.li], at: x.p, gap: gapMin, zoneHit, need, ring });
     }
   });
-  return { overlaps, corners, c, g };
+  // Концы гибов: линия кончается, а металл продолжается за её концом в полосе
+  // зоны гиба (лист шире линии, линия до внутреннего угла выреза). Металл зоны
+  // гнётся, соседний — нет: без разгрузки гиба (паз у конца линии, как
+  // «Разгрузка гиба» в SolidWorks) металл там рвётся.
+  // Паз: ширина w = max(c, 0,5) за концом линии, глубина — вся зона + c.
+  const ends = [];
+  const w = Math.max(c, 0.5);
+  // Резы листа: кромки контуров и прорези.
+  const cutSegs = [];
+  for (const r of model.regions || []) {
+    for (const ring of [r.outer, ...(r.holes || [])]) ring.forEach((p, i) => cutSegs.push([p, ring[(i + 1) % ring.length]]));
+    for (const sl of r.slits || []) cutSegs.push([sl.a, sl.b]);
+  }
+  faces.forEach((child) => {
+    const b = child.own;
+    if (!b) return;
+    const parent = faces.find((f) => (f.kids || []).includes(b));
+    const lo = b.z0, hi = b.z0 + b.ba;
+    const P = (t, sv) => ({ x: b.a.x + b.k.x * t + b.n.x * sv, y: b.a.y + b.k.y * t + b.n.y * sv });
+    const probe = Math.max(w, 1);
+    for (const end of [0, 1]) {
+      // Если в конце линии угол с другим гибом — это угол коробки (см. corners).
+      if (corners.some((c0) => c0.lines.includes(b.li) && Math.hypot(c0.at.x - P(end ? b.L : 0, 0).x, c0.at.y - P(end ? b.L : 0, 0).y) < probe + b.ba + c + 1)) continue;
+      let hit = null;
+      const tEnd = end ? b.L : 0;
+      for (let i = 1; i <= 8 && !hit; i++) for (let j = 1; j <= 8 && !hit; j++) {
+        const t = end ? b.L + (probe * i) / 8 : -(probe * i) / 8;
+        const sv = lo + ((hi - lo) * j) / 9;
+        const q = P(t, sv);
+        if (!((parent && inside(q, [parent])) || inside(q, [child]))) continue;
+        // Металл за концом отделён резом (прорезь, паз, кромка) — разгрузка уже есть.
+        if (cutBetween(P(tEnd, sv), q, cutSegs)) continue;
+        hit = q;
+      }
+      if (!hit) continue;
+      // Паз по центру конца линии: узкий паз (≤ 3 мм) гибка считает резом по
+      // его оси — ось совпадает с концом линии.
+      const t0 = tEnd - w / 2, t1 = tEnd + w / 2;
+      const ring = [P(t0, lo - c), P(t1, lo - c), P(t1, hi + c), P(t0, hi + c)];
+      ends.push({ line: b.li, end, at: P(end ? b.L : 0, 0), ring });
+    }
+  });
+  return { overlaps, corners, ends, c, g };
 }
 
 // Нулевые прорези (шипы контура) теряются при вычитании — снимаем и
