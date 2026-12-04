@@ -108,8 +108,8 @@ function BridgeFields({ selected, onBridges }) {
     onBridges({ count: Math.max(0, Math.floor(cn)), width: Math.max(0, wn) });
   };
   return (
-    <div className="space-y-1 border-t border-zinc-100 pt-2" title={tr("Контур детали прорезается не целиком: остаются перемычки, деталь держится в листе")}>
-      <div className="text-[11px] font-medium text-zinc-700">{tr("Перемычки (наружный контур)")}</div>
+    <div className="space-y-1 border-t border-zinc-100 pt-2" title={tr("Полоска шириной N через зазор соединяет соседние детали: всё режется одним контуром, детали не проваливаются")}>
+      <div className="text-[11px] font-medium text-zinc-700">{tr("Перемычки между деталями")}</div>
       <div className="flex items-center gap-2">
         <label className="flex flex-1 items-center justify-between gap-1">
           <span className="text-zinc-500">{tr("Кол-во")}</span>

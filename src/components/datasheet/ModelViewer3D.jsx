@@ -26,7 +26,7 @@ import { bgAt, bgContains, bgCornerAt, bgCorners, bgResize } from "@/lib/bgImage
 import { useStoredState } from "@/hooks/use-stored-state";
 import { evalNumber } from "@/lib/calc";
 import { cutTool, figureTool, hasEdgeTools } from "@/lib/cutTools";
-import { bridgePoints, figureBridges, outerRings } from "@/lib/bridges";
+import { computeBridges, toLocal } from "@/lib/bridges";
 
 // Маркер (узел, ручка) постоянного размера на экране: px — радиус в пикселях,
 // r0 — радиус геометрии. Масштаб пересчитывается в каждом кадре.
@@ -3159,18 +3159,21 @@ export default function ModelViewer3D({
       }
     }
 
-    // Перемычки на внешнем контуре (из «Заполнить»): зелёные кружки в местах
-    // промежутков реза.
-    if (activeParent && !drawMode) {
-      for (let fi = 0; fi < figures.length; fi++) {
-        const fig = figures[fi];
-        const br = figureBridges(fig.exportState);
-        if (!br) continue;
-        if (hideModel && dxfScope === "active" && fi !== activeIndex) continue;
-        const toScene = makeMmToScene(fig, layoutOffsets[fi]);
-        const rr = Math.max(br.width * 1.5, 1.5);
-        for (const ring of outerRings(fig.data)) {
-          for (const p of bridgePoints(ring, br.count, br.width)) overlayGroup.add(holeRing({ cx: p.x, cy: p.y, r: rr }, toScene, topY + 0.6, 0x16a34a));
+    // Перемычки между деталями (из «Заполнить»): зелёные полоски через зазор.
+    if (activeParent && !drawMode && figures.some((f) => f.exportState?.bridges)) {
+      const net = computeBridges(figures);
+      if (net.list.length) {
+        const fillMat = new THREE.MeshBasicMaterial({ color: 0x16a34a, side: THREE.DoubleSide, depthTest: false });
+        for (const br of net.list) {
+          const fig = figures[br.ia];
+          if (hideModel && dxfScope === "active" && br.ia !== activeIndex && br.ib !== activeIndex) continue;
+          const toScene = makeMmToScene(fig, layoutOffsets[br.ia]);
+          const pts = br.quad.map((p) => { const l = toLocal(p, fig.transform); const q = toScene(l.x, l.y); return new THREE.Vector3(q.x, topY + 0.6, q.z); });
+          const geom = new THREE.BufferGeometry().setFromPoints([pts[0], pts[1], pts[2], pts[0], pts[2], pts[3]]);
+          const mesh = new THREE.Mesh(geom, fillMat);
+          mesh.renderOrder = 20;
+          overlayGroup.add(mesh);
+          overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x15803d, depthTest: false })));
         }
       }
     }

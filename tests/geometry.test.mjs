@@ -42,6 +42,7 @@ await build({
       export * as closeSmooth from '@/lib/drawCloseSmooth';
       export * as dedupe from '@/lib/drawDedupe';
       export * as nest from '@/lib/autoNest';
+      export { modelNestJob } from '@/lib/nestFill';
       export * as link from '@/lib/dxfLink';
       export * as info from '@/lib/objectInfo';
       export * as fill from '@/lib/figureFill';
@@ -992,6 +993,16 @@ test('doldurma: düzgün altıbucaqlı pətək kimi düzülür, dairələr şahm
   // Düzbucaqlı üçün tor dəyişmir.
   const rect = g.nest.nestRegions([{ key: 'r', regions: sq(100, 50) }], [{ key: 'T', regions: sq(1000, 600) }], 0);
   assert.equal(rect.counts.r, 120);
+});
+
+test('doldurma: fırladılmış fiqur öz bucağında düzülür', () => {
+  const src = { ...rectFigure('s', 80, 20, 2000, 0), transform: { offsetX: 2000, offsetY: 0, angle: 30 } };
+  const target = rectFigure('t', 600, 400);
+  const res = g.modelNestJob([src, target], { s: 'source', t: 'target' }, { s: 6 }, 2);
+  assert.equal(res.results.length, 6);
+  for (const r of res.results) assert.ok([30, 120].includes(r.transform.angle), `bucaq: ${r.transform.angle}`);
+  const plain = g.modelNestJob([{ ...src, transform: { offsetX: 2000, offsetY: 0, angle: 0 } }, target], { s: 'source', t: 'target' }, { s: 6 }, 2);
+  for (const r of plain.results) assert.ok([0, 90].includes(r.transform.angle));
 });
 
 test('doldurma: boşluqsuz — növbə ilə ikinci partiya əvvəlkilərə sıxılır, eyni sayda kompakt variant', () => {

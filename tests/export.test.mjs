@@ -15,7 +15,7 @@ await build({
       export * from '@/lib/exportDxf';
       export { buildPlt, buildPltMulti, buildPltDraw } from '@/lib/exportPlt';
       export * as cutTools from '@/lib/cutTools';
-      export { bridgeRuns, bridgePoints, circleRing } from '@/lib/bridges';
+      export { computeBridges } from '@/lib/bridges';
       export { importDxf } from '@/lib/importDxf';
     `,
     resolveDir: root,
@@ -30,7 +30,7 @@ await build({
   logLevel: 'error',
 });
 
-const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, buildPltMulti, buildPltDraw, importDxf, cutTools, bridgeRuns, bridgePoints, circleRing } = await import(pathToFileURL(outfile).href);
+const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, buildPltMulti, buildPltDraw, importDxf, cutTools, computeBridges } = await import(pathToFileURL(outfile).href);
 
 // R12 POLYLINE başlığındakı boş nöqtə (10/20/30 = 0) sayılmır — yalnız təpələr.
 // Yalnız ENTITIES bölməsi: başlıqda ($EXTMIN, VPORT) da 10/20/42 kodları var.
@@ -269,33 +269,39 @@ test('DXF R12 tam quruluş: HEADER (EXTMIN/EXTMAX) → TABLES (hamısı) → BLO
   assert.ok(importDxf(dxf).custom_contour.polygons.length >= 1);
 });
 
-test('körpücüklər: xarici kontur aralıqlarla, qövslər qövs qalır', () => {
+test('körpücüklər: qonşu detallar N enində zolaqla bir ümumi kontur olur', () => {
   cutTools.setToolPrefs({ order: ['t1', 't2', 't3', 't4', 't5', 't6'], innerFirst: true, layers: {} });
-  // Düzbucaqlı 200×100, 4 körpücük × 1 mm: 4 açıq parça, ümumi uzunluq 600 − 4.
-  const rect = [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 100 }, { x: 0, y: 100 }];
-  const runs = bridgeRuns(rect, 4, 1);
-  assert.equal(runs.length, 4);
-  const len = (run) => run.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - run[i].x, p.y - run[i].y), 0);
-  assert.ok(Math.abs(runs.reduce((s, r) => s + len(r), 0) - 596) < 1e-6);
-  // Körpücüklər künclərdə deyil.
-  for (const p of bridgePoints(rect, 4, 1)) assert.ok(rect.every((c) => Math.hypot(p.x - c.x, p.y - c.y) > 20));
-  // Dairə: 3 qövs, hamısı radiusda, bulge saxlanılır.
-  const arcs = bridgeRuns(circleRing(0, 0, 50), 3, 0.5);
-  assert.equal(arcs.length, 3);
-  assert.ok(arcs.flat().every((p) => Math.abs(Math.hypot(p.x, p.y) - 50) < 1e-6));
-  assert.ok(arcs.every((r) => r.slice(0, -1).every((p) => p.bulge > 0)));
-  // Sığmırsa — körpücüksüz.
-  assert.equal(bridgeRuns(rect, 400, 1), null);
-  // DXF: fiqur exportState.bridges ilə — açıq POLYLINE-lar (70=0), CIRCLE yox.
-  const disc = { construction_type: 'circle', ring_radius_mm: 100, width_mm: 0, side_lengths: [], angles: [] };
-  const plain = buildDxfMulti([{ data: disc, transform: {}, exportState: {} }], [], 0);
-  assert.equal(entityCount(entitiesOnly(plain), 'CIRCLE'), 1);
-  const br = buildDxfMulti([{ data: disc, transform: { offsetX: 10 }, exportState: { bridges: { count: 4, width: 0.5 } } }], [], 0);
-  assert.equal(entityCount(entitiesOnly(br), 'CIRCLE'), 0);
-  assert.equal(entityCount(entitiesOnly(br), 'POLYLINE'), 4);
-  assert.equal((entitiesOnly(br).match(/\n70\n0\n/g) || []).length, 4);
-  // Düzbucaqlı fiqur və PLT.
-  const sq = { data: custom(rect), transform: {}, exportState: { bridges: { count: 2, width: 2 } } };
-  assert.equal(entityCount(entitiesOnly(buildDxfMulti([sq], [], 0)), 'POLYLINE'), 2);
-  assert.match(buildPltMulti([sq], [], 0), /PD/);
+  const rect = (x, y) => ({ data: custom([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }, { x: 0, y: 50 }]), transform: { offsetX: x, offsetY: y }, exportState: { bridges: { count: 1, width: 0.5, gap: 2 } } });
+  // Üç detal bir sırada, zazor 2: iki körpücük, DXF-də bir qapalı kontur.
+  const row = [rect(0, 0), rect(102, 0), rect(204, 0)];
+  const net = computeBridges(row);
+  assert.equal(net.list.length, 2);
+  // Zolağın eni 0,5, uzunluğu zazor qədər.
+  const [a1, b1, b2, a2] = net.list[0].quad;
+  assert.ok(Math.abs(Math.hypot(a2.x - a1.x, a2.y - a1.y) - 0.5) < 1e-6);
+  assert.ok(Math.abs(Math.hypot(b1.x - a1.x, b1.y - a1.y) - 2) < 1e-6);
+  assert.ok(Math.abs(Math.hypot(b2.x - a2.x, b2.y - a2.y) - 2) < 1e-6);
+  const dxf = entitiesOnly(buildDxfMulti(row, [], 0));
+  assert.equal(entityCount(dxf, 'POLYLINE'), 1, 'bir ümumi kontur');
+  assert.match(dxf, /\n70\n1\n/, 'qapalı');
+  // 2×2 tor: 4 körpücük, xarici kontur + içəridə aralıq (iki qapalı kontur).
+  const grid = [rect(0, 0), rect(102, 0), rect(0, 52), rect(102, 52)];
+  assert.equal(computeBridges(grid).list.length, 4);
+  const g2 = entitiesOnly(buildDxfMulti(grid, [], 0));
+  assert.equal(entityCount(g2, 'POLYLINE'), 2);
+  assert.equal((g2.match(/\n70\n1\n/g) || []).length, 2);
+  // Uzaq detal körpücüksüz, öz konturu ilə qalır.
+  const far = entitiesOnly(buildDxfMulti([...row, rect(500, 0)], [], 0));
+  assert.equal(entityCount(far, 'POLYLINE'), 2);
+  // Dairələr: qövslər qövs qalır, CIRCLE yox, bir kontur.
+  const disc = (x) => ({ data: { construction_type: 'circle', ring_radius_mm: 50, width_mm: 0, side_lengths: [], angles: [] }, transform: { offsetX: x, offsetY: 0 }, exportState: { bridges: { count: 1, width: 0.5, gap: 2 } } });
+  const dd = entitiesOnly(buildDxfMulti([disc(0), disc(102)], [], 0));
+  assert.equal(entityCount(dd, 'CIRCLE'), 0);
+  assert.equal(entityCount(dd, 'POLYLINE'), 1);
+  assert.match(dd, /\n42\n/);
+  // Körpücüksüz — əvvəlki kimi.
+  const plain = row.map((f) => ({ ...f, exportState: {} }));
+  assert.equal(entityCount(entitiesOnly(buildDxfMulti(plain, [], 0)), 'POLYLINE'), 3);
+  // PLT həmin DXF-dən.
+  assert.match(buildPltMulti(row, [], 0), /PD/);
 });

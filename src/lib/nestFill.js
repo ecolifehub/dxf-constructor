@@ -1,6 +1,6 @@
 // «Заполнить» (только модель / DXF): роли (что / куда) и количества →
 // задание для nestRegions → новые копии.
-import { nestRegions, figureLocalRegions } from "@/lib/autoNest";
+import { nestRegions } from "@/lib/autoNest";
 import { figureRegions } from "@/lib/reverseContour";
 import { contains } from "@/lib/polygonRegion";
 
@@ -24,7 +24,14 @@ function withObstacles(regions, obstacleRings) {
 export function modelNestJob(figures, roles, counts, gap) {
   const sources = figures.filter((f) => roles[f.id] === "source");
   const targets = figures.filter((f) => roles[f.id] === "target");
-  const items = sources.map((f) => ({ key: f.id, regions: figureLocalRegions(f), count: countOf(counts[f.id]) }));
+  // Деталь раскладывается в своём повороте (как она лежит на листе),
+  // варианты — этот поворот и ещё на 90°.
+  const baseAngle = new Map(sources.map((f) => [f.id, Number(f.transform?.angle) || 0]));
+  const items = sources.map((f) => ({
+    key: f.id,
+    regions: figureRegions({ ...f, transform: { offsetX: 0, offsetY: 0, angle: baseAngle.get(f.id) } }),
+    count: countOf(counts[f.id]),
+  }));
   const bases = targets.map((t) => {
     const others = figures.filter((f) => f.id !== t.id).flatMap((f) => figureRegions(f).map((r) => r.outer));
     return { key: t.id, regions: withObstacles(figureRegions(t), others) };
@@ -32,7 +39,7 @@ export function modelNestJob(figures, roles, counts, gap) {
   const res = nestRegions(items, bases, gap);
   return {
     counts: res.counts,
-    results: res.placements.map((p) => ({ sourceId: p.itemKey, targetId: p.targetKey, transform: { offsetX: p.x, offsetY: p.y, angle: p.angle } })),
+    results: res.placements.map((p) => ({ sourceId: p.itemKey, targetId: p.targetKey, transform: { offsetX: p.x, offsetY: p.y, angle: (((baseAngle.get(p.itemKey) || 0) + p.angle) % 360 + 360) % 360 } })),
   };
 }
 
