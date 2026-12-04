@@ -10,7 +10,7 @@ import { notify } from "@/lib/dialogs";
 import { evalNumber } from "@/lib/calc";
 import {
   autoBendLines, bendMaterial, bendAllowance, bendRegions, bendSnapPoints, bendCuts, clipLineAt, faceStrips,
-  foldFacePoint, foldModel, foldedBounds, lineNormalSign, nearestOnContour, newBendId, onSeam, sameBendLine, shiftLine, bendZoneStart,
+  foldFacePoint, foldModel, foldedBounds, lineNormalSign, nearestOnContour, newBendId, onSeam, sameBendLine, shiftLine, bendZoneStart, bendChecks, cutReliefs, bendDeduction, foldedSize,
 } from "@/lib/bend";
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
 
@@ -525,7 +525,7 @@ const lineKind = (l) => {
 
 // Развёртка: линии гиба и зоны гиба, точки привязки, размеры выбранной линии.
 // Колесо — масштаб у курсора, ПКМ/средняя кнопка — сдвиг.
-function FlatView({ regions, lines, model, mode, selected, snaps, origin, onPick, onSelect, onMoveLine }) {
+function FlatView({ regions, lines, model, mode, selected, snaps, origin, onPick, onSelect, onMoveLine, checks = null }) {
   const svgRef = useRef(null);
   const [first, setFirst] = useState(null);
   const [hover, setHover] = useState(null); // { p, snap }
@@ -689,13 +689,34 @@ function FlatView({ regions, lines, model, mode, selected, snaps, origin, onPick
             // Сторона дочерней грани — из модели (зона может быть не по центру линии).
             const bend = model.faces.map((f) => f.own).find((b) => b && model.lines[b.li]?.id === l.id);
             const n = bend ? bend.n : lineN(l);
-            const z0 = bendZoneStart(ba, mat), z1 = z0 + ba;
+            const z0 = bendZoneStart(ba, mat, (Math.abs(Number(l.angle) || 0) * Math.PI) / 180), z1 = z0 + ba;
             // Полоса — только там, где линия идёт по металлу.
             return bendCuts(regions, l).flatMap((cc) => cc.parts).map((c, ci) => {
               const pts = [{ x: c.a.x + n.x * z0, y: c.a.y + n.y * z0 }, { x: c.b.x + n.x * z0, y: c.b.y + n.y * z0 }, { x: c.b.x + n.x * z1, y: c.b.y + n.y * z1 }, { x: c.a.x + n.x * z1, y: c.a.y + n.y * z1 }];
               return <path key={"z" + l.id + "-" + ci} d={ring(pts)} fill={(Number(l.angle) || 0) >= 0 ? "rgba(37,99,235,0.18)" : "rgba(220,38,38,0.16)"} stroke="none" />;
             });
           })}
+          {/* Ошибки гибки: зоны двух гибов пересекаются в металле — красная штриховка;
+              металл, который уберёт разгрузка угла, — красный пунктир. */}
+          {checks && (checks.overlaps.length > 0 || checks.corners.some((c) => c.need)) && (
+            <>
+              <defs>
+                <pattern id="bendErrHatch" width={px * 6} height={px * 6} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                  <rect width={px * 6} height={px * 6} fill="rgba(220,38,38,0.18)" />
+                  <line x1="0" y1="0" x2="0" y2={px * 6} stroke="#dc2626" strokeWidth={px * 1.2} />
+                </pattern>
+                <clipPath id="bendMetalClip">
+                  <path d={regions.map((r) => ring(r.outer) + (r.holes || []).map(ring).join(" ")).join(" ")} fillRule="evenodd" clipRule="evenodd" />
+                </clipPath>
+              </defs>
+              <g clipPath="url(#bendMetalClip)">
+                {checks.corners.filter((c) => c.need).map((c, i) => (
+                  <path key={"rl" + i} d={ring(c.ring)} fill="rgba(220,38,38,0.12)" stroke="#dc2626" strokeWidth={px * 1.2} strokeDasharray={`${px * 4} ${px * 3}`} />
+                ))}
+                {checks.overlaps.map((o, i) => <path key={"ov" + i} d={ring(o.poly)} fill="url(#bendErrHatch)" stroke="#dc2626" strokeWidth={px} />)}
+              </g>
+            </>
+          )}
           {regions.map((r, i) => (
             <path key={i} d={ring(r.outer) + (r.holes || []).map(ring).join(" ")} fill="none" stroke="#0f172a" strokeWidth={px * 1.4} fillRule="evenodd" />
           ))}
@@ -870,7 +891,24 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
     moveLine(l.id, delta * lineNormalSign(l), false);
   };
   const sel = lines.find((l) => l.id === selected) || null;
-  const fb = model.faces.length ? foldedBounds(model, 1) : null;
+  const fb = model.faces.length ? foldedSize(model, 1) : null;
+  // Проверки как в CAD: пересечение зон гиба, зазор между полками в углах.
+  const reliefC = Number(data?.bend_relief_c) >= 0 && data?.bend_relief_c !== "" && data?.bend_relief_c != null ? Number(data.bend_relief_c) : Math.round(mat.t * 0.5 * 100) / 100;
+  const cornerGap = Number(data?.bend_corner_gap) >= 0 && data?.bend_corner_gap !== "" && data?.bend_corner_gap != null ? Number(data.bend_corner_gap) : 0.3;
+  const checks = useMemo(() => (lines.length ? bendChecks(model, { c: reliefC, g: cornerGap }) : null), [model, lines.length, reliefC, cornerGap]);
+  const lineNo = (li) => { const l = model.lines[li]; const k = lines.findIndex((x) => x === l || (l && x.id === l.id)); return k >= 0 ? k + 1 : li + 1; };
+  const needCorners = checks ? checks.corners.filter((c) => c.need) : [];
+  const applyRelief = () => {
+    try {
+      const polygons = cutReliefs(data, needCorners.map((c) => c.ring));
+      if (!polygons) throw new Error(tr("Не удалось вырезать разгрузку"));
+      onChange({ construction_type: "custom", custom_contour: { polygons }, side_lengths: [], angles: [], filled: true, shape_src: undefined });
+      notify(tr("Разгрузка углов вырезана в контуре ({0}) — она попадёт и в DXF.", needCorners.length), "success");
+    } catch (e) {
+      notify(e.message || tr("Не удалось вырезать разгрузку"), "error");
+    }
+  };
+  const angles = [...new Set(lines.map((l) => Math.abs(Number(l.angle) || 0)).filter((a) => a > 0))].sort((a, b) => a - b);
   const loose = model.errors.length;
   const setMat = (patch) => onChange(patch);
 
@@ -894,7 +932,7 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
                   <CalcInput className="h-7 w-14 px-1.5 text-xs" value={angle} onChange={(e) => setAngle(e.target.value)} />
                 </label>
               </div>
-              <FlatView regions={regions} lines={lines} model={model} mode={mode} selected={selected} snaps={snaps} origin={origin} onPick={pick} onSelect={setSelected} onMoveLine={(id, d, copy) => moveLine(id, d, copy)} />
+              <FlatView regions={regions} lines={lines} model={model} mode={mode} selected={selected} snaps={snaps} origin={origin} onPick={pick} onSelect={setSelected} onMoveLine={(id, d, copy) => moveLine(id, d, copy)} checks={checks} />
               <div className="flex flex-wrap gap-1.5">
                 <Button variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={auto} title={tr("Линии между внутренними углами контура (развёртка коробки)")}><Wand2 className="h-3.5 w-3.5" />{tr("Авто по углам")}</Button>
                 <Button variant="outline" size="sm" className="h-7 text-xs" disabled={!lines.length} onClick={() => setLines(lines.map((l) => ({ ...l, angle: -l.angle })))}>{tr("Все наоборот")}</Button>
@@ -965,13 +1003,56 @@ export default function BendDialog({ open, onOpenChange, figure, onChange }) {
                 </label>
                 <label className="space-y-0.5 text-[11px] text-zinc-500" title={tr("Положение нейтрального слоя от внутренней стороны (доля толщины): сталь 0,33–0,5")}>
                   <span className="block">{tr("K-фактор")}</span>
-                  <NumBox className="w-full" value={mat.k} onCommit={(v) => { if (v >= 0 && v <= 1) setMat({ bend_k: v }); }} />
+                  <NumBox className="w-full" value={mat.k} onCommit={(v) => { if (v >= 0 && v <= 1) setMat({ bend_k: v }); }} title={tr("Обычно 0,3–0,5")} />
                 </label>
               </div>
               <div className="space-y-0.5 text-xs text-zinc-600">
                 <div>{tr("Граней: {0}, линий гиба: {1}", model.faces.length, lines.length)}</div>
-                {fb && lines.length > 0 && <div>{tr("В сборе: {0} × {1} × {2} мм", fmt(fb.maxX - fb.minX), fmt(fb.maxY - fb.minY), fmt(fb.maxZ - fb.minZ))}</div>}
-                <div>{tr("Развёртка гиба 90°: BA = {0} мм (π/2 · (R + K·T))", fmt(bendAllowance(90, mat)))}</div>
+                {fb && lines.length > 0 && <div title={tr("Наружный габарит в системе основания (вдоль его длинной кромки), с радиусами гибов")}>{tr("В сборе: {0} × {1} × {2} мм", fmt(fb.x), fmt(fb.y), fmt(fb.z))}</div>}
+                {(angles.length ? angles : [90]).map((a) => {
+                  const d = bendDeduction(a, mat);
+                  return (
+                    <div key={a} title={tr("BA — длина зоны гиба на развёртке; OSSB — от вершины виртуального острого угла до начала дуги (снаружи); BD = 2·OSSB − BA — на сколько развёртка короче суммы наружных размеров полок")}>
+                      {tr("Гиб {0}°: BA = {1} · BD = {2} · OSSB = {3} мм", fmt(a), fmt(d.ba), fmt(d.bd), fmt(d.ossb))}
+                    </div>
+                  );
+                })}
+                {mat.k > 0.5 && <div className="text-amber-700">{tr("K-фактор больше 0,5 — так не бывает (нейтральный слой не дальше середины толщины). Обычно 0,3–0,5.")}</div>}
+                {mat.r === 0 && lines.length > 0 && <div className="text-amber-700">{tr("R = 0 — острый гиб: реальный внутренний радиус не меньше толщины инструмента, проверьте по таблице гибки.")}</div>}
+                {checks && (checks.overlaps.length > 0 || needCorners.length > 0 || checks.corners.some((c) => c.gap != null && c.gap < 0.05)) && (
+                  <div className="space-y-1 rounded-md border border-red-200 bg-red-50 p-2 text-[11px] text-red-800">
+                    {checks.overlaps.filter((o) => o.parallel).map((o, i) => (
+                      <div key={"p" + i}>{tr("Линии {0} и {1}: зоны гиба перекрываются (между линиями {2} мм, нужно не меньше BA) — так согнуть нельзя.", lineNo(o.lines[0]), lineNo(o.lines[1]), fmt(o.dist))}</div>
+                    ))}
+                    {checks.corners.filter((c) => c.need || (c.gap != null && c.gap < 0.05)).map((c, i) => (
+                      <div key={"c" + i}>
+                        {tr("Угол (линии {0} и {1}):", lineNo(c.lines[0]), lineNo(c.lines[1]))}{" "}
+                        {c.zoneHit && tr("зоны гиба пересекаются в металле — без разгрузки металл в углу рвётся.")}{" "}
+                        {c.gap != null && (c.gap < -0.005
+                          ? tr("полки заходят друг в друга на {0} мм.", fmt(-c.gap))
+                          : c.gap < cornerGap - 1e-6 ? tr("зазор между полками {0} мм (нужно {1}).", fmt(Math.max(0, c.gap)), fmt(cornerGap)) : "")}
+                      </div>
+                    ))}
+                    {checks.overlaps.filter((o) => !o.parallel && !checks.corners.some((c) => c.lines.includes(o.lines[0]) && c.lines.includes(o.lines[1]))).map((o, i) => (
+                      <div key={"x" + i}>{tr("Линии {0} и {1}: зоны гиба пересекаются в металле.", lineNo(o.lines[0]), lineNo(o.lines[1]))}</div>
+                    ))}
+                    {needCorners.length > 0 && (
+                      <div className="flex flex-wrap items-end gap-2 pt-1">
+                        <label className="space-y-0.5 text-zinc-600" title={tr("Насколько разгрузка выходит за зоны гиба (в CAD обычно 0,5·T)")}>
+                          <span className="block">{tr("Запас разгрузки, мм")}</span>
+                          <NumBox className="w-16" value={reliefC} onCommit={(v) => { if (v >= 0) onChange({ bend_relief_c: v }); }} />
+                        </label>
+                        <label className="space-y-0.5 text-zinc-600" title={tr("Зазор между торцами соседних полок в собранном углу")}>
+                          <span className="block">{tr("Зазор в углу, мм")}</span>
+                          <NumBox className="w-16" value={cornerGap} onCommit={(v) => { if (v >= 0) onChange({ bend_corner_gap: v }); }} />
+                        </label>
+                        <Button size="sm" className="h-7 text-xs" onClick={applyRelief} title={tr("Вырезать в контуре детали прямоугольную разгрузку углов (как в SolidWorks/Inventor): металл из пересечения зон гиба убирается, полки укорачиваются до зазора")}>
+                          {tr("Добавить разгрузку углов ({0})", needCorners.length)}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {loose > 0 && <div className="text-amber-700">{tr("Часть граней не связана с основанием линиями гиба ({0})", loose)}</div>}
                 <p className="text-[11px] leading-snug text-muted-foreground">{tr("Полоса на развёртке — зона гиба. В ней металл гнётся по радиусу R: нейтральный слой сохраняет длину, наружный растягивается, внутренний сжимается. Тёмная грань — основание (неподвижная).")}</p>
               </div>
