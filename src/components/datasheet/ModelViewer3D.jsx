@@ -410,6 +410,9 @@ export default function ModelViewer3D({
   onFilletAt = () => {},
   onEditDimension = null,
   onShapeDrawn = null,
+  // Другие рабочие области рядом с этой: [{ id, name, x, w, h, rings }] (x — центр по оси X, мм).
+  sidePlanes = null,
+  workPlaneName = "",
   bgImages = [],
   bgSelectedId = null,
   onBgChange = () => {},
@@ -2904,6 +2907,56 @@ export default function ModelViewer3D({
     // render it behind everything so it never occludes the figures/overlay.
     fill.material.depthTest = false; fill.material.depthWrite = false;
     border.material.depthTest = false; border.material.depthWrite = false;
+    // Соседние рабочие области: лист, рамка, подпись и контуры их фигур (только показ).
+    if (sidePlanes && sidePlanes.length) {
+      const label = (text, w) => {
+        const cv = document.createElement("canvas");
+        cv.width = 512; cv.height = 64;
+        const g = cv.getContext("2d");
+        g.font = "600 34px system-ui, sans-serif";
+        g.fillStyle = "#475569";
+        g.textBaseline = "middle";
+        g.fillText(text.slice(0, 28), 4, 34);
+        const tex = new THREE.CanvasTexture(cv);
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true }));
+        sp.scale.set(w, w / 8, 1);
+        sp.center.set(0, 0);
+        sp.renderOrder = 5;
+        return sp;
+      };
+      const addLabel = (text, cx, w, h) => {
+        if (!text) return;
+        const lw = Math.max(Math.min(w * 0.6, 260 * commonScale * 6), 40);
+        const sp = label(text, lw);
+        sp.position.set(cx - w / 2, wpY + 0.5, -h / 2 - lw / 8 * 0.2);
+        wpGroup.add(sp);
+      };
+      addLabel(workPlaneName, 0, wpW, wpH);
+      for (const sp of sidePlanes) {
+        const w = Math.max(Number(sp.w) || 0, 1) * commonScale, h = Math.max(Number(sp.h) || 0, 1) * commonScale;
+        const cx = (Number(sp.x) || 0) * commonScale;
+        const f2 = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: 0xf1f5f9, side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
+        f2.rotation.x = -Math.PI / 2;
+        f2.position.set(cx, wpY + 0.1, 0);
+        wpGroup.add(f2);
+        const b2 = new THREE.LineLoop(
+          new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(cx - w / 2, wpY + 0.2, -h / 2), new THREE.Vector3(cx + w / 2, wpY + 0.2, -h / 2),
+            new THREE.Vector3(cx + w / 2, wpY + 0.2, h / 2), new THREE.Vector3(cx - w / 2, wpY + 0.2, h / 2),
+          ]),
+          new THREE.LineBasicMaterial({ color: 0x94a3b8, depthTest: false, depthWrite: false })
+        );
+        wpGroup.add(b2);
+        const lm = new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false, depthWrite: false });
+        for (const ring of sp.rings || []) {
+          if (ring.length < 2) continue;
+          const ln = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ring.map((q) => new THREE.Vector3(cx + q.x * commonScale, wpY + 0.4, q.y * commonScale))), lm);
+          ln.renderOrder = 2;
+          wpGroup.add(ln);
+        }
+        addLabel(sp.name, cx, w, h);
+      }
+    }
     wpGroup.renderOrder = -1;
     (stateRef.current.backScene || scene).add(wpGroup);
     stateRef.current.workPlaneGroup = wpGroup;
@@ -3887,7 +3940,7 @@ export default function ModelViewer3D({
     stateRef.current.lastBox = overallBox.clone();
     if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox, !!stateRef.current.userView);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), selectedHole, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), selectedHole, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;

@@ -3021,6 +3021,32 @@ export default function DatasheetConstructor() {
   // последняя открытая вкладка снова становится живой. list — список областей,
   // уже содержащий целевую (новую) область.
   const wsNumberRef = useRef(workspaces.length);
+  // Остальные рабочие области видны рядом: у каждой своё место в ряду (по порядку),
+  // открытая область всегда в центре, остальные сдвинуты относительно неё.
+  const sidePlanes = useMemo(() => {
+    if (workspaces.length < 2) return null;
+    const GAP = 300;
+    const info = workspaces.map((w) => {
+      const st = w.stash;
+      const sh = st ? (st.sheets.find((x) => x.id === st.activeSheetId) || st.sheets[0]) : null;
+      const snap = sh?.snap;
+      const plane = w.id === activeWsId ? workPlane : (snap?.workPlane || readDefaultPlane());
+      return { w, plane, snap };
+    });
+    let pos = 0;
+    const centers = info.map((it) => { const c = pos + (Number(it.plane.width) || 0) / 2; pos += (Number(it.plane.width) || 0) + GAP; return c; });
+    const here = centers[info.findIndex((it) => it.w.id === activeWsId)];
+    return info.map((it, i) => ({ it, x: centers[i] - here })).filter(({ it }) => it.w.id !== activeWsId).map(({ it, x }) => {
+      const rings = [];
+      for (const o of figuresToObjects(it.snap?.figures || [])) {
+        if (o.hidden) continue;
+        try { const pts = objectPolyline(o); if (pts.length > 1) rings.push(pts); } catch { /* пропуск */ }
+      }
+      return { id: it.w.id, name: it.w.name, x, w: Number(it.plane.width) || 0, h: Number(it.plane.height) || 0, rings };
+    });
+  }, [workspaces, activeWsId, workPlane.width]);
+  const sidePlanesRef = useRef(null);
+  sidePlanesRef.current = sidePlanes;
   const enterWorkspace = (id, list = workspaces) => {
     const target = list.find((w) => w.id === id);
     if (!target?.stash || id === activeWsId) return;
@@ -3086,7 +3112,7 @@ export default function DatasheetConstructor() {
   };
   // Фигуры в другую область: ложатся на её открытый лист рядом с тем, что там есть.
   // ids — какие фигуры (перетаскивание); без ids — выделенные.
-  const transferFigures = async (targetId, ids = null) => {
+  const transferFigures = async (targetId, ids = null, drop = null) => {
     const target = workspaces.find((w) => w.id === targetId);
     if (!target?.stash || targetId === activeWsId) return;
     const picked = ids ? figures.filter((f) => ids.includes(f.id)) : selectedFigureIndices.map((i) => figures[i]);
@@ -3103,7 +3129,10 @@ export default function DatasheetConstructor() {
     });
     if (!choice) return;
     if (linkedRef.current) exitLink();
-    const list = restoreFigures(serializeFigures(real));
+    // Брошенная на область фигура ложится туда, где её отпустили (координаты области — от её центра).
+    const list = restoreFigures(serializeFigures(real.map((f) => (drop?.at?.has(f.id) && drop.shiftX != null
+      ? { ...f, transform: { ...drop.at.get(f.id), offsetX: (Number(drop.at.get(f.id).offsetX) || 0) - drop.shiftX } }
+      : f))));
     const regroup = new Map();
     const fresh = list.map((f) => {
       if (!f.group) return f;
@@ -3118,7 +3147,7 @@ export default function DatasheetConstructor() {
         const snap = x.snap || emptySnap();
         const keep = isEmptyFigures(snap.figures) ? [] : snap.figures;
         const own = unionBounds(fresh.map(figureBounds));
-        const { dx, dy } = placeNear(keep.map(figureBounds).filter(Boolean), own, snap.workPlane, null);
+        const { dx, dy } = drop && drop.shiftX != null ? { dx: 0, dy: 0 } : placeNear(keep.map(figureBounds).filter(Boolean), own, snap.workPlane, null);
         const placed = fresh.map((f) => ({ ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } }));
         return { ...x, snap: { ...snap, figures: [...keep, ...placed], activeIndex: keep.length + placed.length - 1, modelHistory: null } };
       }) } };
@@ -3151,15 +3180,28 @@ export default function DatasheetConstructor() {
       const was = start;
       start = null;
       if (!was) return;
-      const drop = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-ws-drop]");
-      if (!drop) return;
+      const chip = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-ws-drop]");
       const moved = figuresRef.current.filter((f) => {
         const o = was.get(f.id);
         return o && (o.offsetX !== f.transform?.offsetX || o.offsetY !== f.transform?.offsetY || o.angle !== f.transform?.angle);
       });
       if (!moved.length) return;
+      // Брошена на соседнюю область (она видна рядом) или на её название в шапке.
+      let target = chip ? { id: chip.getAttribute("data-ws-drop"), shiftX: null } : null;
+      if (!target) {
+        const b = moved.map(figureBounds).filter(Boolean);
+        if (b.length) {
+          const u = unionBounds(b);
+          const cx = (u.minX + u.maxX) / 2, cy = (u.minY + u.maxY) / 2;
+          const hit = (sidePlanesRef.current || []).find((p) => Math.abs(cx - p.x) <= p.w / 2 && Math.abs(cy) <= p.h / 2);
+          if (hit) target = { id: hit.id, shiftX: hit.x };
+        }
+      }
+      if (!target) return;
       setFigures((prev) => prev.map((f) => (was.has(f.id) && moved.some((m) => m.id === f.id) ? { ...f, transform: was.get(f.id) } : f)));
-      transferRef.current?.(drop.getAttribute("data-ws-drop"), moved.map((f) => f.id));
+      // Фигура уже стоит на новом месте: переносим её с тем же положением (ставим «как брошена»).
+      const drop = { ids: moved.map((f) => f.id), shiftX: target.shiftX, at: new Map(moved.map((f) => [f.id, { ...f.transform }])) };
+      transferRef.current?.(target.id, drop.ids, drop);
     };
     window.addEventListener("mousedown", down, true);
     window.addEventListener("mouseup", up, true);
@@ -4087,6 +4129,8 @@ export default function DatasheetConstructor() {
               orthoMode={vizData.orthoMode}
               workPlane={workPlane}
               hideModel={hideModel}
+              sidePlanes={drawMode ? null : sidePlanes}
+              workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
               dxfShapeTool={dxfDrawOn && !linked ? dxfDrawTool : null}
               onCreateFigureShape={createFigureShape}
@@ -4713,6 +4757,8 @@ export default function DatasheetConstructor() {
               orthoMode={vizData.orthoMode}
               workPlane={workPlane}
               hideModel={hideModel}
+              sidePlanes={drawMode ? null : sidePlanes}
+              workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
               dxfShapeTool={dxfDrawOn && !linked ? dxfDrawTool : null}
               onCreateFigureShape={createFigureShape}
