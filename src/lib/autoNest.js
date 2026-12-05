@@ -108,7 +108,28 @@ function makePlaced(cell) {
   };
 }
 
-const center = (ring) => ({ x: ring.reduce((t, p) => t + p.x, 0) / ring.length, y: ring.reduce((t, p) => t + p.y, 0) / ring.length });
+// Точка заведомо внутри контура. Среднее вершин у невыпуклых деталей
+// (уголок, Г-профиль) лежит снаружи — тогда сосед, проходящий через этот
+// пустой угол, ошибочно считался наложением, и плотная раскладка терялась.
+function center(ring) {
+  const avg = { x: ring.reduce((t, p) => t + p.x, 0) / ring.length, y: ring.reduce((t, p) => t + p.y, 0) / ring.length };
+  if (contains(avg, ring) && !onRing(avg, ring)) return avg;
+  let y0 = Infinity, y1 = -Infinity;
+  for (const p of ring) { y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+  for (const f of [0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875]) {
+    const y = y0 + (y1 - y0) * f + 1e-7;
+    const xs = [];
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      if ((a.y <= y) !== (b.y <= y)) xs.push(a.x + ((y - a.y) * (b.x - a.x)) / (b.y - a.y));
+    }
+    xs.sort((m, n) => m - n);
+    let best = null;
+    for (let i = 0; i + 1 < xs.length; i += 2) if (!best || xs[i + 1] - xs[i] > best.w) best = { w: xs[i + 1] - xs[i], x: (xs[i] + xs[i + 1]) / 2 };
+    if (best && best.w > 1e-9) return { x: best.x, y };
+  }
+  return avg;
+}
 const edgeBox = (e) => ({ minX: Math.min(e.a.x, e.b.x), maxX: Math.max(e.a.x, e.b.x), minY: Math.min(e.a.y, e.b.y), maxY: Math.max(e.a.y, e.b.y) });
 const boxesMeet = (a, b, pad) => !(a.maxX + pad < b.minX || b.maxX + pad < a.minX || a.maxY + pad < b.minY || b.maxY + pad < a.minY);
 // Зазор: детали ближе на эту долю мм — уже касание (погрешность сдвигов).
@@ -157,12 +178,21 @@ function latticeFor(source, angle, gap) {
   const b = bounds(transformed(source, angle));
   const W = b.maxX - b.minX, H = b.maxY - b.minY;
   const clearAt = (dx, dy) => rings.every((a) => rings.every((c) => ringsClear(a, shiftRing(c, dx, dy), gap)));
+  // Проверяются все соседи, чьи габариты пересекаются (а не только ±2 ряда):
+  // у длинных деталей (уголок, Г-профиль) полка задевает дальние ряды.
   const latticeClear = (dx, sx, dy) => {
-    for (let j = -2; j <= 2; j++) for (let k = -3; k <= 3; k++) {
-      if (j === 0 && k === 0) continue;
-      const ox = k * dx + j * sx, oy = j * dy;
-      if (Math.abs(ox) >= W + gap || Math.abs(oy) >= H + gap) continue;
-      if (!clearAt(ox, oy)) return false;
+    if (!(dx > 1e-9) || !(dy > 1e-9)) return false;
+    const jMax = Math.min(400, Math.ceil((H + gap) / dy));
+    for (let j = -jMax; j <= jMax; j++) {
+      const oy = j * dy;
+      if (Math.abs(oy) >= H + gap) continue;
+      const k0 = Math.ceil((-(W + gap) - j * sx) / dx), k1 = Math.floor((W + gap - j * sx) / dx);
+      for (let k = k0; k <= k1; k++) {
+        if (j === 0 && k === 0) continue;
+        const ox = k * dx + j * sx;
+        if (Math.abs(ox) >= W + gap) continue;
+        if (!clearAt(ox, oy)) return false;
+      }
     }
     return true;
   };
@@ -174,27 +204,58 @@ function latticeFor(source, angle, gap) {
   };
   const grid = { dx: W + gap, sx: 0, dy: H + gap };
   let best = grid;
-  const tryShift = (sx) => {
+  const found = [];
+  const tryShift = (sx, need = 1) => {
     const dy = least((t) => clearAt(sx, t), 0, H + gap);
     if (!(dy > 1e-6)) return;
-    const dx = least((t) => latticeClear(t, sx, dy), Math.max(sx, dy > H + gap - 1e-6 ? 0 : sx), Math.max(W + gap, sx + W + gap));
-    if (!latticeClear(dx, sx, dy)) return;
-    if (dx * dy < best.dx * best.dy - 1e-6) best = { dx, sx: sx % dx, dy };
+    // Шаг между столбцами ищется делением пополам (условие не монотонно),
+    // поэтому от двух верхних границ: обычной (W + |sx|) и широкой — столбцы
+    // расходятся настолько, что ни один из ⌈H/dy⌉ рядов не задевает соседний
+    // (длинные уголки, Г-профиль). Берётся меньший подходящий шаг.
+    const lo = Math.max(Math.abs(sx), dy > H + gap - 1e-6 ? 0 : Math.abs(sx));
+    let dx = null;
+    for (const hi of [Math.max(W + gap, Math.abs(sx) + W + gap), W + gap + (Math.ceil((H + gap) / dy) + 1) * Math.abs(sx)]) {
+      if (!latticeClear(hi, sx, dy)) continue;
+      const d = least((t) => latticeClear(t, sx, dy), lo, hi);
+      if (!latticeClear(d, sx, dy)) continue;
+      found.push({ dx: d, sx: ((sx % d) + d) % d, dy });
+      if (dx == null || d < dx) dx = d;
+    }
+    if (dx == null) return;
+    if (dx * dy < best.dx * best.dy * need - 1e-6) best = { dx, sx: ((sx % dx) + dx) % dx, dy };
   };
   const span = W + gap, N = 16;
   if (W > 0 && H > 0) {
-    for (let i = 1; i < N; i++) tryShift((span * i) / N);
+    // Сдвиг ряда в обе стороны: у уголка «лесенка» после поворота идёт влево.
+    let bestRaw = null;
+    // Сначала вправо; влево — только если заметно плотнее (симметричные
+    // детали дают ту же решётку зеркально).
+    for (const sg of [1, -1]) for (let i = 1; i < N; i++) {
+      const before = best;
+      tryShift((sg * span * i) / N, sg < 0 ? 0.99 : 1);
+      if (best !== before) bestRaw = (sg * span * i) / N;
+    }
     // Уточнение около лучшего сдвига.
-    if (best !== grid) {
-      const s0 = best.sx;
-      for (let i = -4; i <= 4; i++) if (i) { const sx = s0 + (span * i) / (N * 4); if (sx > 0) tryShift(sx); }
+    if (bestRaw != null) {
+      const s0 = bestRaw;
+      for (let i = -4; i <= 4; i++) if (i) { const sx = s0 + (span * i) / (N * 4); if (Math.abs(sx) > 1e-9 && Math.sign(sx) === Math.sign(s0)) tryShift(sx); }
     }
   }
-  const out = best.dx * best.dy < grid.dx * grid.dy * 0.995 ? best : null;
+  // До трёх разных решёток почти той же плотности (в пределах 5%): какая
+  // лучше ляжет в границы листа, решает сама раскладка.
+  const area = (l) => l.dx * l.dy;
+  const out = [];
+  for (const l of [best, ...found.sort((a, b) => area(a) - area(b))]) {
+    if (out.length >= 3) break;
+    if (!(area(l) < area(grid) * 0.995) || area(l) > area(best) * 1.05) continue;
+    if (out.some((o) => Math.abs(o.dx - l.dx) < 0.5 && Math.abs(o.dy - l.dy) < 0.5 && Math.abs(o.sx - l.sx) < 0.5)) continue;
+    out.push(l);
+  }
   byKey.set(key, out);
   return out;
 }
-const hasLattice = (source, angles, gap) => angles.some((a) => latticeFor(source, a, gap));
+const latticeCount = (source, angles, gap) => Math.max(0, ...angles.map((a) => latticeFor(source, a, gap).length));
+const hasLattice = (source, angles, gap) => latticeCount(source, angles, gap) > 0;
 // Позиций-кандидатов не больше этого числа на одну деталь (защита от зависания).
 const MAX_CANDIDATES = 400000;
 function candidatesFor(source, targetBounds, gap, angles, lattice = false) {
@@ -203,7 +264,8 @@ function candidatesFor(source, targetBounds, gap, angles, lattice = false) {
     const shape = transformed(source, angle), b = bounds(shape);
     const width = b.maxX - b.minX, height = b.maxY - b.minY;
     if (!(width > 0 && height > 0)) continue;
-    const L = (lattice && latticeFor(source, angle, gap)) || { dx: width + gap, sx: 0, dy: height + gap };
+    // lattice — номер решётки (false — обычная сетка по габариту).
+    const L = (lattice !== false && latticeFor(source, angle, gap)[lattice]) || { dx: width + gap, sx: 0, dy: height + gap };
     const x0 = targetBounds.minX - b.minX + gap, x1 = targetBounds.maxX - b.maxX - gap + EPS;
     for (let j = 0, y = targetBounds.minY - b.minY + gap; y <= targetBounds.maxY - b.maxY - gap + EPS; j++, y = targetBounds.minY - b.minY + gap + j * L.dy) {
       const off = (j * L.sx) % L.dx;
@@ -250,7 +312,7 @@ function packInto(source, target, gap, angles, placed, limit = Infinity, prep = 
       // Деталь прижимается вниз и влево до упора: сетка позиций не совпадает
       // с краями уже лежащих деталей и вырезов — без этого остаются щели.
       // Решётку (соты) не трогаем — она уже плотная.
-      if (!lattice) {
+      if (lattice === false) {
         const pos = slideDownLeft(source, c, regions, ok);
         c.x = pos.x; c.y = pos.y; regions = pos.regions;
       }
@@ -279,7 +341,7 @@ export function autoNest(sourceFigure, targetFigure, gap = 2) {
   const variants = [];
   for (const angles of [[0], [90], [0, 90]]) {
     variants.push(packInto(source, target, clearance, angles, makePlaced(cell), Infinity, prep));
-    if (hasLattice(source, angles, clearance)) variants.push(packInto(source, target, clearance, angles, makePlaced(cell), Infinity, prep, true));
+    for (let k = 0; k < latticeCount(source, angles, clearance); k++) variants.push(packInto(source, target, clearance, angles, makePlaced(cell), Infinity, prep, k));
   }
   const result = variants.sort((a, b) => b.length - a.length)[0];
   if (!result.length) throw new Error(tr("Выбранная фигура не помещается в доступную область основы."));
@@ -306,8 +368,8 @@ export function nestRegions(items, targets, gap = 2) {
   const variants = [];
   for (const angles of [[0, 90], [0], [90]]) {
     // Решётка (соты, шахматка) — если хоть одна деталь от неё выигрывает.
-    const lattice = list.some((it) => hasLattice(it.regions, angles, clearance));
-    for (const mode of lattice ? [true, false] : [false]) {
+    const nLat = Math.max(0, ...list.map((it) => latticeCount(it.regions, angles, clearance)));
+    for (const mode of [...Array.from({ length: nLat }, (_, k) => k), false]) {
       for (const order of ["big", "small"]) variants.push({ angles, order, lattice: mode });
     }
   }
@@ -325,6 +387,11 @@ export function nestRegions(items, targets, gap = 2) {
         const limit = left.get(it.key);
         if (!(limit > 0)) continue;
         const got = packInto(it.regions, t.regions, clearance, v.angles, placed, limit, preps.get(t.key), v.lattice);
+        // После решётки — досыпка: края и щели заполняются обычными позициями
+        // с прижатием вниз-влево.
+        // Досыпке можно и перевернуть деталь (+180°): у краёв «лесенки»
+        // перевёрнутые уголки заходят навстречу, как при ручной раскладке.
+        if (v.lattice !== false && limit - got.length > 0) got.push(...packInto(it.regions, t.regions, clearance, [...v.angles, ...v.angles.map((a) => a + 180)], placed, limit - got.length, preps.get(t.key), false));
         left.set(it.key, limit - got.length);
         area += got.length * it.area;
         for (const g of got) box = { minX: Math.min(box.minX, g.bounds.minX), maxX: Math.max(box.maxX, g.bounds.maxX), minY: Math.min(box.minY, g.bounds.minY), maxY: Math.max(box.maxY, g.bounds.maxY) };

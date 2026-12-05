@@ -1945,3 +1945,12 @@ test('simmetrik bölmə: qutu zaqotovkası oxlar üzrə 4 hissə, qabarıq fiqur
   assert.equal(g.symmetryRays(hex, 'vertices').rays.length, 6);
   assert.equal(g.symmetryRays(hex, 'midpoints').rays.length, 6);
 });
+
+test('doldurma: Г-profil (uclu) pilləkən kimi sıx düzülür', () => {
+  // 500×250, en 50, vərəq 1222×2444, zazor 2. Əvvəl qabarit toru ilə 18 idi:
+  // L-in boş küncündəki «mərkəz» nöqtəsi qonşunu səhvən toqquşma sayırdı.
+  const L = [{ outer: [{ x: 0, y: 0 }, { x: 500, y: 0 }, { x: 500, y: 50 }, { x: 50, y: 50 }, { x: 50, y: 250 }, { x: 0, y: 250 }], holes: [] }];
+  const sheet = [{ outer: [{ x: 0, y: 0 }, { x: 1222, y: 0 }, { x: 1222, y: 2444 }, { x: 0, y: 2444 }], holes: [] }];
+  const res = g.nest.nestRegions([{ key: 'L', regions: L }], [{ key: 'T', regions: sheet }], 2);
+  assert.ok(res.counts.L >= 45, `L: ${res.counts.L}`);
+});
