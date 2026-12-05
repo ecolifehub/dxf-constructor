@@ -546,7 +546,7 @@ export default function ContourDrawToolbar({
   const [alignOpen, setAlignOpen] = useState(false);
   const [scaleOpen, setScaleOpen] = useState(false);
   const [shapesOpen, setShapesOpen] = useState(false);
-  const [lastShape, setLastShape] = useStoredState("dxf.lastShapeTool", "rect");
+  const [, setLastShape] = useStoredState("dxf.lastShapeTool", "rect");
   const shapesRef = useRef(null);
   const flyRef = useRef(null);
   const boxRef = useRef(null);
@@ -839,11 +839,10 @@ export default function ContourDrawToolbar({
           ]),
         ];
         const cur = shapeTools.find((t) => t.id === drawTool);
-        const shown = cur || shapeTools.find((t) => t.id === lastShape) || shapeTools[0];
         return (
           <div ref={shapesRef} className="relative w-full flex flex-col items-center">
             <ToolButton
-              icon={shown.icon}
+              icon={FolderClosed}
               name={tr("Фигуры")}
               label={onAddShape ? tr("Фигуры: те же, что в «+ Фигура» (с размерами), и рисование мышью") : tr("Фигуры: прямоугольник, окружность, эллипс, многоугольник, дуга, скругление")}
               active={!!cur || shapesOpen}
