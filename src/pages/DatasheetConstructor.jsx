@@ -5,7 +5,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical } from "lucide-react";
+import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -418,7 +418,6 @@ export default function DatasheetConstructor() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [vizData, setVizData] = useState({ holes: [], cutLines: [] });
-  const [splitFocus, setSplitFocus] = useState(0);
   const [workPlane, setWorkPlane] = useState(() => carry?.workPlane || readDefaultPlane());
   const [viewMode, setViewMode] = useState(() => carry?.viewMode || "model"); // "model" | "all" | "draw"
   const [customView, setCustomView] = useState(false);
@@ -800,8 +799,8 @@ export default function DatasheetConstructor() {
     const fig = figures[activeIndex];
     if (!fig) { notify(tr("Сначала выделите фигуру, которую нужно разделить."), "info"); return; }
     if (!fig.exportState?.split) updateSelectedExportState({ split: true });
-    if (isMobile) { setPropsOpen(false); setNestOpen(false); setCutPanelOpen(true); }
-    setSplitFocus((n) => n + 1);
+    if (isMobile) { setPropsOpen(false); setNestOpen(false); setCutPanelOpen(true); return; }
+    toggleFigPanel("split");
   };
   const SHAPE_NAMES = { rect: "Прямоугольник", circle: "Окружность", ellipse: "Эллипс", polygon: "Многоугольник" };
   const shapeFigure = (points, opts, base) => {
@@ -1550,7 +1549,19 @@ export default function DatasheetConstructor() {
     }));
   };
   // Узел внутри «Инструментов», куда DxfExportPanel выводит отверстия / деление / шип-паз.
-  const [toolsSlot, setToolsSlot] = useState(null);
+  // Окна фигур на панели инструментов (компьютер): деление, шип-паз,
+  // отверстия, инструменты резки; «all» — всё сразу (кнопка «Инструменты»).
+  const [figPanel, setFigPanel] = useState(null);
+  const [slotSplit, setSlotSplit] = useState(null);
+  const [slotJoint, setSlotJoint] = useState(null);
+  const [slotHoles, setSlotHoles] = useState(null);
+  useEffect(() => { if (drawMode) setFigPanel(null); }, [drawMode]);
+  const toggleFigPanel = (k) => {
+    setNestOpen(false);
+    setPropsOpen(false);
+    setFigPanel((prev) => (prev === k ? null : k));
+  };
+  const toolsSlots = drawMode ? null : { split: slotSplit, joint: slotJoint, holes: slotHoles };
   const cutToolsProps = (inline) => ({
     inline,
     selected: figures.filter((f) => selectedFigureIdList.includes(f.id)),
@@ -1560,18 +1571,38 @@ export default function DatasheetConstructor() {
     layers: toolLayers, onLayers: setToolLayers,
     onBridges: (bridges) => setFigures((prev) => prev.map((f) => (selectedFigureIdList.includes(f.id) ? { ...f, exportState: { ...(f.exportState || DEFAULT_EXPORT_STATE), bridges: { ...(f.exportState?.bridges || {}), ...bridges } } } : f))),
     onClose: () => setCutPanelOpen(false),
-    onSlot: setToolsSlot,
   });
-  // Телефон — плавающая панель; компьютер — карточка в левой панели.
-  const cutPanel = isMobile && cutPanelOpen && !drawMode ? <CutToolsPanel {...cutToolsProps(false)} /> : null;
-  const toolsCardRef = useRef(null);
-  const scrollToTools = () => toolsCardRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
-  const leftToolsCard = !isMobile && !drawMode ? (
-    <div ref={toolsCardRef} className="ui-card mb-3 pb-3 border-b border-zinc-200">
-      <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">{tr("Инструменты")}</div>
-      <CutToolsPanel {...cutToolsProps(true)} />
-    </div>
+  const slotDivs = (kinds) => (
+    <>
+      {kinds.includes("split") && <div ref={setSlotSplit} className="border-b border-zinc-200 pb-3 last:border-0 last:pb-0" />}
+      {kinds.includes("joint") && <div ref={setSlotJoint} className="border-b border-zinc-200 pb-3 last:border-0 last:pb-0" />}
+      {kinds.includes("holes") && <div ref={setSlotHoles} className="border-b border-zinc-200 pb-3 last:border-0 last:pb-0" />}
+    </>
+  );
+  // Телефон — плавающая панель со всем сразу.
+  const cutPanel = isMobile && cutPanelOpen && !drawMode ? (
+    <CutToolsPanel {...cutToolsProps(false)}>{slotDivs(["split", "joint", "holes"])}</CutToolsPanel>
   ) : null;
+  const FIG_PANEL_TITLES = { split: "Разделить на части", joint: "Шип-паз", holes: "Отверстия", cut: "Инструменты и порядок резки", all: "Инструменты" };
+  const FIG_PANEL_ICONS = { split: Scissors, joint: Puzzle, holes: CircleDot, cut: Flame, all: Paintbrush };
+  const figPanelEl = !isMobile && figPanel && !drawMode ? (() => {
+    const Icon = FIG_PANEL_ICONS[figPanel];
+    const kinds = figPanel === "all" ? ["split", "joint", "holes"] : [figPanel];
+    return (
+      <div className="absolute right-3 top-3 z-30 flex max-h-[calc(100%-24px)] w-[340px] flex-col rounded-lg border border-zinc-200 bg-white text-xs shadow-xl" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
+          <Icon className="h-4 w-4" />
+          <span className="flex-1 font-semibold">{tr(FIG_PANEL_TITLES[figPanel])}</span>
+          <button type="button" onClick={() => setFigPanel(null)} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Закрыть")}><X className="h-4 w-4" /></button>
+        </div>
+        <div className="space-y-3 overflow-auto px-3 py-2">
+          {!figures[activeIndex] && <p className="text-[11px] text-zinc-500">{tr("Выделите фигуру на листе.")}</p>}
+          {slotDivs(kinds)}
+          {(figPanel === "cut" || figPanel === "all") && <CutToolsPanel {...cutToolsProps(true)} />}
+        </div>
+      </div>
+    );
+  })() : null;
 
   const nestPanel = nestOpen ? (
     <NestPanel
@@ -3481,7 +3512,9 @@ export default function DatasheetConstructor() {
                 onToolChange={drawMode ? handleSelectTool : dxfToolChange}
                 onPanel={drawMode ? undefined : enterLink}
                 propsOpen={propsOpen}
-                onProps={() => { setNestOpen(false); setCutPanelOpen(false); setPropsOpen((v) => !v); }}
+                onProps={() => { setNestOpen(false); setCutPanelOpen(false); setFigPanel(null); setPropsOpen((v) => !v); }}
+                figurePanel={drawMode ? null : figPanel}
+                onFigurePanel={drawMode ? undefined : (k) => (isMobile ? (setNestOpen(false), setPropsOpen(false), setCutPanelOpen(true)) : toggleFigPanel(k))}
                 onClear={clearDrawObjects}
                 onDeleteObject={deleteSelectedObjects}
                 hasSelection={drawSelectedIds.length > 0}
@@ -3792,9 +3825,8 @@ export default function DatasheetConstructor() {
                 onDetachPieces={detachPieces}
                 onGroup={canGroup ? groupSelected : null}
                 onUngroup={canUngroup ? ungroupSelected : null}
-                toolsSlot={!drawMode && (!isMobile || cutPanelOpen) ? toolsSlot : null}
-                splitFocus={splitFocus}
-                onOpenTools={() => { setNestOpen(false); setCutPanelOpen(true); }}
+                toolsSlot={toolsSlots}
+                onOpenTools={() => { if (isMobile) { setNestOpen(false); setCutPanelOpen(true); } else toggleFigPanel("all"); }}
                 interactionMode={interactionMode}
                 onInteractionModeChange={setInteractionMode}
                 copyCount={copyCount}
@@ -3931,8 +3963,8 @@ export default function DatasheetConstructor() {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); if (nestOpen) setNestOpen(false); else openNest(); }} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
-          {!drawMode && <Button variant="outline" className="gap-1.5" onClick={scrollToTools} title={tr("Отверстия, деление, шип-паз, инструменты станка и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
+          {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); setFigPanel(null); if (nestOpen) setNestOpen(false); else openNest(); }} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
+          {!drawMode && <Button variant={figPanel === "all" ? "default" : "outline"} className="gap-1.5" onClick={() => toggleFigPanel("all")} title={tr("Отверстия, деление, шип-паз, инструменты станка и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
           {!drawMode && <Button variant="outline" className="gap-1.5" disabled={!figures[activeIndex]} onClick={() => setBendOpen(true)} title={tr("Гибка (3D): линии гиба и согнутая деталь")}><FoldVertical className="w-4 h-4" />{tr("Гибка")}</Button>}
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
           {!drawMode && (
@@ -4146,7 +4178,6 @@ export default function DatasheetConstructor() {
               />
             </div>
           </div>
-          {leftToolsCard}
           <NestedFigureEditor
             figure={activeFigure}
             onUpdate={(patch) => updateTransform(activeIndex, patch)}
@@ -4273,7 +4304,8 @@ export default function DatasheetConstructor() {
             onAskAi={askAiAboutBg}
           />
           {nestPanel}
-          {!nestOpen && propsPanel}
+          {!nestOpen && figPanelEl}
+          {!nestOpen && !figPanel && propsPanel}
           {drawMode && templateEdit && templateEdit.sheetId === currentSheetId && (
             <div className="absolute left-1/2 top-2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-md border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs text-blue-900 shadow">
               <span>{tr("Редактирование шаблона «{0}»", templateEdit.name)}</span>
@@ -4328,9 +4360,8 @@ export default function DatasheetConstructor() {
                 onDetachPieces={detachPieces}
                 onGroup={canGroup ? groupSelected : null}
                 onUngroup={canUngroup ? ungroupSelected : null}
-                toolsSlot={!drawMode && (!isMobile || cutPanelOpen) ? toolsSlot : null}
-                splitFocus={splitFocus}
-                onOpenTools={() => { setNestOpen(false); setCutPanelOpen(true); }}
+                toolsSlot={toolsSlots}
+                onOpenTools={() => { if (isMobile) { setNestOpen(false); setCutPanelOpen(true); } else toggleFigPanel("all"); }}
               interactionMode={interactionMode}
               onInteractionModeChange={setInteractionMode}
               copyCount={copyCount}

@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame } from "lucide-react";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
@@ -400,6 +400,9 @@ export default function ContourDrawToolbar({
   // «Свойства»: панель сведений и правки выделенного.
   propsOpen = false,
   onProps,
+  // «2D модель»: окна фигур — деление, шип-паз, отверстия, инструменты резки.
+  figurePanel = null,
+  onFigurePanel,
 }) {
   const [alignOpen, setAlignOpen] = useState(false);
   const [scaleOpen, setScaleOpen] = useState(false);
@@ -549,9 +552,34 @@ export default function ContourDrawToolbar({
         icon={Divide}
         name={tr("Разделить")}
         label={tr("Разделить на части: линии деления и симметричное деление")}
-        active={drawTool === "split"}
+        active={drawTool === "split" || figurePanel === "split"}
         onClick={() => onToolChange?.("split")}
       />
+      {onFigurePanel && (
+        <>
+          <ToolButton
+            icon={Puzzle}
+            name={tr("Шип-паз")}
+            label={tr("Шип-паз (мама/папа) между разделёнными деталями")}
+            active={figurePanel === "joint"}
+            onClick={() => onFigurePanel("joint")}
+          />
+          <ToolButton
+            icon={CircleDot}
+            name={tr("Отверстия")}
+            label={tr("Отверстия вдоль контура и у линий реза")}
+            active={figurePanel === "holes"}
+            onClick={() => onFigurePanel("holes")}
+          />
+          <ToolButton
+            icon={Flame}
+            name={tr("Резка")}
+            label={tr("Инструменты станка для контуров, перемычки и порядок резки")}
+            active={figurePanel === "cut"}
+            onClick={() => onFigurePanel("cut")}
+          />
+        </>
+      )}
       <ToolButton
         icon={MoveHorizontal}
         name={tr("Измерить")}

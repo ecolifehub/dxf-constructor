@@ -14,7 +14,7 @@ const ROLES = [
 // Режим DXF: инструмент станка для контуров выделенных фигур (наружный,
 // вырезы, отверстия) и порядок резки. Цвет виден в видах DXF, в файле —
 // слой и цвет, в PLT — перо.
-export default function CutToolsPanel({ selected = [], onAssign, order, onOrder, innerFirst, onInnerFirst, layers = {}, onLayers, onBridges, onClose, onSlot, inline = false }) {
+export default function CutToolsPanel({ selected = [], onAssign, order, onOrder, innerFirst, onInnerFirst, layers = {}, onLayers, onBridges, onClose, inline = false, children = null }) {
   const current = (role) => {
     const vals = [...new Set(selected.map((f) => f.data?.cut_tools?.[role] || null))];
     return vals.length === 1 ? vals[0] : "mixed";
@@ -35,7 +35,7 @@ export default function CutToolsPanel({ selected = [], onAssign, order, onOrder,
       </div>}
       <div className={inline ? "space-y-3" : "space-y-3 overflow-auto px-3 py-2"}>
         {/* Отверстия, деление на части, шип-паз активной фигуры (из DxfExportPanel). */}
-        {onSlot && <div ref={onSlot} className="border-b border-zinc-200 pb-3 empty:hidden" />}
+        {children}
         <p className="text-[11px] text-zinc-500">
           {selected.length ? tr("Выделено фигур: {0}. Щёлкните цвет — инструмент для контура.", selected.length) : tr("Выделите фигуры на листе (Ctrl или рамкой).")}
         </p>
