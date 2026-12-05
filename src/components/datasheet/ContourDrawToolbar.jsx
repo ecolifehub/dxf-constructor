@@ -475,6 +475,7 @@ export default function ContourDrawToolbar({
     <ToolNamesContext.Provider value={showNames}>
     <div
       ref={boxRef}
+      data-draw-toolbar=""
       style={compact ? { left: position.x, top: position.y, maxHeight: `calc(100% - ${position.y + 8}px)` } : { left: position.x, top: position.y }}
       className={`absolute z-30 flex flex-col items-center gap-1.5 bg-white border border-zinc-300 rounded-lg shadow-lg ${compact ? "overflow-y-auto overscroll-contain p-1.5" : "p-2"} ${showNames ? "w-[150px]" : ""}`}
     >

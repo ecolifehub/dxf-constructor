@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/lib/AuthContext";
@@ -1620,10 +1621,40 @@ export default function DatasheetConstructor() {
   const [slotJoint, setSlotJoint] = useState(null);
   const [slotHoles, setSlotHoles] = useState(null);
   useEffect(() => { setFigPanel((p) => (p === "copy" ? p : null)); }, [drawMode]);
+  // Окно открывается рядом с нажатой кнопкой (справа от панели инструментов,
+  // под кнопкой в шапке) и перетаскивается за заголовок.
+  const [figPanelPos, setFigPanelPos] = useState(null);
+  const lastBtnRef = useRef(null);
+  useEffect(() => {
+    const onDown = (e) => { const b = e.target?.closest?.("button"); if (b) lastBtnRef.current = b; };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, []);
+  const FIG_PANEL_W = 340;
+  const clampPanelPos = (x, y) => ({
+    x: Math.max(8, Math.min(window.innerWidth - FIG_PANEL_W - 8, x)),
+    y: Math.max(8, Math.min(window.innerHeight - 120, y)),
+  });
   const toggleFigPanel = (k) => {
     setNestOpen(false);
     setPropsOpen(false);
+    const btn = lastBtnRef.current;
+    if (figPanel !== k && btn?.isConnected) {
+      const r = btn.getBoundingClientRect();
+      const inHeader = !!btn.closest("header");
+      setFigPanelPos(clampPanelPos(inHeader ? r.left : (btn.closest("[data-draw-toolbar]")?.getBoundingClientRect().right ?? r.right) + 8, inHeader ? r.bottom + 6 : r.top - 6));
+    } else if (figPanel !== k) setFigPanelPos(null);
     setFigPanel((prev) => (prev === k ? null : k));
+  };
+  const startPanelDrag = (e) => {
+    if (e.button !== 0 || e.target.closest("button")) return;
+    const box = e.currentTarget.parentElement.getBoundingClientRect();
+    const dx = e.clientX - box.left, dy = e.clientY - box.top;
+    const move = (ev) => setFigPanelPos(clampPanelPos(ev.clientX - dx, ev.clientY - dy));
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    e.preventDefault();
   };
   const toolsSlots = drawMode ? null : { split: slotSplit, joint: slotJoint, holes: slotHoles };
   const cutToolsProps = (inline) => ({
@@ -1652,9 +1683,14 @@ export default function DatasheetConstructor() {
   const figPanelEl = !isMobile && figPanel && (!drawMode || figPanel === "copy") ? (() => {
     const Icon = FIG_PANEL_ICONS[figPanel];
     const kinds = figPanel === "all" ? ["split", "joint", "holes"] : [figPanel];
-    return (
-      <div className="absolute right-3 top-3 z-30 flex max-h-[calc(100%-24px)] w-[340px] flex-col rounded-lg border border-zinc-200 bg-white text-xs shadow-xl" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
+    const pos = figPanelPos;
+    return createPortal(
+      <div
+        className={`${pos ? "fixed" : "fixed right-3 top-16"} z-40 flex w-[340px] flex-col rounded-lg border border-zinc-200 bg-white text-xs shadow-xl`}
+        style={pos ? { left: pos.x, top: pos.y, maxHeight: `calc(100vh - ${Math.round(pos.y) + 12}px)` } : { maxHeight: "calc(100vh - 80px)" }}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <div className="flex cursor-move select-none items-center gap-2 border-b border-zinc-100 px-3 py-2" onPointerDown={startPanelDrag} onDoubleClick={() => setFigPanelPos(null)} title={tr("Перетащите окно за заголовок")}>
           <Icon className="h-4 w-4" />
           <span className="flex-1 font-semibold">{tr(FIG_PANEL_TITLES[figPanel])}</span>
           <button type="button" onClick={() => setFigPanel(null)} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Закрыть")}><X className="h-4 w-4" /></button>
@@ -1674,7 +1710,8 @@ export default function DatasheetConstructor() {
           {(figPanel === "cut" || figPanel === "all") && <CutToolsPanel {...cutToolsProps(true)} />}
           </>)}
         </div>
-      </div>
+      </div>,
+      document.body,
     );
   })() : null;
 
