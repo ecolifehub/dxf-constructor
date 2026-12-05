@@ -11,7 +11,8 @@ const fmt = (p) => `${p.width} × ${p.height}`;
 
 // Рабочая плоскость: ширина и высота вручную или выбором из списка размеров.
 // Галочка в строке списка — этот размер по умолчанию (новые листы, первый запуск).
-export default function WorkPlaneSize({ plane, onChange }) {
+// compact — в шапке рядом с режимами: «Лист» Ш × В и список одной строкой.
+export default function WorkPlaneSize({ plane, onChange, compact = false }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useStoredState(PLANE_CUSTOM_KEY, [], Array.isArray);
   const [def, setDef] = useStoredState(PLANE_DEFAULT_KEY, FALLBACK_PLANE, validPlane);
@@ -22,17 +23,29 @@ export default function WorkPlaneSize({ plane, onChange }) {
     setCustom((prev) => prev.filter((x) => !samePlane(x, p)));
     if (samePlane(def, p)) setDef(FALLBACK_PLANE);
   };
+  const fields = compact ? (
+    <>
+      <span className="text-[11px] text-muted-foreground" title={tr("Рабочая плоскость, мм")}>{tr("Лист")}</span>
+      <CalcInput className="h-9 w-[68px] px-2 text-center" value={plane.width} onChange={(e) => onChange({ ...plane, width: Number(e.target.value) || 0 })} title={tr("Ширина рабочей плоскости, мм")} aria-label={tr("Ширина")} />
+      <span className="text-xs text-zinc-400">×</span>
+      <CalcInput className="h-9 w-[68px] px-2 text-center" value={plane.height} onChange={(e) => onChange({ ...plane, height: Number(e.target.value) || 0 })} title={tr("Высота рабочей плоскости, мм")} aria-label={tr("Высота")} />
+    </>
+  ) : (
+    <>
+      <div className="min-w-0 flex-1 space-y-1">
+        <Label className="text-[11px] text-muted-foreground">{tr("Ширина")}</Label>
+        <CalcInput value={plane.width} onChange={(e) => onChange({ ...plane, width: Number(e.target.value) || 0 })} />
+      </div>
+      <div className="min-w-0 flex-1 space-y-1">
+        <Label className="text-[11px] text-muted-foreground">{tr("Высота")}</Label>
+        <CalcInput value={plane.height} onChange={(e) => onChange({ ...plane, height: Number(e.target.value) || 0 })} />
+      </div>
+    </>
+  );
   return (
-    <div className="space-y-1">
-      <div className="flex items-end gap-2">
-        <div className="min-w-0 flex-1 space-y-1">
-          <Label className="text-[11px] text-muted-foreground">{tr("Ширина")}</Label>
-          <CalcInput value={plane.width} onChange={(e) => onChange({ ...plane, width: Number(e.target.value) || 0 })} />
-        </div>
-        <div className="min-w-0 flex-1 space-y-1">
-          <Label className="text-[11px] text-muted-foreground">{tr("Высота")}</Label>
-          <CalcInput value={plane.height} onChange={(e) => onChange({ ...plane, height: Number(e.target.value) || 0 })} />
-        </div>
+    <div className={compact ? "" : "space-y-1"}>
+      <div className={compact ? "flex items-center gap-1.5" : "flex items-end gap-2"}>
+        {fields}
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <button
