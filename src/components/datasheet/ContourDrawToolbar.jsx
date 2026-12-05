@@ -30,7 +30,7 @@ function ToolButton({ icon: Icon, name, label, onClick, disabled, active, noTip 
         {showName && <span className="truncate">{name}</span>}
       </Button>
       {/* Подсказка: аккуратная скруглённая рамка в 3–4 строки, без тёмного фона (системный title не дублирует). */}
-      {!noTip && <span className="pointer-events-none absolute left-full ml-2 top-1/2 z-50 w-56 -translate-y-1/2 whitespace-normal rounded-2xl border border-zinc-300 bg-white/95 px-3 py-1.5 text-[11px] leading-snug text-zinc-700 opacity-0 shadow-sm line-clamp-4 transition-opacity group-hover:opacity-100">
+      {!noTip && <span className="pointer-events-none absolute left-full ml-2 top-1/2 z-50 w-56 -translate-y-1/2 whitespace-normal rounded-2xl border border-zinc-300 bg-white px-3 py-1.5 text-[11px] leading-snug text-zinc-700 opacity-0 shadow-sm line-clamp-4 transition-opacity group-hover:opacity-100">
         {label}
       </span>}
     </div>
