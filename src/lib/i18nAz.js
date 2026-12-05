@@ -797,6 +797,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Фигура по размерам": "Ölçülərlə fiqur",
+  "Фигура по размерам: те же, что в «+ Фигура»": "Ölçülərlə fiqur: «+ Фигура»dakı kimi",
   "{0}. Пусто — как у отверстий вдоль контура.": "{0}. Boş — kontur boyu deşiklər kimi.",
   "По 2 отверстия у концов каждого реза (квадрат и шестигранник — стороной вдоль реза); отверстия ближе зазора к резу убираются.": "Hər kəsimin uclarında 2 deşik (kvadrat və altıbucaqlı — tərəfi kəsim boyunca); kəsimə zazordan yaxın deşiklər silinir.",
   "Отверстие выделяется щелчком на чертеже (вид сверху, «2D модель») и перетаскивается мышью; квадрат и шестигранник поворачиваются за синюю точку (Shift — шаг 15°). При смене параметров отверстия встают на места заново.": "Deşik çertyojda klik ilə seçilir (yuxarıdan görünüş, «2D модель») və siçanla dartılır; kvadrat və altıbucaqlı göy nöqtədən fırladılır (Shift — 15° addım). Parametrlər dəyişəndə deşiklər yenidən yerinə qayıdır.",
