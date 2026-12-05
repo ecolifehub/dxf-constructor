@@ -1380,6 +1380,16 @@ export default function DatasheetConstructor() {
 
   // «Заполнить» (модель и рисунок): панель с ролями «что» / «куда».
   const [nestOpen, setNestOpen] = useState(false);
+  // «Куда» — обведённая на листе область (мм плана) и режим её обводки.
+  const [nestArea, setNestArea] = useState(null);
+  const [nestAreaPick, setNestAreaPick] = useState(false);
+  useEffect(() => { if (!nestOpen) { setNestAreaPick(false); setNestArea(null); } }, [nestOpen]);
+  useEffect(() => {
+    if (!nestAreaPick) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setNestAreaPick(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [nestAreaPick]);
   // «Гибка (3D)»: окно с линиями гиба активной фигуры.
   const [bendOpen, setBendOpen] = useState(false);
   useEffect(() => { setBendOpen(false); }, [drawMode, currentSheetId]);
@@ -1425,13 +1435,14 @@ export default function DatasheetConstructor() {
     return [...boxes.values()].filter((b) => Number.isFinite(b.maxX)).map((b) => ({ x: b.maxX, y: b.maxY, kind: "lock" }));
   })();
   const viewMarks = lockMarks.length ? [...nestMarks, ...lockMarks] : nestMarks;
-  const setNestRole = (id, role) => setNestRoles((prev) => {
+  const setNestRole = (id, role) => { if (role === "target") setNestArea(null); setNestRoles((prev) => {
     const next = { ...prev };
     if (role) next[id] = role; else delete next[id];
     return next;
-  });
+  }); };
   const markNestSelected = (role) => {
     const ids = selectedFigureIdList;
+    if (role === "target") setNestArea(null);
     setNestRoles((prev) => {
       const next = { ...prev };
       for (const id of ids) if (nestItems.some((it) => it.id === id)) next[id] = role;
@@ -1508,7 +1519,7 @@ export default function DatasheetConstructor() {
   // и после раскладки (с задержкой — расчёт тяжёлый).
   const [nestCaps, setNestCaps] = useState({});
   const [nestCapsBusy, setNestCapsBusy] = useState(false);
-  const nestCapsKey = nestOpen ? JSON.stringify([nestRoles, nestCounts, nestGap, nestSession?.placedBy || null, figures.map((f) => [f.id, f.transform?.offsetX, f.transform?.offsetY, f.transform?.angle]), nestItems.map((it) => it.id), workPlane]) : "";
+  const nestCapsKey = nestOpen ? JSON.stringify([nestRoles, nestCounts, nestGap, nestSession?.placedBy || null, figures.map((f) => [f.id, f.transform?.offsetX, f.transform?.offsetY, f.transform?.angle]), nestItems.map((it) => it.id), workPlane, nestArea]) : "";
   useEffect(() => {
     if (!nestOpen) { setNestCaps({}); return undefined; }
     const ids = nestItems.filter((it) => nestRoles[it.id] !== "target").map((it) => it.id).slice(0, 10);
@@ -1522,7 +1533,7 @@ export default function DatasheetConstructor() {
           const n = evalNumber(v);
           if (Number(n) > 0) { const left = Math.floor(n) - (done[k] || 0); if (left > 0) counts[k] = left; }
         }
-        setNestCaps(nestCapacities(figures, nestRoles, counts, evalNumber(nestGap), ids, workPlane));
+        setNestCaps(nestCapacities(figures, nestRoles, counts, evalNumber(nestGap), ids, nestArea ? { ...workPlane, area: nestArea } : workPlane));
       } catch {
         setNestCaps({});
       } finally {
@@ -1555,9 +1566,9 @@ export default function DatasheetConstructor() {
         if (left > 0) counts[id] = left; else delete roles[id];
       }
       if (!Object.values(roles).includes("source")) throw new Error(tr("Заданное количество уже разложено — увеличьте его, добавьте модель или нажмите «Пересчитать всё заново»."));
-      const res = modelNestJob(base, roles, counts, evalNumber(nestGap), workPlane);
+      const res = modelNestJob(base, roles, counts, evalNumber(nestGap), nestArea ? { ...workPlane, area: nestArea } : workPlane);
       const total = res.results.length;
-      if (!total) throw new Error(Object.values(roles).includes("target") ? tr("Выбранные макеты не помещаются в доступную область основы.") : tr("Выбранные макеты не помещаются в свободное место рабочей плоскости."));
+      if (!total) throw new Error(Object.values(roles).includes("target") ? tr("Выбранные макеты не помещаются в доступную область основы.") : nestArea ? tr("Выбранные макеты не помещаются в обведённую область.") : tr("Выбранные макеты не помещаются в свободное место рабочей плоскости."));
       const group = `nest-${Date.now()}`;
       const copies = res.results.map(({ sourceId, targetId, transform }) => {
         const source = figures.find((f) => f.id === sourceId);
@@ -1726,6 +1737,9 @@ export default function DatasheetConstructor() {
       bridgeItems={nestBridgeItems} onBridgeItem={(id, on) => setNestBridgeItems((prev) => ({ ...prev, [id]: on }))}
       busy={nestBusy} error={nestError} onRun={runNest} session={nestSession}
       caps={nestCaps} capsBusy={nestCapsBusy} onClose={() => setNestOpen(false)}
+      area={nestArea} areaPick={nestAreaPick}
+      onAreaPick={() => setNestAreaPick((v) => !v)}
+      onAreaClear={() => setNestArea(null)}
     />
   ) : null;
   // Заполнение — только в модели (DXF); в «Рисовании» кнопки нет.
@@ -3774,6 +3788,13 @@ export default function DatasheetConstructor() {
               onPaintAt={handlePaintAt}
               nestMarks={viewMarks}
               highlightFigureIds={nestOpen ? selectedFigureIdList : []}
+              areaPick={nestOpen && nestAreaPick}
+              nestArea={nestOpen && !Object.values(nestRoles).includes("target") ? nestArea : null}
+              onAreaPicked={(pts) => {
+                setNestArea(pts);
+                setNestAreaPick(false);
+                setNestRoles((prev) => Object.fromEntries(Object.entries(prev).filter(([, r]) => r !== "target")));
+              }}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}
@@ -4368,6 +4389,13 @@ export default function DatasheetConstructor() {
               onPaintAt={handlePaintAt}
               nestMarks={viewMarks}
               highlightFigureIds={nestOpen ? selectedFigureIdList : []}
+              areaPick={nestOpen && nestAreaPick}
+              nestArea={nestOpen && !Object.values(nestRoles).includes("target") ? nestArea : null}
+              onAreaPicked={(pts) => {
+                setNestArea(pts);
+                setNestAreaPick(false);
+                setNestRoles((prev) => Object.fromEntries(Object.entries(prev).filter(([, r]) => r !== "target")));
+              }}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}

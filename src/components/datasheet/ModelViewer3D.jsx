@@ -109,6 +109,16 @@ function makeLockSprite() {
   return sprite;
 }
 
+// Пунктирный контур области «Куда» (точки — мм плана), поверх всего.
+function makeAreaLine(pts, k, y, closed = true) {
+  const list = closed && pts.length > 2 ? [...pts, pts[0]] : pts;
+  const geom = new THREE.BufferGeometry().setFromPoints(list.map((p) => new THREE.Vector3(p.x * k, y, p.y * k)));
+  const line = new THREE.Line(geom, new THREE.LineDashedMaterial({ color: 0x9333ea, dashSize: 3, gapSize: 2, depthTest: false, transparent: true }));
+  line.computeLineDistances();
+  line.renderOrder = 25;
+  return line;
+}
+
 function distToSeg(p, a, b) {
   const dx = b.x - a.x, dy = b.y - a.y;
   const len2 = dx * dx + dy * dy || 1;
@@ -338,6 +348,9 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
 
 export default function ModelViewer3D({
   onAddNote = null,
+  areaPick = false,
+  onAreaPicked = null,
+  nestArea = null,
   figures = [],
   activeIndex = 0,
   holes: vizHoles = [], cutLines: vizCutLines = [], pieces: vizPieces = [], selectedPieces: vizSelectedPieces = [],
@@ -537,6 +550,20 @@ export default function ModelViewer3D({
     st.nestGroup = group;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(nestMarks)]);
+  useEffect(() => {
+    const st = stateRef.current;
+    const drawArea = () => {
+      if (st.areaLine) { st.scene?.remove(st.areaLine); st.areaLine.geometry.dispose(); st.areaLine.material.dispose(); st.areaLine = null; }
+      if (!st.scene || !st.nestArea || st.nestArea.length < 3) return;
+      st.areaLine = makeAreaLine(st.nestArea, st.commonScale || 1, (st.topY || 0) + 3);
+      st.areaLineScale = st.commonScale || 1;
+      st.scene.add(st.areaLine);
+    };
+    st.nestArea = nestArea;
+    st.drawArea = drawArea;
+    drawArea();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(nestArea)]);
 
   // Масштаб по двум точкам: отмена убирает начатую линию.
   useEffect(() => {
@@ -556,6 +583,8 @@ export default function ModelViewer3D({
   const viewChangeRef = useRef(onCustomViewChange);
   viewChangeRef.current = onCustomViewChange;
   stateRef.current.hideModel = hideModel;
+  stateRef.current.areaPick = areaPick;
+  stateRef.current.onAreaPicked = onAreaPicked;
   stateRef.current.dxfScope = dxfScope;
   stateRef.current.drawMode = drawMode;
   stateRef.current.drawTool = drawTool;
@@ -981,6 +1010,7 @@ export default function ModelViewer3D({
         ug.major.visible = px * 10 >= 4;
       }
       // Узлы и ручки — одного размера на экране при любом масштабе.
+      if (stateRef.current.areaLine && stateRef.current.areaLineScale !== (stateRef.current.commonScale || 1)) stateRef.current.drawArea?.();
       const og = stateRef.current.overlayGroup;
       const ng = stateRef.current.nestGroup;
       if ((og || ng) && rect.height > 0) {
@@ -1475,6 +1505,14 @@ export default function ModelViewer3D({
 
 
     const onDown = (e) => {
+      // «Заполнить» → «Куда: область»: левая кнопка — прямоугольник, правая — лассо.
+      if (stateRef.current.areaPick && (e.button === 0 || e.button === 2)) {
+        const p = planMm(e);
+        if (!p) return;
+        e.preventDefault();
+        stateRef.current.areaDraft = { lasso: e.button === 2, start: p, pts: [p] };
+        return;
+      }
       // Масштаб подложки по двум точкам: два щелчка, затем размер числом.
       if (e.button === 0 && stateRef.current.bgCalibrating) {
         const st = stateRef.current;
@@ -1947,6 +1985,22 @@ export default function ModelViewer3D({
       stateRef.current.lastY = e.clientY;
     };
     const onMove = (e) => {
+      const ad = stateRef.current.areaDraft;
+      if (ad) {
+        const p = planMm(e);
+        if (!p) return;
+        const st = stateRef.current;
+        if (ad.lasso) {
+          const last = ad.pts[ad.pts.length - 1];
+          if (Math.hypot(p.x - last.x, p.y - last.y) > 2 / (st.commonScale || 1)) ad.pts.push(p);
+        } else {
+          ad.pts = [ad.start, { x: p.x, y: ad.start.y }, p, { x: ad.start.x, y: p.y }];
+        }
+        if (st.areaDraftLine) { st.scene.remove(st.areaDraftLine); st.areaDraftLine.geometry.dispose(); st.areaDraftLine.material.dispose(); }
+        st.areaDraftLine = ad.pts.length > 1 ? makeAreaLine(ad.pts, st.commonScale || 1, (st.topY || 0) + 3, !ad.lasso) : null;
+        if (st.areaDraftLine) st.scene.add(st.areaDraftLine);
+        return;
+      }
       const bd = stateRef.current.bgDrag;
       if (bd) {
         const p = planMm(e);
@@ -2393,6 +2447,18 @@ export default function ModelViewer3D({
       applyCamera();
     };
     const onUp = (e) => {
+      const areaD = stateRef.current.areaDraft;
+      if (areaD) {
+        const st = stateRef.current;
+        st.areaDraft = null;
+        st.ctxStart = null;
+        if (st.areaDraftLine) { st.scene.remove(st.areaDraftLine); st.areaDraftLine.geometry.dispose(); st.areaDraftLine.material.dispose(); st.areaDraftLine = null; }
+        const pts = areaD.pts;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const q of pts) { minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x); minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y); }
+        if (pts.length >= 3 && maxX - minX > 1 && maxY - minY > 1) st.onAreaPicked?.(pts.map((q) => ({ x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10 })));
+        return;
+      }
       const cs0 = stateRef.current.ctxStart;
       if (e.button === 2 && cs0) {
         stateRef.current.ctxStart = null;

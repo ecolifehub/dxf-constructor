@@ -1989,3 +1989,21 @@ test('figureOffPlane: tam vərəqdən kənardakı fiqur ixrac olunmur, qismən k
   const back = g.importPlt('IN;PA;SP1;PU0,0;PD4000,0,4000,4000,0,4000,0,0;\r\nSP0;PG;\r\n');
   assert.ok(back && !back.error, 'PLT oxunur');
 });
+
+test('doldurma: «Hara» — çəkilmiş sahə (düzbucaqlı / lasso), içindəki fiqurlar maneədir', () => {
+  const src = rectFigure('s', 100, 100, 3000, 0);
+  const busy = rectFigure('b', 200, 200, 0, 0);
+  // Sahə 400×400 (mərkəzdə), ortasında 200×200 tutulub → 16 − 4 = 12.
+  const area = [{ x: -200, y: -200 }, { x: 200, y: -200 }, { x: 200, y: 200 }, { x: -200, y: 200 }];
+  const res = g.modelNestJob([src, busy], { s: 'source' }, {}, 0, { width: 1000, height: 1000, area });
+  assert.equal(res.results.length, 12);
+  for (const r of res.results) {
+    assert.ok(Math.abs(r.transform.offsetX) <= 150 + 1e-6 && Math.abs(r.transform.offsetY) <= 150 + 1e-6);
+    assert.ok(Math.abs(r.transform.offsetX) >= 150 - 1e-6 || Math.abs(r.transform.offsetY) >= 150 - 1e-6, 'tutulmuş yerə düşmür');
+  }
+  // Üçbucaq lasso: yalnız onun içində.
+  const tri = [{ x: -300, y: -300 }, { x: 300, y: -300 }, { x: -300, y: 300 }];
+  const t = g.modelNestJob([src], { s: 'source' }, {}, 0, { width: 1000, height: 1000, area: tri });
+  assert.ok(t.results.length >= 10);
+  for (const r of t.results) assert.ok(r.transform.offsetX + r.transform.offsetY <= 0 + 1e-6, 'üçbucağın içində');
+});
