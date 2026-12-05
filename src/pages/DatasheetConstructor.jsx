@@ -23,7 +23,7 @@ import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } f
 import { collectFiles } from "@/lib/fileOut";
 import ExportMenu from "@/components/datasheet/ExportMenu";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
-import { createReverseContour, figureOnPlane } from '@/lib/reverseContour';
+import { createReverseContour, figureOffPlane, figureOnPlane } from '@/lib/reverseContour';
 import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDialog';
 import NestPanel from '@/components/datasheet/NestPanel';
 import CutToolsPanel from '@/components/datasheet/CutToolsPanel';
@@ -895,6 +895,19 @@ export default function DatasheetConstructor() {
    
   }, [figures, activeIndex, workPlane]);
 
+  // Фигура из меню в «Рисовании»: её контуры — объекты рисунка на свободном месте.
+  const addShapeDraw = (data) => {
+    const src = figuresToObjects([{ data: { ...DEFAULT_DATA, ...data } }]);
+    if (!src.length) return;
+    const box = src.map(objectBounds).reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), maxX: Math.max(a.maxX, b.maxX), minY: Math.min(a.minY, b.minY), maxY: Math.max(a.maxY, b.maxY) }));
+    const spot = placeBox(drawObjects.filter((o) => !o.hidden).map(objectBounds), box, workPlane);
+    const made = copyObjectsWithStep(src, src.map((o) => o.id), spot.offsetX, spot.offsetY, 1);
+    setDrawObjects((prev) => [...prev, ...made]);
+    setDrawSelectedIds(made.map((o) => o.id));
+    setDrawSelectedVertex(null);
+    setDrawTool(null);
+  };
+
   const [ribDialog, setRibDialog] = useState({ open: false, initial: null });
   // «Форма из панелей»: каждая панель — отдельная фигура, рядом с остальными.
   const addRibFigures = useCallback((items, sheetName, packOpts = {}) => {
@@ -1405,7 +1418,14 @@ export default function DatasheetConstructor() {
     }
     setNestRoles(roles);
     setNestCounts({});
-    setNestSession(null);
+    // Раскладка уже лежит на листе (панель закрывали) — её можно продолжить
+    // или пересчитать заново (старые копии убираются).
+    const laid = figures.filter((f) => f.nestingGroup);
+    if (laid.length) {
+      const placedBy = {};
+      for (const f of laid) if (f.nestSourceId) placedBy[f.nestSourceId] = (placedBy[f.nestSourceId] || 0) + 1;
+      setNestSession({ groups: [...new Set(laid.map((f) => f.nestingGroup))], placed: laid.length, placedBy });
+    } else setNestSession(null);
     setNestOpen(true);
   };
   useEffect(() => { setNestOpen(false); }, [drawMode, currentSheetId]);
@@ -1479,7 +1499,8 @@ export default function DatasheetConstructor() {
     try {
       await new Promise((resolve) => setTimeout(resolve, 30));
       const counts = Object.fromEntries(Object.entries(nestCounts).map(([k, v]) => [k, evalNumber(v)]));
-      const redoGroups = mode === "redo" && nestSession ? new Set(nestSession.groups) : null;
+      // «Пересчитать всё заново»: убираются все разложенные копии листа.
+      const redoGroups = mode === "redo" ? new Set([...(nestSession?.groups || []), ...figures.filter((f) => f.nestingGroup).map((f) => f.nestingGroup)]) : null;
       const base = redoGroups ? figures.filter((f) => !redoGroups.has(f.nestingGroup)) : figures;
       // «Продолжить»: из заданного количества вычитается уже разложенное этой
       // панелью — докладывается остаток; «Что» без количества заполняет
@@ -2236,9 +2257,15 @@ export default function DatasheetConstructor() {
         : (format || { dxf: true, pdf: true });
       const pltOpts = { pens: activeFigure?.exportState?.pltPens === "pens" ? "pens" : "flat" };
       // «Только выделенное»: выделенные фигуры (одна — как отдельная фигура).
-      const sel = onlySelected ? figures.filter((f) => selectedFigureIdList.includes(f.id)) : figures;
+      const picked = onlySelected ? figures.filter((f) => selectedFigureIdList.includes(f.id)) : figures;
+      // Фигуры целиком за листом (исходник, вынесенный в сторону) в файл не
+      // идут: иначе чертёж шире листа и станок его не принимает.
+      const onSheet = picked.filter((f) => !figureOffPlane(f, workPlane));
+      const sel = onSheet.length && onSheet.length < picked.length ? onSheet : picked;
+      const dropped = picked.length - sel.length;
+      if (dropped && (want.dxf || want.plt || want.pdf)) notify(tr("Фигуры за пределами листа не выгружены: {0}.", dropped), "info");
       const one = sel.length === 1 && sel[0] === activeFigure;
-      if (!one && sel.length > 1 && exportsAllFigures(viewMode, sel.length)) {
+      if (!one && (dropped || sel.length > 1) && (dropped || exportsAllFigures(viewMode, sel.length))) {
         const ai = sel.indexOf(activeFigure);
         if (want.dxf) exportDxfMulti(sel, `${baseName}.dxf`, holes, ai);
         if (want.plt) exportPltMulti(sel, `${baseName}.plt`, holes, ai, pltOpts);
@@ -3513,6 +3540,7 @@ export default function DatasheetConstructor() {
                 onPanel={drawMode ? undefined : enterLink}
                 propsOpen={propsOpen}
                 onProps={() => { setNestOpen(false); setCutPanelOpen(false); setFigPanel(null); setPropsOpen((v) => !v); }}
+                onAddShape={drawMode ? addShapeDraw : addShapeFigure}
                 figurePanel={drawMode ? null : figPanel}
                 onFigurePanel={drawMode ? undefined : (k) => (isMobile ? (setNestOpen(false), setPropsOpen(false), setCutPanelOpen(true)) : toggleFigPanel(k))}
                 onClear={clearDrawObjects}

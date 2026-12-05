@@ -2,6 +2,7 @@ import { getContours, roundedContourPoints } from '@/lib/dxfHoles';
 import { normalizeRing, contains, area } from '@/lib/polygonRegion';
 import { subtractRegions } from '@/lib/polygonDifference';
 import { tr } from "@/lib/i18n";
+import { tessellateContour } from '@/lib/contourArcs';
 
 export function figureRegions(figure) {
   const contours = getContours(figure.data);
@@ -9,7 +10,14 @@ export function figureRegions(figure) {
     ? Array.from({ length: 96 }, (_, i) => ({ x: c.cx + c.r * Math.cos(i * Math.PI / 48), y: c.cy + c.r * Math.sin(i * Math.PI / 48) }))
     : c.rounded ? roundedContourPoints(c.points, c.radius) : c.points;
   let regions;
-  if (figure.data.construction_type === 'custom') regions = figure.data.custom_contour?.polygons || [];
+  // Дуги (bulge) раскладываются в отрезки: иначе сегмент круга считался бы
+  // трапецией по своим вершинам (подсветка, «Заполнить», «Реверс»).
+  if (figure.data.construction_type === 'custom') {
+    regions = (figure.data.custom_contour?.polygons || []).map((r) => ({
+      outer: tessellateContour(r.outer || [], 3),
+      holes: (r.holes || []).map((h) => tessellateContour(h, 3)),
+    }));
+  }
   else if (contours.some((c) => c.closed === false)) {
     const open = contours.filter((c) => c.closed === false);
     if (open.length < 2) throw new Error(tr("Для реверса нужна фигура с замкнутым контуром и ненулевой шириной."));
@@ -46,4 +54,18 @@ export function figureOnPlane(figure, workPlane) {
   if (!regions.length) return true;
   const eps = 1e-6;
   return regions.every((r) => r.outer.every((p) => Math.abs(p.x) <= w / 2 + eps && Math.abs(p.y) <= h / 2 + eps));
+}
+
+// Фигура целиком за листом (ни одна её точка не на рабочей плоскости):
+// такие — «склад» рядом с листом, в DXF/PLT листа не выгружаются.
+export function figureOffPlane(figure, workPlane) {
+  const w = Number(workPlane?.width), h = Number(workPlane?.height);
+  if (!(w > 0 && h > 0)) return false;
+  let regions;
+  try { regions = figureRegions(figure); } catch { return false; }
+  if (!regions.length) return false;
+  const pts = regions.flatMap((r) => r.outer);
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  const eps = 1e-6;
+  return Math.min(...xs) >= w / 2 - eps || Math.max(...xs) <= -w / 2 + eps || Math.min(...ys) >= h / 2 - eps || Math.max(...ys) <= -h / 2 + eps;
 }

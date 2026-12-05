@@ -6,6 +6,7 @@ import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
 import { evalNumber } from "@/lib/calc";
 import { CUT_TOOLS, cleanLayer } from "@/lib/cutTools";
+import StartShapes from "./StartShapes";
 
 // Кнопка инструмента: значок и (если включено) короткое название рядом.
 // Полное описание — во всплывающей подсказке.
@@ -403,12 +404,31 @@ export default function ContourDrawToolbar({
   // «2D модель»: окна фигур — деление, шип-паз, отверстия, инструменты резки.
   figurePanel = null,
   onFigurePanel,
+  // Фигуры из меню «+ Фигура» (с размерами): (data, name) → на лист.
+  onAddShape,
 }) {
   const [alignOpen, setAlignOpen] = useState(false);
   const [scaleOpen, setScaleOpen] = useState(false);
   const [shapesOpen, setShapesOpen] = useState(false);
   const [lastShape, setLastShape] = useStoredState("dxf.lastShapeTool", "rect");
   const shapesRef = useRef(null);
+  const flyRef = useRef(null);
+  const [flyShift, setFlyShift] = useState(0);
+  // Список фигур не уходит за нижний край окна: сдвигается вверх.
+  React.useLayoutEffect(() => {
+    if (!shapesOpen || !flyRef.current) { setFlyShift(0); return undefined; }
+    const fit = () => {
+      const el = flyRef.current;
+      if (!el) return;
+      const top = el.getBoundingClientRect().top - flyShift;
+      const over = top + el.offsetHeight - (window.innerHeight - 8);
+      setFlyShift(over > 0 ? -Math.min(over, Math.max(0, top - 8)) : 0);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(flyRef.current);
+    return () => ro.disconnect();
+  }, [shapesOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   // Список фигур закрывается щелчком мимо него.
   React.useEffect(() => {
     if (!shapesOpen) return undefined;
@@ -616,25 +636,35 @@ export default function ContourDrawToolbar({
             <ToolButton
               icon={shown.icon}
               name={tr("Фигуры")}
-              label={tr("Фигуры: прямоугольник, окружность, эллипс, многоугольник, дуга, скругление")}
+              label={onAddShape ? tr("Фигуры: те же, что в «+ Фигура» (с размерами), и рисование мышью") : tr("Фигуры: прямоугольник, окружность, эллипс, многоугольник, дуга, скругление")}
               active={!!cur || shapesOpen}
               noTip={shapesOpen}
               onClick={() => setShapesOpen((v) => !v)}
             />
             {shapesOpen && (
-              <div className="absolute left-full top-0 ml-2 z-50 flex w-[160px] flex-col gap-1 rounded-lg border border-zinc-300 bg-white p-1.5 shadow-lg">
-                <ToolNamesContext.Provider value={true}>
-                  {shapeTools.map((t) => (
-                    <ToolButton
-                      key={t.id}
-                      icon={t.icon}
-                      name={t.name}
-                      label={t.label}
-                      active={drawTool === t.id}
-                      onClick={() => { setLastShape(t.id); setShapesOpen(false); onToolChange?.(t.id); }}
-                    />
-                  ))}
-                </ToolNamesContext.Provider>
+              <div ref={flyRef} style={{ top: flyShift }} className={`absolute left-full ml-2 z-50 flex flex-col gap-1 rounded-lg border border-zinc-300 bg-white p-1.5 shadow-lg ${onAddShape ? "w-[360px] max-h-[calc(100vh-16px)] overflow-y-auto p-3" : "w-[160px]"}`}>
+                {onAddShape && (
+                  <>
+                    <div className="text-sm font-semibold text-zinc-900">{tr("Добавить фигуру на лист")}</div>
+                    <StartShapes onCreate={(data, name) => { setShapesOpen(false); onAddShape(data, name); }} />
+                    <div className="mt-2 border-t border-zinc-200 pt-2 text-[11px] font-medium text-zinc-600">{tr("Нарисовать мышью")}</div>
+                  </>
+                )}
+                <div className={onAddShape ? "flex flex-wrap gap-1" : "flex flex-col gap-1"}>
+                  <ToolNamesContext.Provider value={!onAddShape}>
+                    {shapeTools.map((t) => (
+                      <ToolButton
+                        key={t.id}
+                        icon={t.icon}
+                        name={t.name}
+                        label={t.label}
+                        noTip
+                        active={drawTool === t.id}
+                        onClick={() => { setLastShape(t.id); setShapesOpen(false); onToolChange?.(t.id); }}
+                      />
+                    ))}
+                  </ToolNamesContext.Provider>
+                </div>
               </div>
             )}
           </div>

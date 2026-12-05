@@ -27,7 +27,8 @@ await build({
       export { symmetryRays } from '@/lib/symSplit';
       export { generateHoles, holeParams, holeEditsKey } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
-      export { createReverseContour, figureOnPlane } from '@/lib/reverseContour';
+      export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
+      export { truncatedCircle } from '@/lib/startShapes';
       export { buildCustomContourGroup } from '@/lib/customContour3d';
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
@@ -1953,4 +1954,38 @@ test('doldurma: Г-profil (uclu) pilləkən kimi sıx düzülür', () => {
   const sheet = [{ outer: [{ x: 0, y: 0 }, { x: 1222, y: 0 }, { x: 1222, y: 2444 }, { x: 0, y: 2444 }], holes: [] }];
   const res = g.nest.nestRegions([{ key: 'L', regions: L }], [{ key: 'T', regions: sheet }], 2);
   assert.ok(res.counts.L >= 45, `L: ${res.counts.L}`);
+});
+
+test('figureRegions: qövs-halqa seqmenti trapesiya yox, qövslərlə (bulge)', () => {
+  const data = g.truncatedCircle(300, 90, 30);
+  const [r] = g.figureRegions({ data, transform: { offsetX: 0, offsetY: 0, angle: 0 } });
+  assert.ok(r.outer.length > 20, 'qövs nöqtələrə bölünür');
+  const top = Math.max(...r.outer.map((p) => p.y));
+  assert.ok(Math.abs(top - 300) < 0.5, `xarici qövsün təpəsi R = 300, alındı ${top}`);
+  let a = 0;
+  for (let i = 0; i < r.outer.length; i++) { const p = r.outer[i], q = r.outer[(i + 1) % r.outer.length]; a += p.x * q.y - q.x * p.y; }
+  const exact = Math.PI * (300 ** 2 - 270 ** 2) / 4;
+  assert.ok(Math.abs(Math.abs(a / 2) - exact) / exact < 0.01, 'sahə halqa seqmentinin sahəsidir');
+});
+
+test('doldurma: qövs seqmentləri düz sütunla (sürüşməsiz) düzülür', () => {
+  const data = g.truncatedCircle(650, 90, 30);
+  const [r] = g.figureRegions({ data, transform: { offsetX: 0, offsetY: 0, angle: 0 } });
+  const sheet = [{ outer: [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 1000, y: 1800 }, { x: 0, y: 1800 }], holes: [] }];
+  const res = g.nest.nestRegions([{ key: 'a', regions: [r] }], [{ key: 'T', regions: sheet }], 2);
+  // Lesenka ilə 18 idi; düz sütun (sx = 0) — 36.
+  assert.ok(res.counts.a >= 36, `seqment: ${res.counts.a}`);
+  const xs = res.placements.filter((p) => p.angle === 0).map((p) => p.x);
+  assert.ok(xs.length && Math.max(...xs) - Math.min(...xs) < 1, 'sütun şaquli, yana sürüşmür');
+});
+
+test('figureOffPlane: tam vərəqdən kənardakı fiqur ixrac olunmur, qismən kənardakı qalır', () => {
+  const plane = { width: 1222, height: 2444 };
+  const sq = (x, y) => ({ data: { construction_type: 'custom', custom_contour: { polygons: [{ outer: [{ x: -50, y: -50 }, { x: 50, y: -50 }, { x: 50, y: 50 }, { x: -50, y: 50 }], holes: [] }] } }, transform: { offsetX: x, offsetY: y, angle: 0 } });
+  assert.equal(g.figureOffPlane(sq(0, 0), plane), false);
+  assert.equal(g.figureOffPlane(sq(611, 0), plane), false, 'yarısı vərəqdə');
+  assert.equal(g.figureOffPlane(sq(900, 0), plane), true, 'tam kənarda');
+  // İdxal yeni başlığı (IN;PA;) və CRLF-i oxuyur.
+  const back = g.importPlt('IN;PA;SP1;PU0,0;PD4000,0,4000,4000,0,4000,0,0;\r\nSP0;PG;\r\n');
+  assert.ok(back && !back.error, 'PLT oxunur');
 });
