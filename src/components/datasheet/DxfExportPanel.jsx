@@ -1098,7 +1098,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 {tr("Применить симметрию")}
               </Button>
             </div>
-            <div className="flex items-center gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-2 pt-1">
               <div className="flex items-center gap-1.5">
                 <Label className="text-xs text-muted-foreground whitespace-nowrap">{tr("Зазор, мм")}</Label>
                 <CalcInput className="w-20 h-8" value={gap} onChange={(e) => set({ gap: e.target.value })} />
