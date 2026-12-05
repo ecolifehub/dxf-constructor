@@ -99,7 +99,7 @@ import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
 import { packRibs } from "@/lib/ribForm";
-import { Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 import { getPreviewData } from "@/lib/dxfHoles";
 import { defaultThickness, figureThickness, rememberThickness } from "@/lib/thickness";
@@ -487,6 +487,9 @@ export default function DatasheetConstructor() {
   const aiOpenRef = useRef(null);
   const [toolbarPos, setToolbarPos] = useStoredState("dxf.drawToolbarPos", { x: 12, y: 12 },
     (v) => v && Number.isFinite(v.x) && Number.isFinite(v.y));
+  // Боковые панели можно скрыть (вкладки «‹ ›» у краёв листа); выбор запоминается.
+  const [leftHidden, setLeftHidden] = useStoredState("dxf.leftHidden", false, (v) => typeof v === "boolean");
+  const [rightHidden, setRightHidden] = useStoredState("dxf.rightHidden", false, (v) => typeof v === "boolean");
   const [leftWidth, setLeftWidth] = useStoredState("dxf.leftPanelWidth", null,
     (v) => v === null || (Number.isFinite(v) && v >= LEFT_MIN && v <= LEFT_MAX));
   // Измерения и включённые размеры — вспомогательные пометки режима рисования.
@@ -4231,7 +4234,7 @@ export default function DatasheetConstructor() {
         <aside
           ref={leftPanelRef}
           style={leftWidth ? { width: leftWidth } : undefined}
-          className="ui-panel relative shrink-0 border-r border-zinc-200 bg-white flex flex-col min-h-0"
+          className={`ui-panel relative shrink-0 border-r border-zinc-200 bg-white flex-col min-h-0 ${leftHidden ? "hidden" : "flex"}`}
         >
           <div
             role="separator"
@@ -4349,6 +4352,22 @@ export default function DatasheetConstructor() {
         </aside>
 
         <main className="flex-1 min-w-0 relative bg-zinc-100">
+          {[["left", leftHidden, setLeftHidden], ["right", rightHidden, setRightHidden]].map(([side, hid, setHid]) => {
+            const Icon = (side === "left") === hid ? ChevronRight : ChevronLeft;
+            return (
+              <button
+                key={side}
+                type="button"
+                onClick={() => setHid(!hid)}
+                onPointerDown={(e) => e.stopPropagation()}
+                title={hid ? tr("Показать панель") : tr("Скрыть панель")}
+                aria-label={hid ? tr("Показать панель") : tr("Скрыть панель")}
+                className={`absolute top-1/2 z-30 flex h-14 w-3 -translate-y-1/2 items-center justify-center border border-zinc-300 bg-white text-zinc-500 shadow-sm hover:bg-zinc-50 hover:text-zinc-800 ${side === "left" ? "left-0 rounded-r-md border-l-0" : "right-0 rounded-l-md border-r-0"}`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            );
+          })}
           {reverseError && <div role="alert" className="absolute top-3 left-3 right-3 z-20 rounded-md border border-destructive bg-background p-3 text-xs text-destructive">{reverseError}</div>}
           {!isMobile && (
             <ModelViewer3D
@@ -4473,7 +4492,7 @@ export default function DatasheetConstructor() {
           </div>
         </main>
 
-        <div className="relative flex shrink-0">
+        <div className={`relative shrink-0 ${rightHidden ? "hidden" : "flex"}`}>
         <div
           role="separator"
           aria-orientation="vertical"

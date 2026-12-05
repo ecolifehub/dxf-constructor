@@ -797,6 +797,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Показать панель": "Paneli göstər",
+  "Скрыть панель": "Paneli gizlət",
   "Цвет выделенных фигур (в DXF/PLT — свой слой и цвет)": "Seçilmiş fiqurların rəngi (DXF/PLT-də öz layı və rəngi)",
   "Реверс": "Revers",
   "Реверс (негатив): свободное место листа вокруг фигур становится фигурой": "Revers (neqativ): vərəqdə fiqurların ətrafındakı boş yer fiqura çevrilir",
