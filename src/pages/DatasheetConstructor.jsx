@@ -3038,7 +3038,8 @@ export default function DatasheetConstructor() {
     const here = centers[info.findIndex((it) => it.w.id === activeWsId)];
     return info.map((it, i) => ({ it, x: centers[i] - here })).filter(({ it }) => it.w.id !== activeWsId).map(({ it, x }) => {
       const rings = [];
-      for (const o of figuresToObjects(it.snap?.figures || [])) {
+      const shown = it.snap?.viewMode === "draw" ? (it.snap.drawObjects || []) : figuresToObjects(it.snap?.figures || []);
+      for (const o of shown) {
         if (o.hidden) continue;
         try { const pts = objectPolyline(o); if (pts.length > 1) rings.push(pts); } catch { /* пропуск */ }
       }
@@ -3164,7 +3165,16 @@ export default function DatasheetConstructor() {
         const own = unionBounds(fresh.map(figureBounds));
         const { dx, dy } = drop && drop.shiftX != null ? { dx: 0, dy: 0 } : placeNear(keep.map(figureBounds).filter(Boolean), own, snap.workPlane, null);
         const placed = fresh.map((f) => ({ ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } }));
-        return { ...x, snap: { ...snap, figures: [...keep, ...placed], activeIndex: keep.length + placed.length - 1, modelHistory: null } };
+        const figs = [...keep, ...placed];
+        const next = { ...snap, figures: figs, activeIndex: figs.length - 1, modelHistory: null };
+        // Лист открыт в «Рисование»: фигуры ложатся в рисунок (иначе их не видно), рисунок считается согласованным.
+        if (snap.viewMode === "draw") {
+          const objs = [...(snap.drawObjects || []), ...figuresToObjects(placed)];
+          next.drawObjects = objs;
+          next.drawSource = { figures: figs, objects: objs };
+          next.drawHistory = null;
+        }
+        return { ...x, snap: next };
       }) } };
     }));
     if (choice === "move") {
@@ -4144,7 +4154,7 @@ export default function DatasheetConstructor() {
               orthoMode={vizData.orthoMode}
               workPlane={workPlane}
               hideModel={hideModel}
-              sidePlanes={drawMode ? null : sidePlanes}
+              sidePlanes={sidePlanes}
               onSidePlaneClick={(id) => enterWorkspace(id)}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
@@ -4772,7 +4782,7 @@ export default function DatasheetConstructor() {
               orthoMode={vizData.orthoMode}
               workPlane={workPlane}
               hideModel={hideModel}
-              sidePlanes={drawMode ? null : sidePlanes}
+              sidePlanes={sidePlanes}
               onSidePlaneClick={(id) => enterWorkspace(id)}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
