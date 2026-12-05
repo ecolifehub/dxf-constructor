@@ -291,7 +291,7 @@ const BOOK_GROUP = "Книги";
 let sheetSeq = 0;
 const makeSheetId = () => `s${Date.now().toString(36)}_${++sheetSeq}`;
 // Режимы вида: 3D, все DXF, рисование. Прежние «DXF выбранной» и «Только
-// детали» убраны (2026-12-05) — сохранённые листы с ними открываются в «Все DXF».
+// детали» убраны (2026-12-05) — сохранённые листы с ними открываются в «2D модель».
 const VIEW_MODES = ["model", "all", "draw"];
 const VIEW_MODE_OF = (m) => (VIEW_MODES.includes(m) ? m : m === "active" || m === "pieces" ? "all" : "model");
 
@@ -431,7 +431,7 @@ export default function DatasheetConstructor() {
   const [copyDirX, setCopyDirX] = useState(null);
   const [copyDirY, setCopyDirY] = useState(null);
   const [activeTool, setActiveTool] = useState(null);
-  // Рисунок листа. В «Все DXF» инструменты рисования работают со своим слоем
+  // Рисунок листа. В «2D модель» инструменты рисования работают со своим слоем
   // (linkObjects): контуры фигур как объекты рисунка, правки сразу уходят в фигуры.
   const [rawDrawObjects, setRawDrawObjects] = useState(() => carry?.drawObjects || []);
   const [linkObjects, setLinkObjects] = useState(null);
@@ -703,14 +703,14 @@ export default function DatasheetConstructor() {
   };
   deleteSelectedRef.current = deleteSelectedFigures;
 
-  // «Все DXF»: прямоугольник, круг, эллипс, многоугольник протяжкой — сразу новая
+  // «2D модель»: прямоугольник, круг, эллипс, многоугольник протяжкой — сразу новая
   // фигура листа (настройки профиля — как у активной), остальные не трогаются.
   const [dxfDrawTool, setDxfDrawTool] = useState(null);
   const [propsOpen, setPropsOpen] = useState(false);
   const dxfDrawOn = viewMode === "all";
   useEffect(() => { if (!dxfDrawOn) setDxfDrawTool(null); }, [dxfDrawOn]);
 
-  // Правка фигур инструментами рисования в «Все DXF» (слой linkObjects).
+  // Правка фигур инструментами рисования в «2D модель» (слой linkObjects).
   const linkSyncRef = useRef({ figures: null, objects: null });
   const enterLink = () => {
     if (linkedRef.current) return;
@@ -774,7 +774,7 @@ export default function DatasheetConstructor() {
     if (ai >= 0) setActiveIndex(ai);
   }, [drawSelectedIds]); // eslint-disable-line react-hooks/exhaustive-deps
   const SHAPE_TOOLS = ["rect", "circle", "ellipse", "polygon"];
-  // Панель в «Все DXF»: фигуры протяжкой — сразу новые фигуры; остальные
+  // Панель в «2D модель»: фигуры протяжкой — сразу новые фигуры; остальные
   // инструменты — правка контуров фигур как в «Рисовании».
   const dxfToolChange = (t) => {
     if (t === "select" && !linked) { setDxfDrawTool(null); return; }
@@ -1955,7 +1955,7 @@ export default function DatasheetConstructor() {
     setReverseError("");
     notify(drawMode
       ? tr("«{0}» добавлен на лист и выделен — его можно перетащить.", name)
-      : tr("«{0}» добавлен на лист. Перетащите его в «Все DXF» или в виде сверху.", name), "success");
+      : tr("«{0}» добавлен на лист. Перетащите его в «2D модель» или в виде сверху.", name), "success");
   };
 
   // Всё открытое: текущий лист — живыми данными, остальные — снимками.
@@ -2475,7 +2475,7 @@ export default function DatasheetConstructor() {
   }, [drawObjects, drawSelectedId, drawSelectedVertex]);
 
   // «Применить к модели»: замкнутые контуры рисунка заменяют фигуры 3D-модели и
-  // «Все DXF». Настройки профиля берутся у первой фигуры. После применения рисунок
+  // «2D модель». Настройки профиля берутся у первой фигуры. После применения рисунок
   // считается совпадающим с моделью — при возврате в рисование он не пересобирается.
   const drawDeclinedRef = useRef(null);
   // Сколько фигур получится в модели из рисунка (замкнутые области).
@@ -2508,7 +2508,7 @@ export default function DatasheetConstructor() {
   const handleApplyDrawing = useCallback(async () => {
     const ok = await confirmDialog({
       title: tr("Применить рисунок к модели?"),
-      description: tr("Фигуры 3D-модели и «Все DXF» будут заменены замкнутыми областями рисунка (фигур: {0}).", drawRegionCount),
+      description: tr("Фигуры 3D-модели и «2D модель» будут заменены замкнутыми областями рисунка (фигур: {0}).", drawRegionCount),
       confirmText: tr("Применить"),
     });
     if (ok) applyDrawingToModel();
@@ -2521,7 +2521,7 @@ export default function DatasheetConstructor() {
   // dəyişibsə və rəsmdə öz düzəlişlər varsa, istifadəçidən soruşulur — rəsm səssizcə silinmir.
   const handleViewMode = useCallback(async (mode0) => {
     const mode = VIEW_MODE_OF(mode0);
-    // Выход из правки фигур в «Все DXF»: дальше setDrawObjects — снова рисунок листа.
+    // Выход из правки фигур в «2D модель»: дальше setDrawObjects — снова рисунок листа.
     if (linkedRef.current) { linkedRef.current = false; setLinkObjects(null); }
     // Выход из рисования с неприменёнными правками: спросить, переносить ли их в модель.
     if (viewMode === "draw" && mode !== "draw" && drawChangedSinceSync()) {
@@ -3330,8 +3330,8 @@ export default function DatasheetConstructor() {
     return () => window.removeEventListener('keydown', handler);
   }, [drawMode, linked, drawSelectedVertex, handleDeleteVertex, drawSelectedIds, deleteSelectedObjects]);
 
-  // «Свойства»: сведения о выделенном и правка (фигуры — в модели и «Все DXF»,
-  // объекты — в рисунке и при правке контуров в «Все DXF»).
+  // «Свойства»: сведения о выделенном и правка (фигуры — в модели и «2D модель»,
+  // объекты — в рисунке и при правке контуров в «2D модель»).
   const propsPanel = (() => {
     if (!propsOpen) return null;
     const close = () => setPropsOpen(false);
@@ -3446,7 +3446,7 @@ export default function DatasheetConstructor() {
     );
   })();
 
-  // Панель рисования (рисунок и «Все DXF») — общая для компьютера и телефона;
+  // Панель рисования (рисунок и «2D модель») — общая для компьютера и телефона;
   // на телефоне компактная: одни значки, своя позиция, без видео-подсказки.
   const drawToolsBlock = (mobile) => (
             <>
@@ -3889,7 +3889,7 @@ export default function DatasheetConstructor() {
                 title={tr("Режим отображения: 3D-модель или плоское DXF-превью")}
               >
                 {viewMode === "draw" ? <Pencil className="w-4 h-4" /> : viewMode === "model" ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                {viewMode === "draw" ? tr("Рисование") : viewMode === "model" ? tr("3D модель") : tr("Все DXF")}
+                {viewMode === "draw" ? tr("Рисование") : viewMode === "model" ? tr("3D модель") : tr("2D модель")}
                 <ChevronDown className="w-3.5 h-3.5" />
               </Button>
             </DropdownMenuTrigger>
@@ -3898,7 +3898,7 @@ export default function DatasheetConstructor() {
                 <Eye className="w-4 h-4" /> {tr("3D модель")}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleViewMode("all")} className="gap-2">
-                <EyeOff className="w-4 h-4" /> {tr("Все DXF")}
+                <EyeOff className="w-4 h-4" /> {tr("2D модель")}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleViewMode("draw")} className="gap-2">
                 <Pencil className="w-4 h-4" /> {tr("Рисование")}

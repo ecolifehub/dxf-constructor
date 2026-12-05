@@ -1118,7 +1118,7 @@ test('hamarlama: bir dairənin qövsləri birləşir, qapalı dörd qövs — b�
   assert.ok(Math.abs(m[0].bulge - q) < 1e-6);
 });
 
-test('«Все DXF» rəsm alətləri: obyekt düzəlişi fiqura keçir, ayarlar qalır', () => {
+test('«2D модель» rəsm alətləri: obyekt düzəlişi fiqura keçir, ayarlar qalır', () => {
   let seq = 100;
   const newFigure = (c, from) => ({ id: ++seq, data: { ...(from?.data || {}), construction_type: 'custom', custom_contour: c.custom_contour }, transform: c.transform, color: from?.color || null });
   const fig = { ...rectFigure(1, 100, 50, 200, 300), color: '#ff0000' };

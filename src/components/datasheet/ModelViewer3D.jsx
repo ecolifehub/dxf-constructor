@@ -355,7 +355,7 @@ export default function ModelViewer3D({
   showDims = false,
   onAddMeasurement = () => {},
   drawShapeOptions = { from: "corner", sides: 6 },
-  // «Все DXF»: фигура протяжкой сразу становится новой фигурой листа.
+  // «2D модель»: фигура протяжкой сразу становится новой фигурой листа.
   dxfShapeTool = null,
   onCreateFigureShape = null,
   onEditFigureShape = null,
@@ -1448,7 +1448,7 @@ export default function ModelViewer3D({
         return;
       }
       // Средняя кнопка (нажатое колесо) — сдвиг всей плоскости во всех режимах;
-      // в «Все DXF» с Shift — перенос всех фигур.
+      // в «2D модель» с Shift — перенос всех фигур.
       if (e.button === 1) {
         e.preventDefault();
         const s = screenToScene(e);
@@ -1484,7 +1484,7 @@ export default function ModelViewer3D({
         stateRef.current.lastY = e.clientY;
         return;
       }
-      // «Все DXF» с инструментом фигуры: протяжка в мм листа, без привязок рисунка.
+      // «2D модель» с инструментом фигуры: протяжка в мм листа, без привязок рисунка.
       if (!stateRef.current.drawMode && stateRef.current.dxfShapeTool && e.button === 0) {
         stateRef.current.setShapePrompt?.(null);
         const pm = planMm(e);
@@ -1839,7 +1839,7 @@ export default function ModelViewer3D({
         if (!s) return;
         const cs = stateRef.current.commonScale || 1;
         const pm = { x: s.x / cs, y: s.z / cs };
-        // Маркер поворота выделенных фигур («Все DXF»).
+        // Маркер поворота выделенных фигур («2D модель»).
         const frh = stateRef.current.figRotateHandle;
         if (frh && e.button === 0) {
           const q = planMm({ clientX: e.clientX + 8, clientY: e.clientY });
@@ -3191,7 +3191,7 @@ export default function ModelViewer3D({
     }
 
     // Отверстия вдоль контура — часть фигуры: у всех фигур и во всех видах
-    // (3D модель, DXF, «Все DXF» с правкой контуров), кроме «Рисования».
+    // (3D модель, DXF, «2D модель» с правкой контуров), кроме «Рисования».
     // У разделённой фигуры отверстия рисуют её части.
     if (activeParent && !drawMode && (hideModel || showHoles) && !holes3dOn) {
       for (let fi = 0; fi < figures.length; fi++) {
@@ -3382,7 +3382,7 @@ export default function ModelViewer3D({
             drawContoursFor(fig, figMmToScene, outer, inner);
           }
         }
-        // «Все DXF», инструмент «Выделить»: маркер поворота над выделенными
+        // «2D модель», инструмент «Выделить»: маркер поворота над выделенными
         // фигурами (как у объектов рисунка) — тянуть по кругу, Shift — шаг 15°.
         const toolNow = drawTool || "none";
         const rotIdx = figures.map((f, i) => ((selectedFigureIds.length ? selectedFigureIds.includes(f.id) : i === activeIndex) ? i : -1)).filter((i) => i >= 0);
