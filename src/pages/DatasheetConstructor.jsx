@@ -119,6 +119,10 @@ const DEFAULT_DATA = {
   model: "", name: "",
 };
 
+// Фигура/шаблон/импорт открываются в модели; из «2D модель» режим не меняется
+// (иначе пропадает панель инструментов).
+const keep2d = (v) => (v === "all" ? "all" : "model");
+
 const EMPTY_DATA = {
   ...DEFAULT_DATA,
   construction_type: "custom",
@@ -1826,7 +1830,7 @@ export default function DatasheetConstructor() {
       openAsDrawing(t);
       return;
     }
-    setViewMode("model");
+    setViewMode(keep2d);
     setViewResetVersion((v) => v + 1);
     setCustomView(false);
   }, [updateActiveData, drawMode, openAsDrawing, figures, activeIndex, workPlane, updateTransform]);
@@ -1854,7 +1858,7 @@ export default function DatasheetConstructor() {
       return [...prev, figure];
     });
     if (expandPlane) setWorkPlane((prev) => ({ width: Math.max(prev.width, Math.ceil(result.width)), height: Math.max(prev.height, Math.ceil(result.height)) }));
-    setViewMode('model');
+    setViewMode(keep2d);
     setViewResetVersion((v) => v + 1);
     setCustomView(false);
     setReverseError('');
@@ -2561,7 +2565,7 @@ export default function DatasheetConstructor() {
       openAsDrawing(next);
       return;
     }
-    setViewMode("model");
+    setViewMode(keep2d);
     setViewResetVersion((v) => v + 1);
     setCustomView(false);
   }, [data, setData, drawMode, openAsDrawing]);
@@ -2911,7 +2915,7 @@ export default function DatasheetConstructor() {
   });
   const emptySnap = () => ({
     // Новый лист — с размером плоскости по умолчанию (галочка в списке размеров).
-    figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane: readDefaultPlane(), viewMode: "model", drawObjects: [],
+    figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane: readDefaultPlane(), viewMode: viewMode === "all" ? "all" : "model", drawObjects: [],
     drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImages: [], notes: [],
   });
   const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !(snap.bgImages || []).length && !(snap.notes || []).length);
