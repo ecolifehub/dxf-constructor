@@ -1373,8 +1373,6 @@ export default function DatasheetConstructor() {
       const outside = figures.filter((f) => !figureOnPlane(f, workPlane));
       setFigures([...newFigures, ...outside]);
       setActiveIndex(0);
-      setViewResetVersion((v) => v + 1);
-      setCustomView(false);
     } catch (e) {
       setReverseError(e.message || tr("Не удалось создать негатив."));
     }
@@ -2232,10 +2230,6 @@ export default function DatasheetConstructor() {
       setDrawSelectedIds([]);
       setDrawSelectedVertex(null);
     }
-    if (!next.drawChanged || next.figures !== figures) {
-      setViewResetVersion((v) => v + 1);
-      setCustomView(false);
-    }
     setAiEffects(next.effects);
     return snapshot;
   };
@@ -2246,7 +2240,6 @@ export default function DatasheetConstructor() {
     setWorkPlane(snapshot.workPlane);
     setViewMode(snapshot.viewMode);
     if (snapshot.drawObjects) setDrawObjects(snapshot.drawObjects);
-    setViewResetVersion((v) => v + 1);
   };
 
   const handleDuplicate = async (t) => {

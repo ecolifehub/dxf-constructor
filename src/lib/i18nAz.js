@@ -797,6 +797,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "По центру: вернуть вид листа по умолчанию (масштаб и положение)": "Mərkəzə: vərəqin görünüşünü ilkin vəziyyətə qaytar (miqyas və mövqe)",
+  "По центру": "Mərkəzə",
   "Перетащите окно за заголовок": "Pəncərəni başlığından dartın",
   "Разгруппировать: фигуры снова выделяются по одной (Ctrl+Shift+G)": "Qrupu aç: fiqurlar yenidən bir-bir seçilir (Ctrl+Shift+G)",
   "Группировать выделенные фигуры: выделяются и двигаются только вместе (Ctrl+G)": "Seçilmiş fiqurları qrupla: yalnız birlikdə seçilir və hərəkət edir (Ctrl+G)",

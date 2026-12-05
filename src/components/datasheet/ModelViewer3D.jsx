@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
-import { Ruler, StickyNote, Crosshair, CircleDot } from "lucide-react";
+import { Ruler, StickyNote, Crosshair, CircleDot, Focus } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
 import { generateHoles, getContours, holeParams, roundedContourPoints } from "@/lib/dxfHoles";
@@ -936,21 +936,29 @@ export default function ModelViewer3D({
     stateRef.current.applyCamera = applyCamera;
     applyCamera();
 
-    const fitCamera = (box) => {
+    // keep — пользователь сам приблизил/сдвинул/повернул вид: он сохраняется
+    // (с поправкой на масштаб сцены), пересчитываются только пределы зума.
+    const fitCamera = (box, keep = false) => {
       if (!box || !isFinite(box.min.x)) return;
+      const st = stateRef.current;
       const cx = (box.min.x + box.max.x) / 2;
       const cz = (box.min.z + box.max.z) / 2;
       const bw = Math.max(box.max.x - box.min.x, 1);
       const bh = Math.max(box.max.z - box.min.z, 1);
-      stateRef.current.orbitCenter = new THREE.Vector3(cx, 0, cz);
-      if (camera.isOrthographicCamera) {
-        const aspect = W / H;
-        stateRef.current.orthoHalfH = Math.max(bh, bw / aspect) / 2 * 1.15;
-        stateRef.current.fitZoom = stateRef.current.orthoHalfH;
-      } else {
-        stateRef.current.orbitRadius = Math.max(bw, bh) * 2.2 + 120;
-        stateRef.current.fitZoom = stateRef.current.orbitRadius;
+      const fitZoom = camera.isOrthographicCamera ? Math.max(bh, bw / (W / H)) / 2 * 1.15 : Math.max(bw, bh) * 2.2 + 120;
+      const ratio = st.viewScale && st.commonScale ? st.commonScale / st.viewScale : 1;
+      st.viewScale = st.commonScale;
+      st.fitZoom = fitZoom;
+      if (keep && st.orbitCenter) {
+        if (ratio !== 1) {
+          st.orbitCenter = st.orbitCenter.clone().multiplyScalar(ratio);
+          if (camera.isOrthographicCamera) st.orthoHalfH *= ratio; else st.orbitRadius *= ratio;
+        }
+        applyCamera();
+        return;
       }
+      st.orbitCenter = new THREE.Vector3(cx, 0, cz);
+      if (camera.isOrthographicCamera) st.orthoHalfH = fitZoom; else st.orbitRadius = fitZoom;
       applyCamera();
     };
     stateRef.current.fitCamera = fitCamera;
@@ -2309,6 +2317,7 @@ export default function ModelViewer3D({
         stateRef.current.orbitCenter = new THREE.Vector3(
           p.startCenter.x - dx, 0, p.startCenter.z - dz
         );
+        if (dx || dz) stateRef.current.userView = true;
         applyCamera();
         return;
       }
@@ -2374,6 +2383,7 @@ export default function ModelViewer3D({
       stateRef.current.lastX = e.clientX;
       stateRef.current.lastY = e.clientY;
       if (!dx && !dy) return;
+      stateRef.current.userView = true;
       stateRef.current.azimuth -= dx * 0.4;
       stateRef.current.polar = Math.max(-80, Math.min(80, stateRef.current.polar - dy * 0.3));
       if (!stateRef.current.customView) {
@@ -2626,6 +2636,7 @@ export default function ModelViewer3D({
       const current = stateRef.current[zoomKey] || (camera.isOrthographicCamera ? 200 : 600);
       const fit = stateRef.current.fitZoom || current;
       stateRef.current[zoomKey] = Math.max(fit / MAX_ZOOM_IN, Math.min(fit * MAX_ZOOM_OUT, current * factor));
+      stateRef.current.userView = true;
       applyCamera();
       // Keep the point under the cursor fixed: after zoom the same screen point
       // maps to a new world point Q; shift the orbit center by (P - Q) so P stays
@@ -2695,8 +2706,23 @@ export default function ModelViewer3D({
     stateRef.current.polar = view === "top" ? 0 : Math.atan2(Math.hypot(pos[0], pos[2]), pos[1]) * 180 / Math.PI;
     stateRef.current.customView = false;
     viewChangeRef.current?.(false);
-    stateRef.current.applyCamera?.();
+    // Явный сброс (другой лист, импорт, смена режима) — весь лист на экране.
+    stateRef.current.userView = false;
+    if (stateRef.current.lastBox) stateRef.current.fitCamera?.(stateRef.current.lastBox);
+    else stateRef.current.applyCamera?.();
   }, [viewResetVersion, activeData?.view_angle, hideModel]);
+  // Кнопка «По центру»: вид по умолчанию — весь лист на экране, без поворота.
+  const resetView = () => {
+    const st = stateRef.current;
+    const view = hideModel ? "top" : (activeData?.view_angle || "iso");
+    const pos = (VIEW_ANGLES[view] || VIEW_ANGLES.iso).pos;
+    st.azimuth = Math.atan2(pos[2], pos[0]) * 180 / Math.PI;
+    st.polar = view === "top" ? 0 : Math.atan2(Math.hypot(pos[0], pos[2]), pos[1]) * 180 / Math.PI;
+    st.customView = false;
+    st.userView = false;
+    viewChangeRef.current?.(false);
+    if (st.lastBox) st.fitCamera?.(st.lastBox); else st.applyCamera?.();
+  };
 
   // Rebuild groups when geometry/figures change
   useEffect(() => {
@@ -3743,7 +3769,8 @@ export default function ModelViewer3D({
     rebuildBg();
     // Пока фигуру тащат, вид не подстраивается: иначе за краем листа фигура
     // «убегает» от курсора.
-    if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox);
+    stateRef.current.lastBox = overallBox.clone();
+    if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox, !!stateRef.current.userView);
      
   }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
 
@@ -3900,6 +3927,16 @@ export default function ModelViewer3D({
           </button>
         ))}
       </div>
+      <button
+        type="button"
+        onClick={resetView}
+        onPointerDown={(e) => e.stopPropagation()}
+        title={tr("По центру: вернуть вид листа по умолчанию (масштаб и положение)")}
+        aria-label={tr("По центру")}
+        className="absolute bottom-3 right-3 z-20 flex h-9 w-9 items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-700 shadow hover:bg-zinc-50"
+      >
+        <Focus className="h-4 w-4" />
+      </button>
       <ViewerChips
         overlayRef={overlayRef}
         offsetOverlayRef={offsetOverlayRef}
