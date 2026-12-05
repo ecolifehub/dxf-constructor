@@ -27,7 +27,8 @@ await build({
       export { symmetryRays } from '@/lib/symSplit';
       export { generateHoles, holeParams, holeEditsKey } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
-      export { createReverseContour, figureOnPlane } from '@/lib/reverseContour';
+      export { createReverseContour, figureOnPlane, figureRegions } from '@/lib/reverseContour';
+      export { truncatedCircle } from '@/lib/startShapes';
       export { buildCustomContourGroup } from '@/lib/customContour3d';
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
@@ -1953,4 +1954,16 @@ test('doldurma: Г-profil (uclu) pilləkən kimi sıx düzülür', () => {
   const sheet = [{ outer: [{ x: 0, y: 0 }, { x: 1222, y: 0 }, { x: 1222, y: 2444 }, { x: 0, y: 2444 }], holes: [] }];
   const res = g.nest.nestRegions([{ key: 'L', regions: L }], [{ key: 'T', regions: sheet }], 2);
   assert.ok(res.counts.L >= 45, `L: ${res.counts.L}`);
+});
+
+test('figureRegions: qövs-halqa seqmenti trapesiya yox, qövslərlə (bulge)', () => {
+  const data = g.truncatedCircle(300, 90, 30);
+  const [r] = g.figureRegions({ data, transform: { offsetX: 0, offsetY: 0, angle: 0 } });
+  assert.ok(r.outer.length > 20, 'qövs nöqtələrə bölünür');
+  const top = Math.max(...r.outer.map((p) => p.y));
+  assert.ok(Math.abs(top - 300) < 0.5, `xarici qövsün təpəsi R = 300, alındı ${top}`);
+  let a = 0;
+  for (let i = 0; i < r.outer.length; i++) { const p = r.outer[i], q = r.outer[(i + 1) % r.outer.length]; a += p.x * q.y - q.x * p.y; }
+  const exact = Math.PI * (300 ** 2 - 270 ** 2) / 4;
+  assert.ok(Math.abs(Math.abs(a / 2) - exact) / exact < 0.01, 'sahə halqa seqmentinin sahəsidir');
 });
