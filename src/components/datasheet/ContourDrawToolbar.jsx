@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, Palette } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2 } from "lucide-react";
 import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { tr } from "@/lib/i18n";
@@ -622,9 +622,9 @@ export default function ContourDrawToolbar({
       {onFigColor && (
         <div ref={colorRef} className="relative w-full flex flex-col items-center">
           <ToolButton
-            icon={Palette}
-            name={tr("Цвет")}
-            label={tr("Цвет выделенных фигур (в DXF/PLT — свой слой и цвет)")}
+            icon={Paintbrush}
+            name={tr("Раскраска")}
+            label={tr("Цвет модели: выделенные фигуры в 3D и на листе (операции резки — «Инструменты» вверху)")}
             active={colorOpen}
             noTip={colorOpen}
             onClick={() => setColorOpen((v) => !v)}

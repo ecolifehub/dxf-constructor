@@ -797,6 +797,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Цвет модели: выделенные фигуры в 3D и на листе (операции резки — «Инструменты» вверху)": "Modelin rəngi: seçilmiş fiqurlar 3D-də və vərəqdə (kəsim əməliyyatları — yuxarıda «Инструменты»)",
   "Показать панель": "Paneli göstər",
   "Скрыть панель": "Paneli gizlət",
   "Цвет выделенных фигур (в DXF/PLT — свой слой и цвет)": "Seçilmiş fiqurların rəngi (DXF/PLT-də öz layı və rəngi)",

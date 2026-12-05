@@ -3709,7 +3709,7 @@ export default function DatasheetConstructor() {
                 onUnion={handleUnionObjects}
                 onRemoveOverlaps={handleRemoveOverlaps}
                 paintTool={paintTool}
-                onPaintTool={setPaintTool}
+                onPaintTool={drawMode ? setPaintTool : undefined}
                 toolLayers={toolLayers}
                 onToolLayers={setToolLayers}
                 onPaintSelected={handlePaintSelected}
