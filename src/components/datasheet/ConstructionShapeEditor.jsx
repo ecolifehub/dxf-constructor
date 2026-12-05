@@ -41,7 +41,23 @@ const VIEW_ANGLE_OPTIONS = [
   { value: "side", label: tr("Сбоку") },
 ];
 
-function ViewAngleField({ data, set, customView, onViewAngleChange }) {
+// Ракурс в шапке рядом с режимами (компьютер): без подписи, одной строкой.
+export function ViewAngleSelect({ value, customView = false, onChange }) {
+  return (
+    <Select value={customView ? "custom" : (value || "iso")} onValueChange={onChange}>
+      <SelectTrigger className="h-9 w-[150px]" title={tr("Ракурс 3D-вида и PDF")}><SelectValue /></SelectTrigger>
+      <SelectContent>
+        {customView && <SelectItem value="custom" disabled>{tr("Произвольный")}</SelectItem>}
+        {VIEW_ANGLE_OPTIONS.map((o) => (
+          <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function ViewAngleField({ data, set, customView, onViewAngleChange, hidden = false }) {
+  if (hidden) return null;
   return (
     <div className="space-y-1.5">
       <Label className="text-xs text-muted-foreground">{tr("Ракурс для PDF")}</Label>
@@ -58,7 +74,7 @@ function ViewAngleField({ data, set, customView, onViewAngleChange }) {
   );
 }
 
-export default function ConstructionShapeEditor({ data, set, customView = false, onViewAngleChange }) {
+export default function ConstructionShapeEditor({ data, set, customView = false, onViewAngleChange, hideViewAngle = false }) {
   const type = data.construction_type || "linear";
   const cfg = CONSTRUCTION_CONFIG[type] || CONSTRUCTION_CONFIG.linear;
   const sides = Array.isArray(data.side_lengths) ? data.side_lengths : [];
@@ -99,7 +115,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
     set("angles", angles.slice(0, -1));
   };
 
-  if (type === 'custom') return <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} />;
+  if (type === 'custom') return <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} hidden={hideViewAngle} />;
 
   if (type === "ovoid") {
     return (
@@ -129,7 +145,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
         </div>
         <div className="grid grid-cols-2 gap-3">
           <LightDirectionField data={data} set={set} />
-          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} />
+          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} hidden={hideViewAngle} />
         </div>
         <ConstructionType3D type="ovoid" eggWidth={Number(data.egg_width_mm) || 0} eggHeight={Number(data.egg_height_mm) || 0} eggK={Number(data.egg_sharpness_k) || 0} profileW={Number(data.width_mm) || 0} profileH={Number(data.height_mm) || 0} lightDirection={data.light_direction || "down"} filled={!!data.filled} />
       </div>
@@ -159,7 +175,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
         </div>
         <div className="grid grid-cols-2 gap-3">
           <LightDirectionField data={data} set={set} />
-          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} />
+          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} hidden={hideViewAngle} />
         </div>
         <ConstructionType3D type="ellipse" ellipseRx={Number(data.ellipse_rx_mm) || 0} ellipseRy={Number(data.ellipse_ry_mm) || 0} profileW={Number(data.width_mm) || 0} profileH={Number(data.height_mm) || 0} lightDirection={data.light_direction || "down"} filled={!!data.filled} />
       </div>
@@ -181,7 +197,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
         </div>
         <div className="grid grid-cols-2 gap-3">
           <LightDirectionField data={data} set={set} />
-          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} />
+          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} hidden={hideViewAngle} />
         </div>
         <ConstructionType3D type="ring" radius={Number(data.ring_radius_mm) || 0} lightDirection={data.light_direction || "down"} />
       </div>
@@ -193,7 +209,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
       <div className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
           <LightDirectionField data={data} set={set} />
-          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} />
+          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} hidden={hideViewAngle} />
         </div>
         <ConstructionType3D type="linear" length={Number(data.length_mm) || 0} lightDirection={data.light_direction || "down"} />
       </div>
@@ -258,7 +274,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
         </div>
         <div className="grid grid-cols-2 gap-3">
           <LightDirectionField data={data} set={set} />
-          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} />
+          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} hidden={hideViewAngle} />
         </div>
         <ConstructionType3D
           type="circle"
@@ -346,7 +362,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
 
         <div className="grid grid-cols-2 gap-3">
           <LightDirectionField data={data} set={set} />
-          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} />
+          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} hidden={hideViewAngle} />
         </div>
         <ConstructionType3D type="zigzag" sides={sides} angles={angles} lightDirection={data.light_direction || "down"} />
       </div>
@@ -466,7 +482,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
 
         <div className="grid grid-cols-2 gap-3">
           <LightDirectionField data={data} set={set} />
-          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} />
+          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} hidden={hideViewAngle} />
         </div>
         <ConstructionType3D type="snake" sides={sides} angles={angles} profileW={Number(data.width_mm) || 0} profileH={Number(data.height_mm) || 0} lightDirection={data.light_direction || "down"} />
       </div>
@@ -479,7 +495,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
       <div className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
           <LightDirectionField data={data} set={set} />
-          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} />
+          <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} hidden={hideViewAngle} />
         </div>
         <ConstructionType3D type="polygon" sides={sides} angles={angles} lightDirection={data.light_direction || "down"} roundedCorners={!!data.rounded_corners} cornerRadius={Number(data.corner_radius_mm) || 0} filled={!!data.filled} profileW={Number(data.width_mm) || 0} profileH={Number(data.height_mm) || 0} />
       </div>
@@ -538,7 +554,7 @@ export default function ConstructionShapeEditor({ data, set, customView = false,
 
       <div className="grid grid-cols-2 gap-3">
         <LightDirectionField data={data} set={set} />
-        <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} />
+        <ViewAngleField data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} hidden={hideViewAngle} />
       </div>
       <ConstructionType3D type={type} sides={sides} angles={angles} lightDirection={data.light_direction || "down"} />
     </div>

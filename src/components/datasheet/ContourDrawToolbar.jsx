@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, Palette } from "lucide-react";
+import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
@@ -409,6 +410,9 @@ export default function ContourDrawToolbar({
   onCopyPanel,
   groupState = null,
   onGroupToggle,
+  onReverse,
+  figColor,
+  onFigColor,
   // Фигуры из меню «+ Фигура» (с размерами): (data, name) → на лист.
   onAddShape,
 }) {
@@ -441,6 +445,15 @@ export default function ContourDrawToolbar({
     document.addEventListener("pointerdown", close, true);
     return () => document.removeEventListener("pointerdown", close, true);
   }, [shapesOpen]);
+  // Палитра цвета фигуры (кнопка «Цвет»); закрывается щелчком мимо.
+  const [colorOpen, setColorOpen] = useState(false);
+  const colorRef = useRef(null);
+  React.useEffect(() => {
+    if (!colorOpen) return undefined;
+    const close = (e) => { if (colorRef.current && !colorRef.current.contains(e.target)) setColorOpen(false); };
+    document.addEventListener("pointerdown", close, true);
+    return () => document.removeEventListener("pointerdown", close, true);
+  }, [colorOpen]);
   const [closeOpen, setCloseOpen] = useState(false);
   const [unionOpen, setUnionOpen] = useState(false);
   // Названия инструментов можно скрыть — остаются одни значки (выбор запоминается).
@@ -605,6 +618,43 @@ export default function ContourDrawToolbar({
             onClick={() => onFigurePanel("cut")}
           />
         </>
+      )}
+      {onFigColor && (
+        <div ref={colorRef} className="relative w-full flex flex-col items-center">
+          <ToolButton
+            icon={Palette}
+            name={tr("Цвет")}
+            label={tr("Цвет выделенных фигур (в DXF/PLT — свой слой и цвет)")}
+            active={colorOpen}
+            noTip={colorOpen}
+            onClick={() => setColorOpen((v) => !v)}
+          />
+          {colorOpen && (
+            <div className="absolute left-full top-0 z-50 ml-2 w-[188px] rounded-lg border border-zinc-300 bg-white p-2 shadow-lg">
+              <div className="mb-1.5 text-[11px] text-zinc-500">{tr("Цвет фигуры")}</div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button type="button" onClick={() => onFigColor(null)} title={tr("Авто")}
+                  className={`h-6 w-6 rounded-full border-2 ${figColor == null ? "border-zinc-900 ring-2 ring-zinc-300" : "border-zinc-200"}`}
+                  style={{ background: "repeating-conic-gradient(#e5e7eb 0% 25%, #ffffff 0% 50%) 50% / 8px 8px" }} />
+                {FIGURE_PALETTE.map((c) => (
+                  <button key={c} type="button" onClick={() => onFigColor(c)} title={c}
+                    className={`h-6 w-6 rounded-full border-2 ${figColor === c ? "border-zinc-900 ring-2 ring-zinc-300" : "border-white"}`}
+                    style={{ background: c }} />
+                ))}
+                <input type="color" value={figColor || DEFAULT_FIGURE_COLOR} onChange={(e) => onFigColor(e.target.value)}
+                  className="h-7 w-7 cursor-pointer rounded border border-zinc-300 bg-white p-0" title={tr("Свой цвет")} />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {onReverse && (
+        <ToolButton
+          icon={FlipHorizontal2}
+          name={tr("Реверс")}
+          label={tr("Реверс (негатив): свободное место листа вокруг фигур становится фигурой")}
+          onClick={onReverse}
+        />
       )}
       {onCopyPanel && (
         <ToolButton

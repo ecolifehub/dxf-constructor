@@ -48,6 +48,7 @@ import { makeNoteId, validNotes } from "@/lib/sheetNotes";
 import SheetNotes from "@/components/datasheet/SheetNotes";
 import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
 import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
+import { ViewAngleSelect } from "@/components/datasheet/ConstructionShapeEditor";
 import { readDefaultPlane } from "@/lib/planeSizes";
 import { BOOK_FILE_EXT, bookToFile, downloadText } from "@/lib/bookFile";
 import MoveCopyPanel from "@/components/datasheet/MoveCopyPanel";
@@ -3641,6 +3642,9 @@ export default function DatasheetConstructor() {
                 figurePanel={drawMode ? null : figPanel}
                 copyActive={figPanel === "copy"}
                 groupState={canGroup ? "group" : canUngroup ? "ungroup" : null}
+                onReverse={drawMode ? undefined : handleReverseAction}
+                figColor={activeFigure?.color ?? null}
+                onFigColor={drawMode ? undefined : colorSelectedFigures}
                 onGroupToggle={drawMode ? undefined : () => (canGroup ? groupSelected() : canUngroup ? ungroupSelected() : null)}
                 onCopyPanel={isMobile ? undefined : () => toggleFigPanel("copy")}
                 onFigurePanel={drawMode ? undefined : (k) => (isMobile ? (setNestOpen(false), setPropsOpen(false), setCutPanelOpen(true)) : toggleFigPanel(k))}
@@ -4102,6 +4106,7 @@ export default function DatasheetConstructor() {
             </DropdownMenuContent>
           </DropdownMenu>
           <WorkPlaneSize plane={workPlane} onChange={setWorkPlane} compact />
+          {viewMode === "model" && <ViewAngleSelect value={data.view_angle} customView={customView} onChange={selectViewAngle} />}
           {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); setFigPanel(null); if (nestOpen) setNestOpen(false); else openNest(); }} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
           {!drawMode && <Button variant={figPanel === "all" ? "default" : "outline"} className="gap-1.5" onClick={() => toggleFigPanel("all")} title={tr("Отверстия, деление, шип-паз, инструменты станка и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
           {!drawMode && <Button variant="outline" className="gap-1.5" disabled={!figures[activeIndex]} onClick={() => setBendOpen(true)} title={tr("Гибка (3D): линии гиба и согнутая деталь")}><FoldVertical className="w-4 h-4" />{tr("Гибка")}</Button>}
@@ -4280,6 +4285,7 @@ export default function DatasheetConstructor() {
             </>
           ) : (
           <div className="ui-cards-scroll flex-1 min-h-0 overflow-y-auto p-3">
+          {viewMode === "model" && (<>
           <div className="ui-card mb-3 pb-3 border-b border-zinc-200">
             <Button onClick={handleReverseAction} variant="outline" className="w-full gap-1.5 border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 hover:text-amber-800">
               <FlipHorizontal2 className="w-4 h-4" />
@@ -4315,12 +4321,14 @@ export default function DatasheetConstructor() {
               />
             </div>
           </div>
+          </>)}
           <NestedFigureEditor
             figure={activeFigure}
             onUpdate={(patch) => updateTransform(activeIndex, patch)}
             onDelete={() => deleteFigure(activeIndex)}
           />
           <MechanicalParameterForm
+              hideViewAngle
             data={data}
             onChange={setData}
             figures={figures}
