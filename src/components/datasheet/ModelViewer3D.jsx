@@ -514,7 +514,7 @@ export default function ModelViewer3D({
         const lock = makeLockSprite();
         lock.position.set(m.x * k, y, m.y * k);
         lock.userData.mm = { x: m.x, y: m.y };
-        screenSized(lock, 20, 1);
+        screenSized(lock, 26, 1);
         group.add(lock);
         continue;
       }

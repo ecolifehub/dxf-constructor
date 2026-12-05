@@ -1418,12 +1418,12 @@ export default function DatasheetConstructor() {
       let pts = [];
       try { pts = figureRegions(f).flatMap((r) => r.outer || []); } catch { pts = []; }
       for (const p of pts) {
-        const b = boxes.get(f.group) || { maxX: -Infinity, minY: Infinity };
-        b.maxX = Math.max(b.maxX, p.x); b.minY = Math.min(b.minY, p.y);
+        const b = boxes.get(f.group) || { maxX: -Infinity, maxY: -Infinity };
+        b.maxX = Math.max(b.maxX, p.x); b.maxY = Math.max(b.maxY, p.y);
         boxes.set(f.group, b);
       }
     }
-    return [...boxes.values()].filter((b) => Number.isFinite(b.maxX)).map((b) => ({ x: b.maxX, y: b.minY, kind: "lock" }));
+    return [...boxes.values()].filter((b) => Number.isFinite(b.maxX)).map((b) => ({ x: b.maxX, y: b.maxY, kind: "lock" }));
   })();
   const viewMarks = lockMarks.length ? [...nestMarks, ...lockMarks] : nestMarks;
   const setNestRole = (id, role) => setNestRoles((prev) => {
