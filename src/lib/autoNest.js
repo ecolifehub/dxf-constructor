@@ -205,6 +205,9 @@ function latticeFor(source, angle, gap) {
   const grid = { dx: W + gap, sx: 0, dy: H + gap };
   let best = grid;
   const found = [];
+  // Площадь детали: на одну деталь решётки нельзя дать меньше (иначе
+  // совпадающие контуры при нулевом зазоре приняты бы за «касание»).
+  const partArea = rings.reduce((s, r) => s + Math.abs(r.reduce((a, p, i) => { const q = r[(i + 1) % r.length]; return a + p.x * q.y - q.x * p.y; }, 0)) / 2, 0);
   const tryShift = (sx, need = 1) => {
     const dy = least((t) => clearAt(sx, t), 0, H + gap);
     if (!(dy > 1e-6)) return;
@@ -217,7 +220,7 @@ function latticeFor(source, angle, gap) {
     for (const hi of [Math.max(W + gap, Math.abs(sx) + W + gap), W + gap + (Math.ceil((H + gap) / dy) + 1) * Math.abs(sx)]) {
       if (!latticeClear(hi, sx, dy)) continue;
       const d = least((t) => latticeClear(t, sx, dy), lo, hi);
-      if (!latticeClear(d, sx, dy)) continue;
+      if (!latticeClear(d, sx, dy) || d * dy < partArea * 0.999) continue;
       found.push({ dx: d, sx: ((sx % d) + d) % d, dy });
       if (dx == null || d < dx) dx = d;
     }
@@ -228,6 +231,10 @@ function latticeFor(source, angle, gap) {
   if (W > 0 && H > 0) {
     // Сдвиг ряда в обе стороны: у уголка «лесенка» после поворота идёт влево.
     let bestRaw = null;
+    // Без сдвига — ровный столбец (дуги, уголки друг в друге строго по
+    // вертикали): лесенка со сдвигом той же плотности уводит детали вбок и
+    // теряет место у края листа.
+    tryShift(0);
     // Сначала вправо; влево — только если заметно плотнее (симметричные
     // детали дают ту же решётку зеркально).
     for (const sg of [1, -1]) for (let i = 1; i < N; i++) {

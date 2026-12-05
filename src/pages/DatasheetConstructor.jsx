@@ -1418,7 +1418,14 @@ export default function DatasheetConstructor() {
     }
     setNestRoles(roles);
     setNestCounts({});
-    setNestSession(null);
+    // Раскладка уже лежит на листе (панель закрывали) — её можно продолжить
+    // или пересчитать заново (старые копии убираются).
+    const laid = figures.filter((f) => f.nestingGroup);
+    if (laid.length) {
+      const placedBy = {};
+      for (const f of laid) if (f.nestSourceId) placedBy[f.nestSourceId] = (placedBy[f.nestSourceId] || 0) + 1;
+      setNestSession({ groups: [...new Set(laid.map((f) => f.nestingGroup))], placed: laid.length, placedBy });
+    } else setNestSession(null);
     setNestOpen(true);
   };
   useEffect(() => { setNestOpen(false); }, [drawMode, currentSheetId]);
@@ -1492,7 +1499,8 @@ export default function DatasheetConstructor() {
     try {
       await new Promise((resolve) => setTimeout(resolve, 30));
       const counts = Object.fromEntries(Object.entries(nestCounts).map(([k, v]) => [k, evalNumber(v)]));
-      const redoGroups = mode === "redo" && nestSession ? new Set(nestSession.groups) : null;
+      // «Пересчитать всё заново»: убираются все разложенные копии листа.
+      const redoGroups = mode === "redo" ? new Set([...(nestSession?.groups || []), ...figures.filter((f) => f.nestingGroup).map((f) => f.nestingGroup)]) : null;
       const base = redoGroups ? figures.filter((f) => !redoGroups.has(f.nestingGroup)) : figures;
       // «Продолжить»: из заданного количества вычитается уже разложенное этой
       // панелью — докладывается остаток; «Что» без количества заполняет

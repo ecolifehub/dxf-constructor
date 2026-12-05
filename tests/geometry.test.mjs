@@ -1967,3 +1967,14 @@ test('figureRegions: qövs-halqa seqmenti trapesiya yox, qövslərlə (bulge)', 
   const exact = Math.PI * (300 ** 2 - 270 ** 2) / 4;
   assert.ok(Math.abs(Math.abs(a / 2) - exact) / exact < 0.01, 'sahə halqa seqmentinin sahəsidir');
 });
+
+test('doldurma: qövs seqmentləri düz sütunla (sürüşməsiz) düzülür', () => {
+  const data = g.truncatedCircle(650, 90, 30);
+  const [r] = g.figureRegions({ data, transform: { offsetX: 0, offsetY: 0, angle: 0 } });
+  const sheet = [{ outer: [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 1000, y: 1800 }, { x: 0, y: 1800 }], holes: [] }];
+  const res = g.nest.nestRegions([{ key: 'a', regions: [r] }], [{ key: 'T', regions: sheet }], 2);
+  // Lesenka ilə 18 idi; düz sütun (sx = 0) — 36.
+  assert.ok(res.counts.a >= 36, `seqment: ${res.counts.a}`);
+  const xs = res.placements.filter((p) => p.angle === 0).map((p) => p.x);
+  assert.ok(xs.length && Math.max(...xs) - Math.min(...xs) < 1, 'sütun şaquli, yana sürüşmür');
+});
