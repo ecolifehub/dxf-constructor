@@ -14,7 +14,7 @@ const ROLES = [
 // Режим DXF: инструмент станка для контуров выделенных фигур (наружный,
 // вырезы, отверстия) и порядок резки. Цвет виден в видах DXF, в файле —
 // слой и цвет, в PLT — перо.
-export default function CutToolsPanel({ selected = [], onAssign, order, onOrder, innerFirst, onInnerFirst, layers = {}, onLayers, onBridges, onClose, onSlot }) {
+export default function CutToolsPanel({ selected = [], onAssign, order, onOrder, innerFirst, onInnerFirst, layers = {}, onLayers, onBridges, onClose, inline = false, children = null }) {
   const current = (role) => {
     const vals = [...new Set(selected.map((f) => f.data?.cut_tools?.[role] || null))];
     return vals.length === 1 ? vals[0] : "mixed";
@@ -27,15 +27,15 @@ export default function CutToolsPanel({ selected = [], onAssign, order, onOrder,
     onOrder(next);
   };
   return (
-    <div className="absolute right-3 top-3 z-30 flex max-h-[calc(100%-24px)] w-[340px] flex-col rounded-lg border border-zinc-200 bg-white text-xs shadow-xl" onPointerDown={(e) => e.stopPropagation()}>
-      <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
+    <div className={inline ? "text-xs" : "absolute right-3 top-3 z-30 flex max-h-[calc(100%-24px)] w-[340px] flex-col rounded-lg border border-zinc-200 bg-white text-xs shadow-xl"} onPointerDown={(e) => e.stopPropagation()}>
+      {!inline && <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
         <Paintbrush className="h-4 w-4" />
         <span className="flex-1 font-semibold">{tr("Инструменты и порядок резки")}</span>
         <button type="button" onClick={onClose} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Закрыть")}><X className="h-4 w-4" /></button>
-      </div>
-      <div className="space-y-3 overflow-auto px-3 py-2">
+      </div>}
+      <div className={inline ? "space-y-3" : "space-y-3 overflow-auto px-3 py-2"}>
         {/* Отверстия, деление на части, шип-паз активной фигуры (из DxfExportPanel). */}
-        {onSlot && <div ref={onSlot} className="border-b border-zinc-200 pb-3 empty:hidden" />}
+        {children}
         <p className="text-[11px] text-zinc-500">
           {selected.length ? tr("Выделено фигур: {0}. Щёлкните цвет — инструмент для контура.", selected.length) : tr("Выделите фигуры на листе (Ctrl или рамкой).")}
         </p>
