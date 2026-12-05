@@ -3,7 +3,7 @@
 // снимки листов в том виде, в каком их хранит страница конструктора.
 import { newPdfDoc, exportDimensionsPdfMulti, exportDrawObjectsPdf, TYPE_LABELS } from "./exportDimensionsPdf";
 import { computeFigureExport, pieceBounds } from "./figureExport";
-import { getContours, roundedContourPoints } from "./dxfHoles";
+import { getContours, roundedContourPoints, holeMetrics } from "./dxfHoles";
 import { objectMetrics, isCircleObject } from "./drawObjects";
 import { tr } from "@/lib/i18n";
 import { noteBlocks } from "./sheetNotes";
@@ -68,8 +68,9 @@ export function figureMetrics(data, holes = []) {
     else { area += a; perimeter += len; }
   }
   for (const h of holes) {
-    cut += 2 * Math.PI * num(h.r);
-    area -= Math.PI * num(h.r) * num(h.r);
+    const hm = holeMetrics(h);
+    cut += hm.len;
+    area -= hm.area;
   }
   if (!Number.isFinite(minX)) return { width: 0, height: 0, perimeter: 0, cut: 0, area: 0 };
   return { width: maxX - minX, height: maxY - minY, perimeter, cut, area: Math.max(area, 0) };

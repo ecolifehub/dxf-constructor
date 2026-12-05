@@ -2,7 +2,7 @@
 import { buildSnakePath, computeTruncationAngle, ellipsePolygon, ovoidPolygon } from "./construction";
 import { buildSplitPieces } from "./dxfSplit";
 import { transformPiece } from "./pieceTransform";
-import { getContours, roundedContourPoints } from "./dxfHoles";
+import { getContours, roundedContourPoints, holeOutline, holeShapeOf } from "./dxfHoles";
 import { getFullCircle } from "./contourArcs";
 import { ellipseAxes, ellipseAxisPoints, ellipsePolyline } from "./drawEllipse";
 import { fitCurve } from "./fitCurve";
@@ -261,6 +261,17 @@ function circle(cx, cy, r, layer = 0, color = null) {
   return `0\nCIRCLE\n8\n${layer}\n${color ? `62\n${color}\n` : ""}10\n${fmt(cx)}\n20\n${fmt(cy)}\n40\n${fmt(r)}\n`;
 }
 
+// Отверстие: круг — CIRCLE, квадрат/шестигранник — замкнутая полилиния.
+// map — перевод точки фигуры в координаты листа (сдвиг, поворот).
+function holeEntity(h, layer = 0, color = null, map = null) {
+  if (holeShapeOf(h.shape) === "circle") {
+    const c = map ? map({ x: h.cx, y: h.cy }) : { x: h.cx, y: h.cy };
+    return circle(c.x, c.y, h.r, layer, color);
+  }
+  const pts = holeOutline(h);
+  return lwpolyline(map ? pts.map(map) : pts, true, layer, color);
+}
+
 // Эллипса в R12 нет: он уходит цельной кривой из нескольких дуг (точность
 // 0,01 мм), а не набором отрезков.
 function ellipseEntity(points, layer = 0, color = null) {
@@ -318,7 +329,7 @@ export function buildDxf(data, holes = [], splitOpts = null) {
         const o = cutLayer(data, "outer", 0, colorLyr), n = cutLayer(data, "inner", 0, colorLyr), hl = cutLayer(data, "holes", 1);
         splitParts.push({ tool: o.tool, role: "outer", text: lwpolyline(pts, true, o.layer, o.color) });
         for (const ih of (tp.innerHoles || [])) splitParts.push({ tool: n.tool, role: "inner", text: lwpolyline(ih, true, n.layer, n.color) });
-        for (const h of (tp.holes || [])) splitParts.push({ tool: hl.tool, role: "holes", text: circle(h.cx, h.cy, h.r, hl.layer, hl.color) });
+        for (const h of (tp.holes || [])) splitParts.push({ tool: hl.tool, role: "holes", text: holeEntity(h, hl.layer, hl.color) });
       };
       // base pieces
       for (let i = 0; i < allPieces.length; i++) {
@@ -476,7 +487,7 @@ export function buildDxf(data, holes = [], splitOpts = null) {
   }
 
   if (holes && holes.length) {
-    for (const h of holes) entities += circle(h.cx, h.cy, h.r, HOLES_LAYER, HOLES_COLOR);
+    for (const h of holes) entities += holeEntity(h, HOLES_LAYER, HOLES_COLOR);
   }
 
   return dxfFile(entities);
@@ -563,8 +574,7 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
       push(data, "inner", 0, (layer, color) => lwpolyline(ring, true, layer, color));
     }
     for (const h of (pt.holes || [])) {
-      const center = dxfPt({ x: h.cx, y: h.cy }, t);
-      push(data, "holes", 1, (layer, color) => circle(center.x, center.y, h.r, layer, color));
+      push(data, "holes", 1, (layer, color) => holeEntity(h, layer, color, (p) => dxfPt(p, t)));
     }
   };
   for (let fi = 0; fi < figures.length; fi++) {
@@ -635,8 +645,7 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
       // Активная фигура отдаёт отверстия из панели, остальные считаются по их настройкам.
       const figureHoles = fi === activeIndex ? activeHoles : computeFigureExport(data, es).holes;
       for (const h of figureHoles || []) {
-        const center = dxfPt({ x: h.cx, y: h.cy }, t);
-        push(data, "holes", 1, (layer, color) => circle(center.x, center.y, h.r, layer, color));
+        push(data, "holes", 1, (layer, color) => holeEntity(h, layer, color, (p) => dxfPt(p, t)));
       }
     }
   }

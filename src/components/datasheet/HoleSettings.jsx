@@ -34,6 +34,10 @@ function Seg({ value, options, onChange, small }) {
 }
 
 const MODES = [["step", "Шаг"], ["count", "Количество"]];
+// Тип отверстия: круг (по умолчанию), квадрат, шестигранник.
+const SHAPES = [["circle", "○ Круг"], ["square", "□ Квадрат"], ["hex", "⬡ Шестигранник"]];
+const sizeLabel = (shape) => (shape === "square" ? tr("Сторона, мм") : shape === "hex" ? tr("Под ключ, мм") : tr("Ø, мм"));
+const sizeTitle = (shape) => (shape === "square" ? tr("Сторона квадратного отверстия") : shape === "hex" ? tr("Размер шестигранника между параллельными гранями (под ключ)") : tr("Диаметр отверстий"));
 
 // Фаска ряда: радиус на поверхности листа и глубина; под полями — замечания.
 function ChamferFields({ R, d, onChange, issues, small }) {
@@ -58,8 +62,9 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
   const atCuts = !!es.optimizeHoles;
   const text = small ? "text-xs" : "text-sm";
   // Сдвинутые мышью отверстия (действуют, пока параметры те же).
-  const movedCount = es.holeEdits && es.holeEdits.moves && es.holeEdits.key === holeEditsKey(holeParams(es))
-    ? Object.keys(es.holeEdits.moves).length : 0;
+  // Сдвинутые и повёрнутые мышью отверстия (действуют, пока параметры те же).
+  const movedCount = es.holeEdits && es.holeEdits.key === holeEditsKey(holeParams(es))
+    ? new Set([...Object.keys(es.holeEdits.moves || {}), ...Object.keys(es.holeEdits.rots || {})]).size : 0;
   // Дополнительные ряды отверстий: отступ от внешнего края.
   const rows = Array.isArray(es.holeRows) ? es.holeRows : [];
   // Сколько отверстий реально встало в каждом ряду (0 — ряд не помещается).
@@ -93,7 +98,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
     setRows([...rows, { edgeOffset: Math.round(off * 100) / 100, step: prev.step ?? 50, diameter: prev.diameter ?? es.diameter, mode: prev.mode || "step", count: prev.count ?? 8, from }]);
   };
   const diameter = (
-    <Field small={small} label={tr("Ø, мм")} title={tr("Диаметр отверстий")} value={es.diameter} onChange={(v) => set({ diameter: v })} />
+    <Field small={small} label={contour ? sizeLabel(es.holeShape) : tr("Ø, мм")} title={contour ? sizeTitle(es.holeShape) : tr("Диаметр отверстий")} value={es.diameter} onChange={(v) => set({ diameter: v })} />
   );
   return (
     <div className="space-y-2">
@@ -105,6 +110,10 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       </div>
       {contour && (
         <div className="space-y-2 pl-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-muted-foreground">{tr("Тип")}</span>
+            <Seg small={small} value={es.holeShape || "circle"} onChange={(v) => set({ holeShape: v })} options={SHAPES} />
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] text-muted-foreground">{tr("Контур")}</span>
             <Seg small={small} value={es.holeSide || "both"} onChange={(v) => set({ holeSide: v })} options={[["both", "Оба"], ["outer", "Внешний"], ["inner", "Внутренний"]]} />
@@ -139,8 +148,8 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
               </button>
             )}
           </div>
-          <ChamferFields small={small} R={es.holeChamferR} d={es.holeChamferD} issues={chIssues[0]} onChange={(c) => set("R" in c ? { holeChamferR: c.R } : { holeChamferD: c.d })} />
-          <p className="text-[11px] leading-snug text-muted-foreground">{tr("Отдельное отверстие можно перетащить мышью на чертеже. При смене параметров отверстия встают на места заново.")}</p>
+          {(es.holeShape || "circle") === "circle" && <ChamferFields small={small} R={es.holeChamferR} d={es.holeChamferD} issues={chIssues[0]} onChange={(c) => set("R" in c ? { holeChamferR: c.R } : { holeChamferD: c.d })} />}
+          <p className="text-[11px] leading-snug text-muted-foreground">{tr("Отверстие выделяется щелчком на чертеже (вид сверху, «2D модель») и перетаскивается мышью; квадрат и шестигранник поворачиваются за синюю точку (Shift — шаг 15°). При смене параметров отверстия встают на места заново.")}</p>
           {rows.map((r, i) => (
             <div key={i} className="space-y-1.5 rounded-md border border-zinc-200 p-2">
               <div className="flex items-center justify-between gap-2">
@@ -153,6 +162,10 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 <span className="w-20"><Field small signed label={r.shiftUnit === "deg" ? tr("Сдвиг, °") : tr("Сдвиг, мм")} title={r.shiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход") : tr("Сдвиг ряда вдоль контура")} value={r.shift ?? 0} onChange={(v) => setRow(i, { shift: v })} /></span>
                 <span className="self-end pb-0.5"><Seg small value={r.shiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => setRow(i, { shiftUnit: v })} options={SHIFT_UNITS} /></span>
               </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] text-muted-foreground">{tr("Тип")}</span>
+                <Seg small value={r.shape || es.holeShape || "circle"} onChange={(v) => setRow(i, { shape: v })} options={SHAPES} />
+              </div>
               {rowCounts && rowCounts[i] === 0 && (
                 <p className="text-[11px] leading-snug text-amber-700">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
               )}
@@ -163,9 +176,9 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 {r.mode === "count"
                   ? <Field small label={tr("Кол-во, шт")} title={tr("Отверстий в ряду, поровну")} value={r.count ?? 8} onChange={(v) => setRow(i, { count: v })} />
                   : <Field small label={tr("Шаг, мм")} title={tr("Расстояние между центрами отверстий")} value={r.step} onChange={(v) => setRow(i, { step: v })} />}
-                <Field small label={tr("Ø, мм")} title={tr("Диаметр отверстий")} value={r.diameter} onChange={(v) => setRow(i, { diameter: v })} />
+                <Field small label={sizeLabel(r.shape || es.holeShape)} title={sizeTitle(r.shape || es.holeShape)} value={r.diameter} onChange={(v) => setRow(i, { diameter: v })} />
               </div>
-              <ChamferFields small R={r.chamferR} d={r.chamferD} issues={chIssues[i + 1]} onChange={(c) => setRow(i, "R" in c ? { chamferR: c.R } : { chamferD: c.d })} />
+              {(r.shape || es.holeShape || "circle") === "circle" && <ChamferFields small R={r.chamferR} d={r.chamferD} issues={chIssues[i + 1]} onChange={(c) => setRow(i, "R" in c ? { chamferR: c.R } : { chamferD: c.d })} />}
             </div>
           ))}
           <button type="button" onClick={addRow} className="flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline">
@@ -180,6 +193,10 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       </div>
       {atCuts && (
         <div className="space-y-1.5 pl-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-muted-foreground">{tr("Тип")}</span>
+            <Seg small={small} value={es.optHoleShape || es.holeShape || "circle"} onChange={(v) => set({ optHoleShape: v })} options={SHAPES} />
+          </div>
           <div className="grid grid-cols-3 gap-2">
             <Field
               small={small} label={tr("Отступ, мм")}
@@ -191,11 +208,15 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
               title={tr("Отверстия, край которых ближе этого к линии реза, убираются")}
               value={es.optEdgeMargin} onChange={(v) => set({ optEdgeMargin: v })}
             />
-            {!contour && diameter}
+            <Field
+              small={small} label={sizeLabel(es.optHoleShape || es.holeShape)}
+              title={tr("{0}. Пусто — как у отверстий вдоль контура.", sizeTitle(es.optHoleShape || es.holeShape))}
+              value={es.optDiameter ?? es.diameter} onChange={(v) => set({ optDiameter: v })}
+            />
           </div>
           <p className="text-[11px] leading-snug text-muted-foreground">
             {split
-              ? tr("По 2 отверстия у концов каждого реза; отверстия ближе зазора к резу убираются.")
+              ? tr("По 2 отверстия у концов каждого реза (квадрат и шестигранник — стороной вдоль реза); отверстия ближе зазора к резу убираются.")
               : tr("Работает при «Разделить на части».")}
           </p>
         </div>

@@ -1,5 +1,5 @@
 import React from "react";
-import { LayoutGrid, Loader2, X } from "lucide-react";
+import { LayoutGrid, Loader2, X, SquareDashed } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CalcInput } from "@/components/ui/calc-input";
 import { tr } from "@/lib/i18n";
@@ -14,7 +14,7 @@ const BRIDGE_MODES = [
   ["all", "Все + рамка", "Все детали (внутри основы, если она выбрана) и рамка вокруг них с отступом, как зазор: детали держатся и за рамку"],
 ];
 
-export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, session = null, caps = {}, capsBusy = false, onClose }) {
+export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear }) {
   const sources = items.filter((it) => roles[it.id] === "source");
   const targets = items.filter((it) => roles[it.id] === "target");
   const rows = items; // уже по площади, большие сверху
@@ -49,7 +49,21 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
           <button type="button" disabled={!selectedCount} onClick={() => onMarkSelected("source")} className="flex-1 rounded-md border border-sky-300 px-2 py-1 text-[11px] text-sky-700 hover:bg-sky-50 disabled:opacity-40">{tr("Что ← выделенные")}</button>
           <button type="button" disabled={!selectedCount} onClick={() => onMarkSelected("target")} className="flex-1 rounded-md border border-purple-300 px-2 py-1 text-[11px] text-purple-700 hover:bg-purple-50 disabled:opacity-40">{tr("Куда ← выделенные")}</button>
         </div>
-        {!targets.length && sources.length > 0 && (
+        {onAreaPick && (
+          <button type="button" onClick={onAreaPick} aria-pressed={areaPick}
+            className={`flex w-full items-center justify-center gap-1.5 rounded-md border px-2 py-1 text-[11px] ${areaPick ? "border-purple-600 bg-purple-600 text-white" : "border-dashed border-purple-400 text-purple-700 hover:bg-purple-50"}`}
+            title={tr("Обведите на листе область, куда раскладывать: левой кнопкой — прямоугольник, с нажатой правой — лассо")}>
+            <SquareDashed className="h-3.5 w-3.5" />
+            {areaPick ? tr("Обведите область: ЛКМ — прямоугольник, ПКМ — лассо (Esc — отмена)") : tr("Куда ← обвести область")}
+          </button>
+        )}
+        {!targets.length && area && (
+          <p className="flex items-center gap-1 rounded-md bg-purple-50 px-2 py-1 text-[11px] text-purple-800">
+            <span className="flex-1">{tr("Куда: обведённая область (свободное место в ней)")}</span>
+            <button type="button" onClick={onAreaClear} className="rounded p-0.5 text-purple-500 hover:bg-purple-100" aria-label={tr("Убрать область")} title={tr("Убрать область")}><X className="h-3.5 w-3.5" /></button>
+          </p>
+        )}
+        {!targets.length && !area && sources.length > 0 && (
           <p className="rounded-md bg-purple-50 px-2 py-1 text-[11px] text-purple-800">{tr("Куда: свободное место рабочей плоскости")}</p>
         )}
         <div className="flex justify-end gap-1.5 px-2 text-[10px] text-zinc-400">
@@ -127,7 +141,7 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
         {(() => {
           const blocked = busy || !sources.length;
           const label = !sources.length ? tr("Отметьте, что раскладывать") : null;
-          const where = targets.length ? String(targets.length) : tr("рабочая плоскость");
+          const where = targets.length ? String(targets.length) : area ? tr("область") : tr("рабочая плоскость");
           if (!session) {
             return (
               <Button className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("continue")}>

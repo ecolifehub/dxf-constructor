@@ -10,7 +10,7 @@ import { Wrench, Trash2, Scissors, Undo2, Redo2, Copy, Group, Ungroup } from "lu
 import HoleSettings from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
 import { collectFiles } from "@/lib/fileOut";
-import { getPreviewData, generateHoles, holeParams, baseHoles, holeEditsKey } from "@/lib/dxfHoles";
+import { getPreviewData, generateHoles, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts } from "@/lib/dxfHoles";
 import SplitLineButtons from "./SplitLineButtons";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap, cutLinesKey } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
@@ -78,7 +78,7 @@ const SIDE_LABELS = {
   top: tr("Сверху"), bottom: tr("Снизу"),
 };
 
-export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null }) {
+export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null, detachRef = null, onDetachAvail = null }) {
   // toolsSlot: { split, joint, holes } — узлы окон панели инструментов.
   const slots = toolsSlot || {};
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
@@ -95,6 +95,15 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
 
   // transient UI state (not persisted per figure)
   const [selectedPieces, setSelectedPieces] = useState([]);
+  // Выделенное отверстие (номер): подсветка, перетаскивание и поворот мышью.
+  const [selHole, setSelHole] = useState(null);
+  useEffect(() => { setSelHole(null); }, [figureId]);
+  useEffect(() => {
+    if (selHole == null) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setSelHole(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selHole]);
   const [selectedLineId, setSelectedLineId] = useState(null);
   const [pieceTransforms, setPieceTransforms] = useState(() => es.pieceTransforms || []);
   const [orthoMode, setOrthoMode] = useState(false);
@@ -297,14 +306,12 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   const piecesPreview = useMemo(() => {
     if (!piecesBase.length) return [];
     const hArr = generateHoles(data, params);
-    const optimizeOpts = es.optimizeHoles
-      ? { enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset, holeDiameter: Number(diameter) || 0 }
-      : null;
+    const optimizeOpts = cutHoleOpts(es);
     const built = buildSplitPieces(data, segments, hArr, Number(gap) || 0, {
       enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkip,
     }, optimizeOpts);
     return built || [];
-  }, [piecesBase, data, segments, gap, params, diameter, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset]);
+  }, [piecesBase, data, segments, gap, params, diameter, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, es.optDiameter, es.optHoleShape, es.holeShape]);
 
   // Тот же набор деталей (поменялись только соединения, отверстия…) —
   // выделение остаётся; новые линии реза — выделяются все детали.
@@ -525,6 +532,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
 
   useEffect(() => {
     const holesArr = generateHoles(data, params);
+    const selH = selHole != null && selHole < holesArr.length ? selHole : null;
     const linesArr = (split && splittable && cutLines.length) ? cutLines.map(cutLineForSplit) : [];
     const piecesArr = (split && splittable && cutLines.length) ? transformedPieces : [];
     const selLine = cutLines.find((l) => l.id === selectedLineId);
@@ -539,8 +547,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       hiddenPieces: es.hiddenPieces || [],
       selectedPieceAngle: interactionMode !== "select" ? selectedPieceAngle : null,
       orthoMode,
+      selectedHole: selH,
     });
-  }, [params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
+  }, [selHole, params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
 
   const togglePiece = (i) => {
     setSelectedPieces((prev) =>
@@ -685,12 +694,18 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   // часть листа выгружается галочкой «Только выделенное» или после
   // «Детали — отдельными фигурами».
   const allPieceIdx = useMemo(() => transformedPieces.map((_, i) => i), [transformedPieces]);
+  // Разделённая фигура — как группа: «Разгруппировать» делает детали отдельными фигурами.
+  const detachList = () => transformedPieces.filter((_, i) => !(i < piecesPreview.length && (es.hiddenPieces || []).includes(i)));
+  if (detachRef) detachRef.current = transformedPieces.length > 1 && onDetachPieces ? () => onDetachPieces(detachList()) : null;
+  const detachAvail = transformedPieces.length > 1 && !!onDetachPieces;
+  useEffect(() => { onDetachAvail?.(detachAvail); }, [detachAvail]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { onDetachAvail?.(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const exportSplitOpts = useMemo(() => {
     const splitGap = Number(gap) > 0 ? Number(gap) : 20;
     return (split && splittable && cutLines.length)
-      ? { cutLines: segments, gap: splitGap, selectedIndices: allPieceIdx, pieceTransforms, hiddenPieces: es.hiddenPieces || [], useLayout: useLayoutForExport, copies: pieceTransforms.slice(piecesPreview.length).filter((t) => t && t.copyOf != null), jointOpts: { enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkip }, optimizeOpts: es.optimizeHoles ? { enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset, holeDiameter: Number(diameter) || 0 } : null }
+      ? { cutLines: segments, gap: splitGap, selectedIndices: allPieceIdx, pieceTransforms, hiddenPieces: es.hiddenPieces || [], useLayout: useLayoutForExport, copies: pieceTransforms.slice(piecesPreview.length).filter((t) => t && t.copyOf != null), jointOpts: { enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkip }, optimizeOpts: cutHoleOpts(es) }
       : null;
-  }, [split, splittable, cutLines, gap, allPieceIdx, segments, pieceTransforms, useLayoutForExport, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, diameter]);
+  }, [split, splittable, cutLines, gap, allPieceIdx, segments, pieceTransforms, useLayoutForExport, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, es.optDiameter, es.optHoleShape, es.holeShape, diameter]);
   const handleExport = (format = "dxf", onlySelected = false) => onExport(exportHoles, exportSplitOpts, format, onlySelected);
 
   useEffect(() => {
@@ -748,23 +763,47 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       const shown = generateHoles(data, params);
       const base = baseHoles(data, params);
       if (!shown.length || shown.length !== base.length) return null;
+      const key = holeEditsKey(params);
+      // Поворот выделенного квадрата/шестигранника — за синюю точку рядом с ним.
+      const sh = selHole != null ? shown[selHole] : null;
+      if (sh && sh.shape) {
+        const hp = holeHandlePos(sh);
+        if (Math.hypot(hp.x - mmX, hp.y - mmY) <= Math.max(pickMm * 1.5, sh.r * 0.4)) {
+          interactionRef.current.holeDrag = { index: selHole, base, key, rotate: true };
+          return "drag-hole";
+        }
+      }
       let best = -1, bd = Infinity;
       shown.forEach((h, i) => { const d = Math.hypot(h.cx - mmX, h.cy - mmY); if (d < bd) { bd = d; best = i; } });
-      const tolMm = Math.max((shown[best]?.r || 0) * 1.2, pickMm || Math.max(geomW, geomH) * 0.006);
-      if (best < 0 || bd > tolMm) return null;
+      const tolMm = Math.max((shown[best]?.r || 0) * ((shown[best]?.shape ? 1.3 : 1) * 1.2), pickMm || Math.max(geomW, geomH) * 0.006);
+      if (best < 0 || bd > tolMm) { if (selHole != null) setSelHole(null); return null; }
       const h = shown[best];
-      interactionRef.current.holeDrag = { index: best, base, grab: { x: mmX - h.cx, y: mmY - h.cy }, key: holeEditsKey(params) };
+      setSelHole(best);
+      interactionRef.current.holeDrag = { index: best, base, grab: { x: mmX - h.cx, y: mmY - h.cy }, key };
       return "drag-hole";
     };
-    interactionRef.current.onHoleDrag = (mmX, mmY) => {
+    interactionRef.current.onHoleDrag = (mmX, mmY, shiftKey = false) => {
       const hd = interactionRef.current.holeDrag;
       if (!hd) return;
       const b = hd.base[hd.index];
       const cur = es.holeEdits;
-      const prev = cur && cur.key === hd.key && cur.count === hd.base.length ? cur.moves || {} : {};
+      const same = cur && cur.key === hd.key && cur.count === hd.base.length;
+      const moves = same ? { ...(cur.moves || {}) } : {};
+      const rots = same ? { ...(cur.rots || {}) } : {};
       const r2 = (v) => Math.round(v * 100) / 100;
-      const moves = { ...prev, [hd.index]: { dx: r2(mmX - hd.grab.x - b.cx), dy: r2(mmY - hd.grab.y - b.cy) } };
-      set({ holeEdits: { key: hd.key, count: hd.base.length, moves } });
+      if (hd.rotate) {
+        const m = moves[hd.index] || { dx: 0, dy: 0 };
+        const c = { x: b.cx + m.dx, y: b.cy + m.dy };
+        let deg = (Math.atan2(mmY - c.y, mmX - c.x) * 180) / Math.PI;
+        deg = shiftKey ? Math.round(deg / 15) * 15 : Math.round(deg);
+        // Точка-ручка стоит по направлению стороны: угол ручки = угол отверстия.
+        const rel = deg - (b.angle || 0);
+        rots[hd.index] = Math.round((((rel % 360) + 540) % 360 - 180) * 100) / 100;
+        if (!rots[hd.index]) delete rots[hd.index];
+      } else {
+        moves[hd.index] = { dx: r2(mmX - hd.grab.x - b.cx), dy: r2(mmY - hd.grab.y - b.cy) };
+      }
+      set({ holeEdits: { key: hd.key, count: hd.base.length, moves, rots } });
     };
     interactionRef.current.onModelDown = (mmX, mmY, ctrlKey) => {
       interactionRef.current.draggingLineId = null;
@@ -1127,7 +1166,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 type="button"
                 size="sm"
                 className="w-full gap-1.5"
-                onClick={() => onDetachPieces(transformedPieces.filter((_, i) => !(i < piecesPreview.length && (es.hiddenPieces || []).includes(i))))}
+                onClick={() => onDetachPieces(detachList())}
                 title={tr("Каждая деталь (с шип-пазом и отверстиями) станет отдельной фигурой на своём месте: её можно двигать, выделять и экспортировать отдельно. Отменить — Ctrl+Z.")}
               >
                 <Scissors className="h-3.5 w-3.5" />

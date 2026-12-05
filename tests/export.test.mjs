@@ -138,6 +138,24 @@ test('çox fiqurda hər fiqurun öz deşikləri çıxır', () => {
   assert.ok(entityCount(buildDxfMulti(figures, [], 0), 'CIRCLE') > 0);
 });
 
+test('deşiyin tipi: kvadrat və altıbucaqlı DXF-də qapalı POLYLINE, dairə — CIRCLE', () => {
+  const square = [{ x: -100, y: -100 }, { x: 100, y: -100 }, { x: 100, y: 100 }, { x: -100, y: 100 }];
+  const es = (holeShape) => ({ addHoles: true, edgeOffset: 10, step: 50, diameter: 6, holeShape });
+  const dxf = (shape) => buildDxfMulti([{ data: custom(square), transform: {}, exportState: es(shape) }], [], -1);
+  const nCircle = entityCount(dxf('circle'), 'CIRCLE');
+  assert.ok(nCircle > 0);
+  for (const [shape, verts] of [['square', 4], ['hex', 6]]) {
+    const text = dxf(shape);
+    assert.equal(entityCount(text, 'CIRCLE'), 0, shape);
+    // Xarici kontur + hər deşik bir POLYLINE.
+    assert.equal(entityCount(text, 'POLYLINE'), 1 + nCircle, shape);
+    assert.equal(entityCount(text, 'VERTEX'), 4 + verts * nCircle, shape);
+  }
+  // Kvadratın tərəfi = Ø: x koordinatları mərkəzdən ±3 mm.
+  const xs = values(dxf('square'), 10).filter((x) => Math.abs(x) < 95 && Math.abs(x) > 80);
+  assert.ok(xs.some((x) => Math.abs(Math.abs(x) - 87) < 1e-6 || Math.abs(Math.abs(x) - 93) < 1e-6), `xs ${xs.slice(0, 6)}`);
+});
+
 test('kəsiləndə qövs düz xəttə çevrilmir', () => {
   const outer = [{ x: -200, y: -100 }, { x: 200, y: -100, bulge: 0.4 }, { x: 200, y: 100 }, { x: -200, y: 100 }];
   const cut = { cutLines: [{ p1: { x: 0, y: -300 }, p2: { x: 0, y: 300 } }], gap: 0, pieceTransforms: [{}, {}] };

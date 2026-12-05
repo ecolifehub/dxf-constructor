@@ -30,7 +30,7 @@ function Field({ label, children }) {
   );
 }
 
-export default function MechanicalParameterForm({ data, onChange, figures, activeIndex, onSelectFigure, selectedFigureIds = [], onAddFigure, onAddShape, onOpenRibs, onDeleteFigure, onDuplicateFigure, customView, onViewAngleChange }) {
+export default function MechanicalParameterForm({ data, onChange, figures, activeIndex, onSelectFigure, selectedFigureIds = [], onAddFigure, onAddShape, onOpenRibs, onDeleteFigure, onDuplicateFigure, customView, onViewAngleChange , hideViewAngle = false}) {
   const set = (key, value) => onChange((prev) => ({ ...prev, [key]: value }));
 
   return (
@@ -83,10 +83,12 @@ export default function MechanicalParameterForm({ data, onChange, figures, activ
         {data.construction_type === 'custom' ? <CustomContourSummary data={data} onChange={onChange} /> : <DimensionsBlock data={data} set={set} />}
       </div>
 
-      <div className="ui-card">
-        <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-3">{tr("Форма и ракурс")}</div>
-        <ConstructionShapeEditor data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} />
-      </div>
+      {!(hideViewAngle && data.construction_type === "custom") && (
+        <div className="ui-card">
+          <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-3">{hideViewAngle ? tr("Форма") : tr("Форма и ракурс")}</div>
+          <ConstructionShapeEditor data={data} set={set} customView={customView} onViewAngleChange={onViewAngleChange} hideViewAngle={hideViewAngle} />
+        </div>
+      )}
     </div>
   );
 }

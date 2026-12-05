@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/lib/AuthContext";
@@ -20,6 +21,7 @@ import { insertAt, loadStashed, stashImages, takeStashed } from "@/lib/imageStas
 import { DXF_TEMPLATE_LIMIT, builtinDxfTemplates, readTemplateDxf, templateFigureData } from "@/lib/dxfTemplates";
 import { buildPltDraw, exportPlt, exportPltMulti, savePltFile } from "@/lib/exportPlt";
 import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } from "@/lib/exportDimensionsPdf";
+import { dimensionLabels } from "@/lib/measureLabels";
 import { collectFiles } from "@/lib/fileOut";
 import ExportMenu from "@/components/datasheet/ExportMenu";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
@@ -47,6 +49,7 @@ import { makeNoteId, validNotes } from "@/lib/sheetNotes";
 import SheetNotes from "@/components/datasheet/SheetNotes";
 import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
 import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
+import { ViewAngleSelect } from "@/components/datasheet/ConstructionShapeEditor";
 import { readDefaultPlane } from "@/lib/planeSizes";
 import { BOOK_FILE_EXT, bookToFile, downloadText } from "@/lib/bookFile";
 import MoveCopyPanel from "@/components/datasheet/MoveCopyPanel";
@@ -95,11 +98,12 @@ import SettingsDialog from "@/components/datasheet/SettingsDialog";
 import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
-import { placeBeside, placeBox } from "@/lib/placement";
+import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
 import { packRibs } from "@/lib/ribForm";
-import { Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
-import { getPreviewData } from "@/lib/dxfHoles";
+import { getPreviewData, holeOutline, holeShapeOf } from "@/lib/dxfHoles";
+import { circleContour as holeCircleContour } from "@/lib/contourArcs";
 import { defaultThickness, figureThickness, rememberThickness } from "@/lib/thickness";
 
 const DEFAULT_DATA = {
@@ -114,6 +118,10 @@ const DEFAULT_DATA = {
   ellipse_rx_mm: 500, ellipse_ry_mm: 300,
   model: "", name: "",
 };
+
+// Фигура/шаблон/импорт открываются в модели; из «2D модель» режим не меняется
+// (иначе пропадает панель инструментов).
+const keep2d = (v) => (v === "all" ? "all" : "model");
 
 const EMPTY_DATA = {
   ...DEFAULT_DATA,
@@ -485,10 +493,21 @@ export default function DatasheetConstructor() {
   const aiOpenRef = useRef(null);
   const [toolbarPos, setToolbarPos] = useStoredState("dxf.drawToolbarPos", { x: 12, y: 12 },
     (v) => v && Number.isFinite(v.x) && Number.isFinite(v.y));
+  // Боковые панели можно скрыть (вкладки «‹ ›» у краёв листа); выбор запоминается.
+  const [leftHidden, setLeftHidden] = useStoredState("dxf.leftHidden", false, (v) => typeof v === "boolean");
+  const [rightHidden, setRightHidden] = useStoredState("dxf.rightHidden", false, (v) => typeof v === "boolean");
   const [leftWidth, setLeftWidth] = useStoredState("dxf.leftPanelWidth", null,
     (v) => v === null || (Number.isFinite(v) && v >= LEFT_MIN && v <= LEFT_MAX));
   // Измерения и включённые размеры — вспомогательные пометки режима рисования.
   const [measurements, setMeasurements] = useState([]);
+  // Ctrl+Z отменяет последнее действие: размер (линейка) или правку рисунка/модели —
+  // что было позже (время последнего размера и последней правки).
+  // История размеров для Ctrl+Z: { at, prev } — список до каждой правки.
+  const measureAtRef = useRef([]);
+  const measurementsRef = useRef([]);
+  measurementsRef.current = measurements;
+  const [selMeasureId, setSelMeasureId] = useState(null);
+  const lastEditAtRef = useRef(0);
   const [showDims, setShowDims] = useState(false);
   // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
   // Несколько картинок на листе; выделена одна — её правит панель справа внизу.
@@ -600,10 +619,12 @@ export default function DatasheetConstructor() {
 
   // Несколько выделенных фигур модели (id); пусто — выделена только активная.
   const [figSelIds, setFigSelIds] = useState([]);
+  // Сгруппированные фигуры (f.group) выделяются только вместе — пока группу не разгруппируют.
   const selectedFigureIndices = (() => {
-    const ids = figSelIds.filter((id) => figures.some((f) => f.id === id));
-    if (ids.length > 1) return figures.map((f, i) => (ids.includes(f.id) ? i : -1)).filter((i) => i >= 0);
-    return figures[activeIndex] ? [activeIndex] : [];
+    let ids = figSelIds.filter((id) => figures.some((f) => f.id === id));
+    if (ids.length <= 1) ids = figures[activeIndex] ? [figures[activeIndex].id] : [];
+    const groups = new Set(figures.filter((f) => f.group && ids.includes(f.id)).map((f) => f.group));
+    return figures.map((f, i) => (ids.includes(f.id) || (f.group && groups.has(f.group)) ? i : -1)).filter((i) => i >= 0);
   })();
   const selectedFigureIdList = selectedFigureIndices.map((i) => figures[i].id);
   // Для экспорта «Только выделенное»: модель — выделенные фигуры, рисунок — объекты.
@@ -634,7 +655,11 @@ export default function DatasheetConstructor() {
   };
   // Группировать / разгруппировать выделенные фигуры (Ctrl+G / Ctrl+Shift+G).
   const canGroup = selectedFigureIndices.length > 1 && !(new Set(selectedFigureIndices.map((i) => figures[i].group)).size === 1 && figures[selectedFigureIndices[0]].group);
-  const canUngroup = selectedFigureIndices.some((i) => figures[i]?.group);
+  // Разделённая фигура (детали деления) — тоже «группа»: разгруппировать = детали отдельными фигурами.
+  const detachRef = useRef(null);
+  const [detachAvail, setDetachAvail] = useState(false);
+  const splitUngroup = selectedFigureIndices.length === 1 && detachAvail && !!figures[activeIndex]?.exportState?.split;
+  const canUngroup = splitUngroup || selectedFigureIndices.some((i) => figures[i]?.group);
   const groupSelected = () => {
     if (selectedFigureIndices.length < 2) return;
     const g = `g${Date.now().toString(36)}`;
@@ -643,6 +668,7 @@ export default function DatasheetConstructor() {
     notify(tr("Сгруппировано фигур: {0}", ids.size), "success");
   };
   const ungroupSelected = () => {
+    if (splitUngroup && !selectedFigureIndices.some((i) => figures[i]?.group)) { detachRef.current?.(); return; }
     const ids = new Set(selectedFigureIdList);
     setFigures((prev) => prev.map((f) => {
       if (!ids.has(f.id) || !f.group) return f;
@@ -747,6 +773,9 @@ export default function DatasheetConstructor() {
         return { ...f, color: from?.color || null, transform: c.transform };
       },
     });
+    // Всё удалено («Очистить всё») — лист остаётся с пустой заготовкой:
+    // рабочая плоскость, её размер и вид не пропадают.
+    if (!res.figures.length) res.figures = [makeFigure(EMPTY_DATA)];
     linkSyncRef.current = { figures: res.figures, objects: res.objects };
     if (res.figures !== figures) {
       setFigures(res.figures);
@@ -958,6 +987,30 @@ export default function DatasheetConstructor() {
     });
     setActiveIndex(idx + 1);
   }, [workPlane]);
+
+  // Панель «Копировать» (2D модель): перенос выделенных фигур на ΔX/ΔY и копии с шагом.
+  const moveSelectedFigures = (dx, dy) => {
+    const ids = new Set(selectedFigureIdList);
+    setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } } : f)));
+  };
+  const copySelectedFigures = (dx, dy, count = 1) => {
+    const src = selectedFigureIndices.map((i) => figures[i]).filter((f) => f && !isEmptyFigures([f]));
+    if (!src.length) { notify(tr("Сначала выберите фигуру."), "info"); return; }
+    const made = [];
+    for (let k = 1; k <= count; k++) {
+      const regroup = new Map();
+      for (const f of restoreFigures(serializeFigures(src))) {
+        f.transform = { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx * k, offsetY: (Number(f.transform?.offsetY) || 0) + dy * k };
+        if (f.group) { if (!regroup.has(f.group)) regroup.set(f.group, `g${Date.now().toString(36)}${k}_${regroup.size}`); f.group = regroup.get(f.group); }
+        made.push(f);
+      }
+    }
+    setFigures((prev) => [...prev, ...made]);
+    setActiveIndex(figures.length + made.length - 1);
+    setFigSelIds(made.length > 1 ? made.map((f) => f.id) : []);
+    const off = made.filter((f) => figureOffPlane(f, workPlane)).length;
+    if (off) notify(tr("Копий за пределами листа: {0}.", off), "info");
+  };
 
   useEffect(() => {
     const handler = (e) => {
@@ -1273,7 +1326,7 @@ export default function DatasheetConstructor() {
           model: name,
           is_template: true,
           project: {
-            figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}) })),
+            figures: serializeFigures(figures),
             workPlane,
             activeIndex,
           },
@@ -1346,8 +1399,6 @@ export default function DatasheetConstructor() {
       const outside = figures.filter((f) => !figureOnPlane(f, workPlane));
       setFigures([...newFigures, ...outside]);
       setActiveIndex(0);
-      setViewResetVersion((v) => v + 1);
-      setCustomView(false);
     } catch (e) {
       setReverseError(e.message || tr("Не удалось создать негатив."));
     }
@@ -1355,6 +1406,16 @@ export default function DatasheetConstructor() {
 
   // «Заполнить» (модель и рисунок): панель с ролями «что» / «куда».
   const [nestOpen, setNestOpen] = useState(false);
+  // «Куда» — обведённая на листе область (мм плана) и режим её обводки.
+  const [nestArea, setNestArea] = useState(null);
+  const [nestAreaPick, setNestAreaPick] = useState(false);
+  useEffect(() => { if (!nestOpen) { setNestAreaPick(false); setNestArea(null); } }, [nestOpen]);
+  useEffect(() => {
+    if (!nestAreaPick) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setNestAreaPick(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [nestAreaPick]);
   // «Гибка (3D)»: окно с линиями гиба активной фигуры.
   const [bendOpen, setBendOpen] = useState(false);
   useEffect(() => { setBendOpen(false); }, [drawMode, currentSheetId]);
@@ -1383,13 +1444,31 @@ export default function DatasheetConstructor() {
       .sort((a, b) => b.area - a.area);
   })();
   const nestMarks = nestOpen ? nestMarksFor(nestItems, nestRoles) : [];
-  const setNestRole = (id, role) => setNestRoles((prev) => {
+  // Замок на каждой группе (угол её габарита) — группа выделяется и двигается целиком.
+  const lockMarks = (() => {
+    if (drawMode) return [];
+    const boxes = new Map();
+    for (const f of figures) {
+      if (!f.group) continue;
+      let pts = [];
+      try { pts = figureRegions(f).flatMap((r) => r.outer || []); } catch { pts = []; }
+      for (const p of pts) {
+        const b = boxes.get(f.group) || { maxX: -Infinity, maxY: -Infinity };
+        b.maxX = Math.max(b.maxX, p.x); b.maxY = Math.max(b.maxY, p.y);
+        boxes.set(f.group, b);
+      }
+    }
+    return [...boxes.values()].filter((b) => Number.isFinite(b.maxX)).map((b) => ({ x: b.maxX, y: b.maxY, kind: "lock" }));
+  })();
+  const viewMarks = lockMarks.length ? [...nestMarks, ...lockMarks] : nestMarks;
+  const setNestRole = (id, role) => { if (role === "target") setNestArea(null); setNestRoles((prev) => {
     const next = { ...prev };
     if (role) next[id] = role; else delete next[id];
     return next;
-  });
+  }); };
   const markNestSelected = (role) => {
     const ids = selectedFigureIdList;
+    if (role === "target") setNestArea(null);
     setNestRoles((prev) => {
       const next = { ...prev };
       for (const id of ids) if (nestItems.some((it) => it.id === id)) next[id] = role;
@@ -1466,7 +1545,7 @@ export default function DatasheetConstructor() {
   // и после раскладки (с задержкой — расчёт тяжёлый).
   const [nestCaps, setNestCaps] = useState({});
   const [nestCapsBusy, setNestCapsBusy] = useState(false);
-  const nestCapsKey = nestOpen ? JSON.stringify([nestRoles, nestCounts, nestGap, nestSession?.placedBy || null, figures.map((f) => [f.id, f.transform?.offsetX, f.transform?.offsetY, f.transform?.angle]), nestItems.map((it) => it.id), workPlane]) : "";
+  const nestCapsKey = nestOpen ? JSON.stringify([nestRoles, nestCounts, nestGap, nestSession?.placedBy || null, figures.map((f) => [f.id, f.transform?.offsetX, f.transform?.offsetY, f.transform?.angle]), nestItems.map((it) => it.id), workPlane, nestArea]) : "";
   useEffect(() => {
     if (!nestOpen) { setNestCaps({}); return undefined; }
     const ids = nestItems.filter((it) => nestRoles[it.id] !== "target").map((it) => it.id).slice(0, 10);
@@ -1480,7 +1559,7 @@ export default function DatasheetConstructor() {
           const n = evalNumber(v);
           if (Number(n) > 0) { const left = Math.floor(n) - (done[k] || 0); if (left > 0) counts[k] = left; }
         }
-        setNestCaps(nestCapacities(figures, nestRoles, counts, evalNumber(nestGap), ids, workPlane));
+        setNestCaps(nestCapacities(figures, nestRoles, counts, evalNumber(nestGap), ids, nestArea ? { ...workPlane, area: nestArea } : workPlane));
       } catch {
         setNestCaps({});
       } finally {
@@ -1513,9 +1592,9 @@ export default function DatasheetConstructor() {
         if (left > 0) counts[id] = left; else delete roles[id];
       }
       if (!Object.values(roles).includes("source")) throw new Error(tr("Заданное количество уже разложено — увеличьте его, добавьте модель или нажмите «Пересчитать всё заново»."));
-      const res = modelNestJob(base, roles, counts, evalNumber(nestGap), workPlane);
+      const res = modelNestJob(base, roles, counts, evalNumber(nestGap), nestArea ? { ...workPlane, area: nestArea } : workPlane);
       const total = res.results.length;
-      if (!total) throw new Error(Object.values(roles).includes("target") ? tr("Выбранные макеты не помещаются в доступную область основы.") : tr("Выбранные макеты не помещаются в свободное место рабочей плоскости."));
+      if (!total) throw new Error(Object.values(roles).includes("target") ? tr("Выбранные макеты не помещаются в доступную область основы.") : nestArea ? tr("Выбранные макеты не помещаются в обведённую область.") : tr("Выбранные макеты не помещаются в свободное место рабочей плоскости."));
       const group = `nest-${Date.now()}`;
       const copies = res.results.map(({ sourceId, targetId, transform }) => {
         const source = figures.find((f) => f.id === sourceId);
@@ -1576,11 +1655,41 @@ export default function DatasheetConstructor() {
   const [slotSplit, setSlotSplit] = useState(null);
   const [slotJoint, setSlotJoint] = useState(null);
   const [slotHoles, setSlotHoles] = useState(null);
-  useEffect(() => { if (drawMode) setFigPanel(null); }, [drawMode]);
+  useEffect(() => { setFigPanel((p) => (p === "copy" ? p : null)); }, [drawMode]);
+  // Окно открывается рядом с нажатой кнопкой (справа от панели инструментов,
+  // под кнопкой в шапке) и перетаскивается за заголовок.
+  const [figPanelPos, setFigPanelPos] = useState(null);
+  const lastBtnRef = useRef(null);
+  useEffect(() => {
+    const onDown = (e) => { const b = e.target?.closest?.("button"); if (b) lastBtnRef.current = b; };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, []);
+  const FIG_PANEL_W = 340;
+  const clampPanelPos = (x, y) => ({
+    x: Math.max(8, Math.min(window.innerWidth - FIG_PANEL_W - 8, x)),
+    y: Math.max(8, Math.min(window.innerHeight - 120, y)),
+  });
   const toggleFigPanel = (k) => {
     setNestOpen(false);
     setPropsOpen(false);
+    const btn = lastBtnRef.current;
+    if (figPanel !== k && btn?.isConnected) {
+      const r = btn.getBoundingClientRect();
+      const inHeader = !!btn.closest("header");
+      setFigPanelPos(clampPanelPos(inHeader ? r.left : (btn.closest("[data-draw-toolbar]")?.getBoundingClientRect().right ?? r.right) + 8, inHeader ? r.bottom + 6 : r.top - 6));
+    } else if (figPanel !== k) setFigPanelPos(null);
     setFigPanel((prev) => (prev === k ? null : k));
+  };
+  const startPanelDrag = (e) => {
+    if (e.button !== 0 || e.target.closest("button")) return;
+    const box = e.currentTarget.parentElement.getBoundingClientRect();
+    const dx = e.clientX - box.left, dy = e.clientY - box.top;
+    const move = (ev) => setFigPanelPos(clampPanelPos(ev.clientX - dx, ev.clientY - dy));
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    e.preventDefault();
   };
   const toolsSlots = drawMode ? null : { split: slotSplit, joint: slotJoint, holes: slotHoles };
   const cutToolsProps = (inline) => ({
@@ -1604,24 +1713,40 @@ export default function DatasheetConstructor() {
   const cutPanel = isMobile && cutPanelOpen && !drawMode ? (
     <CutToolsPanel {...cutToolsProps(false)}>{slotDivs(["split", "joint", "holes"])}</CutToolsPanel>
   ) : null;
-  const FIG_PANEL_TITLES = { split: "Разделить на части", joint: "Шип-паз", holes: "Отверстия", cut: "Инструменты и порядок резки", all: "Инструменты" };
-  const FIG_PANEL_ICONS = { split: Scissors, joint: Puzzle, holes: CircleDot, cut: Flame, all: Paintbrush };
-  const figPanelEl = !isMobile && figPanel && !drawMode ? (() => {
+  const FIG_PANEL_TITLES = { split: "Разделить на части", joint: "Шип-паз", holes: "Отверстия", cut: "Инструменты и порядок резки", all: "Инструменты", copy: "Копировать" };
+  const FIG_PANEL_ICONS = { split: Scissors, joint: Puzzle, holes: CircleDot, cut: Flame, all: Paintbrush, copy: Copy };
+  const figPanelEl = !isMobile && figPanel && (!drawMode || figPanel === "copy") ? (() => {
     const Icon = FIG_PANEL_ICONS[figPanel];
     const kinds = figPanel === "all" ? ["split", "joint", "holes"] : [figPanel];
-    return (
-      <div className="absolute right-3 top-3 z-30 flex max-h-[calc(100%-24px)] w-[340px] flex-col rounded-lg border border-zinc-200 bg-white text-xs shadow-xl" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
+    const pos = figPanelPos;
+    return createPortal(
+      <div
+        className={`${pos ? "fixed" : "fixed right-3 top-16"} z-40 flex w-[340px] flex-col rounded-lg border border-zinc-200 bg-white text-xs shadow-xl`}
+        style={pos ? { left: pos.x, top: pos.y, maxHeight: `calc(100vh - ${Math.round(pos.y) + 12}px)` } : { maxHeight: "calc(100vh - 80px)" }}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <div className="flex cursor-move select-none items-center gap-2 border-b border-zinc-100 px-3 py-2" onPointerDown={startPanelDrag} onDoubleClick={() => setFigPanelPos(null)} title={tr("Перетащите окно за заголовок")}>
           <Icon className="h-4 w-4" />
           <span className="flex-1 font-semibold">{tr(FIG_PANEL_TITLES[figPanel])}</span>
           <button type="button" onClick={() => setFigPanel(null)} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Закрыть")}><X className="h-4 w-4" /></button>
         </div>
         <div className="space-y-3 overflow-auto px-3 py-2">
+          {figPanel === "copy" ? (drawMode ? (
+            drawSelectedIds.length
+              ? <MoveCopyPanel count={drawSelectedIds.length} onMove={(dx, dy) => moveDrawObjects(drawSelectedIds, dx, dy)} onCopy={(dx, dy, k) => copyDrawObjects(drawSelectedIds, dx, dy, k)} />
+              : <p className="text-[11px] text-zinc-500">{tr("Выделите объекты на листе.")}</p>
+          ) : (
+            selectedFigureIndices.some((i) => figures[i] && !isEmptyFigures([figures[i]]))
+              ? <MoveCopyPanel count={selectedFigureIndices.length} onMove={moveSelectedFigures} onCopy={copySelectedFigures} hint={tr("Правый щелчок → «Копировать» / «Вставить» — копия встаёт рядом с местом щелчка, на свободное место листа.")} />
+              : <p className="text-[11px] text-zinc-500">{tr("Выделите фигуру на листе.")}</p>
+          )) : (<>
           {!figures[activeIndex] && <p className="text-[11px] text-zinc-500">{tr("Выделите фигуру на листе.")}</p>}
           {slotDivs(kinds)}
           {(figPanel === "cut" || figPanel === "all") && <CutToolsPanel {...cutToolsProps(true)} />}
+          </>)}
         </div>
-      </div>
+      </div>,
+      document.body,
     );
   })() : null;
 
@@ -1638,6 +1763,9 @@ export default function DatasheetConstructor() {
       bridgeItems={nestBridgeItems} onBridgeItem={(id, on) => setNestBridgeItems((prev) => ({ ...prev, [id]: on }))}
       busy={nestBusy} error={nestError} onRun={runNest} session={nestSession}
       caps={nestCaps} capsBusy={nestCapsBusy} onClose={() => setNestOpen(false)}
+      area={nestArea} areaPick={nestAreaPick}
+      onAreaPick={() => setNestAreaPick((v) => !v)}
+      onAreaClear={() => setNestArea(null)}
     />
   ) : null;
   // Заполнение — только в модели (DXF); в «Рисовании» кнопки нет.
@@ -1702,7 +1830,7 @@ export default function DatasheetConstructor() {
       openAsDrawing(t);
       return;
     }
-    setViewMode("model");
+    setViewMode(keep2d);
     setViewResetVersion((v) => v + 1);
     setCustomView(false);
   }, [updateActiveData, drawMode, openAsDrawing, figures, activeIndex, workPlane, updateTransform]);
@@ -1730,7 +1858,7 @@ export default function DatasheetConstructor() {
       return [...prev, figure];
     });
     if (expandPlane) setWorkPlane((prev) => ({ width: Math.max(prev.width, Math.ceil(result.width)), height: Math.max(prev.height, Math.ceil(result.height)) }));
-    setViewMode('model');
+    setViewMode(keep2d);
     setViewResetVersion((v) => v + 1);
     setCustomView(false);
     setReverseError('');
@@ -1797,12 +1925,8 @@ export default function DatasheetConstructor() {
       const src = clip.kind === "objects" ? clip.objects : figuresToObjects(restoreFigures(clip.figures));
       if (!src.length) return;
       const box = src.map(objectBounds).reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), maxX: Math.max(a.maxX, b.maxX), minY: Math.min(a.minY, b.minY), maxY: Math.max(a.maxY, b.maxY) }));
-      let dx = 0, dy = 0;
-      if (at) { dx = at.x - (box.minX + box.maxX) / 2; dy = at.y - (box.minY + box.maxY) / 2; }
-      else {
-        const spot = placeBox(drawObjects.filter((o) => !o.hidden).map(objectBounds), box, workPlane);
-        dx = spot.offsetX; dy = spot.offsetY;
-      }
+      // Рядом с точкой щелчка (Ctrl+V — рядом с оригиналом), на листе и не поверх других.
+      const { dx, dy } = placeNear(drawObjects.filter((o) => !o.hidden).map(objectBounds), box, workPlane, at);
       const made = copyObjectsWithStep(src, src.map((o) => o.id), dx, dy, 1);
       setDrawObjects((prev) => [...prev, ...made]);
       setDrawSelectedIds(made.map((o) => o.id));
@@ -1814,17 +1938,16 @@ export default function DatasheetConstructor() {
       : drawingToFigures(clip.objects, { baseData: DEFAULT_DATA, makeFigure }).figures;
     if (!list.length) { notify(tr("В буфере нет замкнутых контуров — в модель вставить нечего."), "info"); return; }
     const keep = isEmptyFigures(figures) ? [] : figures;
-    let placed = [];
-    if (at) {
-      const cx = list.reduce((s0, f) => s0 + (Number(f.transform?.offsetX) || 0), 0) / list.length;
-      const cy = list.reduce((s0, f) => s0 + (Number(f.transform?.offsetY) || 0), 0) / list.length;
-      placed = list.map((f) => ({ ...f, transform: { ...f.transform, offsetX: Math.round((Number(f.transform?.offsetX) || 0) + at.x - cx), offsetY: Math.round((Number(f.transform?.offsetY) || 0) + at.y - cy) } }));
-    } else {
-      for (const f of list) {
-        const t = placeBeside([...keep, ...placed], { ...f, transform: { offsetX: 0, offsetY: 0, angle: f.transform?.angle || 0 } }, workPlane);
-        placed.push({ ...f, transform: { ...f.transform, ...t } });
-      }
-    }
+    // Вставка целиком, без изменений: рядом с точкой щелчка (Ctrl+V — рядом
+    // с оригиналом), на листе и не поверх других фигур.
+    const own = unionBounds(list.map(figureBounds));
+    const { dx, dy } = placeNear(keep.map(figureBounds).filter(Boolean), own, workPlane, at);
+    const regroup = new Map();
+    const placed = list.map((f) => {
+      const nf = { ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } };
+      if (f.group) { if (!regroup.has(f.group)) regroup.set(f.group, `g${Date.now().toString(36)}${regroup.size}`); nf.group = regroup.get(f.group); }
+      return nf;
+    });
     setFigures([...keep, ...placed]);
     setActiveIndex(keep.length + placed.length - 1);
     setFigSelIds(placed.length > 1 ? placed.map((f) => f.id) : []);
@@ -2037,7 +2160,7 @@ export default function DatasheetConstructor() {
 
   // Всё открытое: текущий лист — живыми данными, остальные — снимками.
   const workspaceSnapshot = () => ({
-    figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}) })),
+    figures: serializeFigures(figures),
     activeIndex, workPlane, viewMode, drawObjects: rawDrawObjects, projectTemplateId,
     drawSynced: rawDrawObjects.length > 0 && rawDrawObjects === drawSourceRef.current.objects,
     books,
@@ -2147,10 +2270,6 @@ export default function DatasheetConstructor() {
       setDrawSelectedIds([]);
       setDrawSelectedVertex(null);
     }
-    if (!next.drawChanged || next.figures !== figures) {
-      setViewResetVersion((v) => v + 1);
-      setCustomView(false);
-    }
     setAiEffects(next.effects);
     return snapshot;
   };
@@ -2161,7 +2280,6 @@ export default function DatasheetConstructor() {
     setWorkPlane(snapshot.workPlane);
     setViewMode(snapshot.viewMode);
     if (snapshot.drawObjects) setDrawObjects(snapshot.drawObjects);
-    setViewResetVersion((v) => v + 1);
   };
 
   const handleDuplicate = async (t) => {
@@ -2249,6 +2367,25 @@ export default function DatasheetConstructor() {
   // Экспорт текущего листа. format — строка («dxf», «plt», «both»; PDF всегда,
   // как раньше — для AI) или набор форматов из меню { dxf, plt, pdf, xlsx }.
   const drawSelection = { count: drawSelectedIds.length, total: drawObjects.filter((o) => !o.hidden).length, explicit: true };
+  // Размеры в PDF — «как на экране»: снятые измерения и включённые подписи
+  // (координаты плана). Для одной фигуры — в её собственные координаты.
+  const pdfMeasureOpts = useCallback((fig = null) => {
+    let list = measurements.map((m) => ({ p1: m.p1, p2: m.p2 }));
+    let labels = showDims && (drawMode || linked) ? dimensionLabels(drawObjects, 3) : [];
+    if (fig) {
+      const t = fig.transform || {};
+      const a = (-(Number(t.angle) || 0) * Math.PI) / 180;
+      const c = Math.cos(a), sn = Math.sin(a);
+      const inv = (p) => {
+        const x = p.x - (Number(t.offsetX) || 0), y = p.y - (Number(t.offsetY) || 0);
+        return { x: x * c - y * sn, y: x * sn + y * c };
+      };
+      list = list.map((m) => ({ p1: inv(m.p1), p2: inv(m.p2) }));
+      labels = labels.map((l) => ({ ...l, ...inv(l) }));
+    }
+    return { measurements: list, dimLabels: labels };
+  }, [measurements, showDims, drawMode, linked, drawObjects]);
+
   const handleConfirmExport = async (holes, splitOpts, format = "dxf", onlySelected = false) => {
     try {
       const baseName = `datasheet_${data.model || "export"}`;
@@ -2269,13 +2406,13 @@ export default function DatasheetConstructor() {
         const ai = sel.indexOf(activeFigure);
         if (want.dxf) exportDxfMulti(sel, `${baseName}.dxf`, holes, ai);
         if (want.plt) exportPltMulti(sel, `${baseName}.plt`, holes, ai, pltOpts);
-        if (want.pdf) await exportDimensionsPdfMulti(sel, holes, ai, `${baseName}.pdf`, { notes });
+        if (want.pdf) await exportDimensionsPdfMulti(sel, holes, ai, `${baseName}.pdf`, { notes, ...pdfMeasureOpts() });
       } else {
         // Цвет фигуры — в DXF/PLT своим слоем и цветом.
         const colored = activeFigure?.color ? { ...(splitOpts || {}), color: activeFigure.color } : splitOpts;
         if (want.dxf) exportDxf(data, `${baseName}.dxf`, holes, colored);
         if (want.plt) exportPlt(data, `${baseName}.plt`, holes, colored, pltOpts);
-        if (want.pdf) await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color, { notes });
+        if (want.pdf) await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color, { notes, ...pdfMeasureOpts(activeFigure) });
       }
       if (want.xlsx) await exportSheetsXlsx(false, baseName);
     } catch (e) {
@@ -2428,7 +2565,7 @@ export default function DatasheetConstructor() {
       openAsDrawing(next);
       return;
     }
-    setViewMode("model");
+    setViewMode(keep2d);
     setViewResetVersion((v) => v + 1);
     setCustomView(false);
   }, [data, setData, drawMode, openAsDrawing]);
@@ -2490,11 +2627,11 @@ export default function DatasheetConstructor() {
 
   const exportDrawPdf = useCallback(async (objs = drawObjects) => {
     try {
-      await exportDrawObjectsPdf(objs, `datasheet_${data.model || "draw"}.pdf`, { notes });
+      await exportDrawObjectsPdf(objs, `datasheet_${data.model || "draw"}.pdf`, { notes, ...pdfMeasureOpts() });
     } catch (e) {
       notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
     }
-  }, [drawObjects, data.model, notes]);
+  }, [drawObjects, data.model, notes, pdfMeasureOpts]);
   const handleDrawExport = async ({ scope, formats, onlySelected }) => {
     if (scope === "book") { await handleExportBook(formats); return; }
     const objs = onlySelected && drawSelectedIds.length ? drawObjects.filter((o) => drawSelectedIds.includes(o.id)) : drawObjects;
@@ -2630,7 +2767,22 @@ export default function DatasheetConstructor() {
         });
       }
       if (rebuild) {
-        const objects = figuresToObjects(figures);
+        // Отверстия фигур переходят в рисунок отдельными объектами (круг —
+        // окружностью, квадрат/шестигранник — контуром): их можно выделять,
+        // двигать и поворачивать, как любой объект.
+        const holeObjs = figures.flatMap((f) => {
+          const es = f.exportState || {};
+          if (es.split && (es.cutLines || []).length) return [];
+          let hs = [];
+          try { hs = computeFigureExport(f.data, es).holes || []; } catch { hs = []; }
+          const t = f.transform || {};
+          const a = ((Number(t.angle) || 0) * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
+          const tp = (p) => ({ ...p, x: p.x * c - p.y * sn + (Number(t.offsetX) || 0), y: p.x * sn + p.y * c + (Number(t.offsetY) || 0) });
+          return hs.filter((h) => h.r > 0).map((h) => makeDrawObject(
+            (holeShapeOf(h.shape) === "circle" ? holeCircleContour(h.cx, h.cy, h.r) : holeOutline(h)).map(tp),
+            { closed: true, color: f.color || null }));
+        });
+        const objects = [...figuresToObjects(figures), ...holeObjs];
         drawSourceRef.current = { figures, objects };
         setDrawObjects(objects);
         setMeasurements([]);
@@ -2653,6 +2805,7 @@ export default function DatasheetConstructor() {
     if (h.skip) {
       h.skip = false;
     } else if (h.last && h.last !== drawObjects) {
+      lastEditAtRef.current = Date.now();
       h.past.push(h.last);
       if (h.past.length > 100) h.past.shift();
       h.future = [];
@@ -2696,6 +2849,7 @@ export default function DatasheetConstructor() {
     if (h.skip) {
       h.skip = false;
     } else if (changed) {
+      lastEditAtRef.current = now;
       if (now - h.at > 700) {
         h.past.push(h.last);
         if (h.past.length > 100) h.past.shift();
@@ -2739,9 +2893,18 @@ export default function DatasheetConstructor() {
   // затем — изменения макетов.
   const [dxfHistory, setDxfHistory] = useState({ canUndo: false, canRedo: false });
   const dxfMode = !drawMode && viewMode !== "model";
-  const undoAny = drawMode ? undoDraw : () => { if (!(dxfMode && interactionRef.current.undo?.())) undoModel(); };
+  const undoEdit = drawMode ? undoDraw : () => { if (!(dxfMode && interactionRef.current.undo?.())) undoModel(); };
+  const undoAny = () => {
+    const ma = measureAtRef.current;
+    if (ma.length && ma[ma.length - 1].at >= lastEditAtRef.current) {
+      setMeasurements(ma.pop().prev);
+      setSelMeasureId(null);
+      return;
+    }
+    undoEdit();
+  };
   const redoAny = drawMode ? redoDraw : () => { if (!(dxfMode && interactionRef.current.redo?.())) redoModel(); };
-  const canUndoAny = drawMode ? canUndoDraw : canUndoModel || (dxfMode && dxfHistory.canUndo);
+  const canUndoAny = measureAtRef.current.length > 0 || (drawMode ? canUndoDraw : canUndoModel || (dxfMode && dxfHistory.canUndo));
   const canRedoAny = drawMode ? canRedoDraw : canRedoModel || (dxfMode && dxfHistory.canRedo);
 
   // ---- Вкладки и книги ----
@@ -2752,7 +2915,7 @@ export default function DatasheetConstructor() {
   });
   const emptySnap = () => ({
     // Новый лист — с размером плоскости по умолчанию (галочка в списке размеров).
-    figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane: readDefaultPlane(), viewMode: "model", drawObjects: [],
+    figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane: readDefaultPlane(), viewMode: viewMode === "all" ? "all" : "model", drawObjects: [],
     drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImages: [], notes: [],
   });
   const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !(snap.bgImages || []).length && !(snap.notes || []).length);
@@ -2771,6 +2934,8 @@ export default function DatasheetConstructor() {
     setRawDrawObjects(x.drawObjects);
     setProjectTemplateId(x.projectTemplateId ?? null);
     setMeasurements(x.measurements || []);
+    measureAtRef.current = [];
+    setSelMeasureId(null);
     setBgImages(x.bgImages || []);
     setNotes(x.notes || []);
     setFigSelIds([]);
@@ -3156,11 +3321,32 @@ export default function DatasheetConstructor() {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [undoAny, redoAny]);
+  // Esc — выйти из инструмента (назад к «Выделить»). Незаконченную фигуру
+  // первым нажатием сбрасывает сам холст (он гасит событие).
+  const escToolRef = useRef(null);
+  escToolRef.current = () => {
+    if (drawMode) { if (drawTool && drawTool !== "select") { setDrawTool("select"); setDrawSelectedVertex(null); return true; } return false; }
+    if (dxfDrawTool) { setDxfDrawTool(null); return true; }
+    if (linked && drawTool && drawTool !== "select") { setDrawTool("select"); setDrawSelectedVertex(null); return true; }
+    return false;
+  };
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      escToolRef.current?.();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Повторное нажатие на ту же пиктограмму выключает инструмент.
   // Активен всегда один инструмент: выбор нового выключает предыдущий
   // (панель «Разделить на части» — тоже инструмент).
   const handleSelectTool = (tool) => {
+    if (tool === "measure" && drawTool === "measure") clearMeasurements();
     setDrawTool((prev) => (prev === tool ? null : tool));
     setDrawSelectedVertex(null);
   };
@@ -3170,15 +3356,42 @@ export default function DatasheetConstructor() {
     setDrawOffsetScope(scope);
   }, []);
 
-  const addMeasurement = useCallback((p1, p2) => {
-    setMeasurements((prev) => [...prev, { id: `m${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, p1, p2 }]);
+  const setMeasuresUndoable = useCallback((next) => {
+    measureAtRef.current.push({ at: Date.now(), prev: measurementsRef.current });
+    setMeasurements(next);
   }, []);
+
+  const addMeasurement = useCallback((p1, p2) => {
+    setMeasuresUndoable([...measurementsRef.current, { id: `m${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, p1, p2 }]);
+  }, [setMeasuresUndoable]);
 
   const deleteMeasurement = useCallback((id) => {
-    setMeasurements((prev) => prev.filter((m) => m.id !== id));
-  }, []);
+    if (!measurementsRef.current.some((m) => m.id === id)) return;
+    setMeasuresUndoable(measurementsRef.current.filter((m) => m.id !== id));
+    setSelMeasureId(null);
+  }, [setMeasuresUndoable]);
 
-  const clearMeasurements = useCallback(() => setMeasurements([]), []);
+  // Все размеры снимаются кнопкой «Очистить все» и повторным нажатием на
+  // инструмент «Измерить»; Ctrl+Z возвращает их.
+  const clearMeasurements = useCallback(() => {
+    if (measurementsRef.current.length) setMeasuresUndoable([]);
+    setSelMeasureId(null);
+  }, [setMeasuresUndoable]);
+
+  // Выбранный размер удаляется клавишей Delete (раньше удаления объектов).
+  useEffect(() => {
+    if (!selMeasureId) return;
+    const handler = (e) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      deleteMeasurement(selMeasureId);
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
+  }, [selMeasureId, deleteMeasurement]);
 
   // «Обрезать» (CAD Trim): клик удаляет участок линии или дуги между ближайшими
   // точками пересечения с другими объектами.
@@ -3542,6 +3755,13 @@ export default function DatasheetConstructor() {
                 onProps={() => { setNestOpen(false); setCutPanelOpen(false); setFigPanel(null); setPropsOpen((v) => !v); }}
                 onAddShape={drawMode ? addShapeDraw : addShapeFigure}
                 figurePanel={drawMode ? null : figPanel}
+                copyActive={figPanel === "copy"}
+                groupState={canGroup ? "group" : canUngroup ? "ungroup" : null}
+                onReverse={drawMode ? undefined : handleReverseAction}
+                figColor={activeFigure?.color ?? null}
+                onFigColor={drawMode ? undefined : colorSelectedFigures}
+                onGroupToggle={drawMode ? undefined : () => (canGroup ? groupSelected() : canUngroup ? ungroupSelected() : null)}
+                onCopyPanel={isMobile ? undefined : () => toggleFigPanel("copy")}
                 onFigurePanel={drawMode ? undefined : (k) => (isMobile ? (setNestOpen(false), setPropsOpen(false), setCutPanelOpen(true)) : toggleFigPanel(k))}
                 onClear={clearDrawObjects}
                 onDeleteObject={deleteSelectedObjects}
@@ -3564,7 +3784,7 @@ export default function DatasheetConstructor() {
                 onUnion={handleUnionObjects}
                 onRemoveOverlaps={handleRemoveOverlaps}
                 paintTool={paintTool}
-                onPaintTool={setPaintTool}
+                onPaintTool={drawMode ? setPaintTool : undefined}
                 toolLayers={toolLayers}
                 onToolLayers={setToolLayers}
                 onPaintSelected={handlePaintSelected}
@@ -3593,6 +3813,8 @@ export default function DatasheetConstructor() {
               {(drawTool === "measure" || measurements.length > 0) && (
                 <MeasurePanel
                   measurements={measurements}
+                  selectedId={selMeasureId}
+                  onSelect={setSelMeasureId}
                   onDelete={deleteMeasurement}
                   onClear={clearMeasurements}
                 />
@@ -3665,6 +3887,7 @@ export default function DatasheetConstructor() {
               pieces={vizData.pieces || []}
               selectedPieces={vizData.selectedPieces || []}
               selectedLineIndex={vizData.selectedLineIndex}
+              selectedHole={vizData.selectedHole}
               selectedLineAngle={vizData.selectedLineAngle}
               selectedLineLength={vizData.selectedLineLength}
               selectedPieceIndex={vizData.selectedPieceIndex}
@@ -3690,8 +3913,15 @@ export default function DatasheetConstructor() {
               onCreateObject={addDrawObject}
               onTrimAt={handleTrimAt}
               onPaintAt={handlePaintAt}
-              nestMarks={nestMarks}
+              nestMarks={viewMarks}
               highlightFigureIds={nestOpen ? selectedFigureIdList : []}
+              areaPick={nestOpen && nestAreaPick}
+              nestArea={nestOpen && !Object.values(nestRoles).includes("target") ? nestArea : null}
+              onAreaPicked={(pts) => {
+                setNestArea(pts);
+                setNestAreaPick(false);
+                setNestRoles((prev) => Object.fromEntries(Object.entries(prev).filter(([, r]) => r !== "target")));
+              }}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}
@@ -3701,6 +3931,8 @@ export default function DatasheetConstructor() {
               measurements={measurements}
               showDims={showDims}
               onAddMeasurement={addMeasurement}
+              selectedMeasureId={selMeasureId}
+              onSelectMeasure={setSelMeasureId}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
               onEditDimension={handleEditDimensionLabel}
@@ -3851,6 +4083,8 @@ export default function DatasheetConstructor() {
                 multiCount={selectedFigureIndices.length > 1 ? selectedFigureIndices.length : 0}
                 selection={modelSelection}
                 onDetachPieces={detachPieces}
+                detachRef={detachRef}
+                onDetachAvail={setDetachAvail}
                 onGroup={canGroup ? groupSelected : null}
                 onUngroup={canUngroup ? ungroupSelected : null}
                 toolsSlot={toolsSlots}
@@ -3991,6 +4225,8 @@ export default function DatasheetConstructor() {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          <WorkPlaneSize plane={workPlane} onChange={setWorkPlane} compact />
+          {viewMode === "model" && <ViewAngleSelect value={data.view_angle} customView={customView} onChange={selectViewAngle} />}
           {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); setFigPanel(null); if (nestOpen) setNestOpen(false); else openNest(); }} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
           {!drawMode && <Button variant={figPanel === "all" ? "default" : "outline"} className="gap-1.5" onClick={() => toggleFigPanel("all")} title={tr("Отверстия, деление, шип-паз, инструменты станка и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
           {!drawMode && <Button variant="outline" className="gap-1.5" disabled={!figures[activeIndex]} onClick={() => setBendOpen(true)} title={tr("Гибка (3D): линии гиба и согнутая деталь")}><FoldVertical className="w-4 h-4" />{tr("Гибка")}</Button>}
@@ -4115,7 +4351,7 @@ export default function DatasheetConstructor() {
         <aside
           ref={leftPanelRef}
           style={leftWidth ? { width: leftWidth } : undefined}
-          className="ui-panel relative shrink-0 border-r border-zinc-200 bg-white flex flex-col min-h-0"
+          className={`ui-panel relative shrink-0 border-r border-zinc-200 bg-white flex-col min-h-0 ${leftHidden ? "hidden" : "flex"}`}
         >
           <div
             role="separator"
@@ -4169,10 +4405,9 @@ export default function DatasheetConstructor() {
             </>
           ) : (
           <div className="ui-cards-scroll flex-1 min-h-0 overflow-y-auto p-3">
+          {viewMode === "model" && (<>
           <div className="ui-card mb-3 pb-3 border-b border-zinc-200">
-            <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">{tr("Рабочая плоскость, мм")}</div>
-            <WorkPlaneSize plane={workPlane} onChange={setWorkPlane} />
-            <Button onClick={handleReverseAction} variant="outline" className="w-full mt-2 gap-1.5 border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 hover:text-amber-800">
+            <Button onClick={handleReverseAction} variant="outline" className="w-full gap-1.5 border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 hover:text-amber-800">
               <FlipHorizontal2 className="w-4 h-4" />
               {tr("Реверс (негатив)")}
             </Button>
@@ -4206,12 +4441,14 @@ export default function DatasheetConstructor() {
               />
             </div>
           </div>
+          </>)}
           <NestedFigureEditor
             figure={activeFigure}
             onUpdate={(patch) => updateTransform(activeIndex, patch)}
             onDelete={() => deleteFigure(activeIndex)}
           />
           <MechanicalParameterForm
+              hideViewAngle
             data={data}
             onChange={setData}
             figures={figures}
@@ -4232,6 +4469,22 @@ export default function DatasheetConstructor() {
         </aside>
 
         <main className="flex-1 min-w-0 relative bg-zinc-100">
+          {[["left", leftHidden, setLeftHidden], ["right", rightHidden, setRightHidden]].map(([side, hid, setHid]) => {
+            const Icon = (side === "left") === hid ? ChevronRight : ChevronLeft;
+            return (
+              <button
+                key={side}
+                type="button"
+                onClick={() => setHid(!hid)}
+                onPointerDown={(e) => e.stopPropagation()}
+                title={hid ? tr("Показать панель") : tr("Скрыть панель")}
+                aria-label={hid ? tr("Показать панель") : tr("Скрыть панель")}
+                className={`absolute top-1/2 z-30 flex h-14 w-3 -translate-y-1/2 items-center justify-center border border-zinc-300 bg-white text-zinc-500 shadow-sm hover:bg-zinc-50 hover:text-zinc-800 ${side === "left" ? "left-0 rounded-r-md border-l-0" : "right-0 rounded-l-md border-r-0"}`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            );
+          })}
           {reverseError && <div role="alert" className="absolute top-3 left-3 right-3 z-20 rounded-md border border-destructive bg-background p-3 text-xs text-destructive">{reverseError}</div>}
           {!isMobile && (
             <ModelViewer3D
@@ -4259,6 +4512,7 @@ export default function DatasheetConstructor() {
               pieces={vizData.pieces || []}
               selectedPieces={vizData.selectedPieces || []}
               selectedLineIndex={vizData.selectedLineIndex}
+              selectedHole={vizData.selectedHole}
               selectedLineAngle={vizData.selectedLineAngle}
               selectedLineLength={vizData.selectedLineLength}
               selectedPieceIndex={vizData.selectedPieceIndex}
@@ -4284,8 +4538,15 @@ export default function DatasheetConstructor() {
               onCreateObject={addDrawObject}
               onTrimAt={handleTrimAt}
               onPaintAt={handlePaintAt}
-              nestMarks={nestMarks}
+              nestMarks={viewMarks}
               highlightFigureIds={nestOpen ? selectedFigureIdList : []}
+              areaPick={nestOpen && nestAreaPick}
+              nestArea={nestOpen && !Object.values(nestRoles).includes("target") ? nestArea : null}
+              onAreaPicked={(pts) => {
+                setNestArea(pts);
+                setNestAreaPick(false);
+                setNestRoles((prev) => Object.fromEntries(Object.entries(prev).filter(([, r]) => r !== "target")));
+              }}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
               drawTool={drawTool}
@@ -4295,6 +4556,8 @@ export default function DatasheetConstructor() {
               measurements={measurements}
               showDims={showDims}
               onAddMeasurement={addMeasurement}
+              selectedMeasureId={selMeasureId}
+              onSelectMeasure={setSelMeasureId}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
               onEditDimension={handleEditDimensionLabel}
@@ -4345,11 +4608,11 @@ export default function DatasheetConstructor() {
           <div className="absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-zinc-500 pointer-events-none">
             {drawMode
               ? tr("Вид сверху · ЛКМ — выделить или изменить · нажатое колесо — сдвиг листа")
-              : (hideModel || data.view_angle === "top") ? tr("ЛКМ — перетащить фигуру · линии/детали · ПКМ — вращение вида · нажатое колесо — сдвиг · Ctrl или рамка — несколько фигур") : tr("Перетащите мышью для вращения модели · нажатое колесо — сдвиг")}
+              : hideModel ? tr("ЛКМ — перетащить фигуру · нажатое колесо — сдвиг · Ctrl или рамка — несколько фигур") : data.view_angle === "top" ? tr("ЛКМ — перетащить фигуру · линии/детали · ПКМ — вращение вида · нажатое колесо — сдвиг · Ctrl или рамка — несколько фигур") : tr("Перетащите мышью для вращения модели · нажатое колесо — сдвиг")}
           </div>
         </main>
 
-        <div className="relative flex shrink-0">
+        <div className={`relative shrink-0 ${rightHidden ? "hidden" : "flex"}`}>
         <div
           role="separator"
           aria-orientation="vertical"
@@ -4386,6 +4649,8 @@ export default function DatasheetConstructor() {
                 multiCount={selectedFigureIndices.length > 1 ? selectedFigureIndices.length : 0}
                 selection={modelSelection}
                 onDetachPieces={detachPieces}
+                detachRef={detachRef}
+                onDetachAvail={setDetachAvail}
                 onGroup={canGroup ? groupSelected : null}
                 onUngroup={canUngroup ? ungroupSelected : null}
                 toolsSlot={toolsSlots}

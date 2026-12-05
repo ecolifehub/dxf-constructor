@@ -25,7 +25,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
-      export { generateHoles, holeParams, holeEditsKey } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, holeEditsKey, holeOutline } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
@@ -1988,4 +1988,71 @@ test('figureOffPlane: tam vərəqdən kənardakı fiqur ixrac olunmur, qismən k
   // İdxal yeni başlığı (IN;PA;) və CRLF-i oxuyur.
   const back = g.importPlt('IN;PA;SP1;PU0,0;PD4000,0,4000,4000,0,4000,0,0;\r\nSP0;PG;\r\n');
   assert.ok(back && !back.error, 'PLT oxunur');
+});
+
+test('doldurma: «Hara» — çəkilmiş sahə (düzbucaqlı / lasso), içindəki fiqurlar maneədir', () => {
+  const src = rectFigure('s', 100, 100, 3000, 0);
+  const busy = rectFigure('b', 200, 200, 0, 0);
+  // Sahə 400×400 (mərkəzdə), ortasında 200×200 tutulub → 16 − 4 = 12.
+  const area = [{ x: -200, y: -200 }, { x: 200, y: -200 }, { x: 200, y: 200 }, { x: -200, y: 200 }];
+  const res = g.modelNestJob([src, busy], { s: 'source' }, {}, 0, { width: 1000, height: 1000, area });
+  assert.equal(res.results.length, 12);
+  for (const r of res.results) {
+    assert.ok(Math.abs(r.transform.offsetX) <= 150 + 1e-6 && Math.abs(r.transform.offsetY) <= 150 + 1e-6);
+    assert.ok(Math.abs(r.transform.offsetX) >= 150 - 1e-6 || Math.abs(r.transform.offsetY) >= 150 - 1e-6, 'tutulmuş yerə düşmür');
+  }
+  // Üçbucaq lasso: yalnız onun içində.
+  const tri = [{ x: -300, y: -300 }, { x: 300, y: -300 }, { x: -300, y: 300 }];
+  const t = g.modelNestJob([src], { s: 'source' }, {}, 0, { width: 1000, height: 1000, area: tri });
+  assert.ok(t.results.length >= 10);
+  for (const r of t.results) assert.ok(r.transform.offsetX + r.transform.offsetY <= 0 + 1e-6, 'üçbucağın içində');
+});
+
+test('kvadrat/altıbucaqlı deşik kontur boyu: tərəf düz xəttə paralel, dairədə radius tərəfin ortasından keçir', () => {
+  const sq = { construction_type: 'square', side_lengths: [400, 400, 400, 400], angles: [90, 90, 90, 90] };
+  const base = { addHoles: true, edgeOffset: 15, step: 60, diameter: 8 };
+  const hs = g.generateHoles(sq, g.holeParams({ ...base, holeShape: 'square' }));
+  assert.ok(hs.length > 0);
+  // Düzbucaqlının tərəfləri oxlar boyunca: kvadratın tərəfləri də (bucaq 0 mod 90).
+  for (const h of hs) assert.ok(Math.min(h.angle % 90, 90 - (h.angle % 90)) < 1e-6, `bucaq ${h.angle}`);
+  const disc = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 0 };
+  for (const shape of ['square', 'hex']) {
+    const list = g.generateHoles(disc, g.holeParams({ ...base, holeMode: 'count', holeCount: 7, holeShape: shape }));
+    assert.equal(list.length, 7);
+    for (const h of list) {
+      // Kontura ən yaxın tərəfin ortası radius üzərində: tərəf ortalarından biri
+      // mərkəz–deşik xəttindədir.
+      const pts = g.holeOutline(h);
+      const rad = Math.atan2(h.cy, h.cx);
+      const ok = pts.some((p, i) => {
+        const q = pts[(i + 1) % pts.length];
+        const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+        const a = Math.atan2(m.y - h.cy, m.x - h.cx);
+        const d = Math.abs(((a - rad) % Math.PI + Math.PI * 1.5) % Math.PI - Math.PI / 2);
+        return d < 1e-3 && Math.abs((q.x - p.x) * Math.cos(rad) + (q.y - p.y) * Math.sin(rad)) < 1e-6;
+      });
+      assert.ok(ok, `${shape} ${h.angle}`);
+    }
+  }
+  // Əl ilə fırlatma: rots bucağı əlavə olunur.
+  const p = g.holeParams({ ...base, holeShape: 'square' });
+  const key = g.holeEditsKey(p);
+  const rot = g.generateHoles(sq, g.holeParams({ ...base, holeShape: 'square', holeEdits: { key, count: hs.length, rots: { 0: 30 } } }));
+  assert.ok(Math.abs(rot[0].angle - hs[0].angle - 30) < 1e-9);
+  assert.equal(rot[1].angle, hs[1].angle);
+});
+
+test('«У линий реза» öz tipi: kvadrat deşiyin tərəfi kəsim xəttinə paralel', () => {
+  const segs = [{ p1: { x: -300, y: -300 }, p2: { x: 300, y: 300 } }];
+  const pieces = g.buildSplitPieces(panel, segs, [], 0, null, { enabled: true, edgeMargin: 3, addInset: 12, holeDiameter: 8, holeShape: 'square' });
+  assert.equal(pieces.length, 2);
+  const hs = pieces.flatMap((p) => p.holes);
+  assert.ok(hs.length >= 2, `deşik: ${hs.length}`);
+  for (const h of hs) {
+    assert.equal(h.shape, 'square');
+    assert.ok(Math.abs(((h.angle - 45) % 90 + 90) % 90) < 1e-6, `bucaq ${h.angle}`);
+    // Kvadratın heç bir küncü kəsim xəttini keçmir.
+    const side = Math.sign(h.cy - h.cx);
+    assert.ok(g.holeOutline(h).every((q) => Math.sign(q.y - q.x) === side));
+  }
 });

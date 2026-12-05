@@ -25,7 +25,8 @@ export function transformPiece(piece, t) {
   const innerHoles = (piece.innerHoles || []).map((h) => h.map((p) => transformPoint(p, centroid, t)));
   const holes = (piece.holes || []).map((h) => {
     const tc = transformPoint({ x: h.cx, y: h.cy }, centroid, t);
-    return { ...h, cx: tc.x, cy: tc.y };
+    // Квадрат/шестигранник поворачивается вместе с деталью.
+    return { ...h, cx: tc.x, cy: tc.y, ...(h.shape ? { angle: (Number(h.angle) || 0) + (Number(t.angle) || 0) } : {}) };
   });
   return { ...piece, points, innerHoles, holes };
 }

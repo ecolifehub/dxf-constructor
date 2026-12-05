@@ -32,6 +32,14 @@ function nestBases(figures, targets, plane) {
       return { key: t.id, regions: withObstacles(figureRegions(t), others) };
     });
   }
+  // Обведённая область (прямоугольник / лассо): свободное место в ней,
+  // все фигуры, задевающие область, — препятствия.
+  if (Array.isArray(plane?.area) && plane.area.length >= 3) {
+    const outer = plane.area;
+    const rings = figures.flatMap((f) => { try { return figureRegions(f).map((r) => r.outer); } catch { return []; } });
+    const touches = (ring) => ring.some((p) => contains(p, outer)) || outer.some((p) => contains(p, ring)) || contains(centerOf(ring), outer);
+    return [{ key: PLANE_TARGET, regions: [{ outer, holes: rings.filter(touches) }] }];
+  }
   const w = Number(plane?.width), h = Number(plane?.height);
   if (!(w > 0 && h > 0)) return [];
   const outer = [{ x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 }, { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 }];

@@ -1,7 +1,7 @@
 // Разбиение контура на части конечными отрезками реза.
 // Контур может иметь отверстия: { outer, holes }.
 // Отрезки реза — конечные сегменты { p1, p2 }; рез проходит только между концами.
-import { getContours, roundedContourPoints } from "./dxfHoles";
+import { getContours, roundedContourPoints, holeReach, holeShapeOf } from "./dxfHoles";
 import { tessellateContour } from "./contourArcs";
 
 const num = (v) => Number(v) || 0;
@@ -573,7 +573,9 @@ export function optimizePieceHoles(piece, holes, segments, opts) {
 
   // 2. По 2 отверстия у концов каждого участка реза.
   if (holeDiameter > 0 && segs.length) {
-    const r = holeDiameter / 2;
+    // Квадрат/шестигранник: r — половина размера, место — по описанной окружности.
+    const shape = holeShapeOf(opts && opts.holeShape);
+    const r0 = holeDiameter / 2, r = r0 * holeReach(shape);
     // Между краями соседних отверстий — не меньше edgeMargin (минимум 1 мм).
     const minGap = 2 * r + Math.max(edgeMargin, 1);
     const centroid = polygonCentroid(outer);
@@ -599,8 +601,9 @@ export function optimizePieceHoles(piece, holes, segments, opts) {
           const hy = s.p1.y + uy * t + sgn * ny * addInset;
           if (!inside({ x: hx, y: hy })) continue;
           if (distToPolyEdge({ x: hx, y: hy }, outer) < r + 0.5) continue;
-          if (result.some((h) => Math.hypot(h.cx - hx, h.cy - hy) < minGap - 1e-6)) continue;
-          result.push({ cx: hx, cy: hy, r });
+          if (result.some((h) => Math.hypot(h.cx - hx, h.cy - hy) < (h.reach || h.r) + r + Math.max(edgeMargin, 1) - 1e-6)) continue;
+          // Сторона квадрата/шестигранника — параллельно линии реза.
+          result.push(shape === "circle" ? { cx: hx, cy: hy, r } : { cx: hx, cy: hy, r: r0, shape, reach: r, angle: (Math.atan2(uy, ux) * 180) / Math.PI });
         }
       }
     }

@@ -3,6 +3,7 @@
 // становится самостоятельной фигурой с произвольным контуром: её можно
 // двигать, выделять, экспортировать и группировать отдельно.
 import { fitArcsInPolyline } from "./fitArcs";
+import { holeOutline, holeShapeOf } from "./dxfHoles";
 
 const round = (v) => Math.round(v * 1e4) / 1e4;
 
@@ -30,7 +31,10 @@ export function piecesToFigures(pieces = [], transform = null) {
     const loc = (pts) => fitArcsInPolyline(pts.map((p) => ({ x: round(p.x - cx), y: round(p.y - cy) })), { closed: true });
     const holes = [
       ...holes0.filter((h) => h.length >= 3).map(loc),
-      ...(pc.holes || []).filter((h) => Number(h.r) > 0).map((h, i) => circleRing(round(drills[i].x - cx), round(drills[i].y - cy), Number(h.r))),
+      // Квадрат/шестигранник — своим контуром (вершины по листу), круг — кольцом.
+      ...(pc.holes || []).filter((h) => Number(h.r) > 0).map((h, i) => (holeShapeOf(h.shape) !== "circle"
+        ? holeOutline(h).map((p) => sheetPt(p, transform)).map((p) => ({ x: round(p.x - cx), y: round(p.y - cy) }))
+        : circleRing(round(drills[i].x - cx), round(drills[i].y - cy), Number(h.r)))),
     ];
     out.push({ contour: { polygons: [{ outer: loc(outer0), holes }] }, transform: { offsetX: cx, offsetY: cy, angle: 0 } });
   }

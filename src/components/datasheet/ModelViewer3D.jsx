@@ -1,8 +1,8 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
-import { Ruler, StickyNote, Crosshair, CircleDot } from "lucide-react";
+import { Ruler, StickyNote, Crosshair, CircleDot, Focus } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
-import { generateHoles, getContours, holeParams, roundedContourPoints } from "@/lib/dxfHoles";
+import { generateHoles, getContours, holeParams, holeOutline, holeShapeOf, holeHandlePos, roundedContourPoints } from "@/lib/dxfHoles";
 import { chamferSpecs, holeChamfer } from "@/lib/holeChamfer";
 import { figureRegions } from "@/lib/reverseContour";
 import { figureBounds } from "@/lib/placement";
@@ -75,6 +75,48 @@ function makeNumberSprite(num, color) {
   const sprite = new THREE.Sprite(spriteMat);
   sprite.scale.set(14, 14, 1);
   return sprite;
+}
+
+// Значок замка на сгруппированных фигурах.
+function makeLockSprite() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "rgba(255,255,255,0.95)";
+  ctx.strokeStyle = "#7c3aed";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(32, 32, 29, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(32, 27, 9, Math.PI, 0);
+  ctx.lineTo(41, 31);
+  ctx.moveTo(23, 31);
+  ctx.lineTo(23, 27);
+  ctx.stroke();
+  ctx.fillStyle = "#7c3aed";
+  ctx.fillRect(18, 30, 28, 20);
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.arc(32, 39, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+  const texture = new THREE.CanvasTexture(canvas);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true }));
+  sprite.renderOrder = 24;
+  return sprite;
+}
+
+// Пунктирный контур области «Куда» (точки — мм плана), поверх всего.
+function makeAreaLine(pts, k, y, closed = true) {
+  const list = closed && pts.length > 2 ? [...pts, pts[0]] : pts;
+  const geom = new THREE.BufferGeometry().setFromPoints(list.map((p) => new THREE.Vector3(p.x * k, y, p.y * k)));
+  const line = new THREE.Line(geom, new THREE.LineDashedMaterial({ color: 0x9333ea, dashSize: 3, gapSize: 2, depthTest: false, transparent: true }));
+  line.computeLineDistances();
+  line.renderOrder = 25;
+  return line;
 }
 
 function distToSeg(p, a, b) {
@@ -306,10 +348,14 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
 
 export default function ModelViewer3D({
   onAddNote = null,
+  areaPick = false,
+  onAreaPicked = null,
+  nestArea = null,
   figures = [],
   activeIndex = 0,
   holes: vizHoles = [], cutLines: vizCutLines = [], pieces: vizPieces = [], selectedPieces: vizSelectedPieces = [],
   selectedLineIndex = null,
+  selectedHole = null,
   selectedLineAngle = null,
   selectedLineLength = null,
   selectedPieceIndex = null,
@@ -354,6 +400,8 @@ export default function ModelViewer3D({
   measurements = [],
   showDims = false,
   onAddMeasurement = () => {},
+  selectedMeasureId = null,
+  onSelectMeasure = null,
   drawShapeOptions = { from: "corner", sides: 6 },
   // «2D модель»: фигура протяжкой сразу становится новой фигурой листа.
   dxfShapeTool = null,
@@ -469,7 +517,7 @@ export default function ModelViewer3D({
     if (!scene) return;
     if (st.nestGroup) {
       scene.remove(st.nestGroup);
-      st.nestGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+      st.nestGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } });
       st.nestGroup = null;
     }
     if (!nestMarks.length) return;
@@ -478,6 +526,14 @@ export default function ModelViewer3D({
     const k = st.commonScale || 1;
     const y = (st.topY || 0) + 2;
     for (const m of nestMarks) {
+      if (m.kind === "lock") {
+        const lock = makeLockSprite();
+        lock.position.set(m.x * k, y, m.y * k);
+        lock.userData.mm = { x: m.x, y: m.y };
+        screenSized(lock, 26, 1);
+        group.add(lock);
+        continue;
+      }
       const color = m.kind === "target" ? 0x9333ea : 0x0ea5e9;
       const marker = new THREE.Group();
       const disc = new THREE.Mesh(new THREE.CircleGeometry(6, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.95 }));
@@ -497,6 +553,20 @@ export default function ModelViewer3D({
     st.nestGroup = group;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(nestMarks)]);
+  useEffect(() => {
+    const st = stateRef.current;
+    const drawArea = () => {
+      if (st.areaLine) { st.scene?.remove(st.areaLine); st.areaLine.geometry.dispose(); st.areaLine.material.dispose(); st.areaLine = null; }
+      if (!st.scene || !st.nestArea || st.nestArea.length < 3) return;
+      st.areaLine = makeAreaLine(st.nestArea, st.commonScale || 1, (st.topY || 0) + 3);
+      st.areaLineScale = st.commonScale || 1;
+      st.scene.add(st.areaLine);
+    };
+    st.nestArea = nestArea;
+    st.drawArea = drawArea;
+    drawArea();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(nestArea)]);
 
   // Масштаб по двум точкам: отмена убирает начатую линию.
   useEffect(() => {
@@ -516,6 +586,8 @@ export default function ModelViewer3D({
   const viewChangeRef = useRef(onCustomViewChange);
   viewChangeRef.current = onCustomViewChange;
   stateRef.current.hideModel = hideModel;
+  stateRef.current.areaPick = areaPick;
+  stateRef.current.onAreaPicked = onAreaPicked;
   stateRef.current.dxfScope = dxfScope;
   stateRef.current.drawMode = drawMode;
   stateRef.current.drawTool = drawTool;
@@ -531,6 +603,9 @@ export default function ModelViewer3D({
   stateRef.current.onTrimAt = onTrimAt;
   stateRef.current.onPaintAt = onPaintAt;
   stateRef.current.onAddMeasurement = onAddMeasurement;
+  stateRef.current.onSelectMeasure = onSelectMeasure;
+  stateRef.current.measurements = measurements;
+  stateRef.current.selectedMeasureId = selectedMeasureId;
   stateRef.current.drawShapeOptions = drawShapeOptions;
   stateRef.current.dxfShapeTool = drawMode ? null : dxfShapeTool;
   stateRef.current.onCreateFigureShape = onCreateFigureShape;
@@ -686,11 +761,13 @@ export default function ModelViewer3D({
     const onKey = (e) => {
       if (e.key !== "Escape") return;
       const st = stateRef.current;
-      if (st.shapeDraft || st.arcDraft) cancelShapeDraft();
+      // Первый Esc — сбросить начатую фигуру/замер; инструмент остаётся (второй Esc — выход).
+      if (st.shapeDraft || st.arcDraft) { cancelShapeDraft(); e.preventDefault(); }
+      else if (st.measureStart) { clearMeasurePreview(); e.preventDefault(); }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [cancelShapeDraft]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [cancelShapeDraft, clearMeasurePreview]);
 
   // Линейки рабочей плоскости: экранные координаты её левого верхнего угла и масштаб
   // (px на мм) берутся из камеры. Перерисовка — только когда вид изменился.
@@ -896,21 +973,29 @@ export default function ModelViewer3D({
     stateRef.current.applyCamera = applyCamera;
     applyCamera();
 
-    const fitCamera = (box) => {
+    // keep — пользователь сам приблизил/сдвинул/повернул вид: он сохраняется
+    // (с поправкой на масштаб сцены), пересчитываются только пределы зума.
+    const fitCamera = (box, keep = false) => {
       if (!box || !isFinite(box.min.x)) return;
+      const st = stateRef.current;
       const cx = (box.min.x + box.max.x) / 2;
       const cz = (box.min.z + box.max.z) / 2;
       const bw = Math.max(box.max.x - box.min.x, 1);
       const bh = Math.max(box.max.z - box.min.z, 1);
-      stateRef.current.orbitCenter = new THREE.Vector3(cx, 0, cz);
-      if (camera.isOrthographicCamera) {
-        const aspect = W / H;
-        stateRef.current.orthoHalfH = Math.max(bh, bw / aspect) / 2 * 1.15;
-        stateRef.current.fitZoom = stateRef.current.orthoHalfH;
-      } else {
-        stateRef.current.orbitRadius = Math.max(bw, bh) * 2.2 + 120;
-        stateRef.current.fitZoom = stateRef.current.orbitRadius;
+      const fitZoom = camera.isOrthographicCamera ? Math.max(bh, bw / (W / H)) / 2 * 1.15 : Math.max(bw, bh) * 2.2 + 120;
+      const ratio = st.viewScale && st.commonScale ? st.commonScale / st.viewScale : 1;
+      st.viewScale = st.commonScale;
+      st.fitZoom = fitZoom;
+      if (keep && st.orbitCenter) {
+        if (ratio !== 1) {
+          st.orbitCenter = st.orbitCenter.clone().multiplyScalar(ratio);
+          if (camera.isOrthographicCamera) st.orthoHalfH *= ratio; else st.orbitRadius *= ratio;
+        }
+        applyCamera();
+        return;
       }
+      st.orbitCenter = new THREE.Vector3(cx, 0, cz);
+      if (camera.isOrthographicCamera) st.orthoHalfH = fitZoom; else st.orbitRadius = fitZoom;
       applyCamera();
     };
     stateRef.current.fitCamera = fitCamera;
@@ -933,6 +1018,7 @@ export default function ModelViewer3D({
         ug.major.visible = px * 10 >= 4;
       }
       // Узлы и ручки — одного размера на экране при любом масштабе.
+      if (stateRef.current.areaLine && stateRef.current.areaLineScale !== (stateRef.current.commonScale || 1)) stateRef.current.drawArea?.();
       const og = stateRef.current.overlayGroup;
       const ng = stateRef.current.nestGroup;
       if ((og || ng) && rect.height > 0) {
@@ -1427,6 +1513,14 @@ export default function ModelViewer3D({
 
 
     const onDown = (e) => {
+      // «Заполнить» → «Куда: область»: левая кнопка — прямоугольник, правая — лассо.
+      if (stateRef.current.areaPick && (e.button === 0 || e.button === 2)) {
+        const p = planMm(e);
+        if (!p) return;
+        e.preventDefault();
+        stateRef.current.areaDraft = { lasso: e.button === 2, start: p, pts: [p] };
+        return;
+      }
       // Масштаб подложки по двум точкам: два щелчка, затем размер числом.
       if (e.button === 0 && stateRef.current.bgCalibrating) {
         const st = stateRef.current;
@@ -1477,8 +1571,8 @@ export default function ModelViewer3D({
         e.preventDefault();
         // Правый щелчок без протяжки — контекстное меню (копировать / вставить).
         stateRef.current.ctxStart = { x: e.clientX, y: e.clientY };
-        // Рисование ведётся строго сверху: вид не вращается.
-        if (stateRef.current.drawMode) return;
+        // Рисование и «2D модель» — строго сверху: вид не вращается.
+        if (stateRef.current.drawMode || stateRef.current.hideModel) return;
         stateRef.current.dragging = true;
         stateRef.current.lastX = e.clientX;
         stateRef.current.lastY = e.clientY;
@@ -1507,6 +1601,21 @@ export default function ModelViewer3D({
           e.clientX - rect.left,
           e.clientY - rect.top
         );
+        // Размер выбирается кликом по надписи или по линии (Delete — удалить).
+        const hitKey = hitLabel ? String(hitLabel.userData.labelKey || "") : "";
+        let measureHit = hitKey.startsWith("m:") ? hitKey.split(":")[1] : null;
+        if (!hitLabel && stateRef.current.drawTool !== "measure" && (stateRef.current.measurements || []).length) {
+          const tol = pickTolMm(e, mm) * 1.2;
+          for (const m of stateRef.current.measurements) {
+            if (!m?.p1 || !m?.p2) continue;
+            const dx = m.p2.x - m.p1.x, dy = m.p2.y - m.p1.y;
+            const L2 = dx * dx + dy * dy || 1;
+            const t = Math.max(0, Math.min(1, ((mm.x - m.p1.x) * dx + (mm.y - m.p1.y) * dy) / L2));
+            if (Math.hypot(mm.x - (m.p1.x + t * dx), mm.y - (m.p1.y + t * dy)) <= tol) { measureHit = m.id; break; }
+          }
+          if (measureHit) { stateRef.current.onSelectMeasure?.(measureHit); return; }
+        }
+        if (measureHit || stateRef.current.selectedMeasureId) stateRef.current.onSelectMeasure?.(measureHit);
         if (hitLabel) {
           const key = hitLabel.userData.labelKey;
           stateRef.current.draggingLabel = {
@@ -1899,6 +2008,22 @@ export default function ModelViewer3D({
       stateRef.current.lastY = e.clientY;
     };
     const onMove = (e) => {
+      const ad = stateRef.current.areaDraft;
+      if (ad) {
+        const p = planMm(e);
+        if (!p) return;
+        const st = stateRef.current;
+        if (ad.lasso) {
+          const last = ad.pts[ad.pts.length - 1];
+          if (Math.hypot(p.x - last.x, p.y - last.y) > 2 / (st.commonScale || 1)) ad.pts.push(p);
+        } else {
+          ad.pts = [ad.start, { x: p.x, y: ad.start.y }, p, { x: ad.start.x, y: p.y }];
+        }
+        if (st.areaDraftLine) { st.scene.remove(st.areaDraftLine); st.areaDraftLine.geometry.dispose(); st.areaDraftLine.material.dispose(); }
+        st.areaDraftLine = ad.pts.length > 1 ? makeAreaLine(ad.pts, st.commonScale || 1, (st.topY || 0) + 3, !ad.lasso) : null;
+        if (st.areaDraftLine) st.scene.add(st.areaDraftLine);
+        return;
+      }
       const bd = stateRef.current.bgDrag;
       if (bd) {
         const p = planMm(e);
@@ -2269,6 +2394,7 @@ export default function ModelViewer3D({
         stateRef.current.orbitCenter = new THREE.Vector3(
           p.startCenter.x - dx, 0, p.startCenter.z - dz
         );
+        if (dx || dz) stateRef.current.userView = true;
         applyCamera();
         return;
       }
@@ -2319,7 +2445,7 @@ export default function ModelViewer3D({
       }
       if (stateRef.current.dragMode === "hole") {
         const mm = screenToMm(e);
-        if (mm) interactionRef?.current?.onHoleDrag?.(mm.x, mm.y);
+        if (mm) interactionRef?.current?.onHoleDrag?.(mm.x, mm.y, e.shiftKey);
         return;
       }
       if (stateRef.current.dragMode === "line" || stateRef.current.dragMode === "piece") {
@@ -2328,11 +2454,13 @@ export default function ModelViewer3D({
         return;
       }
       if (!stateRef.current.dragging) return;
+      if (stateRef.current.hideModel || stateRef.current.drawMode) { stateRef.current.dragging = false; return; }
       const dx = e.clientX - stateRef.current.lastX;
       const dy = e.clientY - stateRef.current.lastY;
       stateRef.current.lastX = e.clientX;
       stateRef.current.lastY = e.clientY;
       if (!dx && !dy) return;
+      stateRef.current.userView = true;
       stateRef.current.azimuth -= dx * 0.4;
       stateRef.current.polar = Math.max(-80, Math.min(80, stateRef.current.polar - dy * 0.3));
       if (!stateRef.current.customView) {
@@ -2342,6 +2470,18 @@ export default function ModelViewer3D({
       applyCamera();
     };
     const onUp = (e) => {
+      const areaD = stateRef.current.areaDraft;
+      if (areaD) {
+        const st = stateRef.current;
+        st.areaDraft = null;
+        st.ctxStart = null;
+        if (st.areaDraftLine) { st.scene.remove(st.areaDraftLine); st.areaDraftLine.geometry.dispose(); st.areaDraftLine.material.dispose(); st.areaDraftLine = null; }
+        const pts = areaD.pts;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const q of pts) { minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x); minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y); }
+        if (pts.length >= 3 && maxX - minX > 1 && maxY - minY > 1) st.onAreaPicked?.(pts.map((q) => ({ x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10 })));
+        return;
+      }
       const cs0 = stateRef.current.ctxStart;
       if (e.button === 2 && cs0) {
         stateRef.current.ctxStart = null;
@@ -2585,6 +2725,7 @@ export default function ModelViewer3D({
       const current = stateRef.current[zoomKey] || (camera.isOrthographicCamera ? 200 : 600);
       const fit = stateRef.current.fitZoom || current;
       stateRef.current[zoomKey] = Math.max(fit / MAX_ZOOM_IN, Math.min(fit * MAX_ZOOM_OUT, current * factor));
+      stateRef.current.userView = true;
       applyCamera();
       // Keep the point under the cursor fixed: after zoom the same screen point
       // maps to a new world point Q; shift the orbit center by (P - Q) so P stays
@@ -2654,8 +2795,23 @@ export default function ModelViewer3D({
     stateRef.current.polar = view === "top" ? 0 : Math.atan2(Math.hypot(pos[0], pos[2]), pos[1]) * 180 / Math.PI;
     stateRef.current.customView = false;
     viewChangeRef.current?.(false);
-    stateRef.current.applyCamera?.();
+    // Явный сброс (другой лист, импорт, смена режима) — весь лист на экране.
+    stateRef.current.userView = false;
+    if (stateRef.current.lastBox) stateRef.current.fitCamera?.(stateRef.current.lastBox);
+    else stateRef.current.applyCamera?.();
   }, [viewResetVersion, activeData?.view_angle, hideModel]);
+  // Кнопка «По центру»: вид по умолчанию — весь лист на экране, без поворота.
+  const resetView = () => {
+    const st = stateRef.current;
+    const view = hideModel ? "top" : (activeData?.view_angle || "iso");
+    const pos = (VIEW_ANGLES[view] || VIEW_ANGLES.iso).pos;
+    st.azimuth = Math.atan2(pos[2], pos[0]) * 180 / Math.PI;
+    st.polar = view === "top" ? 0 : Math.atan2(Math.hypot(pos[0], pos[2]), pos[1]) * 180 / Math.PI;
+    st.customView = false;
+    st.userView = false;
+    viewChangeRef.current?.(false);
+    if (st.lastBox) st.fitCamera?.(st.lastBox); else st.applyCamera?.();
+  };
 
   // Rebuild groups when geometry/figures change
   useEffect(() => {
@@ -2972,6 +3128,25 @@ export default function ModelViewer3D({
               : [[rs, bot], [rs, top - ds], [Rs, top]];
             maskGeo = new THREE.LatheGeometry([[0, bot], ...prof, [0, top]].map(([x, y]) => new THREE.Vector2(x, y)), 48);
             wallGeo = new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), 48);
+          } else if (holeShapeOf(h.shape) !== "circle") {
+            // Квадрат/шестигранник: призма по контуру отверстия (оси фигуры).
+            const outl = holeOutline(h).map((q) => toScene(q.x, q.y)).map((q) => ({ x: q.x - c.x, z: q.z - c.z }));
+            const prism = (closedEnds) => {
+              const pos = [], idx = [], n = outl.length;
+              for (const q of outl) pos.push(q.x, bot, q.z, q.x, top, q.z);
+              for (let k = 0; k < n; k++) {
+                const a = 2 * k, b = 2 * ((k + 1) % n);
+                idx.push(a, b, a + 1, b, b + 1, a + 1);
+              }
+              if (closedEnds) for (let k = 1; k < n - 1; k++) { idx.push(0, 2 * k, 2 * (k + 1)); idx.push(1, 2 * (k + 1) + 1, 2 * k + 1); }
+              const g = new THREE.BufferGeometry();
+              g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+              g.setIndex(idx);
+              g.computeVertexNormals();
+              return g;
+            };
+            maskGeo = prism(true);
+            wallGeo = prism(false);
           } else {
             maskGeo = new THREE.CylinderGeometry(rs, rs, hgt, 48);
             wallGeo = new THREE.CylinderGeometry(rs, rs, hgt, 48, 1, true);
@@ -2980,6 +3155,8 @@ export default function ModelViewer3D({
           mask.position.copy(parent.worldToLocal(new THREE.Vector3(c.x, (y0 + y1) / 2, c.z)));
           // Группа фигуры масштабирована — маска в мировых размерах.
           mask.scale.set(1 / parent.scale.x, 1 / parent.scale.y, 1 / parent.scale.z);
+          // и без поворота группы: призма квадрата/шестигранника уже в осях листа
+          mask.rotation.y = -parent.rotation.y;
           // внутри группы фигуры: порядок отрисовки сравнивается внутри группы,
           // маска должна попасть в трафарет раньше металла
           mask.renderOrder = -10;
@@ -2992,12 +3169,7 @@ export default function ModelViewer3D({
           // Кромка отверстия (и фаски) на поверхности — линия не тоньше пикселя:
           // мелкие отверстия видны и на общем виде листа.
           const edgeR = ch ? ch.R : h.r;
-          const ePts = [];
-          for (let k = 0; k < 48; k++) {
-            const a = (2 * Math.PI * k) / 48;
-            const q = toScene(h.cx + edgeR * Math.cos(a), h.cy + edgeR * Math.sin(a));
-            ePts.push(new THREE.Vector3(q.x, y1 + 0.001, q.z));
-          }
+          const ePts = holeOutline(h, 48, edgeR).map((q0) => { const q = toScene(q0.x, q0.y); return new THREE.Vector3(q.x, y1 + 0.001, q.z); });
           overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ePts), edgeMat));
         }
       }
@@ -3041,12 +3213,7 @@ export default function ModelViewer3D({
     // Отверстие — красный контур точно в размер (не пятно): окружность радиуса r
     // в координатах фигуры, через toScene (поворот и сдвиг фигуры).
     const holeRing = (h, toScene, y, color = 0xdc2626, faint = false) => {
-      const n = 48, pts = [];
-      for (let i = 0; i < n; i++) {
-        const a = (2 * Math.PI * i) / n;
-        const pos = toScene(h.cx + h.r * Math.cos(a), h.cy + h.r * Math.sin(a));
-        pts.push(new THREE.Vector3(pos.x, y, pos.z));
-      }
+      const pts = holeOutline(h, 48).map((q) => { const pos = toScene(q.x, q.y); return new THREE.Vector3(pos.x, y, pos.z); });
       return new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial(faint ? { color, transparent: true, opacity: 0.45 } : { color }));
     };
 
@@ -3207,12 +3374,25 @@ export default function ModelViewer3D({
         const color = ht ? parseInt(cutTool(ht).hex.slice(1), 16) : 0xdc2626;
         const toScene = makeMmToScene(fig, layoutOffsets[fi]);
         const chSpecs = chamferSpecs(es);
-        for (const h of holes) {
-          overlayGroup.add(holeRing(h, toScene, topY + 0.5, color));
+        holes.forEach((h, hi) => {
+          const sel = isActive && hi === selectedHole;
+          overlayGroup.add(holeRing(h, toScene, topY + 0.6, sel ? 0x2563eb : color));
+          if (sel) {
+            // Выделенное: синий контур, у квадрата/шестигранника — ручка поворота.
+            overlayGroup.add(holeRing({ ...h, r: h.r * (h.shape ? 1.15 : 1.25) }, toScene, topY + 0.6, 0x2563eb, true));
+            if (h.shape) {
+              const hp = holeHandlePos(h);
+              const a = toScene(h.cx, h.cy), b = toScene(hp.x, hp.y);
+              overlayGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(a.x, topY + 0.6, a.z), new THREE.Vector3(b.x, topY + 0.6, b.z)]), new THREE.LineBasicMaterial({ color: 0x2563eb })));
+              const dot = screenSized(new THREE.Mesh(new THREE.SphereGeometry(1, 12, 12), new THREE.MeshBasicMaterial({ color: 0x2563eb, depthTest: false })), 5, 1);
+              dot.position.set(b.x, topY + 0.7, b.z);
+              overlayGroup.add(dot);
+            }
+          }
           // Фаска — бледное кольцо радиуса фаски.
           const ch = holeChamfer(h, chSpecs);
           if (ch) overlayGroup.add(holeRing({ ...h, r: ch.R }, toScene, topY + 0.5, color, true));
-        }
+        });
       }
     }
 
@@ -3603,26 +3783,28 @@ export default function ModelViewer3D({
       };
       const dotGeom = measurements.length ? new THREE.SphereGeometry(Math.max(h * 0.16, 1), 10, 10) : null;
       const dotMat = measurements.length ? new THREE.MeshBasicMaterial({ color: 0x0d9488 }) : null;
+      const selDotMat = measurements.length ? new THREE.MeshBasicMaterial({ color: 0xf97316 }) : null;
       for (const m of measurements) {
         if (!m || !m.p1 || !m.p2) continue;
+        const sel = m.id === selectedMeasureId;
         const s1 = mmToScene(m.p1.x, m.p1.y);
         const s2 = mmToScene(m.p2.x, m.p2.y);
         const a = new THREE.Vector3(s1.x, topY + 1, s1.z);
         const b = new THREE.Vector3(s2.x, topY + 1, s2.z);
         const line = new THREE.Line(
           new THREE.BufferGeometry().setFromPoints([a, b]),
-          new THREE.LineDashedMaterial({ color: 0x0d9488, dashSize: h * 0.45, gapSize: h * 0.3 })
+          new THREE.LineDashedMaterial({ color: sel ? 0xf97316 : 0x0d9488, dashSize: h * 0.45, gapSize: h * 0.3 })
         );
         line.computeLineDistances();
         overlayGroup.add(line);
         for (const v of [a, b]) {
-          const dot = new THREE.Mesh(dotGeom, dotMat);
+          const dot = new THREE.Mesh(dotGeom, sel ? selDotMat : dotMat);
           dot.position.copy(v);
           overlayGroup.add(dot);
         }
         const info = measureInfo(m.p1, m.p2);
         // На середине — расстояние; начало и конец отмечены кружками.
-        addLabel(`m:${m.id}:len`, { x: (m.p1.x + m.p2.x) / 2, y: (m.p1.y + m.p2.y) / 2 }, tr("{0} мм", fmtMm(info.len)), { height: h, border: "#0d9488" }, topY + h * 1.2);
+        addLabel(`m:${m.id}:len`, { x: (m.p1.x + m.p2.x) / 2, y: (m.p1.y + m.p2.y) / 2 }, tr("{0} мм", fmtMm(info.len)), sel ? { height: h, border: "#f97316", color: "#c2410c" } : { height: h, border: "#0d9488" }, topY + h * 1.2);
       }
       if (showDims) {
         const dimOffsetMm = Math.max((h / (commonScale || 1)) * 0.7, 2);
@@ -3702,9 +3884,10 @@ export default function ModelViewer3D({
     rebuildBg();
     // Пока фигуру тащат, вид не подстраивается: иначе за краем листа фигура
     // «убегает» от курсора.
-    if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox);
+    stateRef.current.lastBox = overallBox.clone();
+    if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox, !!stateRef.current.userView);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), selectedHole, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
@@ -3859,6 +4042,16 @@ export default function ModelViewer3D({
           </button>
         ))}
       </div>
+      <button
+        type="button"
+        onClick={resetView}
+        onPointerDown={(e) => e.stopPropagation()}
+        title={tr("По центру: вернуть вид листа по умолчанию (масштаб и положение)")}
+        aria-label={tr("По центру")}
+        className="absolute bottom-3 right-3 z-20 flex h-9 w-9 items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-700 shadow hover:bg-zinc-50"
+      >
+        <Focus className="h-4 w-4" />
+      </button>
       <ViewerChips
         overlayRef={overlayRef}
         offsetOverlayRef={offsetOverlayRef}

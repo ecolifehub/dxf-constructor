@@ -306,12 +306,68 @@ export function holeParams(es) {
     // Сдвиг по контуру: мм или градусы (es.holeShiftUnit = "deg").
     shift: es.holeShiftUnit === "deg" ? 0 : n(es.holeShift), shiftDeg: es.holeShiftUnit === "deg" ? n(es.holeShift) : 0,
     corners: !!es.holeCorners, fromCenter: es.holeFrom === "center",
+    shape: holeShapeOf(es.holeShape),
     rows: (Array.isArray(es.holeRows) ? es.holeRows : []).map((r) => ({
       edgeOffset: n(r.edgeOffset), step: n(r.step), diameter: n(r.diameter) || n(es.diameter),
       side: "outer", count: cnt(r.mode, r.count), shift: r.shiftUnit === "deg" ? 0 : n(r.shift), shiftDeg: r.shiftUnit === "deg" ? n(r.shift) : 0, fromCenter: r.from === "center",
+      shape: holeShapeOf(r.shape || es.holeShape),
     })),
     edits: es.holeEdits || null,
   };
+}
+
+// Тип отверстия: круг (по умолчанию), квадрат (сторона = Ø) или шестигранник
+// (размер «под ключ» = Ø, вершины слева и справа). Стороны — по осям фигуры.
+export const HOLE_SHAPES = ["circle", "square", "hex"];
+export function holeShapeOf(v) { return HOLE_SHAPES.includes(v) ? v : "circle"; }
+// Радиус описанной окружности к половине размера: по нему отверстие ставится
+// (не задевает край, вырез и соседей).
+export function holeReach(shape) { return shape === "square" ? Math.SQRT2 : shape === "hex" ? 2 / Math.sqrt(3) : 1; }
+
+// Контур отверстия в координатах фигуры: квадрат/шестигранник — вершины,
+// круг — ломаная из n точек.
+export function holeOutline(h, n = 48, r = h.r) {
+  const shape = holeShapeOf(h.shape);
+  // h.angle (°) — поворот квадрата/шестигранника (у стороны — направление ребра).
+  const t = shape === "circle" ? 0 : ((Number(h.angle) || 0) * Math.PI) / 180;
+  const c = Math.cos(t), s = Math.sin(t);
+  const at = (x, y) => ({ x: h.cx + x * c - y * s, y: h.cy + x * s + y * c });
+  if (shape === "square") return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => at(x * r, y * r));
+  const R = shape === "hex" ? r * holeReach("hex") : r;
+  const k = shape === "hex" ? 6 : n;
+  return Array.from({ length: k }, (_, i) => {
+    const a = (2 * Math.PI * i) / k;
+    return at(R * Math.cos(a), R * Math.sin(a));
+  });
+}
+
+// Отверстия «У линий реза»: своя форма и размер (пусто — как у отверстий
+// вдоль контура).
+export function cutHoleOpts(es) {
+  if (!es?.optimizeHoles) return null;
+  const n = (v) => Number(v) || 0;
+  const own = es.optDiameter != null && String(es.optDiameter).trim() !== "";
+  return {
+    enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset,
+    holeDiameter: own ? n(es.optDiameter) : n(es.diameter),
+    holeShape: holeShapeOf(es.optHoleShape || es.holeShape),
+  };
+}
+
+// Ручка поворота выделенного отверстия: точка по направлению его угла,
+// чуть дальше описанной окружности.
+export function holeHandlePos(h) {
+  const t = ((Number(h.angle) || 0) * Math.PI) / 180;
+  const L = (Number(h.r) || 0) * holeReach(holeShapeOf(h.shape)) + Math.max(Number(h.r) || 0, 1.5);
+  return { x: h.cx + L * Math.cos(t), y: h.cy + L * Math.sin(t) };
+}
+
+// Периметр и площадь отверстия (для сводок).
+export function holeMetrics(h) {
+  const r = Number(h.r) || 0, shape = holeShapeOf(h.shape);
+  if (shape === "square") return { len: 8 * r, area: 4 * r * r };
+  if (shape === "hex") return { len: 6 * r * holeReach("hex"), area: 2 * Math.sqrt(3) * r * r };
+  return { len: 2 * Math.PI * r, area: Math.PI * r * r };
 }
 
 // Ручные сдвиги отверстий действуют, пока параметры те же (иначе номера
@@ -328,16 +384,79 @@ export function baseHoles(data, params) {
 export function generateHoles(data, params) {
   if (!params) return [];
   // row — номер ряда (0 — основной): по нему фаска ряда.
-  const holes = generateRow(data, params).map((h) => ({ ...h, row: 0 }));
+  // Квадрат и шестигранник ставятся по описанной окружности, потом r — половина
+  // размера (сторона / «под ключ»).
+  const shaped = (p, row) => {
+    const shape = holeShapeOf(p.shape), k = holeReach(shape);
+    const list = generateRow(data, k === 1 ? p : { ...p, diameter: (Number(p.diameter) || 0) * k });
+    return list.map((h) => (k === 1 ? { ...h, row } : { ...h, r: h.r / k, shape, reach: h.r, row }));
+  };
+  const reach = (h) => h.reach || h.r;
+  const holes = shaped(params, 0);
   (params.rows || []).forEach((row, ri) => {
-    for (const h of generateRow(data, row)) {
-      if (!holes.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < o.r + h.r - 1e-6)) holes.push({ ...h, row: ri + 1 });
+    for (const h of shaped(row, ri + 1)) {
+      if (!holes.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < reach(o) + reach(h) - 1e-6)) holes.push(h);
     }
   });
   // Ручные сдвиги отдельных отверстий: { key, count, moves: { номер: { dx, dy } } }.
+  // Квадрат и шестигранник смотрят вдоль контура: сторона параллельна
+  // ближайшему ребру (на дуге — касательной, радиус идёт через середину стороны).
+  if (holes.some((h) => h.shape)) orientHoles(data, holes);
+  // Ручные сдвиги ({ dx, dy }) и повороты (градусы к автоматическому углу).
   const ed = params.edits;
-  if (ed && ed.moves && ed.count === holes.length && ed.key === holeEditsKey(params)) {
-    return holes.map((h, i) => (ed.moves[i] ? { ...h, cx: h.cx + ed.moves[i].dx, cy: h.cy + ed.moves[i].dy } : h));
+  if (ed && (ed.moves || ed.rots) && ed.count === holes.length && ed.key === holeEditsKey(params)) {
+    return holes.map((h, i) => {
+      const m = ed.moves?.[i], r = Number(ed.rots?.[i]) || 0;
+      if (!m && !r) return h;
+      return { ...h, ...(m ? { cx: h.cx + m.dx, cy: h.cy + m.dy } : {}), ...(r && h.shape ? { angle: (h.angle || 0) + r } : {}) };
+    });
+  }
+  return holes;
+}
+
+// Ломаные контуров фигуры (с дугами) — для направления отверстий.
+function contourRings(data) {
+  if (data.construction_type === "custom") {
+    const out = [];
+    for (const reg of data.custom_contour?.polygons || []) {
+      if (reg.outer?.length >= 2) out.push(tessellateContour(reg.outer, 0.2));
+      for (const h of reg.holes || []) if (h?.length >= 2) out.push(tessellateContour(h, 0.2));
+    }
+    return { rings: out, circles: [] };
+  }
+  let cs = [];
+  try { cs = getContours(data); } catch { cs = []; }
+  const rings = [], circles = [];
+  for (const c of cs) {
+    if (c.kind === "circle") { circles.push(c); continue; }
+    if (!c.points || c.points.length < 2) continue;
+    rings.push((c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points);
+  }
+  return { rings, circles };
+}
+
+export function orientHoles(data, holes) {
+  const { rings, circles } = contourRings(data);
+  const norm = (deg) => { let a = deg % 90; if (a < 0) a += 90; return Math.round(a * 1e6) / 1e6; };
+  for (const h of holes) {
+    if (!h.shape) continue;
+    let best = Infinity, ang = 0;
+    for (const c of circles) {
+      const d = Math.abs(Math.hypot(h.cx - c.cx, h.cy - c.cy) - c.r);
+      if (d < best) { best = d; ang = (Math.atan2(h.cy - c.cy, h.cx - c.cx) * 180) / Math.PI + 90; }
+    }
+    for (const pts of rings) {
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+        if (L2 < 1e-12) continue;
+        const t = Math.max(0, Math.min(1, ((h.cx - a.x) * dx + (h.cy - a.y) * dy) / L2));
+        const d = Math.hypot(h.cx - (a.x + t * dx), h.cy - (a.y + t * dy));
+        if (d < best - 1e-9) { best = d; ang = (Math.atan2(dy, dx) * 180) / Math.PI; }
+      }
+    }
+    // Квадрат симметричен через 90°, шестигранник — через 60°.
+    h.angle = h.shape === "hex" ? ((ang % 60) + 60) % 60 : norm(ang);
   }
   return holes;
 }
