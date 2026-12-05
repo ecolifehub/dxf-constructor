@@ -21,6 +21,7 @@ import { insertAt, loadStashed, stashImages, takeStashed } from "@/lib/imageStas
 import { DXF_TEMPLATE_LIMIT, builtinDxfTemplates, readTemplateDxf, templateFigureData } from "@/lib/dxfTemplates";
 import { buildPltDraw, exportPlt, exportPltMulti, savePltFile } from "@/lib/exportPlt";
 import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } from "@/lib/exportDimensionsPdf";
+import { dimensionLabels } from "@/lib/measureLabels";
 import { collectFiles } from "@/lib/fileOut";
 import ExportMenu from "@/components/datasheet/ExportMenu";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
@@ -496,7 +497,11 @@ export default function DatasheetConstructor() {
   const [measurements, setMeasurements] = useState([]);
   // Ctrl+Z отменяет последнее действие: размер (линейка) или правку рисунка/модели —
   // что было позже (время последнего размера и последней правки).
+  // История размеров для Ctrl+Z: { at, prev } — список до каждой правки.
   const measureAtRef = useRef([]);
+  const measurementsRef = useRef([]);
+  measurementsRef.current = measurements;
+  const [selMeasureId, setSelMeasureId] = useState(null);
   const lastEditAtRef = useRef(0);
   const [showDims, setShowDims] = useState(false);
   // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
@@ -2354,6 +2359,25 @@ export default function DatasheetConstructor() {
   // Экспорт текущего листа. format — строка («dxf», «plt», «both»; PDF всегда,
   // как раньше — для AI) или набор форматов из меню { dxf, plt, pdf, xlsx }.
   const drawSelection = { count: drawSelectedIds.length, total: drawObjects.filter((o) => !o.hidden).length, explicit: true };
+  // Размеры в PDF — «как на экране»: снятые измерения и включённые подписи
+  // (координаты плана). Для одной фигуры — в её собственные координаты.
+  const pdfMeasureOpts = useCallback((fig = null) => {
+    let list = measurements.map((m) => ({ p1: m.p1, p2: m.p2 }));
+    let labels = showDims && (drawMode || linked) ? dimensionLabels(drawObjects, 3) : [];
+    if (fig) {
+      const t = fig.transform || {};
+      const a = (-(Number(t.angle) || 0) * Math.PI) / 180;
+      const c = Math.cos(a), sn = Math.sin(a);
+      const inv = (p) => {
+        const x = p.x - (Number(t.offsetX) || 0), y = p.y - (Number(t.offsetY) || 0);
+        return { x: x * c - y * sn, y: x * sn + y * c };
+      };
+      list = list.map((m) => ({ p1: inv(m.p1), p2: inv(m.p2) }));
+      labels = labels.map((l) => ({ ...l, ...inv(l) }));
+    }
+    return { measurements: list, dimLabels: labels };
+  }, [measurements, showDims, drawMode, linked, drawObjects]);
+
   const handleConfirmExport = async (holes, splitOpts, format = "dxf", onlySelected = false) => {
     try {
       const baseName = `datasheet_${data.model || "export"}`;
@@ -2374,13 +2398,13 @@ export default function DatasheetConstructor() {
         const ai = sel.indexOf(activeFigure);
         if (want.dxf) exportDxfMulti(sel, `${baseName}.dxf`, holes, ai);
         if (want.plt) exportPltMulti(sel, `${baseName}.plt`, holes, ai, pltOpts);
-        if (want.pdf) await exportDimensionsPdfMulti(sel, holes, ai, `${baseName}.pdf`, { notes });
+        if (want.pdf) await exportDimensionsPdfMulti(sel, holes, ai, `${baseName}.pdf`, { notes, ...pdfMeasureOpts() });
       } else {
         // Цвет фигуры — в DXF/PLT своим слоем и цветом.
         const colored = activeFigure?.color ? { ...(splitOpts || {}), color: activeFigure.color } : splitOpts;
         if (want.dxf) exportDxf(data, `${baseName}.dxf`, holes, colored);
         if (want.plt) exportPlt(data, `${baseName}.plt`, holes, colored, pltOpts);
-        if (want.pdf) await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color, { notes });
+        if (want.pdf) await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color, { notes, ...pdfMeasureOpts(activeFigure) });
       }
       if (want.xlsx) await exportSheetsXlsx(false, baseName);
     } catch (e) {
@@ -2595,11 +2619,11 @@ export default function DatasheetConstructor() {
 
   const exportDrawPdf = useCallback(async (objs = drawObjects) => {
     try {
-      await exportDrawObjectsPdf(objs, `datasheet_${data.model || "draw"}.pdf`, { notes });
+      await exportDrawObjectsPdf(objs, `datasheet_${data.model || "draw"}.pdf`, { notes, ...pdfMeasureOpts() });
     } catch (e) {
       notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
     }
-  }, [drawObjects, data.model, notes]);
+  }, [drawObjects, data.model, notes, pdfMeasureOpts]);
   const handleDrawExport = async ({ scope, formats, onlySelected }) => {
     if (scope === "book") { await handleExportBook(formats); return; }
     const objs = onlySelected && drawSelectedIds.length ? drawObjects.filter((o) => drawSelectedIds.includes(o.id)) : drawObjects;
@@ -2849,15 +2873,15 @@ export default function DatasheetConstructor() {
   const undoEdit = drawMode ? undoDraw : () => { if (!(dxfMode && interactionRef.current.undo?.())) undoModel(); };
   const undoAny = () => {
     const ma = measureAtRef.current;
-    if (measurements.length && ma.length && ma[ma.length - 1] >= lastEditAtRef.current) {
-      ma.pop();
-      setMeasurements((prev) => prev.slice(0, -1));
+    if (ma.length && ma[ma.length - 1].at >= lastEditAtRef.current) {
+      setMeasurements(ma.pop().prev);
+      setSelMeasureId(null);
       return;
     }
     undoEdit();
   };
   const redoAny = drawMode ? redoDraw : () => { if (!(dxfMode && interactionRef.current.redo?.())) redoModel(); };
-  const canUndoAny = measurements.length > 0 || (drawMode ? canUndoDraw : canUndoModel || (dxfMode && dxfHistory.canUndo));
+  const canUndoAny = measureAtRef.current.length > 0 || (drawMode ? canUndoDraw : canUndoModel || (dxfMode && dxfHistory.canUndo));
   const canRedoAny = drawMode ? canRedoDraw : canRedoModel || (dxfMode && dxfHistory.canRedo);
 
   // ---- Вкладки и книги ----
@@ -2888,6 +2912,7 @@ export default function DatasheetConstructor() {
     setProjectTemplateId(x.projectTemplateId ?? null);
     setMeasurements(x.measurements || []);
     measureAtRef.current = [];
+    setSelMeasureId(null);
     setBgImages(x.bgImages || []);
     setNotes(x.notes || []);
     setFigSelIds([]);
@@ -3298,6 +3323,7 @@ export default function DatasheetConstructor() {
   // Активен всегда один инструмент: выбор нового выключает предыдущий
   // (панель «Разделить на части» — тоже инструмент).
   const handleSelectTool = (tool) => {
+    if (tool === "measure" && drawTool === "measure") clearMeasurements();
     setDrawTool((prev) => (prev === tool ? null : tool));
     setDrawSelectedVertex(null);
   };
@@ -3307,16 +3333,42 @@ export default function DatasheetConstructor() {
     setDrawOffsetScope(scope);
   }, []);
 
-  const addMeasurement = useCallback((p1, p2) => {
-    measureAtRef.current.push(Date.now());
-    setMeasurements((prev) => [...prev, { id: `m${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, p1, p2 }]);
+  const setMeasuresUndoable = useCallback((next) => {
+    measureAtRef.current.push({ at: Date.now(), prev: measurementsRef.current });
+    setMeasurements(next);
   }, []);
+
+  const addMeasurement = useCallback((p1, p2) => {
+    setMeasuresUndoable([...measurementsRef.current, { id: `m${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, p1, p2 }]);
+  }, [setMeasuresUndoable]);
 
   const deleteMeasurement = useCallback((id) => {
-    setMeasurements((prev) => prev.filter((m) => m.id !== id));
-  }, []);
+    if (!measurementsRef.current.some((m) => m.id === id)) return;
+    setMeasuresUndoable(measurementsRef.current.filter((m) => m.id !== id));
+    setSelMeasureId(null);
+  }, [setMeasuresUndoable]);
 
-  const clearMeasurements = useCallback(() => { measureAtRef.current = []; setMeasurements([]); }, []);
+  // Все размеры снимаются кнопкой «Очистить все» и повторным нажатием на
+  // инструмент «Измерить»; Ctrl+Z возвращает их.
+  const clearMeasurements = useCallback(() => {
+    if (measurementsRef.current.length) setMeasuresUndoable([]);
+    setSelMeasureId(null);
+  }, [setMeasuresUndoable]);
+
+  // Выбранный размер удаляется клавишей Delete (раньше удаления объектов).
+  useEffect(() => {
+    if (!selMeasureId) return;
+    const handler = (e) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      deleteMeasurement(selMeasureId);
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
+  }, [selMeasureId, deleteMeasurement]);
 
   // «Обрезать» (CAD Trim): клик удаляет участок линии или дуги между ближайшими
   // точками пересечения с другими объектами.
@@ -3738,6 +3790,8 @@ export default function DatasheetConstructor() {
               {(drawTool === "measure" || measurements.length > 0) && (
                 <MeasurePanel
                   measurements={measurements}
+                  selectedId={selMeasureId}
+                  onSelect={setSelMeasureId}
                   onDelete={deleteMeasurement}
                   onClear={clearMeasurements}
                 />
@@ -3853,6 +3907,8 @@ export default function DatasheetConstructor() {
               measurements={measurements}
               showDims={showDims}
               onAddMeasurement={addMeasurement}
+              selectedMeasureId={selMeasureId}
+              onSelectMeasure={setSelMeasureId}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
               onEditDimension={handleEditDimensionLabel}
@@ -4475,6 +4531,8 @@ export default function DatasheetConstructor() {
               measurements={measurements}
               showDims={showDims}
               onAddMeasurement={addMeasurement}
+              selectedMeasureId={selMeasureId}
+              onSelectMeasure={setSelMeasureId}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
               onEditDimension={handleEditDimensionLabel}

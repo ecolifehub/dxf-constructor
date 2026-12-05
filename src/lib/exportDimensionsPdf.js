@@ -9,6 +9,53 @@ import { objectPolyline, objectMetrics, isCircleObject } from "./drawObjects";
 import { tr } from "@/lib/i18n";
 import { NOTE_FONT_DEFAULT, clampNoteFont, noteBlocks } from "./sheetNotes";
 import { deliverFile } from "./fileOut";
+const fmtMm = (v) => (Math.round((Number(v) || 0) * 10) / 10).toFixed(1);
+
+// Снятые измерения и включённые размеры — как на экране: пунктир с точками на
+// концах и длина у середины. В DXF/PLT они не идут (станок резал бы их).
+function measurePoints(opts) {
+  const pts = [];
+  for (const m of opts?.measurements || []) if (m?.p1 && m?.p2) pts.push(m.p1, m.p2);
+  for (const l of opts?.dimLabels || []) pts.push({ x: l.x, y: l.y });
+  return pts;
+}
+
+function withMeasureBounds(bounds, opts) {
+  const pts = measurePoints(opts);
+  if (!pts.length) return bounds;
+  const b = { ...bounds };
+  for (const p of pts) {
+    b.minX = Math.min(b.minX, p.x); b.maxX = Math.max(b.maxX, p.x);
+    b.minY = Math.min(b.minY, p.y); b.maxY = Math.max(b.maxY, p.y);
+  }
+  return b;
+}
+
+function drawMeasures(pdf, opts, sx, sy) {
+  const list = (opts?.measurements || []).filter((m) => m?.p1 && m?.p2);
+  const labels = opts?.dimLabels || [];
+  if (!list.length && !labels.length) return;
+  pdf.setFontSize(7);
+  for (const l of labels) {
+    if (l.angle) pdf.setTextColor(124, 58, 237); else pdf.setTextColor(51, 65, 85);
+    pdf.text(String(l.text), sx(l.x), sy(l.y) + 1, { align: "center" });
+  }
+  pdf.setDrawColor(13, 148, 136);
+  pdf.setFillColor(13, 148, 136);
+  pdf.setLineWidth(0.25);
+  for (const m of list) {
+    const x1 = sx(m.p1.x), y1 = sy(m.p1.y), x2 = sx(m.p2.x), y2 = sy(m.p2.y);
+    if (pdf.setLineDashPattern) pdf.setLineDashPattern([1.2, 0.8], 0);
+    pdf.line(x1, y1, x2, y2);
+    if (pdf.setLineDashPattern) pdf.setLineDashPattern([], 0);
+    pdf.circle(x1, y1, 0.5, "F");
+    pdf.circle(x2, y2, 0.5, "F");
+    pdf.setTextColor(13, 148, 136);
+    pdf.text(tr("{0} мм", fmtMm(Math.hypot(m.p2.x - m.p1.x, m.p2.y - m.p1.y))), (x1 + x2) / 2, (y1 + y2) / 2 - 1, { align: "center" });
+  }
+  pdf.setTextColor(0);
+  pdf.setDrawColor(0);
+}
 
 const num = (v) => Number(v) || 0;
 
@@ -257,7 +304,7 @@ const PROFILE_LABELS = {
 
 export async function exportDimensionsPdf(data, holes = [], splitOpts = null, filename = "datasheet.pdf", color = null, opts = null) {
   const { polylines, circles } = getContourData(data, holes, splitOpts);
-  const bounds = getBounds(polylines, circles);
+  const bounds = withMeasureBounds(getBounds(polylines, circles), opts);
   const figStroke = color ? hexToRgb(color) : { r: 40, g: 40, b: 40 };
 
   const pdf = await openPage(opts);
@@ -366,6 +413,7 @@ export async function exportDimensionsPdf(data, holes = [], splitOpts = null, fi
     }
   }
   pdf.setTextColor(0);
+  drawMeasures(pdf, opts, sx, sy);
   drawNotes(pdf, opts?.notes, { x: drawX, y: drawY, w: drawW, h: drawH });
 
   let tableY = drawY + drawH + 8;
@@ -424,7 +472,7 @@ export async function exportDrawObjectsPdf(objects = [], filename = "datasheet.p
     closed: !!o.closed,
     strokeColor: o.color ? hexToRgb(o.color) : { r: 51, g: 51, b: 85 },
   }));
-  const bounds = getBounds(polylines, []);
+  const bounds = withMeasureBounds(getBounds(polylines, []), opts);
 
   const pdf = await openPage(opts);
   const pageW = pdf.internal.pageSize.getWidth();
@@ -469,6 +517,7 @@ export async function exportDrawObjectsPdf(objects = [], filename = "datasheet.p
   pdf.text(tr("{0} мм", geomW.toFixed(1)), sx((bounds.minX + bounds.maxX) / 2), sy(bounds.minY) + 5, { align: "center" });
   pdf.text(tr("{0} мм", geomH.toFixed(1)), sx(bounds.minX) - 2, sy((bounds.minY + bounds.maxY) / 2), { angle: 90 });
   pdf.setTextColor(0);
+  drawMeasures(pdf, opts, sx, sy);
   drawNotes(pdf, opts?.notes, { x: drawX, y: drawY, w: drawW, h: drawH });
 
   let tableY = drawY + drawH + 8;
@@ -594,7 +643,7 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
     });
   }
 
-  const bounds = getBounds(polylines, circles);
+  const bounds = withMeasureBounds(getBounds(polylines, circles), opts);
   const pdf = await openPage(opts);
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
@@ -657,6 +706,7 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
     pdf.circle(sx(c.cx), sy(c.cy), Math.max(c.r * scale, 0.3));
   }
 
+  drawMeasures(pdf, opts, sx, sy);
   drawNotes(pdf, opts?.notes, { x: drawX, y: drawY, w: drawW, h: drawH });
 
   // Таблица технических данных

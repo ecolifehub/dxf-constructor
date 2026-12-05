@@ -797,6 +797,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Клик по размеру — выбрать, Delete — удалить. Повторное нажатие на «Измерить» удаляет все. В PDF размеры идут как на экране, в DXF/PLT — нет.": "Ölçüyə klik — seçmək, Delete — silmək. «Ölç» alətinə təkrar basmaq hamısını silir. PDF-ə ölçülər ekrandakı kimi düşür, DXF/PLT-yə düşmür.",
   "Цвет модели: выделенные фигуры в 3D и на листе (операции резки — «Инструменты» вверху)": "Modelin rəngi: seçilmiş fiqurlar 3D-də və vərəqdə (kəsim əməliyyatları — yuxarıda «Инструменты»)",
   "Показать панель": "Paneli göstər",
   "Скрыть панель": "Paneli gizlət",

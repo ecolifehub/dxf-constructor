@@ -399,6 +399,8 @@ export default function ModelViewer3D({
   measurements = [],
   showDims = false,
   onAddMeasurement = () => {},
+  selectedMeasureId = null,
+  onSelectMeasure = null,
   drawShapeOptions = { from: "corner", sides: 6 },
   // «2D модель»: фигура протяжкой сразу становится новой фигурой листа.
   dxfShapeTool = null,
@@ -600,6 +602,9 @@ export default function ModelViewer3D({
   stateRef.current.onTrimAt = onTrimAt;
   stateRef.current.onPaintAt = onPaintAt;
   stateRef.current.onAddMeasurement = onAddMeasurement;
+  stateRef.current.onSelectMeasure = onSelectMeasure;
+  stateRef.current.measurements = measurements;
+  stateRef.current.selectedMeasureId = selectedMeasureId;
   stateRef.current.drawShapeOptions = drawShapeOptions;
   stateRef.current.dxfShapeTool = drawMode ? null : dxfShapeTool;
   stateRef.current.onCreateFigureShape = onCreateFigureShape;
@@ -1595,6 +1600,21 @@ export default function ModelViewer3D({
           e.clientX - rect.left,
           e.clientY - rect.top
         );
+        // Размер выбирается кликом по надписи или по линии (Delete — удалить).
+        const hitKey = hitLabel ? String(hitLabel.userData.labelKey || "") : "";
+        let measureHit = hitKey.startsWith("m:") ? hitKey.split(":")[1] : null;
+        if (!hitLabel && stateRef.current.drawTool !== "measure" && (stateRef.current.measurements || []).length) {
+          const tol = pickTolMm(e, mm) * 1.2;
+          for (const m of stateRef.current.measurements) {
+            if (!m?.p1 || !m?.p2) continue;
+            const dx = m.p2.x - m.p1.x, dy = m.p2.y - m.p1.y;
+            const L2 = dx * dx + dy * dy || 1;
+            const t = Math.max(0, Math.min(1, ((mm.x - m.p1.x) * dx + (mm.y - m.p1.y) * dy) / L2));
+            if (Math.hypot(mm.x - (m.p1.x + t * dx), mm.y - (m.p1.y + t * dy)) <= tol) { measureHit = m.id; break; }
+          }
+          if (measureHit) { stateRef.current.onSelectMeasure?.(measureHit); return; }
+        }
+        if (measureHit || stateRef.current.selectedMeasureId) stateRef.current.onSelectMeasure?.(measureHit);
         if (hitLabel) {
           const key = hitLabel.userData.labelKey;
           stateRef.current.draggingLabel = {
@@ -3738,26 +3758,28 @@ export default function ModelViewer3D({
       };
       const dotGeom = measurements.length ? new THREE.SphereGeometry(Math.max(h * 0.16, 1), 10, 10) : null;
       const dotMat = measurements.length ? new THREE.MeshBasicMaterial({ color: 0x0d9488 }) : null;
+      const selDotMat = measurements.length ? new THREE.MeshBasicMaterial({ color: 0xf97316 }) : null;
       for (const m of measurements) {
         if (!m || !m.p1 || !m.p2) continue;
+        const sel = m.id === selectedMeasureId;
         const s1 = mmToScene(m.p1.x, m.p1.y);
         const s2 = mmToScene(m.p2.x, m.p2.y);
         const a = new THREE.Vector3(s1.x, topY + 1, s1.z);
         const b = new THREE.Vector3(s2.x, topY + 1, s2.z);
         const line = new THREE.Line(
           new THREE.BufferGeometry().setFromPoints([a, b]),
-          new THREE.LineDashedMaterial({ color: 0x0d9488, dashSize: h * 0.45, gapSize: h * 0.3 })
+          new THREE.LineDashedMaterial({ color: sel ? 0xf97316 : 0x0d9488, dashSize: h * 0.45, gapSize: h * 0.3 })
         );
         line.computeLineDistances();
         overlayGroup.add(line);
         for (const v of [a, b]) {
-          const dot = new THREE.Mesh(dotGeom, dotMat);
+          const dot = new THREE.Mesh(dotGeom, sel ? selDotMat : dotMat);
           dot.position.copy(v);
           overlayGroup.add(dot);
         }
         const info = measureInfo(m.p1, m.p2);
         // На середине — расстояние; начало и конец отмечены кружками.
-        addLabel(`m:${m.id}:len`, { x: (m.p1.x + m.p2.x) / 2, y: (m.p1.y + m.p2.y) / 2 }, tr("{0} мм", fmtMm(info.len)), { height: h, border: "#0d9488" }, topY + h * 1.2);
+        addLabel(`m:${m.id}:len`, { x: (m.p1.x + m.p2.x) / 2, y: (m.p1.y + m.p2.y) / 2 }, tr("{0} мм", fmtMm(info.len)), sel ? { height: h, border: "#f97316", color: "#c2410c" } : { height: h, border: "#0d9488" }, topY + h * 1.2);
       }
       if (showDims) {
         const dimOffsetMm = Math.max((h / (commonScale || 1)) * 0.7, 2);
@@ -3840,7 +3862,7 @@ export default function ModelViewer3D({
     stateRef.current.lastBox = overallBox.clone();
     if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox, !!stateRef.current.userView);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
