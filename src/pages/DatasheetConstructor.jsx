@@ -1371,7 +1371,9 @@ export default function DatasheetConstructor() {
   const openNest = () => {
     setNestError("");
     // Выделенные сразу становятся «что раскладывать».
-    const ids = selectedFigureIdList;
+    // Единственная фигура на листе — сразу «Что» (куда — рабочая плоскость).
+    const own = figures.filter((f) => !f.nestingGroup && !f.nestFrame);
+    const ids = selectedFigureIdList.length ? selectedFigureIdList : (own.length === 1 ? [own[0].id] : []);
     const roles = Object.fromEntries(ids.map((id) => [id, "source"]));
     // Куда: негативы (после «Реверса») сразу основа; иначе — самая крупная
     // из невыделенных фигур.
@@ -1559,7 +1561,8 @@ export default function DatasheetConstructor() {
     />
   ) : null;
   // Заполнение — только в модели (DXF); в «Рисовании» кнопки нет.
-  const nestButtonDisabled = drawMode || figures.length < 2;
+  // Одной фигуры достаточно: без «Куда» она раскладывается по рабочей плоскости.
+  const nestButtonDisabled = drawMode || !figures.some((f) => !f.nestingGroup && !f.nestFrame);
 
   // Сохранённое из рисования открывается обратно в рисовании: контуры снова
   // становятся независимыми объектами, режим не переключается на 3D-модель.
