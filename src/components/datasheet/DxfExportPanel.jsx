@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Trash2, Scissors, Move, Undo2, Redo2, Copy, MousePointer, Group, Ungroup } from "lucide-react";
+import { Trash2, Scissors, Move, Undo2, Redo2, Copy, Group, Ungroup } from "lucide-react";
 import HoleSettings from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
 import { collectFiles } from "@/lib/fileOut";
@@ -1006,20 +1006,6 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           {tr("Выбрано фигур: {0}. Деление, шип-паз и отверстия применяются ко всем сразу.", multiCount)}
         </div>
       )}
-      {(onGroup || onUngroup) && (
-        <div className="flex gap-1.5">
-          {onGroup && (
-            <Button type="button" size="sm" variant="outline" className="h-7 flex-1 gap-1 text-xs" onClick={onGroup} title={tr("Выделенные фигуры двигаются и выделяются вместе (Ctrl+G)")}>
-              <Group className="h-3.5 w-3.5" /> {tr("Группировать")}
-            </Button>
-          )}
-          {onUngroup && (
-            <Button type="button" size="sm" variant="outline" className="h-7 flex-1 gap-1 text-xs" onClick={onUngroup} title={tr("Каждая фигура снова отдельно (Ctrl+Shift+G)")}>
-              <Ungroup className="h-3.5 w-3.5" /> {tr("Разгруппировать")}
-            </Button>
-          )}
-        </div>
-      )}
       <ExportMenu
         formats={["dxf", "plt", "pdf", "xlsx", "book"]}
         bookSheets={bookSheets}
@@ -1031,73 +1017,39 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         modelName={data.model}
       />
 
-      <div className="flex items-center gap-1">
-        <Button
-          type="button"
-          size="sm"
-          variant={interactionMode === "select" ? "default" : "outline"}
-          className="h-7 w-7 p-0"
-          onClick={() => setInteractionMode("select")}
-          title={tr("Выделить")}
-        >
-          <MousePointer className="w-3.5 h-3.5" />
-        </Button>
+      {/* Инструменты: перенос и копия деталей раскладки, группа фигур. */}
+      <div className="flex flex-wrap items-center gap-1">
         <Button
           type="button"
           size="sm"
           variant={interactionMode === "move" ? "default" : "outline"}
-          className="h-7 w-7 p-0"
+          className="h-7 gap-1 px-2 text-xs"
           disabled={selectedPieces.length === 0}
           onClick={() => setInteractionMode(interactionMode === "move" ? "select" : "move")}
-          title={tr("Переместить")}
+          title={tr("Переместить выделенные детали")}
         >
-          <Move className="w-3.5 h-3.5" />
+          <Move className="w-3.5 h-3.5" /> {tr("Перенести")}
         </Button>
         <Button
           type="button"
           size="sm"
           variant={interactionMode === "copy" ? "default" : "outline"}
-          className="h-7 w-7 p-0"
+          className="h-7 gap-1 px-2 text-xs"
           disabled={selectedPieces.length === 0}
           onClick={() => setInteractionMode(interactionMode === "copy" ? "select" : "copy")}
-          title={tr("Копировать")}
+          title={tr("Копировать выделенные детали")}
         >
-          <Copy className="w-3.5 h-3.5" />
+          <Copy className="w-3.5 h-3.5" /> {tr("Копировать")}
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-7 w-7 p-0"
-          disabled={selectedPieceIndex == null}
-          onClick={() => deletePiece(selectedPieceIndex)}
-          title={selectedPieceIndex != null && selectedPieceIndex < piecesPreview.length ? tr("Скрыть деталь") : tr("Удалить копию")}
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </Button>
-        <div className="flex-1" />
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-7 w-7 p-0"
-          disabled={!pieceTransformsPast.length}
-          onClick={undoPieceTransforms}
-          title={tr("Отменить")}
-        >
-          <Undo2 className="w-3.5 h-3.5" />
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-7 w-7 p-0"
-          disabled={!pieceTransformsFuture.length}
-          onClick={redoPieceTransforms}
-          title={tr("Вернуть")}
-        >
-          <Redo2 className="w-3.5 h-3.5" />
-        </Button>
+        {onUngroup ? (
+          <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" onClick={onUngroup} title={tr("Каждая фигура снова отдельно (Ctrl+Shift+G)")}>
+            <Ungroup className="h-3.5 w-3.5" /> {tr("Разгруппировать")}
+          </Button>
+        ) : (
+          <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" disabled={!onGroup} onClick={() => onGroup?.()} title={tr("Объединить выделенные фигуры в группу (Ctrl+G)")}>
+            <Group className="h-3.5 w-3.5" /> {tr("Группировать")}
+          </Button>
+        )}
       </div>
 
       {split && splittable && cutLines.length > 0 && piecesPreview.length > 0 && (

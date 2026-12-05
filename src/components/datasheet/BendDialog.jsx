@@ -54,6 +54,7 @@ function foldEdges(geo, flat, seams, deg = 20) {
   const q = (i) => `${Math.round(pos[i] * 1e4)},${Math.round(pos[i + 1] * 1e4)},${Math.round(pos[i + 2] * 1e4)}`;
   const map = new Map();
   const cosT = Math.cos((deg * Math.PI) / 180);
+  const cosThick = Math.cos((60 * Math.PI) / 180);
   const v = (i) => new THREE.Vector3(pos[i], pos[i + 1], pos[i + 2]);
   for (let i = 0; i < pos.length; i += 9) {
     const a = v(i), b = v(i + 3), c = v(i + 6);
@@ -74,7 +75,19 @@ function foldEdges(geo, flat, seams, deg = 20) {
     if (e.n.length === 1) {
       const p1 = { x: flat[e.x], y: flat[e.x + 1] }, p2 = { x: flat[e.y], y: flat[e.y + 1] };
       if (seams.length && seams.some((sm) => onSeam(p1, [sm]) && onSeam(p2, [sm]))) continue;
-    } else if (e.n.length === 2 && e.n[0].dot(e.n[1]) > cosT) continue;
+    } else if (e.n.length === 2) {
+      const d = e.n[0].dot(e.n[1]);
+      // Рёбра по толщине (торец) на скруглениях — дуги разгрузок, отверстий —
+      // давали «штриховку»: рисуются только настоящие углы торца (> 60°).
+      const thick = Math.abs(flat[e.x] - flat[e.y]) < 1e-6 && Math.abs(flat[e.x + 1] - flat[e.y + 1]) < 1e-6;
+      if (d > (thick ? cosThick : cosT)) continue;
+      // Границы полосок внутри дуги гиба — гладкая поверхность, не ребро:
+      // при 180° (подгиб) шаг полоски > 20° и дуга рисовалась «штриховкой».
+      if (!thick && seams.length) {
+        const p1 = { x: flat[e.x], y: flat[e.x + 1] }, p2 = { x: flat[e.y], y: flat[e.y + 1] };
+        if (seams.some((sm) => onSeam(p1, [sm]) && onSeam(p2, [sm]))) continue;
+      }
+    }
     out.push(pos[e.x], pos[e.x + 1], pos[e.x + 2], pos[e.y], pos[e.y + 1], pos[e.y + 2]);
   }
   const g = new THREE.BufferGeometry();

@@ -1,6 +1,6 @@
 import React from "react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { Wrench, FileText, Save, Plus, Eye, EyeOff, Pencil, Download } from "lucide-react";
+import { Wrench, FileText, Save, Plus, Eye, EyeOff, Pencil, Download, FilePlus2, BookPlus, Eraser } from "lucide-react";
 import { tr } from "@/lib/i18n";
 
 const TABS = [
@@ -9,7 +9,7 @@ const TABS = [
   { id: "export", label: tr("Экспорт"), icon: Download },
 ];
 
-export default function MobileTabBar({ activeTab, onTabChange, viewMode, setViewMode, onNew, onClearSheet, onSave, saving }) {
+export default function MobileTabBar({ activeTab, onTabChange, viewMode, setViewMode, onNew, onNewBook, onClearSheet, onSave, saving }) {
   return (
     <nav className="shrink-0 bg-white border-t border-zinc-200 flex items-stretch relative z-30">
       {TABS.map((t) => {
@@ -54,8 +54,9 @@ export default function MobileTabBar({ activeTab, onTabChange, viewMode, setView
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" side="top">
-          <DropdownMenuItem onClick={onNew}>{tr("Новый лист")}</DropdownMenuItem>
-          {onClearSheet && <DropdownMenuItem onClick={onClearSheet}>{tr("Этот лист заново")}</DropdownMenuItem>}
+          <DropdownMenuItem onClick={onNew} className="gap-2"><FilePlus2 className="w-4 h-4 text-blue-600" /> {tr("Новый лист")}</DropdownMenuItem>
+          {onNewBook && <DropdownMenuItem onClick={onNewBook} className="gap-2"><BookPlus className="w-4 h-4 text-emerald-600" /> {tr("Новая книга")}</DropdownMenuItem>}
+          {onClearSheet && <DropdownMenuItem onClick={onClearSheet} className="gap-2"><Eraser className="w-4 h-4 text-amber-600" /> {tr("Этот лист заново")}</DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
       <button

@@ -129,6 +129,8 @@ export default function ViewerChips({
               className="w-16 h-7 text-xs text-center border-0 outline-none bg-transparent"
             />
             <span className="text-[10px] text-zinc-400">{tr("мм")}</span>
+            <button type="button" className="ml-0.5 h-6 w-6 rounded bg-amber-500 text-white text-xs font-bold hover:bg-amber-600" title={tr("Создать копию (Enter)")} onPointerDown={(e) => e.stopPropagation()} onClick={() => onOffsetCommit?.()}>✓</button>
+            <button type="button" className="h-6 w-6 rounded text-zinc-500 text-xs hover:bg-zinc-100" title={tr("Отмена (Esc)")} onPointerDown={(e) => e.stopPropagation()} onClick={() => onOffsetCancel?.()}>✕</button>
           </div>
         )}
       </div>

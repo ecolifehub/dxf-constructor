@@ -6,7 +6,7 @@ import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical } from "lucide-react";
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
 import DxfExportPanel from "@/components/datasheet/DxfExportPanel";
@@ -97,7 +97,7 @@ import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox } from "@/lib/placement";
 import { packRibs } from "@/lib/ribForm";
-import { Pencil, Square as SquareIcon, Box, Copy, Scissors, ClipboardPaste, Group, Ungroup, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Pencil, Square as SquareIcon, Box, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 import { getPreviewData } from "@/lib/dxfHoles";
 import { defaultThickness, figureThickness, rememberThickness } from "@/lib/thickness";
@@ -3656,6 +3656,7 @@ export default function DatasheetConstructor() {
           viewMode={viewMode}
           setViewMode={handleViewMode}
           onNew={handleNew}
+          onNewBook={addBook}
           onClearSheet={clearThisSheet}
           onSave={handleSave}
           saving={saving}
@@ -3927,20 +3928,34 @@ export default function DatasheetConstructor() {
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="gap-1.5" title={tr("Новый лист или этот лист заново")}>
+              <Button variant="outline" className="gap-1.5" title={tr("Новый лист, новая книга или этот лист заново")}>
                 <Plus className="w-4 h-4" />
                 {tr("Новый")}
                 <ChevronDown className="w-3.5 h-3.5 opacity-60" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              <DropdownMenuItem onSelect={handleNew} className="flex-col items-start gap-0">
-                <span className="font-medium">{tr("Новый лист")}</span>
-                <span className="text-[11px] text-zinc-500">{tr("Новая вкладка в этой книге — текущая остаётся")}</span>
+            <DropdownMenuContent align="end" className="w-72">
+              <DropdownMenuItem onSelect={handleNew} className="items-start gap-2.5 py-2">
+                <FilePlus2 className="mt-0.5 h-5 w-5 shrink-0 text-blue-600" />
+                <span className="flex flex-col">
+                  <span className="font-medium">{tr("Новый лист")}</span>
+                  <span className="text-[11px] text-zinc-500">{tr("Новая вкладка в этой книге — текущая остаётся")}</span>
+                </span>
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={clearThisSheet} className="flex-col items-start gap-0">
-                <span className="font-medium">{tr("Этот лист заново")}</span>
-                <span className="text-[11px] text-zinc-500">{tr("Очистить фигуры и рисунок текущего листа")}</span>
+              <DropdownMenuItem onSelect={addBook} className="items-start gap-2.5 py-2">
+                <BookPlus className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+                <span className="flex flex-col">
+                  <span className="font-medium">{tr("Новая книга")}</span>
+                  <span className="text-[11px] text-zinc-500">{tr("Пустая книга с одним листом — рядом с текущей")}</span>
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={clearThisSheet} className="items-start gap-2.5 py-2">
+                <Eraser className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                <span className="flex flex-col">
+                  <span className="font-medium">{tr("Этот лист заново")}</span>
+                  <span className="text-[11px] text-zinc-500">{tr("Очистить фигуры и рисунок текущего листа")}</span>
+                </span>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

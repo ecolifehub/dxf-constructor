@@ -1586,6 +1586,12 @@ export default function ModelViewer3D({
         // Смещение с копированием: 1 клик — отрезок, 2 клика — весь контур.
         // Оригинал остаётся на месте, рядом строится копия (превью + стрелки).
         if (tool === "edge") {
+          // Незавершённое смещение (протянуто, но не подтверждено) создаётся
+          // перед новым щелчком — набранное значение не теряется.
+          if (stateRef.current.offsetCand && Math.abs(stateRef.current.offsetValue || 0) >= 0.5 && !stateRef.current.offsetDrag) {
+            commitOffsetCopy();
+            return;
+          }
           // Объект под курсором выделяется сразу — отдельно выделять не нужно.
           let sel = stateRef.current.drawSelected;
           const hit = pickObjectAtMm(mm, pickTolMm(e, mm));
@@ -2477,11 +2483,11 @@ export default function ModelViewer3D({
       }
       // Протянутое смещение сразу создаёт копию; клик только показывает превью,
       // чтобы значение можно было задать числом.
+      // После протяжки превью остаётся: значение можно поправить числом,
+      // Enter / ✓ — создать копию, Esc / ✕ — отмена, клик дальше — тоже создаёт.
       if (wasOffsetCopy) {
         stateRef.current.offsetDrag = null;
-        if (Math.abs(stateRef.current.offsetValue || 0) >= 0.5) commitOffsetCopy();
-        // Простой клик — превью на месте, значение вводится числом.
-        else setTimeout(() => offsetOverlayRef.current?.querySelector("input")?.focus(), 0);
+        setTimeout(() => offsetOverlayRef.current?.querySelector("input")?.focus(), 0);
       }
       stateRef.current.draggingVertex = null;
       stateRef.current.draggingObject = null;
