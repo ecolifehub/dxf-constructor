@@ -23,6 +23,7 @@ await build({
       export * as align from '@/lib/drawAlign';
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
       export { buildSplitPieces } from '@/lib/dxfSplit';
+      export { piecesToFigures } from '@/lib/detachPieces';
       export { generateHoles, holeParams, holeEditsKey } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane } from '@/lib/reverseContour';
@@ -1900,4 +1901,26 @@ test('əymə (CAD auditi): paralel zonalar, tg(θ/2), BD/OSSB, əsasın sistemin
   const a = Math.PI / 6, rot = (p) => ({ x: p.x * Math.cos(a) - p.y * Math.sin(a), y: p.x * Math.sin(a) + p.y * Math.cos(a) });
   const sz = g.bend.foldedSize(g.bend.foldModel(plate(350, 100, rot), [vline(300, 90, rot)], { ...mat, pos: 'inside' }));
   assert.ok(Math.abs(sz.x - 300) < 0.01 && Math.abs(sz.y - 100) < 0.01 && Math.abs(sz.z - 55.214) < 0.01, JSON.stringify(sz));
+});
+
+test('bölmə: detallar ayrıca fiqurlara çevrilir (yerində, deşiklər və kəsiklər qalır)', () => {
+  // Halqa Ø200/Ø160, iki xətt — 4 detal, zazor 20; fiqur (100, 50) nöqtəsində.
+  const ring = (r, n = 64) => Array.from({ length: n }, (_, i) => ({ x: r * Math.cos((2 * Math.PI * i) / n), y: r * Math.sin((2 * Math.PI * i) / n) }));
+  const data = { construction_type: 'custom', filled: true, custom_contour: { polygons: [{ outer: ring(100), holes: [ring(80)] }] } };
+  const segs = [{ p1: { x: -150, y: 0 }, p2: { x: 150, y: 0 } }, { p1: { x: 0, y: -150 }, p2: { x: 0, y: 150 } }];
+  const pieces = g.buildSplitPieces(data, segs, [{ cx: 90, cy: 30, r: 2 }], 20, null, null);
+  assert.equal(pieces.length, 4);
+  const figs = g.piecesToFigures(pieces, { offsetX: 100, offsetY: 50, angle: 0 });
+  assert.equal(figs.length, 4);
+  // Sağ yuxarı detal: mərkəzi (100 + ~57, 50 + ~57), deşik kontur kimi (2 nöqtə + qövs).
+  const ur = figs.find((f) => f.transform.offsetX > 100 && f.transform.offsetY > 50);
+  const pg = ur.contour.polygons[0];
+  assert.equal(pg.holes.length, 1);
+  assert.equal(pg.holes[0].length, 2);
+  assert.ok(pg.holes[0].every((p) => p.bulge === 1));
+  const hc = { x: (pg.holes[0][0].x + pg.holes[0][1].x) / 2 + ur.transform.offsetX, y: pg.holes[0][0].y + ur.transform.offsetY };
+  const dx = pieces.find((p) => p.holes.length).dx, dy = pieces.find((p) => p.holes.length).dy;
+  assert.ok(Math.abs(hc.x - (190 + dx)) < 1e-3 && Math.abs(hc.y - (80 + dy)) < 1e-3, JSON.stringify(hc));
+  // Qövslər bulge kimi bərpa olunur (çoxbucaqlı yox).
+  assert.ok(pg.outer.some((p) => Number(p.bulge)), 'qövs');
 });

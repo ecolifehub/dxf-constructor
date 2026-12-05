@@ -11,6 +11,7 @@ import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterF
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
 import DxfExportPanel from "@/components/datasheet/DxfExportPanel";
 import TemplateList from "@/components/datasheet/TemplateList";
+import { piecesToFigures } from "@/lib/detachPieces";
 import { buildDrawDxf, buildDxf, exportDxf, exportDxfMulti, exportDrawObjects, exportsAllFigures } from "@/lib/exportDxf";
 import { importDxf } from "@/lib/importDxf";
 import { validSheetColor } from "@/lib/sheetColors";
@@ -96,7 +97,7 @@ import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox } from "@/lib/placement";
 import { packRibs } from "@/lib/ribForm";
-import { Pencil, Square as SquareIcon, Box, Copy, Scissors, ClipboardPaste, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Pencil, Square as SquareIcon, Box, Copy, Scissors, ClipboardPaste, Group, Ungroup, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 import { getPreviewData } from "@/lib/dxfHoles";
 import { defaultThickness, figureThickness, rememberThickness } from "@/lib/thickness";
@@ -255,6 +256,7 @@ function parseCarry(raw) {
       fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
       fig.isReverse = f.isReverse === true;
       if (f.nestFrame) fig.nestFrame = true;
+      if (f.group) fig.group = f.group;
       return fig;
     });
     return {
@@ -301,12 +303,13 @@ function restoreFigures(list = []) {
     fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
     fig.isReverse = f.isReverse === true;
     if (f.nestFrame) fig.nestFrame = true;
+      if (f.group) fig.group = f.group;
     return fig;
   });
 }
 
 const serializeFigures = (figures = []) => figures.map((f) => ({
-  data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}),
+  data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}),
 }));
 
 const isEmptyFigures = (figures = []) => figures.every((f) => f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length);
@@ -606,24 +609,77 @@ export default function DatasheetConstructor() {
   // Для экспорта «Только выделенное»: модель — выделенные фигуры, рисунок — объекты.
   const modelSelection = { count: selectedFigureIndices.length, total: figures.length, explicit: selectedFigureIndices.length > 1 };
   // mode: single — только она; toggle — Ctrl; keep — активной, выделение не трогать; clear.
+  // Группа (f.group): щелчок по любой фигуре группы выделяет всю группу.
+  const withGroups = (ids) => {
+    const groups = new Set(figures.filter((f) => ids.includes(f.id) && f.group).map((f) => f.group));
+    if (!groups.size) return ids;
+    return [...new Set([...ids, ...figures.filter((f) => groups.has(f.group)).map((f) => f.id)])];
+  };
   const pickFigure = (fi, mode = "single") => {
     if (mode === "clear") { setFigSelIds([]); return; }
     const id = figures[fi]?.id;
     if (!id) return;
+    const grp = withGroups([id]);
     if (mode === "toggle") {
       const cur = selectedFigureIdList;
-      const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+      const next = cur.includes(id) ? cur.filter((x) => !grp.includes(x)) : [...new Set([...cur, ...grp])];
       setFigSelIds(next.length > 1 ? next : []);
       const activeId = cur.includes(id) ? next[next.length - 1] : id;
       const ai = figures.findIndex((f) => f.id === activeId);
       if (ai >= 0) setActiveIndex(ai);
       return;
     }
-    if (mode !== "keep") setFigSelIds([]);
+    if (mode !== "keep") setFigSelIds(grp.length > 1 ? grp : []);
     setActiveIndex(fi);
   };
+  // Группировать / разгруппировать выделенные фигуры (Ctrl+G / Ctrl+Shift+G).
+  const canGroup = selectedFigureIndices.length > 1 && !(new Set(selectedFigureIndices.map((i) => figures[i].group)).size === 1 && figures[selectedFigureIndices[0]].group);
+  const canUngroup = selectedFigureIndices.some((i) => figures[i]?.group);
+  const groupSelected = () => {
+    if (selectedFigureIndices.length < 2) return;
+    const g = `g${Date.now().toString(36)}`;
+    const ids = new Set(selectedFigureIdList);
+    setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, group: g } : f)));
+    notify(tr("Сгруппировано фигур: {0}", ids.size), "success");
+  };
+  const ungroupSelected = () => {
+    const ids = new Set(selectedFigureIdList);
+    setFigures((prev) => prev.map((f) => {
+      if (!ids.has(f.id) || !f.group) return f;
+      const { group: _g, ...rest } = f;
+      return rest;
+    }));
+    notify(tr("Группа разгруппирована"), "success");
+  };
+  const groupKeyRef = useRef(null);
+  groupKeyRef.current = (shift) => { if (drawMode) return; if (shift) { if (canUngroup) ungroupSelected(); } else if (canGroup) groupSelected(); };
+  // Детали деления → отдельные фигуры (на месте фигуры, все выделены).
+  const detachPieces = (pieces) => {
+    const src = figures[activeIndex];
+    if (!src) return;
+    const list = piecesToFigures(pieces, src.transform);
+    if (list.length < 2) return;
+    const base = src.data?.model || src.data?.name || tr("Деталь");
+    const made = list.map((it, i) => {
+      const nf = makeFigure({ ...src.data, construction_type: "custom", custom_contour: it.contour, side_lengths: [], angles: [], filled: true, shape_src: undefined, bends: undefined, model: `${base} · ${i + 1}` });
+      nf.transform = it.transform;
+      nf.color = src.color ?? null;
+      nf.exportState = { ...DEFAULT_EXPORT_STATE };
+      return nf;
+    });
+    setFigures((prev) => {
+      const at = prev.findIndex((f) => f.id === src.id);
+      if (at < 0) return prev;
+      const figs = prev.slice();
+      figs.splice(at, 1, ...made);
+      return figs;
+    });
+    setActiveIndex(Math.max(0, figures.findIndex((f) => f.id === src.id)));
+    setFigSelIds(made.map((f) => f.id));
+    notify(tr("Детали стали отдельными фигурами: {0}. Сгруппировать — Ctrl+G, отменить — Ctrl+Z.", made.length), "success");
+  };
   const pickFigures = (indices, additive) => {
-    const ids = indices.map((i) => figures[i]?.id).filter(Boolean);
+    const ids = withGroups(indices.map((i) => figures[i]?.id).filter(Boolean));
     const all = additive ? [...new Set([...selectedFigureIdList, ...ids])] : ids;
     if (!all.length) { if (!additive) setFigSelIds([]); return; }
     setFigSelIds(all.length > 1 ? all : []);
@@ -1189,7 +1245,7 @@ export default function DatasheetConstructor() {
           model: name,
           is_template: true,
           project: {
-            figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}) })),
+            figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}) })),
             workPlane,
             activeIndex,
           },
@@ -1528,6 +1584,7 @@ export default function DatasheetConstructor() {
         fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
         fig.isReverse = f.isReverse === true;
       if (f.nestFrame) fig.nestFrame = true;
+      if (f.group) fig.group = f.group;
         return fig;
       });
       setFigures(restored);
@@ -1705,8 +1762,16 @@ export default function DatasheetConstructor() {
   // Ctrl+C / Ctrl+X — копировать / вырезать выделенное (не в полях ввода).
   useEffect(() => {
     const onKey = (e) => {
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
+      if (k === "g" || k === "п") {
+        const t = e.target, tag = (t?.tagName || "").toLowerCase();
+        if (tag === "input" || tag === "textarea" || t?.isContentEditable) return;
+        e.preventDefault();
+        groupKeyRef.current?.(e.shiftKey);
+        return;
+      }
+      if (e.shiftKey) return;
       if (k !== "c" && k !== "x" && k !== "с" && k !== "ч") return;
       const t = e.target;
       const tag = (t?.tagName || "").toLowerCase();
@@ -1889,7 +1954,7 @@ export default function DatasheetConstructor() {
 
   // Всё открытое: текущий лист — живыми данными, остальные — снимками.
   const workspaceSnapshot = () => ({
-    figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse, ...(f.nestFrame ? { nestFrame: true } : {}) })),
+    figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}) })),
     activeIndex, workPlane, viewMode, drawObjects: rawDrawObjects, projectTemplateId,
     drawSynced: rawDrawObjects.length > 0 && rawDrawObjects === drawSourceRef.current.objects,
     books,
@@ -3710,6 +3775,9 @@ export default function DatasheetConstructor() {
                 onChange={updateSelectedExportState}
                 multiCount={selectedFigureIndices.length > 1 ? selectedFigureIndices.length : 0}
                 selection={modelSelection}
+                onDetachPieces={detachPieces}
+                onGroup={canGroup ? groupSelected : null}
+                onUngroup={canUngroup ? ungroupSelected : null}
                 interactionMode={interactionMode}
                 onInteractionModeChange={setInteractionMode}
                 copyCount={copyCount}
@@ -4154,6 +4222,10 @@ export default function DatasheetConstructor() {
                 icon: ClipboardPaste, hint: "Ctrl+V", disabled: !clipInfo,
                 onClick: () => pasteClipRef.current?.(ctxMenu?.mm || null),
               },
+              ...(!drawMode ? [
+                { label: tr("Группировать"), icon: Group, hint: "Ctrl+G", disabled: !canGroup, onClick: groupSelected },
+                { label: tr("Разгруппировать"), icon: Ungroup, hint: "Ctrl+Shift+G", disabled: !canUngroup, onClick: ungroupSelected },
+              ] : []),
             ]}
           />
           <BackgroundImagePanel
@@ -4247,6 +4319,9 @@ export default function DatasheetConstructor() {
               onChange={updateSelectedExportState}
                 multiCount={selectedFigureIndices.length > 1 ? selectedFigureIndices.length : 0}
                 selection={modelSelection}
+                onDetachPieces={detachPieces}
+                onGroup={canGroup ? groupSelected : null}
+                onUngroup={canUngroup ? ungroupSelected : null}
               interactionMode={interactionMode}
               onInteractionModeChange={setInteractionMode}
               copyCount={copyCount}

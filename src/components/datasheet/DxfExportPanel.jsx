@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Trash2, Scissors, Move, Undo2, Redo2, Copy, MousePointer } from "lucide-react";
+import { Trash2, Scissors, Move, Undo2, Redo2, Copy, MousePointer, Group, Ungroup } from "lucide-react";
 import HoleSettings from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
 import { collectFiles } from "@/lib/fileOut";
@@ -75,7 +75,7 @@ const SIDE_LABELS = {
   top: tr("Сверху"), bottom: tr("Снизу"),
 };
 
-export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null }) {
+export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null }) {
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
   const set = useCallback((patch) => onChange?.(patch), [onChange]);
 
@@ -685,12 +685,16 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   };
 
   const exportHoles = useMemo(() => generateHoles(data, params), [data, params]);
+  // Экспорт — все детали (кроме скрытых); выбор «Экспорт: Дет. N» убран:
+  // часть листа выгружается галочкой «Только выделенное» или после
+  // «Детали — отдельными фигурами».
+  const allPieceIdx = useMemo(() => transformedPieces.map((_, i) => i), [transformedPieces]);
   const exportSplitOpts = useMemo(() => {
     const splitGap = Number(gap) > 0 ? Number(gap) : 20;
     return (split && splittable && cutLines.length)
-      ? { cutLines: segments, gap: splitGap, selectedIndices: selectedPieces, pieceTransforms, hiddenPieces: es.hiddenPieces || [], useLayout: useLayoutForExport, copies: pieceTransforms.slice(piecesPreview.length).filter((t) => t && t.copyOf != null), jointOpts: { enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkip }, optimizeOpts: es.optimizeHoles ? { enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset, holeDiameter: Number(diameter) || 0 } : null }
+      ? { cutLines: segments, gap: splitGap, selectedIndices: allPieceIdx, pieceTransforms, hiddenPieces: es.hiddenPieces || [], useLayout: useLayoutForExport, copies: pieceTransforms.slice(piecesPreview.length).filter((t) => t && t.copyOf != null), jointOpts: { enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkip }, optimizeOpts: es.optimizeHoles ? { enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset, holeDiameter: Number(diameter) || 0 } : null }
       : null;
-  }, [split, splittable, cutLines, gap, selectedPieces, segments, pieceTransforms, useLayoutForExport, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, diameter]);
+  }, [split, splittable, cutLines, gap, allPieceIdx, segments, pieceTransforms, useLayoutForExport, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, diameter]);
   const handleExport = (format = "dxf", onlySelected = false) => onExport(exportHoles, exportSplitOpts, format, onlySelected);
 
   useEffect(() => {
@@ -1002,12 +1006,25 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           {tr("Выбрано фигур: {0}. Деление, шип-паз и отверстия применяются ко всем сразу.", multiCount)}
         </div>
       )}
+      {(onGroup || onUngroup) && (
+        <div className="flex gap-1.5">
+          {onGroup && (
+            <Button type="button" size="sm" variant="outline" className="h-7 flex-1 gap-1 text-xs" onClick={onGroup} title={tr("Выделенные фигуры двигаются и выделяются вместе (Ctrl+G)")}>
+              <Group className="h-3.5 w-3.5" /> {tr("Группировать")}
+            </Button>
+          )}
+          {onUngroup && (
+            <Button type="button" size="sm" variant="outline" className="h-7 flex-1 gap-1 text-xs" onClick={onUngroup} title={tr("Каждая фигура снова отдельно (Ctrl+Shift+G)")}>
+              <Ungroup className="h-3.5 w-3.5" /> {tr("Разгруппировать")}
+            </Button>
+          )}
+        </div>
+      )}
       <ExportMenu
         formats={["dxf", "plt", "pdf", "xlsx", "book"]}
         bookSheets={bookSheets}
         pltPens={es.pltPens}
         onPltPensChange={(v) => set({ pltPens: v })}
-        disabled={split && splittable && cutLines.length > 0 && selectedPieces.length === 0}
         selection={selection}
         onExport={({ scope, formats, onlySelected }) => (scope === "book" ? onExportBook?.(formats) : handleExport(formats, onlySelected))}
         collect={({ scope, formats }) => collectFiles(async () => (scope === "book" ? onExportBook?.(formats) : handleExport(formats)))}
@@ -1254,48 +1271,29 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 : tr("Линий реза нет — визуализация на 3D-модели")}
             </div>
 
-            {transformedPieces.length > 1 && (
-              <div className="flex flex-wrap gap-1.5 justify-center">
-                <span className="text-[10px] text-muted-foreground self-center">{tr("Экспорт:")}</span>
-                {transformedPieces.map((_, i) => {
-                  const isSel = selectedPieces.includes(i);
-                  const isCopy = i >= piecesPreview.length;
-                  const isHidden = !isCopy && (es.hiddenPieces || []).includes(i);
-                  return (
-                    <button
-                      key={`sel${i}`}
-                      type="button"
-                      onClick={() => isHidden ? toggleHidePiece(i) : togglePiece(i)}
-                      className={`px-2 py-0.5 rounded text-[10px] border transition-colors ${
-                        isHidden
-                          ? "bg-red-50 text-red-500 border-red-300 line-through hover:bg-red-100"
-                          : isSel
-                            ? "bg-green-600 text-white border-green-600"
-                            : "bg-white text-muted-foreground border-zinc-300 hover:border-zinc-400"
-                      }`}
-                      title={isHidden ? tr("Восстановить деталь") : undefined}
-                    >
-                      {isCopy ? tr("Коп.") : tr("Дет.")} {i + 1}
-                    </button>
-                  );
-                })}
+            {transformedPieces.length > 1 && onDetachPieces && (
+              <Button
+                type="button"
+                size="sm"
+                className="w-full gap-1.5"
+                onClick={() => onDetachPieces(transformedPieces.filter((_, i) => !(i < piecesPreview.length && (es.hiddenPieces || []).includes(i))))}
+                title={tr("Каждая деталь (с шип-пазом и отверстиями) станет отдельной фигурой на своём месте: её можно двигать, выделять и экспортировать отдельно. Отменить — Ctrl+Z.")}
+              >
+                <Scissors className="h-3.5 w-3.5" />
+                {tr("Детали — отдельными фигурами ({0})", transformedPieces.length - (es.hiddenPieces || []).filter((i) => i < piecesPreview.length).length)}
+              </Button>
+            )}
+            {(es.hiddenPieces || []).length > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] text-muted-foreground">
+                {tr("Скрыто деталей: {0}", (es.hiddenPieces || []).length)}
                 <button
                   type="button"
-                  onClick={() => setSelectedPieces(transformedPieces.map((_, i) => i))}
-                  className="px-2 py-0.5 rounded text-[10px] border border-zinc-300 text-muted-foreground hover:border-zinc-400"
+                  onClick={() => set({ hiddenPieces: [] })}
+                  className="px-2 py-0.5 rounded text-[10px] border border-amber-300 text-amber-700 hover:bg-amber-50"
+                  title={tr("Восстановить все скрытые")}
                 >
-                  {tr("Все")}
+                  {tr("Восст. все")}
                 </button>
-                {(es.hiddenPieces || []).length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => set({ hiddenPieces: [] })}
-                    className="px-2 py-0.5 rounded text-[10px] border border-amber-300 text-amber-700 hover:bg-amber-50"
-                    title={tr("Восстановить все скрытые")}
-                  >
-                    {tr("Восст. все")}
-                  </button>
-                )}
               </div>
             )}
 
