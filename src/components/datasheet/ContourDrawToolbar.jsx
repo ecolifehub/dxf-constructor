@@ -22,14 +22,15 @@ function ToolButton({ icon: Icon, name, label, onClick, disabled, active, noTip 
         onClick={onClick}
         disabled={disabled}
         className={showName ? "h-9 w-full justify-start gap-2 px-2.5 text-xs font-normal" : "h-9 w-9"}
-        title={label}
+        title={noTip ? label : undefined}
         aria-label={name || label}
         aria-pressed={active}
       >
         <Icon className="w-4 h-4 shrink-0" />
         {showName && <span className="truncate">{name}</span>}
       </Button>
-      {!noTip && <span className="pointer-events-none absolute left-full ml-2 top-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-zinc-900 px-2 py-1 text-[11px] text-white opacity-0 group-hover:opacity-100 transition-opacity z-50 shadow-md">
+      {/* Подсказка: аккуратная скруглённая рамка в 3–4 строки, без тёмного фона (системный title не дублирует). */}
+      {!noTip && <span className="pointer-events-none absolute left-full ml-2 top-1/2 z-50 w-56 -translate-y-1/2 whitespace-normal rounded-2xl border border-zinc-300 bg-white/95 px-3 py-1.5 text-[11px] leading-snug text-zinc-700 opacity-0 shadow-sm line-clamp-4 transition-opacity group-hover:opacity-100">
         {label}
       </span>}
     </div>
