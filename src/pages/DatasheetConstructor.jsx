@@ -97,7 +97,7 @@ import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox } from "@/lib/placement";
 import { packRibs } from "@/lib/ribForm";
-import { Pencil, Square as SquareIcon, Box, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 import { getPreviewData } from "@/lib/dxfHoles";
 import { defaultThickness, figureThickness, rememberThickness } from "@/lib/thickness";
@@ -3701,24 +3701,6 @@ export default function DatasheetConstructor() {
                   </div>
                 )}
                 <div className="space-y-2 border-t border-zinc-200 pt-3">
-                  <Button className="w-full gap-1.5" onClick={handleCreateLayout} disabled={!layoutDraft}>
-                    <SquareIcon className="w-4 h-4" />
-                    {tr("Создать макет")}
-                  </Button>
-                  <p className="text-[11px] leading-tight text-zinc-500">
-                    {layoutDraft
-                      ? (layoutDraft.kind === "ring" ? tr("Макет между контурами.") : tr("Заполненный макет по контуру."))
-                      : tr("Выделите один замкнутый контур либо два — один внутри другого.")}
-                  </p>
-                  <Button variant="outline" className="w-full gap-1.5" onClick={handleApplyDrawing} disabled={!drawRegionCount} title={tr("Замкнутые контуры рисунка заменят фигуры 3D-модели и «Все DXF»")}>
-                    <Box className="w-4 h-4" />
-                    {tr("Применить к модели")}
-                  </Button>
-                  <p className="text-[11px] leading-tight text-zinc-500">
-                    {drawRegionCount
-                      ? tr("Замкнутых областей в рисунке: {0} — столько фигур будет в модели.", drawRegionCount)
-                      : tr("В рисунке нет замкнутых областей.")}
-                  </p>
                   <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} selection={drawSelection} onExport={handleDrawExport} collect={(req) => collectFiles(() => handleDrawExport(req))} modelName={data.model} />
                 </div>
                 <div className="border-t border-zinc-200 pt-3">
@@ -4298,32 +4280,7 @@ export default function DatasheetConstructor() {
           <div className="ui-card p-3 border-b border-zinc-200">
             {drawMode ? (
               <div className="space-y-2">
-                <Button
-                  className="w-full gap-1.5"
-                  onClick={handleCreateLayout}
-                  disabled={!layoutDraft}
-                  title={tr("Выделите один замкнутый контур или два — один внутри другого")}
-                >
-                  <SquareIcon className="w-4 h-4" />
-                  {tr("Создать макет")}
-                </Button>
-                <p className="text-[11px] leading-tight text-zinc-500">
-                  {layoutDraft
-                    ? (layoutDraft.kind === "ring"
-                      ? tr("Макет между контурами: заполнится область между внешним и внутренним.")
-                      : tr("Заполненный макет по выделенному замкнутому контуру."))
-                    : tr("Выделите один замкнутый контур либо два — один внутри другого.")}
-                </p>
-                <Button variant="outline" className="w-full gap-1.5" onClick={handleApplyDrawing} disabled={!drawRegionCount} title={tr("Замкнутые контуры рисунка заменят фигуры 3D-модели и «Все DXF»")}>
-                  <Box className="w-4 h-4" />
-                  {tr("Применить к модели")}
-                </Button>
-                <p className="text-[11px] leading-tight text-zinc-500">
-                  {drawRegionCount
-                    ? tr("Замкнутых областей в рисунке: {0} — столько фигур будет в модели.", drawRegionCount)
-                    : tr("В рисунке нет замкнутых областей.")}
-                </p>
-                <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground pt-1">{tr("Экспорт всего видимого")}</div>
+                <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground">{tr("Экспорт всего видимого")}</div>
                 <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} selection={drawSelection} onExport={handleDrawExport} collect={(req) => collectFiles(() => handleDrawExport(req))} modelName={data.model} />
                 <p className="text-[11px] leading-tight text-zinc-500">
                   {tr("В файл уходят все видимые контуры и отрезки как независимые объекты.")}
