@@ -3864,6 +3864,7 @@ export default function DatasheetConstructor() {
               pieces={vizData.pieces || []}
               selectedPieces={vizData.selectedPieces || []}
               selectedLineIndex={vizData.selectedLineIndex}
+              selectedHole={vizData.selectedHole}
               selectedLineAngle={vizData.selectedLineAngle}
               selectedLineLength={vizData.selectedLineLength}
               selectedPieceIndex={vizData.selectedPieceIndex}
@@ -4488,6 +4489,7 @@ export default function DatasheetConstructor() {
               pieces={vizData.pieces || []}
               selectedPieces={vizData.selectedPieces || []}
               selectedLineIndex={vizData.selectedLineIndex}
+              selectedHole={vizData.selectedHole}
               selectedLineAngle={vizData.selectedLineAngle}
               selectedLineLength={vizData.selectedLineLength}
               selectedPieceIndex={vizData.selectedPieceIndex}

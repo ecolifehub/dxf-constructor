@@ -797,6 +797,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Отверстие выделяется щелчком на чертеже (вид сверху, «2D модель») и перетаскивается мышью; квадрат и шестигранник поворачиваются за синюю точку (Shift — шаг 15°). При смене параметров отверстия встают на места заново.": "Deşik çertyojda klik ilə seçilir (yuxarıdan görünüş, «2D модель») və siçanla dartılır; kvadrat və altıbucaqlı göy nöqtədən fırladılır (Shift — 15° addım). Parametrlər dəyişəndə deşiklər yenidən yerinə qayıdır.",
   "Раскраска рёбер": "Tillərin rənglənməsi",
   "Группа": "Qrup",
   "Группа «{0}»: {1}": "«{0}» qrupu: {1}",

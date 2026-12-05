@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState, useCallback } from "react";
 import { Ruler, StickyNote, Crosshair, CircleDot, Focus } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
-import { generateHoles, getContours, holeParams, holeOutline, holeShapeOf, roundedContourPoints } from "@/lib/dxfHoles";
+import { generateHoles, getContours, holeParams, holeOutline, holeShapeOf, holeHandlePos, roundedContourPoints } from "@/lib/dxfHoles";
 import { chamferSpecs, holeChamfer } from "@/lib/holeChamfer";
 import { figureRegions } from "@/lib/reverseContour";
 import { figureBounds } from "@/lib/placement";
@@ -355,6 +355,7 @@ export default function ModelViewer3D({
   activeIndex = 0,
   holes: vizHoles = [], cutLines: vizCutLines = [], pieces: vizPieces = [], selectedPieces: vizSelectedPieces = [],
   selectedLineIndex = null,
+  selectedHole = null,
   selectedLineAngle = null,
   selectedLineLength = null,
   selectedPieceIndex = null,
@@ -2444,7 +2445,7 @@ export default function ModelViewer3D({
       }
       if (stateRef.current.dragMode === "hole") {
         const mm = screenToMm(e);
-        if (mm) interactionRef?.current?.onHoleDrag?.(mm.x, mm.y);
+        if (mm) interactionRef?.current?.onHoleDrag?.(mm.x, mm.y, e.shiftKey);
         return;
       }
       if (stateRef.current.dragMode === "line" || stateRef.current.dragMode === "piece") {
@@ -3373,12 +3374,25 @@ export default function ModelViewer3D({
         const color = ht ? parseInt(cutTool(ht).hex.slice(1), 16) : 0xdc2626;
         const toScene = makeMmToScene(fig, layoutOffsets[fi]);
         const chSpecs = chamferSpecs(es);
-        for (const h of holes) {
-          overlayGroup.add(holeRing(h, toScene, topY + 0.5, color));
+        holes.forEach((h, hi) => {
+          const sel = isActive && hi === selectedHole;
+          overlayGroup.add(holeRing(h, toScene, topY + 0.6, sel ? 0x2563eb : color));
+          if (sel) {
+            // Выделенное: синий контур, у квадрата/шестигранника — ручка поворота.
+            overlayGroup.add(holeRing({ ...h, r: h.r * (h.shape ? 1.15 : 1.25) }, toScene, topY + 0.6, 0x2563eb, true));
+            if (h.shape) {
+              const hp = holeHandlePos(h);
+              const a = toScene(h.cx, h.cy), b = toScene(hp.x, hp.y);
+              overlayGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(a.x, topY + 0.6, a.z), new THREE.Vector3(b.x, topY + 0.6, b.z)]), new THREE.LineBasicMaterial({ color: 0x2563eb })));
+              const dot = screenSized(new THREE.Mesh(new THREE.SphereGeometry(1, 12, 12), new THREE.MeshBasicMaterial({ color: 0x2563eb, depthTest: false })), 5, 1);
+              dot.position.set(b.x, topY + 0.7, b.z);
+              overlayGroup.add(dot);
+            }
+          }
           // Фаска — бледное кольцо радиуса фаски.
           const ch = holeChamfer(h, chSpecs);
           if (ch) overlayGroup.add(holeRing({ ...h, r: ch.R }, toScene, topY + 0.5, color, true));
-        }
+        });
       }
     }
 
@@ -3873,7 +3887,7 @@ export default function ModelViewer3D({
     stateRef.current.lastBox = overallBox.clone();
     if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox, !!stateRef.current.userView);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), selectedHole, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;

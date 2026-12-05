@@ -62,8 +62,9 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
   const atCuts = !!es.optimizeHoles;
   const text = small ? "text-xs" : "text-sm";
   // Сдвинутые мышью отверстия (действуют, пока параметры те же).
-  const movedCount = es.holeEdits && es.holeEdits.moves && es.holeEdits.key === holeEditsKey(holeParams(es))
-    ? Object.keys(es.holeEdits.moves).length : 0;
+  // Сдвинутые и повёрнутые мышью отверстия (действуют, пока параметры те же).
+  const movedCount = es.holeEdits && es.holeEdits.key === holeEditsKey(holeParams(es))
+    ? new Set([...Object.keys(es.holeEdits.moves || {}), ...Object.keys(es.holeEdits.rots || {})]).size : 0;
   // Дополнительные ряды отверстий: отступ от внешнего края.
   const rows = Array.isArray(es.holeRows) ? es.holeRows : [];
   // Сколько отверстий реально встало в каждом ряду (0 — ряд не помещается).
@@ -148,7 +149,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
             )}
           </div>
           {(es.holeShape || "circle") === "circle" && <ChamferFields small={small} R={es.holeChamferR} d={es.holeChamferD} issues={chIssues[0]} onChange={(c) => set("R" in c ? { holeChamferR: c.R } : { holeChamferD: c.d })} />}
-          <p className="text-[11px] leading-snug text-muted-foreground">{tr("Отдельное отверстие можно перетащить мышью на чертеже. При смене параметров отверстия встают на места заново.")}</p>
+          <p className="text-[11px] leading-snug text-muted-foreground">{tr("Отверстие выделяется щелчком на чертеже (вид сверху, «2D модель») и перетаскивается мышью; квадрат и шестигранник поворачиваются за синюю точку (Shift — шаг 15°). При смене параметров отверстия встают на места заново.")}</p>
           {rows.map((r, i) => (
             <div key={i} className="space-y-1.5 rounded-md border border-zinc-200 p-2">
               <div className="flex items-center justify-between gap-2">
