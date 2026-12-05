@@ -600,10 +600,12 @@ export default function DatasheetConstructor() {
 
   // Несколько выделенных фигур модели (id); пусто — выделена только активная.
   const [figSelIds, setFigSelIds] = useState([]);
+  // Сгруппированные фигуры (f.group) выделяются только вместе — пока группу не разгруппируют.
   const selectedFigureIndices = (() => {
-    const ids = figSelIds.filter((id) => figures.some((f) => f.id === id));
-    if (ids.length > 1) return figures.map((f, i) => (ids.includes(f.id) ? i : -1)).filter((i) => i >= 0);
-    return figures[activeIndex] ? [activeIndex] : [];
+    let ids = figSelIds.filter((id) => figures.some((f) => f.id === id));
+    if (ids.length <= 1) ids = figures[activeIndex] ? [figures[activeIndex].id] : [];
+    const groups = new Set(figures.filter((f) => f.group && ids.includes(f.id)).map((f) => f.group));
+    return figures.map((f, i) => (ids.includes(f.id) || (f.group && groups.has(f.group)) ? i : -1)).filter((i) => i >= 0);
   })();
   const selectedFigureIdList = selectedFigureIndices.map((i) => figures[i].id);
   // Для экспорта «Только выделенное»: модель — выделенные фигуры, рисунок — объекты.
@@ -1407,6 +1409,23 @@ export default function DatasheetConstructor() {
       .sort((a, b) => b.area - a.area);
   })();
   const nestMarks = nestOpen ? nestMarksFor(nestItems, nestRoles) : [];
+  // Замок на каждой группе (угол её габарита) — группа выделяется и двигается целиком.
+  const lockMarks = (() => {
+    if (drawMode) return [];
+    const boxes = new Map();
+    for (const f of figures) {
+      if (!f.group) continue;
+      let pts = [];
+      try { pts = figureRegions(f).flatMap((r) => r.outer || []); } catch { pts = []; }
+      for (const p of pts) {
+        const b = boxes.get(f.group) || { maxX: -Infinity, minY: Infinity };
+        b.maxX = Math.max(b.maxX, p.x); b.minY = Math.min(b.minY, p.y);
+        boxes.set(f.group, b);
+      }
+    }
+    return [...boxes.values()].filter((b) => Number.isFinite(b.maxX)).map((b) => ({ x: b.maxX, y: b.minY, kind: "lock" }));
+  })();
+  const viewMarks = lockMarks.length ? [...nestMarks, ...lockMarks] : nestMarks;
   const setNestRole = (id, role) => setNestRoles((prev) => {
     const next = { ...prev };
     if (role) next[id] = role; else delete next[id];
@@ -3572,6 +3591,8 @@ export default function DatasheetConstructor() {
                 onAddShape={drawMode ? addShapeDraw : addShapeFigure}
                 figurePanel={drawMode ? null : figPanel}
                 copyActive={figPanel === "copy"}
+                groupState={canGroup ? "group" : canUngroup ? "ungroup" : null}
+                onGroupToggle={drawMode ? undefined : () => (canGroup ? groupSelected() : canUngroup ? ungroupSelected() : null)}
                 onCopyPanel={isMobile ? undefined : () => toggleFigPanel("copy")}
                 onFigurePanel={drawMode ? undefined : (k) => (isMobile ? (setNestOpen(false), setPropsOpen(false), setCutPanelOpen(true)) : toggleFigPanel(k))}
                 onClear={clearDrawObjects}
@@ -3721,7 +3742,7 @@ export default function DatasheetConstructor() {
               onCreateObject={addDrawObject}
               onTrimAt={handleTrimAt}
               onPaintAt={handlePaintAt}
-              nestMarks={nestMarks}
+              nestMarks={viewMarks}
               highlightFigureIds={nestOpen ? selectedFigureIdList : []}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}
@@ -4315,7 +4336,7 @@ export default function DatasheetConstructor() {
               onCreateObject={addDrawObject}
               onTrimAt={handleTrimAt}
               onPaintAt={handlePaintAt}
-              nestMarks={nestMarks}
+              nestMarks={viewMarks}
               highlightFigureIds={nestOpen ? selectedFigureIdList : []}
               drawSelectedVertex={drawSelectedVertex}
               onSelectVertex={setDrawSelectedVertex}

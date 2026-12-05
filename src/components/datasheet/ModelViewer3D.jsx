@@ -77,6 +77,38 @@ function makeNumberSprite(num, color) {
   return sprite;
 }
 
+// Значок замка на сгруппированных фигурах.
+function makeLockSprite() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "rgba(255,255,255,0.95)";
+  ctx.strokeStyle = "#7c3aed";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(32, 32, 29, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(32, 27, 9, Math.PI, 0);
+  ctx.lineTo(41, 31);
+  ctx.moveTo(23, 31);
+  ctx.lineTo(23, 27);
+  ctx.stroke();
+  ctx.fillStyle = "#7c3aed";
+  ctx.fillRect(18, 30, 28, 20);
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.arc(32, 39, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+  const texture = new THREE.CanvasTexture(canvas);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true }));
+  sprite.renderOrder = 24;
+  return sprite;
+}
+
 function distToSeg(p, a, b) {
   const dx = b.x - a.x, dy = b.y - a.y;
   const len2 = dx * dx + dy * dy || 1;
@@ -469,7 +501,7 @@ export default function ModelViewer3D({
     if (!scene) return;
     if (st.nestGroup) {
       scene.remove(st.nestGroup);
-      st.nestGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+      st.nestGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } });
       st.nestGroup = null;
     }
     if (!nestMarks.length) return;
@@ -478,6 +510,14 @@ export default function ModelViewer3D({
     const k = st.commonScale || 1;
     const y = (st.topY || 0) + 2;
     for (const m of nestMarks) {
+      if (m.kind === "lock") {
+        const lock = makeLockSprite();
+        lock.position.set(m.x * k, y, m.y * k);
+        lock.userData.mm = { x: m.x, y: m.y };
+        screenSized(lock, 20, 1);
+        group.add(lock);
+        continue;
+      }
       const color = m.kind === "target" ? 0x9333ea : 0x0ea5e9;
       const marker = new THREE.Group();
       const disc = new THREE.Mesh(new THREE.CircleGeometry(6, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.95 }));

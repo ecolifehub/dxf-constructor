@@ -797,6 +797,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Разгруппировать: фигуры снова выделяются по одной (Ctrl+Shift+G)": "Qrupu aç: fiqurlar yenidən bir-bir seçilir (Ctrl+Shift+G)",
+  "Группировать выделенные фигуры: выделяются и двигаются только вместе (Ctrl+G)": "Seçilmiş fiqurları qrupla: yalnız birlikdə seçilir və hərəkət edir (Ctrl+G)",
   "Копий за пределами листа: {0}.": "Vərəqdən kənarda qalan surətlər: {0}.",
   "Выделите объекты на листе.": "Vərəqdə obyektləri seçin.",
   "Правый щелчок → «Копировать» / «Вставить» — копия встаёт рядом с местом щелчка, на свободное место листа.": "Sağ klik → «Копировать» / «Вставить» — surət klik yerinin yanında, vərəqin boş yerinə düşür.",

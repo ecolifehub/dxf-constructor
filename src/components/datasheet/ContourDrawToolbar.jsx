@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup } from "lucide-react";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
@@ -406,6 +406,8 @@ export default function ContourDrawToolbar({
   onFigurePanel,
   copyActive = false,
   onCopyPanel,
+  groupState = null,
+  onGroupToggle,
   // Фигуры из меню «+ Фигура» (с размерами): (data, name) → на лист.
   onAddShape,
 }) {
@@ -609,6 +611,18 @@ export default function ContourDrawToolbar({
           label={tr("Перемещение и копии выделенного: сдвиг ΔX, ΔY и количество копий")}
           active={copyActive}
           onClick={onCopyPanel}
+        />
+      )}
+      {onGroupToggle && (
+        <ToolButton
+          icon={groupState === "ungroup" ? Ungroup : Group}
+          name={groupState === "ungroup" ? tr("Разгруппировать") : tr("Группировать")}
+          label={groupState === "ungroup"
+            ? tr("Разгруппировать: фигуры снова выделяются по одной (Ctrl+Shift+G)")
+            : tr("Группировать выделенные фигуры: выделяются и двигаются только вместе (Ctrl+G)")}
+          active={groupState === "ungroup"}
+          disabled={!groupState}
+          onClick={onGroupToggle}
         />
       )}
       <ToolButton
