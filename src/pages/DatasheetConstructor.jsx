@@ -494,6 +494,10 @@ export default function DatasheetConstructor() {
     (v) => v === null || (Number.isFinite(v) && v >= LEFT_MIN && v <= LEFT_MAX));
   // Измерения и включённые размеры — вспомогательные пометки режима рисования.
   const [measurements, setMeasurements] = useState([]);
+  // Ctrl+Z отменяет последнее действие: размер (линейка) или правку рисунка/модели —
+  // что было позже (время последнего размера и последней правки).
+  const measureAtRef = useRef([]);
+  const lastEditAtRef = useRef(0);
   const [showDims, setShowDims] = useState(false);
   // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
   // Несколько картинок на листе; выделена одна — её правит панель справа внизу.
@@ -2754,6 +2758,7 @@ export default function DatasheetConstructor() {
     if (h.skip) {
       h.skip = false;
     } else if (h.last && h.last !== drawObjects) {
+      lastEditAtRef.current = Date.now();
       h.past.push(h.last);
       if (h.past.length > 100) h.past.shift();
       h.future = [];
@@ -2797,6 +2802,7 @@ export default function DatasheetConstructor() {
     if (h.skip) {
       h.skip = false;
     } else if (changed) {
+      lastEditAtRef.current = now;
       if (now - h.at > 700) {
         h.past.push(h.last);
         if (h.past.length > 100) h.past.shift();
@@ -2840,9 +2846,18 @@ export default function DatasheetConstructor() {
   // затем — изменения макетов.
   const [dxfHistory, setDxfHistory] = useState({ canUndo: false, canRedo: false });
   const dxfMode = !drawMode && viewMode !== "model";
-  const undoAny = drawMode ? undoDraw : () => { if (!(dxfMode && interactionRef.current.undo?.())) undoModel(); };
+  const undoEdit = drawMode ? undoDraw : () => { if (!(dxfMode && interactionRef.current.undo?.())) undoModel(); };
+  const undoAny = () => {
+    const ma = measureAtRef.current;
+    if (measurements.length && ma.length && ma[ma.length - 1] >= lastEditAtRef.current) {
+      ma.pop();
+      setMeasurements((prev) => prev.slice(0, -1));
+      return;
+    }
+    undoEdit();
+  };
   const redoAny = drawMode ? redoDraw : () => { if (!(dxfMode && interactionRef.current.redo?.())) redoModel(); };
-  const canUndoAny = drawMode ? canUndoDraw : canUndoModel || (dxfMode && dxfHistory.canUndo);
+  const canUndoAny = measurements.length > 0 || (drawMode ? canUndoDraw : canUndoModel || (dxfMode && dxfHistory.canUndo));
   const canRedoAny = drawMode ? canRedoDraw : canRedoModel || (dxfMode && dxfHistory.canRedo);
 
   // ---- Вкладки и книги ----
@@ -2872,6 +2887,7 @@ export default function DatasheetConstructor() {
     setRawDrawObjects(x.drawObjects);
     setProjectTemplateId(x.projectTemplateId ?? null);
     setMeasurements(x.measurements || []);
+    measureAtRef.current = [];
     setBgImages(x.bgImages || []);
     setNotes(x.notes || []);
     setFigSelIds([]);
@@ -3257,6 +3273,26 @@ export default function DatasheetConstructor() {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [undoAny, redoAny]);
+  // Esc — выйти из инструмента (назад к «Выделить»). Незаконченную фигуру
+  // первым нажатием сбрасывает сам холст (он гасит событие).
+  const escToolRef = useRef(null);
+  escToolRef.current = () => {
+    if (drawMode) { if (drawTool && drawTool !== "select") { setDrawTool("select"); setDrawSelectedVertex(null); return true; } return false; }
+    if (dxfDrawTool) { setDxfDrawTool(null); return true; }
+    if (linked && drawTool && drawTool !== "select") { setDrawTool("select"); setDrawSelectedVertex(null); return true; }
+    return false;
+  };
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      escToolRef.current?.();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Повторное нажатие на ту же пиктограмму выключает инструмент.
   // Активен всегда один инструмент: выбор нового выключает предыдущий
@@ -3272,6 +3308,7 @@ export default function DatasheetConstructor() {
   }, []);
 
   const addMeasurement = useCallback((p1, p2) => {
+    measureAtRef.current.push(Date.now());
     setMeasurements((prev) => [...prev, { id: `m${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, p1, p2 }]);
   }, []);
 
@@ -3279,7 +3316,7 @@ export default function DatasheetConstructor() {
     setMeasurements((prev) => prev.filter((m) => m.id !== id));
   }, []);
 
-  const clearMeasurements = useCallback(() => setMeasurements([]), []);
+  const clearMeasurements = useCallback(() => { measureAtRef.current = []; setMeasurements([]); }, []);
 
   // «Обрезать» (CAD Trim): клик удаляет участок линии или дуги между ближайшими
   // точками пересечения с другими объектами.

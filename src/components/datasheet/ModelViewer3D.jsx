@@ -755,11 +755,13 @@ export default function ModelViewer3D({
     const onKey = (e) => {
       if (e.key !== "Escape") return;
       const st = stateRef.current;
-      if (st.shapeDraft || st.arcDraft) cancelShapeDraft();
+      // Первый Esc — сбросить начатую фигуру/замер; инструмент остаётся (второй Esc — выход).
+      if (st.shapeDraft || st.arcDraft) { cancelShapeDraft(); e.preventDefault(); }
+      else if (st.measureStart) { clearMeasurePreview(); e.preventDefault(); }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [cancelShapeDraft]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [cancelShapeDraft, clearMeasurePreview]);
 
   // Линейки рабочей плоскости: экранные координаты её левого верхнего угла и масштаб
   // (px на мм) берутся из камеры. Перерисовка — только когда вид изменился.
