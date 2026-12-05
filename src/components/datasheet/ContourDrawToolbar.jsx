@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2 } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderClosed, FolderPlus, X } from "lucide-react";
 import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { tr } from "@/lib/i18n";
@@ -74,7 +74,7 @@ function SubToggle({ active, onClick, title, children }) {
 // инструментов не меняется.
 function ToolOptions({ children }) {
   return (
-    <div className="relative h-0 w-full">
+    <div className="relative col-span-2 h-0 w-full">
       <div className="absolute left-full top-[-10px] ml-3 z-40 flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-1.5 py-1 shadow-md">
         {children}
       </div>
@@ -119,7 +119,7 @@ function AlignPanel({ onAlign, onDistribute, onStraighten, onClose }) {
   ];
   const gapValue = gap === "" ? null : evalNumber(gap);
   return (
-    <div className="relative h-0 w-full">
+    <div className="relative col-span-2 h-0 w-full">
       <div className="absolute left-full top-[-10px] ml-3 z-40 w-64 space-y-2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-md">
         <div className="flex items-center justify-between">
           <span className="font-semibold">{tr("Выравнивание")}</span>
@@ -184,7 +184,7 @@ function ScalePanel({ box, count, onScale, onClose }) {
   // После применения поля показывают новый размер (коэффициент снова 1).
   const apply = (value) => { if (value > 0 && value !== 1) { onScale?.(value, base); setK("1"); } };
   return (
-    <div className="relative h-0 w-full">
+    <div className="relative col-span-2 h-0 w-full">
       <div className="absolute left-full bottom-[-40px] ml-3 z-40 w-60 space-y-2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-md">
         <div className="flex items-center justify-between">
           <span className="font-semibold">{tr("Масштаб")}</span>
@@ -232,7 +232,7 @@ function ScalePanel({ box, count, onScale, onClose }) {
 // Shift+щелчок — весь контур. Слой DXF у каждого инструмента свой.
 function PaintPanel({ tool, onTool, layers = {}, onLayers, count, onPaintSelected }) {
   return (
-    <div className="relative h-0 w-full">
+    <div className="relative col-span-2 h-0 w-full">
       <div className="absolute left-full bottom-[-40px] ml-3 z-40 w-72 space-y-2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-md">
         <div className="font-semibold">{tr("Раскраска рёбер по инструментам")}</div>
         <p className="text-[10px] leading-snug text-zinc-500">{tr("Щелчок по ребру — покрасить ребро, Shift+щелчок — весь контур. В DXF каждый инструмент — свой слой и цвет, в PLT — своё перо.")}</p>
@@ -271,7 +271,7 @@ function PaintPanel({ tool, onTool, layers = {}, onLayers, count, onPaintSelecte
 function UnionPanel({ count, onUnion, onRemoveOverlaps, onClose }) {
   const btn = "w-full rounded border border-zinc-200 px-2 py-1.5 text-left hover:border-zinc-400 hover:bg-zinc-50";
   return (
-    <div className="relative h-0 w-full">
+    <div className="relative col-span-2 h-0 w-full">
       <div className="absolute left-full bottom-[-40px] ml-3 z-40 w-64 space-y-2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-md">
         <div className="flex items-center justify-between">
           <span className="font-semibold">{tr("Объединить")}</span>
@@ -305,7 +305,7 @@ function ClosePanel({ count, openCount, onApply, onClose }) {
   const run = () => { if (valid) onApply({ tol: tv, close, precision: pv }); };
   const field = "w-16 rounded border border-zinc-300 px-1 py-0.5 text-right text-[11px] text-zinc-800";
   return (
-    <div className="relative h-0 w-full">
+    <div className="relative col-span-2 h-0 w-full">
       <div className="absolute left-full bottom-[-40px] ml-3 z-40 w-64 space-y-2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-md">
         <div className="flex items-center justify-between">
           <span className="font-semibold">{tr("Замкнуть и сгладить")}</span>
@@ -352,6 +352,133 @@ function IconMini({ icon: Icon, label, onClick, disabled }) {
     >
       <Icon className="h-3.5 w-3.5" />
     </button>
+  );
+}
+
+// Всплывающий список не уходит ниже рабочей области (панель книг внизу не
+// перекрывается): сдвигается вверх на сколько нужно.
+function useFitBelow(ref, open, boundRef) {
+  const [shift, setShift] = useState(0);
+  React.useLayoutEffect(() => {
+    if (!open || !ref.current) { setShift(0); return undefined; }
+    let cur = 0;
+    const fit = () => {
+      const el = ref.current;
+      if (!el) return;
+      const bound = boundRef?.current?.offsetParent?.getBoundingClientRect?.();
+      const bottom = Math.min(window.innerHeight, bound ? bound.bottom : window.innerHeight) - 8;
+      const top = el.getBoundingClientRect().top - cur;
+      const over = top + el.offsetHeight - bottom;
+      cur = over > 0 ? -Math.min(over, Math.max(0, top - 8 - (bound ? Math.max(0, bound.top) : 0))) : 0;
+      setShift(cur);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  return shift;
+}
+
+// Пользовательская группа: одна кнопка с названием, её инструменты — в списке
+// справа. Список закрывается щелчком мимо (по холсту — нет: можно работать
+// выбранным инструментом, не теряя его настроек).
+function ToolGroupButton({ group, active, open, onToggle, onClose, boundRef, children }) {
+  const ref = useRef(null);
+  const flyRef = useRef(null);
+  const shift = useFitBelow(flyRef, open, boundRef);
+  React.useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => {
+      if (ref.current?.contains(e.target)) return;
+      if (e.target?.tagName === "CANVAS") return;
+      if (e.target?.closest?.("[data-tool-panel]")) return;
+      onClose();
+    };
+    document.addEventListener("pointerdown", close, true);
+    return () => document.removeEventListener("pointerdown", close, true);
+  }, [open, onClose]);
+  return (
+    <div ref={ref} className="relative flex w-full flex-col items-center">
+      <ToolButton icon={FolderClosed} name={group.name || tr("Группа")} label={tr("Группа «{0}»: {1}", group.name || tr("Группа"), group.titles)} active={active || open} noTip={open} onClick={onToggle} />
+      {open && (
+        <div ref={flyRef} style={{ top: shift }} className="absolute left-full z-50 ml-2 flex w-[160px] flex-col items-center gap-1.5 rounded-lg border border-zinc-300 bg-white p-2 shadow-lg">
+          <div className="w-full truncate pb-1 text-[11px] font-semibold text-zinc-700">{group.name}</div>
+          <ToolNamesContext.Provider value>
+            {children}
+          </ToolNamesContext.Provider>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// «Группы инструментов»: создать группу (название + инструменты), изменить, удалить.
+function GroupsPanel({ tools, groups, onChange, onClose, boundRef }) {
+  const [editId, setEditId] = useState(null);
+  const [name, setName] = useState("");
+  const [picked, setPicked] = useState([]);
+  const ref = useRef(null);
+  const shift = useFitBelow(ref, true, boundRef);
+  const owner = (id) => groups.find((g) => g.id !== editId && g.tools.includes(id));
+  const startEdit = (g) => { setEditId(g.id); setName(g.name); setPicked(g.tools); };
+  const reset = () => { setEditId(null); setName(""); setPicked([]); };
+  const save = () => {
+    if (!picked.length) return;
+    const id = editId || `g${Date.now().toString(36)}`;
+    const nm = name.trim() || tr("Группа {0}", groups.length + 1);
+    // Инструмент — только в одной группе: из других он убирается.
+    const rest = groups.filter((g) => g.id !== id).map((g) => ({ ...g, tools: g.tools.filter((t) => !picked.includes(t)) })).filter((g) => g.tools.length);
+    const mine = { id, name: nm, tools: tools.map((t) => t.id).filter((t) => picked.includes(t)) };
+    const pos = groups.findIndex((g) => g.id === id);
+    onChange(pos >= 0 ? [...rest.slice(0, pos), mine, ...rest.slice(pos)] : [...rest, mine]);
+    reset();
+  };
+  return (
+    <div data-tool-panel="" ref={ref} style={{ top: shift }} className="absolute left-full z-50 ml-2 w-64 space-y-2 rounded-lg border border-zinc-300 bg-white p-2 text-[11px] text-zinc-700 shadow-lg">
+      <div className="flex items-center justify-between">
+        <span className="font-semibold">{tr("Группы инструментов")}</span>
+        <button type="button" onClick={onClose} className="px-1 text-zinc-400 hover:text-zinc-700" aria-label={tr("Закрыть")}>✕</button>
+      </div>
+      {groups.length > 0 && (
+        <div className="space-y-1">
+          {groups.map((g) => (
+            <div key={g.id} className={`flex items-center gap-1 rounded border px-1.5 py-1 ${editId === g.id ? "border-blue-400 bg-blue-50" : "border-zinc-200"}`}>
+              <FolderClosed className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+              <button type="button" onClick={() => startEdit(g)} className="min-w-0 flex-1 truncate text-left hover:underline" title={tr("Изменить")}>
+                {g.name} <span className="text-zinc-400">· {g.tools.length}</span>
+              </button>
+              <button type="button" onClick={() => { onChange(groups.filter((x) => x.id !== g.id)); if (editId === g.id) reset(); }} className="text-zinc-400 hover:text-red-600" title={tr("Удалить группу (инструменты вернутся на панель)")} aria-label={tr("Удалить группу")}>
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="space-y-1.5 border-t border-zinc-100 pt-2">
+        <div className="font-medium">{editId ? tr("Изменить группу") : tr("Новая группа")}</div>
+        <input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") save(); }}
+          placeholder={tr("Название группы")} aria-label={tr("Название группы")} className="w-full rounded border border-zinc-300 px-1.5 py-1 text-[11px]" />
+        <div className="grid max-h-56 grid-cols-2 gap-x-2 gap-y-0.5 overflow-y-auto">
+          {tools.map((t) => {
+            const o = owner(t.id);
+            return (
+              <label key={t.id} className="flex min-w-0 cursor-pointer items-center gap-1" title={o ? tr("Сейчас в группе «{0}»", o.name) : t.name}>
+                <input type="checkbox" checked={picked.includes(t.id)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, t.id] : p.filter((x) => x !== t.id)))} />
+                <span className={`truncate ${o ? "text-zinc-400" : ""}`}>{t.name}</span>
+              </label>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-1">
+          {editId && <button type="button" onClick={reset} className="rounded border border-zinc-300 px-2 py-1 hover:bg-zinc-50">{tr("Отмена")}</button>}
+          <button type="button" disabled={!picked.length} onClick={save} className="ml-auto rounded bg-zinc-900 px-2 py-1 text-white hover:bg-zinc-800 disabled:opacity-40">
+            {editId ? tr("Сохранить") : tr("Создать группу")}
+          </button>
+        </div>
+        <p className="text-[10px] leading-snug text-zinc-400">{tr("Отмеченные инструменты прячутся под одну кнопку с названием группы — панель короче. Инструмент может быть только в одной группе.")}</p>
+      </div>
+    </div>
   );
 }
 
@@ -422,22 +549,8 @@ export default function ContourDrawToolbar({
   const [lastShape, setLastShape] = useStoredState("dxf.lastShapeTool", "rect");
   const shapesRef = useRef(null);
   const flyRef = useRef(null);
-  const [flyShift, setFlyShift] = useState(0);
-  // Список фигур не уходит за нижний край окна: сдвигается вверх.
-  React.useLayoutEffect(() => {
-    if (!shapesOpen || !flyRef.current) { setFlyShift(0); return undefined; }
-    const fit = () => {
-      const el = flyRef.current;
-      if (!el) return;
-      const top = el.getBoundingClientRect().top - flyShift;
-      const over = top + el.offsetHeight - (window.innerHeight - 8);
-      setFlyShift(over > 0 ? -Math.min(over, Math.max(0, top - 8)) : 0);
-    };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(flyRef.current);
-    return () => ro.disconnect();
-  }, [shapesOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const boxRef = useRef(null);
+  const flyShift = useFitBelow(flyRef, shapesOpen, boxRef);
   // Список фигур закрывается щелчком мимо него.
   React.useEffect(() => {
     if (!shapesOpen) return undefined;
@@ -459,7 +572,38 @@ export default function ContourDrawToolbar({
   // Названия инструментов можно скрыть — остаются одни значки (выбор запоминается).
   const [storedNames, setShowNames] = useStoredState("dxf.toolNames", true, (v) => typeof v === "boolean");
   const showNames = compact ? false : storedNames;
-  const boxRef = useRef(null);
+  // Пользовательские группы инструментов (запоминаются в браузере).
+  const [toolGroups, setToolGroups] = useStoredState("dxf.toolGroups", [], (v) => Array.isArray(v));
+  const [openGroup, setOpenGroup] = useState(null);
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  const closeGroup = React.useCallback(() => setOpenGroup(null), []);
+  // Панель не выходит за низ рабочей области (под ней — панель книг): если не
+  // помещается — поднимается, а если и так длинная — встаёт в две колонки.
+  const [cols, setCols] = useState(1);
+  const [fitY, setFitY] = useState(null);
+  const natH = useRef(0);
+  // Состав панели изменился — заново мерим в одну колонку.
+  React.useEffect(() => { setCols(1); }, [toolGroups, showNames]);
+  React.useLayoutEffect(() => {
+    if (compact) return undefined;
+    const box = boxRef.current, parent = box?.offsetParent;
+    if (!box || !parent) return undefined;
+    const fit = () => {
+      const ph = parent.clientHeight;
+      if (!ph) return;
+      const h = box.offsetHeight;
+      if (cols === 1) natH.current = h;
+      if (cols === 1 && h > ph - 16) { setCols(2); return; }
+      if (cols === 2 && natH.current && natH.current <= ph - 16) { setCols(1); return; }
+      const y = Math.max(0, Math.min(position.y, ph - 8 - h));
+      setFitY(y === position.y ? null : y);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(box);
+    ro.observe(parent);
+    return () => ro.disconnect();
+  }, [compact, cols, position.y]);
 
   // Панель перетаскивается за ручку сверху и не выходит за пределы рабочей области.
   const startDrag = (e) => {
@@ -485,45 +629,10 @@ export default function ContourDrawToolbar({
     window.addEventListener("pointerup", up);
   };
 
-  return (
-    <ToolNamesContext.Provider value={showNames}>
-    <div
-      ref={boxRef}
-      data-draw-toolbar=""
-      style={compact ? { left: position.x, top: position.y, maxHeight: `calc(100% - ${position.y + 8}px)` } : { left: position.x, top: position.y }}
-      className={`absolute z-30 flex flex-col items-center gap-1.5 bg-white border border-zinc-300 rounded-lg shadow-lg ${compact ? "overflow-y-auto overscroll-contain p-1.5" : "p-2"} ${showNames ? "w-[150px]" : ""}`}
-    >
-      <div
-        onPointerDown={startDrag}
-        title={tr("Перетащите панель")}
-        className="flex w-full cursor-grab touch-none select-none items-center justify-center gap-1 pb-1.5 border-b border-zinc-200 active:cursor-grabbing"
-      >
-        <Pencil className="w-3.5 h-3.5 text-blue-600" />
-        <GripHorizontal className="w-3.5 h-3.5 text-zinc-400" />
-      </div>
-      <div className={`flex gap-1 ${showNames ? "w-full items-center" : ""}`}>
-        <IconMini icon={Undo2} label={tr("Отменить (Ctrl+Z)")} onClick={onUndo} disabled={!canUndo} />
-        <IconMini icon={Redo2} label={tr("Вернуть (Ctrl+Shift+Z)")} onClick={onRedo} disabled={!canRedo} />
-        {!compact && (
-        <button
-          type="button"
-          onClick={() => setShowNames(!showNames)}
-          title={showNames ? tr("Скрыть названия инструментов") : tr("Показать названия инструментов")}
-          aria-label={showNames ? tr("Скрыть названия инструментов") : tr("Показать названия инструментов")}
-          aria-pressed={showNames}
-          className={`flex h-7 items-center justify-center gap-0.5 rounded text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 ${showNames ? "ml-auto px-1.5 text-[10px]" : "w-[17px]"}`}
-        >
-          {showNames ? <><ChevronsLeft className="h-3.5 w-3.5" />{tr("Значки")}</> : <ChevronsRight className="h-3.5 w-3.5" />}
-        </button>
-        )}
-      </div>
-      <ToolButton
-        icon={PenLine}
-        name={tr("Выделить")}
-        label={tr("Выделить: клик по объекту или рамка мышью (слева направо — целиком внутри, справа налево — всё задетое; Ctrl — добавить)")}
-        active={drawTool === "select"}
-        onClick={() => onToolChange?.("select")}
-      />
+  // Инструменты по порядку: id, название и разметка (кнопка + её плашки).
+  // Пользовательские группы прячут свои инструменты под одну кнопку.
+  const toolItems = [
+    { id: "props", name: tr("Свойства"), on: !!onProps, el: (<React.Fragment key="props">
       {onProps && (
         <ToolButton
           icon={Info}
@@ -533,7 +642,8 @@ export default function ContourDrawToolbar({
           onClick={onProps}
         />
       )}
-      {!shapesOnly && (<>
+      </React.Fragment>) },
+    { id: "vertex", name: tr("Вершины"), on: true, el: (<React.Fragment key="vertex">
       <ToolButton
         icon={Disc}
         name={tr("Вершины")}
@@ -541,6 +651,8 @@ export default function ContourDrawToolbar({
         active={drawTool === "vertex"}
         onClick={() => onToolChange?.("vertex")}
       />
+      </React.Fragment>) },
+    { id: "edge", name: tr("Смещение"), on: true, el: (<React.Fragment key="edge">
       <ToolButton
         icon={Move}
         name={tr("Смещение")}
@@ -549,7 +661,7 @@ export default function ContourDrawToolbar({
         onClick={() => onToolChange?.("edge")}
       />
       {drawTool === "edge" && (
-        <div className="flex flex-col gap-0.5 w-full">
+        <div className="col-span-2 flex flex-col gap-0.5 w-full">
           <button
             type="button"
             onClick={() => onOffsetScopeChange?.("contour")}
@@ -568,6 +680,8 @@ export default function ContourDrawToolbar({
           </button>
         </div>
       )}
+      </React.Fragment>) },
+    { id: "cut", name: tr("Обрезать"), on: true, el: (<React.Fragment key="cut">
       <ToolButton
         icon={Scissors}
         name={tr("Обрезать")}
@@ -575,6 +689,8 @@ export default function ContourDrawToolbar({
         active={drawTool === "cut"}
         onClick={() => onToolChange?.("cut")}
       />
+      </React.Fragment>) },
+    { id: "paint", name: tr("Раскраска рёбер"), on: !!onPaintTool, el: (<React.Fragment key="paint">
       {onPaintTool && (
         <ToolButton
           icon={Paintbrush}
@@ -587,6 +703,8 @@ export default function ContourDrawToolbar({
       {drawTool === "paint" && onPaintTool && (
         <PaintPanel tool={paintTool} onTool={onPaintTool} layers={toolLayers} onLayers={onToolLayers} count={closeCount} onPaintSelected={onPaintSelected} />
       )}
+      </React.Fragment>) },
+    { id: "split", name: tr("Разделить"), on: true, el: (<React.Fragment key="split">
       <ToolButton
         icon={Divide}
         name={tr("Разделить")}
@@ -594,8 +712,8 @@ export default function ContourDrawToolbar({
         active={drawTool === "split" || figurePanel === "split"}
         onClick={() => onToolChange?.("split")}
       />
-      {onFigurePanel && (
-        <>
+      </React.Fragment>) },
+    { id: "joint", name: tr("Шип-паз"), on: !!onFigurePanel, el: (<React.Fragment key="joint">
           <ToolButton
             icon={Puzzle}
             name={tr("Шип-паз")}
@@ -603,6 +721,8 @@ export default function ContourDrawToolbar({
             active={figurePanel === "joint"}
             onClick={() => onFigurePanel("joint")}
           />
+      </React.Fragment>) },
+    { id: "holes", name: tr("Отверстия"), on: !!onFigurePanel, el: (<React.Fragment key="holes">
           <ToolButton
             icon={CircleDot}
             name={tr("Отверстия")}
@@ -610,6 +730,8 @@ export default function ContourDrawToolbar({
             active={figurePanel === "holes"}
             onClick={() => onFigurePanel("holes")}
           />
+      </React.Fragment>) },
+    { id: "cutTools", name: tr("Резка"), on: !!onFigurePanel, el: (<React.Fragment key="cutTools">
           <ToolButton
             icon={Flame}
             name={tr("Резка")}
@@ -617,8 +739,8 @@ export default function ContourDrawToolbar({
             active={figurePanel === "cut"}
             onClick={() => onFigurePanel("cut")}
           />
-        </>
-      )}
+      </React.Fragment>) },
+    { id: "color", name: tr("Раскраска"), on: !!onFigColor, el: (<React.Fragment key="color">
       {onFigColor && (
         <div ref={colorRef} className="relative w-full flex flex-col items-center">
           <ToolButton
@@ -648,6 +770,8 @@ export default function ContourDrawToolbar({
           )}
         </div>
       )}
+      </React.Fragment>) },
+    { id: "reverse", name: tr("Реверс"), on: !!onReverse, el: (<React.Fragment key="reverse">
       {onReverse && (
         <ToolButton
           icon={FlipHorizontal2}
@@ -656,6 +780,8 @@ export default function ContourDrawToolbar({
           onClick={onReverse}
         />
       )}
+      </React.Fragment>) },
+    { id: "copy", name: tr("Копировать"), on: !!onCopyPanel, el: (<React.Fragment key="copy">
       {onCopyPanel && (
         <ToolButton
           icon={Copy}
@@ -665,6 +791,8 @@ export default function ContourDrawToolbar({
           onClick={onCopyPanel}
         />
       )}
+      </React.Fragment>) },
+    { id: "group", name: tr("Группировать"), on: !!onGroupToggle, el: (<React.Fragment key="group">
       {onGroupToggle && (
         <ToolButton
           icon={groupState === "ungroup" ? Ungroup : Group}
@@ -677,6 +805,8 @@ export default function ContourDrawToolbar({
           onClick={onGroupToggle}
         />
       )}
+      </React.Fragment>) },
+    { id: "measure", name: tr("Измерить"), on: true, el: (<React.Fragment key="measure">
       <ToolButton
         icon={MoveHorizontal}
         name={tr("Измерить")}
@@ -684,6 +814,8 @@ export default function ContourDrawToolbar({
         active={drawTool === "measure"}
         onClick={() => onToolChange?.("measure")}
       />
+      </React.Fragment>) },
+    { id: "dims", name: tr("Размеры"), on: true, el: (<React.Fragment key="dims">
       <ToolButton
         icon={Ruler}
         name={tr("Размеры")}
@@ -691,8 +823,8 @@ export default function ContourDrawToolbar({
         active={showDims}
         onClick={onToggleDims}
       />
-      </>)}
-      <div className="w-6 h-px bg-zinc-200 my-0.5" />
+      </React.Fragment>) },
+    { id: "shapes", name: tr("Фигуры"), on: true, el: (<React.Fragment key="shapes">
       {/* «Фигуры»: прямоугольник, окружность, эллипс, многоугольник, дуга,
           скругление — одна кнопка, список раскрывается справа. */}
       {(() => {
@@ -760,7 +892,6 @@ export default function ContourDrawToolbar({
           )}
         </ToolOptions>
       )}
-      {!shapesOnly && (<>
       {drawTool === "fillet" && (
         <ToolOptions>
           <NumberMini value={filletRadius} min={0.5} max={10000} step={1} onChange={onFilletRadiusChange} title={tr("Радиус скругления, мм")} prefix="R" />
@@ -769,6 +900,8 @@ export default function ContourDrawToolbar({
           </SubToggle>
         </ToolOptions>
       )}
+      </React.Fragment>) },
+    { id: "align", name: tr("Выравнивание"), on: true, el: (<React.Fragment key="align">
       <ToolButton
         icon={LayoutGrid}
         name={tr("Выравнивание")}
@@ -777,6 +910,8 @@ export default function ContourDrawToolbar({
         onClick={() => { onPanel?.(); setAlignOpen((v) => !v); setScaleOpen(false); setCloseOpen(false); }}
       />
       {alignOpen && <AlignPanel onAlign={onAlign} onDistribute={onDistribute} onStraighten={onStraighten} onClose={() => setAlignOpen(false)} />}
+      </React.Fragment>) },
+    { id: "scale", name: tr("Масштаб"), on: true, el: (<React.Fragment key="scale">
       <ToolButton
         icon={Scaling}
         name={tr("Масштаб")}
@@ -785,6 +920,8 @@ export default function ContourDrawToolbar({
         onClick={() => { onPanel?.(); setScaleOpen((v) => !v); setAlignOpen(false); setCloseOpen(false); }}
       />
       {scaleOpen && <ScalePanel box={scaleBox} count={scaleCount} onScale={onScale} onClose={() => setScaleOpen(false)} />}
+      </React.Fragment>) },
+    { id: "union", name: tr("Объединить"), on: true, el: (<React.Fragment key="union">
       <ToolButton
         icon={Combine}
         name={tr("Объединить")}
@@ -793,6 +930,8 @@ export default function ContourDrawToolbar({
         onClick={() => { onPanel?.(); setUnionOpen((v) => !v); setAlignOpen(false); setScaleOpen(false); setCloseOpen(false); }}
       />
       {unionOpen && <UnionPanel count={closeCount} onUnion={onUnion} onRemoveOverlaps={onRemoveOverlaps} onClose={() => setUnionOpen(false)} />}
+      </React.Fragment>) },
+    { id: "close", name: tr("Замкнуть"), on: !!onCloseSmooth, el: (<React.Fragment key="close">
       {onCloseSmooth && (
         <ToolButton
           icon={Lasso}
@@ -803,7 +942,86 @@ export default function ContourDrawToolbar({
         />
       )}
       {closeOpen && <ClosePanel count={closeCount} openCount={openCount} onApply={onCloseSmooth} onClose={() => setCloseOpen(false)} />}
-      </>)}
+      </React.Fragment>) },
+  ].filter((t) => t.on);
+
+  const SHAPE_IDS = ["rect", "circle", "ellipse", "polygon", "arc", "fillet"];
+  const activeOf = {
+    props: propsOpen, vertex: drawTool === "vertex", edge: drawTool === "edge", cut: drawTool === "cut", paint: drawTool === "paint",
+    split: drawTool === "split" || figurePanel === "split", joint: figurePanel === "joint", holes: figurePanel === "holes", cutTools: figurePanel === "cut",
+    color: colorOpen, copy: copyActive, measure: drawTool === "measure", dims: showDims, shapes: SHAPE_IDS.includes(drawTool) || shapesOpen,
+    align: alignOpen, scale: scaleOpen, union: unionOpen, close: closeOpen,
+  };
+  const renderTools = () => {
+    const ids = new Set(toolItems.map((t) => t.id));
+    const groupOf = {};
+    for (const g of toolGroups || []) for (const t of g.tools || []) if (ids.has(t) && !groupOf[t]) groupOf[t] = g.id;
+    const done = new Set();
+    const list = [];
+    for (const t of toolItems) {
+      const gid = groupOf[t.id];
+      if (!gid) { list.push(t.el); continue; }
+      if (done.has(gid)) continue;
+      done.add(gid);
+      const g = toolGroups.find((x) => x.id === gid);
+      const members = toolItems.filter((x) => groupOf[x.id] === gid);
+      list.push(
+        <ToolGroupButton key={`g-${gid}`} group={{ ...g, titles: members.map((m) => m.name).join(", ") }} boundRef={boxRef}
+          active={members.some((m) => activeOf[m.id])} open={openGroup === gid}
+          onToggle={() => setOpenGroup((v) => (v === gid ? null : gid))} onClose={closeGroup}>
+          {members.map((m) => m.el)}
+        </ToolGroupButton>
+      );
+    }
+    return <div className={cols === 2 ? "grid w-full grid-cols-2 gap-1.5" : "contents"}>{list}</div>;
+  };
+
+  return (
+    <ToolNamesContext.Provider value={showNames}>
+    <div
+      ref={boxRef}
+      data-draw-toolbar=""
+      style={compact ? { left: position.x, top: position.y, maxHeight: `calc(100% - ${position.y + 8}px)` } : { left: position.x, top: fitY ?? position.y }}
+      className={`absolute z-30 flex flex-col items-center gap-1.5 bg-white border border-zinc-300 rounded-lg shadow-lg ${compact ? "overflow-y-auto overscroll-contain p-1.5" : "p-2"} ${showNames ? (cols === 2 ? "w-[290px]" : "w-[150px]") : ""}`}
+    >
+      <div
+        onPointerDown={startDrag}
+        title={tr("Перетащите панель")}
+        className="flex w-full cursor-grab touch-none select-none items-center justify-center gap-1 pb-1.5 border-b border-zinc-200 active:cursor-grabbing"
+      >
+        <Pencil className="w-3.5 h-3.5 text-blue-600" />
+        <GripHorizontal className="w-3.5 h-3.5 text-zinc-400" />
+      </div>
+      <div className={`flex gap-1 ${showNames ? "w-full items-center" : ""}`}>
+        <IconMini icon={Undo2} label={tr("Отменить (Ctrl+Z)")} onClick={onUndo} disabled={!canUndo} />
+        <IconMini icon={Redo2} label={tr("Вернуть (Ctrl+Shift+Z)")} onClick={onRedo} disabled={!canRedo} />
+        {!compact && (
+          <div className="relative">
+            <IconMini icon={FolderPlus} label={tr("Группы инструментов: создать группу и спрятать в неё инструменты")} onClick={() => setGroupsOpen((v) => !v)} />
+            {groupsOpen && <GroupsPanel tools={toolItems.map(({ id, name }) => ({ id, name }))} groups={toolGroups} onChange={setToolGroups} onClose={() => setGroupsOpen(false)} boundRef={boxRef} />}
+          </div>
+        )}
+        {!compact && (
+        <button
+          type="button"
+          onClick={() => setShowNames(!showNames)}
+          title={showNames ? tr("Скрыть названия инструментов") : tr("Показать названия инструментов")}
+          aria-label={showNames ? tr("Скрыть названия инструментов") : tr("Показать названия инструментов")}
+          aria-pressed={showNames}
+          className={`flex h-7 items-center justify-center gap-0.5 rounded text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 ${showNames ? "ml-auto px-1.5 text-[10px]" : "w-[17px]"}`}
+        >
+          {showNames ? <><ChevronsLeft className="h-3.5 w-3.5" />{tr("Значки")}</> : <ChevronsRight className="h-3.5 w-3.5" />}
+        </button>
+        )}
+      </div>
+      <ToolButton
+        icon={PenLine}
+        name={tr("Выделить")}
+        label={tr("Выделить: клик по объекту или рамка мышью (слева направо — целиком внутри, справа налево — всё задетое; Ctrl — добавить)")}
+        active={drawTool === "select"}
+        onClick={() => onToolChange?.("select")}
+      />
+      {renderTools()}
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
       <ToolButton icon={Trash2} name={tr("Удалить")} label={shapesOnly ? tr("Удалить выделенные фигуры") : tr("Удалить выбранный объект")} onClick={onDeleteObject} disabled={!hasSelection} />
       {!shapesOnly && <ToolButton icon={Eraser} name={tr("Очистить всё")} label={tr("Очистить всё")} onClick={onClear} />}
