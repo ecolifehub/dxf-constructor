@@ -30,6 +30,22 @@ import { computeBridges, toLocal } from "@/lib/bridges";
 
 // Маркер (узел, ручка) постоянного размера на экране: px — радиус в пикселях,
 // r0 — радиус геометрии. Масштаб пересчитывается в каждом кадре.
+// Поворот фигур модели вокруг общего центра (cx, cy) на a градусов:
+// смещение каждой фигуры поворачивается вокруг центра, угол прибавляется.
+function rotateFigureSet(figs, cx, cy, a, update) {
+  const r = (a * Math.PI) / 180, c = Math.cos(r), sn = Math.sin(r);
+  for (const f of figs) {
+    const dx = f.ox - cx, dy = f.oy - cy;
+    let ang = (((f.ang + a) % 360) + 360) % 360;
+    if (ang > 180) ang -= 360;
+    update(f.i, {
+      offsetX: Math.round((cx + dx * c - dy * sn) * 100) / 100,
+      offsetY: Math.round((cy + dx * sn + dy * c) * 100) / 100,
+      angle: Math.round(ang * 100) / 100,
+    });
+  }
+}
+
 const screenSized = (mesh, px, r0) => {
   mesh.userData.px = px;
   mesh.userData.r0 = r0;
@@ -339,7 +355,7 @@ export default function ModelViewer3D({
   showDims = false,
   onAddMeasurement = () => {},
   drawShapeOptions = { from: "corner", sides: 6 },
-  // «Все DXF»: фигура протяжкой сразу становится новой фигурой листа.
+  // «2D модель»: фигура протяжкой сразу становится новой фигурой листа.
   dxfShapeTool = null,
   onCreateFigureShape = null,
   onEditFigureShape = null,
@@ -1432,7 +1448,7 @@ export default function ModelViewer3D({
         return;
       }
       // Средняя кнопка (нажатое колесо) — сдвиг всей плоскости во всех режимах;
-      // в «Все DXF» с Shift — перенос всех фигур.
+      // в «2D модель» с Shift — перенос всех фигур.
       if (e.button === 1) {
         e.preventDefault();
         const s = screenToScene(e);
@@ -1468,7 +1484,7 @@ export default function ModelViewer3D({
         stateRef.current.lastY = e.clientY;
         return;
       }
-      // «Все DXF» с инструментом фигуры: протяжка в мм листа, без привязок рисунка.
+      // «2D модель» с инструментом фигуры: протяжка в мм листа, без привязок рисунка.
       if (!stateRef.current.drawMode && stateRef.current.dxfShapeTool && e.button === 0) {
         stateRef.current.setShapePrompt?.(null);
         const pm = planMm(e);
@@ -1586,6 +1602,12 @@ export default function ModelViewer3D({
         // Смещение с копированием: 1 клик — отрезок, 2 клика — весь контур.
         // Оригинал остаётся на месте, рядом строится копия (превью + стрелки).
         if (tool === "edge") {
+          // Незавершённое смещение (протянуто, но не подтверждено) создаётся
+          // перед новым щелчком — набранное значение не теряется.
+          if (stateRef.current.offsetCand && Math.abs(stateRef.current.offsetValue || 0) >= 0.5 && !stateRef.current.offsetDrag) {
+            commitOffsetCopy();
+            return;
+          }
           // Объект под курсором выделяется сразу — отдельно выделять не нужно.
           let sel = stateRef.current.drawSelected;
           const hit = pickObjectAtMm(mm, pickTolMm(e, mm));
@@ -1817,6 +1839,17 @@ export default function ModelViewer3D({
         if (!s) return;
         const cs = stateRef.current.commonScale || 1;
         const pm = { x: s.x / cs, y: s.z / cs };
+        // Маркер поворота выделенных фигур («2D модель»).
+        const frh = stateRef.current.figRotateHandle;
+        if (frh && e.button === 0) {
+          const q = planMm({ clientX: e.clientX + 8, clientY: e.clientY });
+          const tol = q ? Math.hypot(q.x - pm.x, q.y - pm.y) * 1.3 : 3;
+          if (Math.hypot(pm.x - frh.x, pm.y - frh.y) <= tol) {
+            stateRef.current.setShapePrompt?.(null);
+            stateRef.current.figRotate = { ...frh, a0: Math.atan2(pm.y - frh.cy, pm.x - frh.cx), angle: 0 };
+            return;
+          }
+        }
         if (startBgCorner(e, pm)) return;
         const figs = stateRef.current.figures || figures;
         for (let fi = figs.length - 1; fi >= 0; fi--) {
@@ -2019,7 +2052,7 @@ export default function ModelViewer3D({
       }
       if (stateRef.current.drawMode) {
         const st = stateRef.current;
-        const busy = st.dragging || st.draggingFigure || st.draggingVertex != null || st.draggingObject != null || st.groupDrag || st.figBox || st.measureStart || st.offsetDrag || st.pan || st.moveAll;
+        const busy = st.dragging || st.draggingFigure || st.figRotate || st.draggingVertex != null || st.draggingObject != null || st.groupDrag || st.figBox || st.measureStart || st.offsetDrag || st.pan || st.moveAll;
         if (!busy) {
           const dom = renderer.domElement;
           const rect = dom.getBoundingClientRect();
@@ -2259,6 +2292,17 @@ export default function ModelViewer3D({
         }
         return;
       }
+      if (stateRef.current.figRotate) {
+        const fr = stateRef.current.figRotate;
+        const pm = planMm(e);
+        if (!pm) return;
+        let a = ((Math.atan2(pm.y - fr.cy, pm.x - fr.cx) - fr.a0) * 180) / Math.PI;
+        a = ((a + 540) % 360) - 180;
+        a = e.shiftKey ? Math.round(a / 15) * 15 : Math.round(a * 10) / 10;
+        fr.angle = a;
+        rotateFigureSet(fr.figs, fr.cx, fr.cy, a, onUpdateTransform);
+        return;
+      }
       if (stateRef.current.draggingFigure) {
         const s = screenToScene(e);
         if (!s) return;
@@ -2477,11 +2521,11 @@ export default function ModelViewer3D({
       }
       // Протянутое смещение сразу создаёт копию; клик только показывает превью,
       // чтобы значение можно было задать числом.
+      // После протяжки превью остаётся: значение можно поправить числом,
+      // Enter / ✓ — создать копию, Esc / ✕ — отмена, клик дальше — тоже создаёт.
       if (wasOffsetCopy) {
         stateRef.current.offsetDrag = null;
-        if (Math.abs(stateRef.current.offsetValue || 0) >= 0.5) commitOffsetCopy();
-        // Простой клик — превью на месте, значение вводится числом.
-        else setTimeout(() => offsetOverlayRef.current?.querySelector("input")?.focus(), 0);
+        setTimeout(() => offsetOverlayRef.current?.querySelector("input")?.focus(), 0);
       }
       stateRef.current.draggingVertex = null;
       stateRef.current.draggingObject = null;
@@ -2499,6 +2543,19 @@ export default function ModelViewer3D({
       stateRef.current.dragging = false;
       stateRef.current.dragMode = null;
       stateRef.current.draggingFigure = null;
+      // Поворот фигур подтверждается углом: поле с текущим значением, Enter — точно.
+      const frDone = stateRef.current.figRotate;
+      if (frDone) {
+        stateRef.current.figRotate = null;
+        const r = renderer.domElement.getBoundingClientRect();
+        stateRef.current.setShapePrompt?.({
+          id: "figrot",
+          meta: { tool: "figRotate", figs: frDone.figs, cx: frDone.cx, cy: frDone.cy },
+          fields: [{ key: "ang", label: tr("Угол поворота"), value: frDone.angle, signed: true, unit: "°" }],
+          x: e.clientX - r.left,
+          y: e.clientY - r.top,
+        });
+      }
       stateRef.current.pan = null;
       stateRef.current.moveAll = null;
       if (interactionRef?.current) {
@@ -3134,7 +3191,7 @@ export default function ModelViewer3D({
     }
 
     // Отверстия вдоль контура — часть фигуры: у всех фигур и во всех видах
-    // (3D модель, DXF, «Все DXF» с правкой контуров), кроме «Рисования».
+    // (3D модель, DXF, «2D модель» с правкой контуров), кроме «Рисования».
     // У разделённой фигуры отверстия рисуют её части.
     if (activeParent && !drawMode && (hideModel || showHoles) && !holes3dOn) {
       for (let fi = 0; fi < figures.length; fi++) {
@@ -3243,6 +3300,7 @@ export default function ModelViewer3D({
           }
         }
       };
+      stateRef.current.figRotateHandle = null;
       if (dxfScope === "all") {
         const drawPiecesFor = (fig, figMmToScene, figColor, selIndices) => {
           const es = fig.exportState || {};
@@ -3322,6 +3380,42 @@ export default function ModelViewer3D({
           const hasSplitPieces = drawPiecesFor(fig, figMmToScene, outerTool ? parseInt(cutTool(outerTool).hex.slice(1), 16) : outer, selIndices);
           if (!hasSplitPieces) {
             drawContoursFor(fig, figMmToScene, outer, inner);
+          }
+        }
+        // «2D модель», инструмент «Выделить»: маркер поворота над выделенными
+        // фигурами (как у объектов рисунка) — тянуть по кругу, Shift — шаг 15°.
+        const toolNow = drawTool || "none";
+        const rotIdx = figures.map((f, i) => ((selectedFigureIds.length ? selectedFigureIds.includes(f.id) : i === activeIndex) ? i : -1)).filter((i) => i >= 0);
+        if (hideModel && !drawMode && !dxfShapeTool && (toolNow === "none" || toolNow === "select") && rotIdx.length) {
+          let bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity;
+          for (const fi of rotIdx) {
+            const m = makeMmToScene(figures[fi], layoutOffsets[fi]);
+            for (const c of getContours(figures[fi].data)) {
+              const pts = c.kind === "circle"
+                ? [{ x: c.cx - c.r, y: c.cy }, { x: c.cx + c.r, y: c.cy }, { x: c.cx, y: c.cy - c.r }, { x: c.cx, y: c.cy + c.r }]
+                : (c.points || []);
+              for (const p of pts) {
+                const q = m(p.x, p.y);
+                const x = q.x / commonScale, y = q.z / commonScale;
+                if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
+              }
+            }
+          }
+          if (Number.isFinite(bx0)) {
+            const viewH = (stateRef.current.renderer?.domElement?.clientHeight) || 600;
+            const pxMm = ((stateRef.current.orthoHalfH || 200) * 2) / viewH / (commonScale || 1);
+            const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
+            // Y плана на экране смотрит вверх: маркер над фигурой.
+            const hy = by1 + 26 * pxMm;
+            const v3 = (x, y, dy) => new THREE.Vector3(x * commonScale, topY + dy, y * commonScale);
+            overlayGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([v3(cx, by1, 0.7), v3(cx, hy, 0.7)]), new THREE.LineBasicMaterial({ color: 0x16a34a })));
+            const ball = screenSized(new THREE.Mesh(new THREE.SphereGeometry(3.5, 14, 14), new THREE.MeshBasicMaterial({ color: 0x16a34a })), 5, 3.5);
+            ball.position.copy(v3(cx, hy, 0.8));
+            overlayGroup.add(ball);
+            stateRef.current.figRotateHandle = {
+              x: cx, y: hy, cx, cy,
+              figs: rotIdx.map((i) => ({ i, ox: Number(figures[i].transform?.offsetX) || 0, oy: Number(figures[i].transform?.offsetY) || 0, ang: Number(figures[i].transform?.angle) || 0 })),
+            };
           }
         }
       } else if (dxfScope === "active" && !hasPieces) {
@@ -3668,6 +3762,13 @@ export default function ModelViewer3D({
           key={`${shapePrompt.id}`}
           prompt={shapePrompt}
           onApply={(values) => {
+            if (shapePrompt.meta?.tool === "figRotate") {
+              const a = Number(values.ang);
+              if (!Number.isFinite(a)) return tr("Введите число");
+              const m = shapePrompt.meta;
+              rotateFigureSet(m.figs, m.cx, m.cy, a, onUpdateTransform);
+              return null;
+            }
             const res = promptPoints(shapePrompt.meta, values);
             if (!res) return tr("Этот размер нельзя изменить");
             if (res.error) return res.error;

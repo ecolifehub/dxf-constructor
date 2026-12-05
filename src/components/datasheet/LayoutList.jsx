@@ -16,7 +16,7 @@ export default function LayoutList({ layouts = [], loading = false, onLoad, onDe
   if (!layouts.length) {
     return (
       <div className="px-3 py-6 text-center text-[11px] leading-relaxed text-muted-foreground">
-        {tr("Автосохранённых макетов нет. В режиме «Рисование» выделите контур и нажмите «Создать макет».")}
+        {tr("Автосохранённых макетов нет.")}
       </div>
     );
   }

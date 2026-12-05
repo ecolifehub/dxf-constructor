@@ -45,6 +45,10 @@ const CURSOR = () => {
 const wait = (page, ms) => page.waitForTimeout(ms);
 // Выбор инструмента; затем мышь уходит с панели, чтобы её подсказка не попала в кадр.
 async function tool(page, title) {
+  // Фигуры спрятаны в группу «Фигуры» — раскрываем её при необходимости.
+  if (!(await page.locator(`main button[title^="${title}"]`).first().isVisible().catch(() => false))) {
+    await page.locator('main button[aria-label="Фигуры"]').first().click();
+  }
   await page.locator(`main button[title^="${title}"]`).first().click();
   await page.mouse.move(1100, 720);
 }

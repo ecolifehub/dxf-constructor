@@ -75,7 +75,7 @@ export const objectTools = (obj) => [...new Set((obj.points || []).map((p) => p.
 // режутся раньше наружного контура.
 export const CUT_ROLES = ["inner", "holes", "outer"];
 export const figureTool = (data, role) => (data && data.cut_tools && cutTool(data.cut_tools[role]) ? data.cut_tools[role] : null);
-// Свои инструменты у отдельных рёбер контура (раскраска в «Все DXF»).
+// Свои инструменты у отдельных рёбер контура (раскраска в «2D модель»).
 export const hasEdgeTools = (data) => data?.construction_type === "custom"
   && (data.custom_contour?.polygons || []).some((p) => [p.outer, ...(p.holes || [])].some((ring) => (ring || []).some((q) => q && q.tool)));
 export const hasFigureTools = (data) => CUT_ROLES.some((r) => figureTool(data, r)) || hasEdgeTools(data);

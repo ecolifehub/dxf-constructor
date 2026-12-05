@@ -6,11 +6,12 @@ import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical } from "lucide-react";
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
 import DxfExportPanel from "@/components/datasheet/DxfExportPanel";
 import TemplateList from "@/components/datasheet/TemplateList";
+import { piecesToFigures } from "@/lib/detachPieces";
 import { buildDrawDxf, buildDxf, exportDxf, exportDxfMulti, exportDrawObjects, exportsAllFigures } from "@/lib/exportDxf";
 import { importDxf } from "@/lib/importDxf";
 import { validSheetColor } from "@/lib/sheetColors";
@@ -96,7 +97,7 @@ import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox } from "@/lib/placement";
 import { packRibs } from "@/lib/ribForm";
-import { Pencil, Square as SquareIcon, Box, Copy, Scissors, ClipboardPaste, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 import { getPreviewData } from "@/lib/dxfHoles";
 import { defaultThickness, figureThickness, rememberThickness } from "@/lib/thickness";
@@ -255,13 +256,14 @@ function parseCarry(raw) {
       fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
       fig.isReverse = f.isReverse === true;
       if (f.nestFrame) fig.nestFrame = true;
+      if (f.group) fig.group = f.group;
       return fig;
     });
     return {
       figures,
       activeIndex: Math.min(Math.max(Number(carry.activeIndex) || 0, 0), figures.length - 1),
       workPlane: carry.workPlane?.width > 0 && carry.workPlane?.height > 0 ? carry.workPlane : null,
-      viewMode: ["model", "all", "active", "pieces", "draw"].includes(carry.viewMode) ? carry.viewMode : "model",
+      viewMode: VIEW_MODE_OF(carry.viewMode),
       drawObjects: Array.isArray(carry.drawObjects) ? carry.drawObjects : [],
       drawSynced: carry.drawSynced === true,
       projectTemplateId: carry.projectTemplateId ?? null,
@@ -288,7 +290,10 @@ const CLIP_MARK = "dxf-constructor:clipboard";
 const BOOK_GROUP = "Книги";
 let sheetSeq = 0;
 const makeSheetId = () => `s${Date.now().toString(36)}_${++sheetSeq}`;
-const VIEW_MODES = ["model", "all", "active", "pieces", "draw"];
+// Режимы вида: 3D, все DXF, рисование. Прежние «DXF выбранной» и «Только
+// детали» убраны (2026-12-05) — сохранённые листы с ними открываются в «2D модель».
+const VIEW_MODES = ["model", "all", "draw"];
+const VIEW_MODE_OF = (m) => (VIEW_MODES.includes(m) ? m : m === "active" || m === "pieces" ? "all" : "model");
 
 function restoreFigures(list = []) {
   return list.map((f) => {
@@ -298,12 +303,13 @@ function restoreFigures(list = []) {
     fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
     fig.isReverse = f.isReverse === true;
     if (f.nestFrame) fig.nestFrame = true;
+      if (f.group) fig.group = f.group;
     return fig;
   });
 }
 
 const serializeFigures = (figures = []) => figures.map((f) => ({
-  data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}),
+  data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}),
 }));
 
 const isEmptyFigures = (figures = []) => figures.every((f) => f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length);
@@ -312,7 +318,7 @@ const isEmptyFigures = (figures = []) => figures.every((f) => f.data.constructio
 function snapFromProject(p, fallbackPlane) {
   const figures = Array.isArray(p?.figures) && p.figures.length ? restoreFigures(p.figures) : [makeFigure(EMPTY_DATA)];
   const drawObjects = Array.isArray(p?.drawObjects) ? p.drawObjects : [];
-  const viewMode = VIEW_MODES.includes(p?.viewMode) ? p.viewMode : "model";
+  const viewMode = VIEW_MODE_OF(p?.viewMode);
   return {
     figures,
     activeIndex: Math.min(Math.max(Number(p?.activeIndex) || 0, 0), figures.length - 1),
@@ -413,7 +419,7 @@ export default function DatasheetConstructor() {
   const [saving, setSaving] = useState(false);
   const [vizData, setVizData] = useState({ holes: [], cutLines: [] });
   const [workPlane, setWorkPlane] = useState(() => carry?.workPlane || readDefaultPlane());
-  const [viewMode, setViewMode] = useState(() => carry?.viewMode || "model"); // "model" | "all" | "active"
+  const [viewMode, setViewMode] = useState(() => carry?.viewMode || "model"); // "model" | "all" | "draw"
   const [customView, setCustomView] = useState(false);
   const [viewResetVersion, setViewResetVersion] = useState(0);
   const [reverseError, setReverseError] = useState('');
@@ -425,7 +431,7 @@ export default function DatasheetConstructor() {
   const [copyDirX, setCopyDirX] = useState(null);
   const [copyDirY, setCopyDirY] = useState(null);
   const [activeTool, setActiveTool] = useState(null);
-  // Рисунок листа. В «Все DXF» инструменты рисования работают со своим слоем
+  // Рисунок листа. В «2D модель» инструменты рисования работают со своим слоем
   // (linkObjects): контуры фигур как объекты рисунка, правки сразу уходят в фигуры.
   const [rawDrawObjects, setRawDrawObjects] = useState(() => carry?.drawObjects || []);
   const [linkObjects, setLinkObjects] = useState(null);
@@ -600,25 +606,80 @@ export default function DatasheetConstructor() {
     return figures[activeIndex] ? [activeIndex] : [];
   })();
   const selectedFigureIdList = selectedFigureIndices.map((i) => figures[i].id);
+  // Для экспорта «Только выделенное»: модель — выделенные фигуры, рисунок — объекты.
+  const modelSelection = { count: selectedFigureIndices.length, total: figures.length, explicit: selectedFigureIndices.length > 1 };
   // mode: single — только она; toggle — Ctrl; keep — активной, выделение не трогать; clear.
+  // Группа (f.group): щелчок по любой фигуре группы выделяет всю группу.
+  const withGroups = (ids) => {
+    const groups = new Set(figures.filter((f) => ids.includes(f.id) && f.group).map((f) => f.group));
+    if (!groups.size) return ids;
+    return [...new Set([...ids, ...figures.filter((f) => groups.has(f.group)).map((f) => f.id)])];
+  };
   const pickFigure = (fi, mode = "single") => {
     if (mode === "clear") { setFigSelIds([]); return; }
     const id = figures[fi]?.id;
     if (!id) return;
+    const grp = withGroups([id]);
     if (mode === "toggle") {
       const cur = selectedFigureIdList;
-      const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+      const next = cur.includes(id) ? cur.filter((x) => !grp.includes(x)) : [...new Set([...cur, ...grp])];
       setFigSelIds(next.length > 1 ? next : []);
       const activeId = cur.includes(id) ? next[next.length - 1] : id;
       const ai = figures.findIndex((f) => f.id === activeId);
       if (ai >= 0) setActiveIndex(ai);
       return;
     }
-    if (mode !== "keep") setFigSelIds([]);
+    if (mode !== "keep") setFigSelIds(grp.length > 1 ? grp : []);
     setActiveIndex(fi);
   };
+  // Группировать / разгруппировать выделенные фигуры (Ctrl+G / Ctrl+Shift+G).
+  const canGroup = selectedFigureIndices.length > 1 && !(new Set(selectedFigureIndices.map((i) => figures[i].group)).size === 1 && figures[selectedFigureIndices[0]].group);
+  const canUngroup = selectedFigureIndices.some((i) => figures[i]?.group);
+  const groupSelected = () => {
+    if (selectedFigureIndices.length < 2) return;
+    const g = `g${Date.now().toString(36)}`;
+    const ids = new Set(selectedFigureIdList);
+    setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, group: g } : f)));
+    notify(tr("Сгруппировано фигур: {0}", ids.size), "success");
+  };
+  const ungroupSelected = () => {
+    const ids = new Set(selectedFigureIdList);
+    setFigures((prev) => prev.map((f) => {
+      if (!ids.has(f.id) || !f.group) return f;
+      const { group: _g, ...rest } = f;
+      return rest;
+    }));
+    notify(tr("Группа разгруппирована"), "success");
+  };
+  const groupKeyRef = useRef(null);
+  groupKeyRef.current = (shift) => { if (drawMode) return; if (shift) { if (canUngroup) ungroupSelected(); } else if (canGroup) groupSelected(); };
+  // Детали деления → отдельные фигуры (на месте фигуры, все выделены).
+  const detachPieces = (pieces) => {
+    const src = figures[activeIndex];
+    if (!src) return;
+    const list = piecesToFigures(pieces, src.transform);
+    if (list.length < 2) return;
+    const base = src.data?.model || src.data?.name || tr("Деталь");
+    const made = list.map((it, i) => {
+      const nf = makeFigure({ ...src.data, construction_type: "custom", custom_contour: it.contour, side_lengths: [], angles: [], filled: true, shape_src: undefined, bends: undefined, model: `${base} · ${i + 1}` });
+      nf.transform = it.transform;
+      nf.color = src.color ?? null;
+      nf.exportState = { ...DEFAULT_EXPORT_STATE };
+      return nf;
+    });
+    setFigures((prev) => {
+      const at = prev.findIndex((f) => f.id === src.id);
+      if (at < 0) return prev;
+      const figs = prev.slice();
+      figs.splice(at, 1, ...made);
+      return figs;
+    });
+    setActiveIndex(Math.max(0, figures.findIndex((f) => f.id === src.id)));
+    setFigSelIds(made.map((f) => f.id));
+    notify(tr("Детали стали отдельными фигурами: {0}. Сгруппировать — Ctrl+G, отменить — Ctrl+Z.", made.length), "success");
+  };
   const pickFigures = (indices, additive) => {
-    const ids = indices.map((i) => figures[i]?.id).filter(Boolean);
+    const ids = withGroups(indices.map((i) => figures[i]?.id).filter(Boolean));
     const all = additive ? [...new Set([...selectedFigureIdList, ...ids])] : ids;
     if (!all.length) { if (!additive) setFigSelIds([]); return; }
     setFigSelIds(all.length > 1 ? all : []);
@@ -642,14 +703,14 @@ export default function DatasheetConstructor() {
   };
   deleteSelectedRef.current = deleteSelectedFigures;
 
-  // «Все DXF»: прямоугольник, круг, эллипс, многоугольник протяжкой — сразу новая
+  // «2D модель»: прямоугольник, круг, эллипс, многоугольник протяжкой — сразу новая
   // фигура листа (настройки профиля — как у активной), остальные не трогаются.
   const [dxfDrawTool, setDxfDrawTool] = useState(null);
   const [propsOpen, setPropsOpen] = useState(false);
   const dxfDrawOn = viewMode === "all";
   useEffect(() => { if (!dxfDrawOn) setDxfDrawTool(null); }, [dxfDrawOn]);
 
-  // Правка фигур инструментами рисования в «Все DXF» (слой linkObjects).
+  // Правка фигур инструментами рисования в «2D модель» (слой linkObjects).
   const linkSyncRef = useRef({ figures: null, objects: null });
   const enterLink = () => {
     if (linkedRef.current) return;
@@ -713,7 +774,7 @@ export default function DatasheetConstructor() {
     if (ai >= 0) setActiveIndex(ai);
   }, [drawSelectedIds]); // eslint-disable-line react-hooks/exhaustive-deps
   const SHAPE_TOOLS = ["rect", "circle", "ellipse", "polygon"];
-  // Панель в «Все DXF»: фигуры протяжкой — сразу новые фигуры; остальные
+  // Панель в «2D модель»: фигуры протяжкой — сразу новые фигуры; остальные
   // инструменты — правка контуров фигур как в «Рисовании».
   const dxfToolChange = (t) => {
     if (t === "select" && !linked) { setDxfDrawTool(null); return; }
@@ -1184,7 +1245,7 @@ export default function DatasheetConstructor() {
           model: name,
           is_template: true,
           project: {
-            figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}) })),
+            figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}) })),
             workPlane,
             activeIndex,
           },
@@ -1310,7 +1371,9 @@ export default function DatasheetConstructor() {
   const openNest = () => {
     setNestError("");
     // Выделенные сразу становятся «что раскладывать».
-    const ids = selectedFigureIdList;
+    // Единственная фигура на листе — сразу «Что» (куда — рабочая плоскость).
+    const own = figures.filter((f) => !f.nestingGroup && !f.nestFrame);
+    const ids = selectedFigureIdList.length ? selectedFigureIdList : (own.length === 1 ? [own[0].id] : []);
     const roles = Object.fromEntries(ids.map((id) => [id, "source"]));
     // Куда: негативы (после «Реверса») сразу основа; иначе — самая крупная
     // из невыделенных фигур.
@@ -1470,6 +1533,8 @@ export default function DatasheetConstructor() {
       return { ...f, data: { ...f.data, cut_tools: Object.keys(cut).length ? cut : undefined } };
     }));
   };
+  // Узел внутри «Инструментов», куда DxfExportPanel выводит отверстия / деление / шип-паз.
+  const [toolsSlot, setToolsSlot] = useState(null);
   const cutPanel = cutPanelOpen && !drawMode ? (
     <CutToolsPanel
       selected={figures.filter((f) => selectedFigureIdList.includes(f.id))}
@@ -1479,6 +1544,7 @@ export default function DatasheetConstructor() {
       layers={toolLayers} onLayers={setToolLayers}
       onBridges={(bridges) => setFigures((prev) => prev.map((f) => (selectedFigureIdList.includes(f.id) ? { ...f, exportState: { ...(f.exportState || DEFAULT_EXPORT_STATE), bridges: { ...(f.exportState?.bridges || {}), ...bridges } } } : f)))}
       onClose={() => setCutPanelOpen(false)}
+      onSlot={setToolsSlot}
     />
   ) : null;
 
@@ -1498,7 +1564,8 @@ export default function DatasheetConstructor() {
     />
   ) : null;
   // Заполнение — только в модели (DXF); в «Рисовании» кнопки нет.
-  const nestButtonDisabled = drawMode || figures.length < 2;
+  // Одной фигуры достаточно: без «Куда» она раскладывается по рабочей плоскости.
+  const nestButtonDisabled = drawMode || !figures.some((f) => !f.nestingGroup && !f.nestFrame);
 
   // Сохранённое из рисования открывается обратно в рисовании: контуры снова
   // становятся независимыми объектами, режим не переключается на 3D-модель.
@@ -1523,6 +1590,7 @@ export default function DatasheetConstructor() {
         fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
         fig.isReverse = f.isReverse === true;
       if (f.nestFrame) fig.nestFrame = true;
+      if (f.group) fig.group = f.group;
         return fig;
       });
       setFigures(restored);
@@ -1700,8 +1768,16 @@ export default function DatasheetConstructor() {
   // Ctrl+C / Ctrl+X — копировать / вырезать выделенное (не в полях ввода).
   useEffect(() => {
     const onKey = (e) => {
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
+      if (k === "g" || k === "п") {
+        const t = e.target, tag = (t?.tagName || "").toLowerCase();
+        if (tag === "input" || tag === "textarea" || t?.isContentEditable) return;
+        e.preventDefault();
+        groupKeyRef.current?.(e.shiftKey);
+        return;
+      }
+      if (e.shiftKey) return;
       if (k !== "c" && k !== "x" && k !== "с" && k !== "ч") return;
       const t = e.target;
       const tag = (t?.tagName || "").toLowerCase();
@@ -1879,12 +1955,12 @@ export default function DatasheetConstructor() {
     setReverseError("");
     notify(drawMode
       ? tr("«{0}» добавлен на лист и выделен — его можно перетащить.", name)
-      : tr("«{0}» добавлен на лист. Перетащите его в «Все DXF» или в виде сверху.", name), "success");
+      : tr("«{0}» добавлен на лист. Перетащите его в «2D модель» или в виде сверху.", name), "success");
   };
 
   // Всё открытое: текущий лист — живыми данными, остальные — снимками.
   const workspaceSnapshot = () => ({
-    figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse, ...(f.nestFrame ? { nestFrame: true } : {}) })),
+    figures: figures.map((f) => ({ data: f.data, transform: f.transform, color: f.color, exportState: f.exportState, isReverse: f.isReverse, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}) })),
     activeIndex, workPlane, viewMode, drawObjects: rawDrawObjects, projectTemplateId,
     drawSynced: rawDrawObjects.length > 0 && rawDrawObjects === drawSourceRef.current.objects,
     books,
@@ -2023,6 +2099,41 @@ export default function DatasheetConstructor() {
     }
   };
 
+  // Удалить несколько книг одним подтверждением. → true, если удаляли.
+  const handleDeleteMany = async (list) => {
+    if (!list?.length) return false;
+    if (list.length === 1) { await handleDelete(list[0]); return true; }
+    const sheetsCount = list.reduce((n, t) => n + ((t.book?.sheets || []).length), 0);
+    const openCount = list.filter((t) => t.book && books.some((x) => x.templateId === t.id)).length;
+    const ok = await confirmDialog({
+      title: tr("Удалить книги: {0}?", list.length),
+      description: [
+        tr("Листов в них: {0}. Книги удалятся для всех пользователей, вернуть их будет нельзя.", sheetsCount),
+        openCount ? tr("Открытых внизу: {0} — их вкладки тоже закроются.", openCount) : "",
+      ].filter(Boolean).join(" "),
+      confirmText: tr("Удалить книги"),
+      destructive: true,
+    });
+    if (!ok) return false;
+    let failed = 0;
+    for (const t of list) {
+      try { await removeTemplate(t); } catch { failed += 1; }
+    }
+    if (failed) notify(tr("Не удалось удалить: {0}", failed), "error");
+    return true;
+  };
+
+  const removeTemplate = async (t) => {
+    await base44.entities.Datasheet.delete(t.id);
+    if (data.id === t.id) handleNew();
+    const tab = t.book ? booksRef.current.find((x) => x.templateId === t.id) : null;
+    if (tab) {
+      dirtyBooksRef.current.delete(tab.id);
+      removeSheetsRef.current(sheetsRef.current.filter((x) => x.bookId === tab.id).map((x) => x.id), { dropBook: tab.id });
+    }
+    dropTemplate(t.id);
+  };
+
   const handleDelete = async (t) => {
     // Книга, открытая внизу, удаляется вместе со своими вкладками — иначе
     // автосохранение записало бы её снова.
@@ -2040,14 +2151,7 @@ export default function DatasheetConstructor() {
       : { title: tr("Удалить шаблон «{0}»?", t.model || t.name), confirmText: tr("Удалить"), destructive: true });
     if (!ok) return;
     try {
-      await base44.entities.Datasheet.delete(t.id);
-      if (data.id === t.id) handleNew();
-      const tab = t.book ? booksRef.current.find((x) => x.templateId === t.id) : null;
-      if (tab) {
-        dirtyBooksRef.current.delete(tab.id);
-        removeSheetsRef.current(sheetsRef.current.filter((x) => x.bookId === tab.id).map((x) => x.id), { dropBook: tab.id });
-      }
-      dropTemplate(t.id);
+      await removeTemplate(t);
     } catch (e) {
       notify(tr("Не удалось удалить: ") + (e.message || e), "error");
     }
@@ -2067,17 +2171,22 @@ export default function DatasheetConstructor() {
 
   // Экспорт текущего листа. format — строка («dxf», «plt», «both»; PDF всегда,
   // как раньше — для AI) или набор форматов из меню { dxf, plt, pdf, xlsx }.
-  const handleConfirmExport = async (holes, splitOpts, format = "dxf") => {
+  const drawSelection = { count: drawSelectedIds.length, total: drawObjects.filter((o) => !o.hidden).length, explicit: true };
+  const handleConfirmExport = async (holes, splitOpts, format = "dxf", onlySelected = false) => {
     try {
       const baseName = `datasheet_${data.model || "export"}`;
       const want = typeof format === "string"
         ? { dxf: format === "dxf" || format === "both", plt: format === "plt" || format === "both", pdf: true }
         : (format || { dxf: true, pdf: true });
       const pltOpts = { pens: activeFigure?.exportState?.pltPens === "pens" ? "pens" : "flat" };
-      if (exportsAllFigures(viewMode, figures.length)) {
-        if (want.dxf) exportDxfMulti(figures, `${baseName}.dxf`, holes, activeIndex);
-        if (want.plt) exportPltMulti(figures, `${baseName}.plt`, holes, activeIndex, pltOpts);
-        if (want.pdf) await exportDimensionsPdfMulti(figures, holes, activeIndex, `${baseName}.pdf`, { notes });
+      // «Только выделенное»: выделенные фигуры (одна — как отдельная фигура).
+      const sel = onlySelected ? figures.filter((f) => selectedFigureIdList.includes(f.id)) : figures;
+      const one = sel.length === 1 && sel[0] === activeFigure;
+      if (!one && sel.length > 1 && exportsAllFigures(viewMode, sel.length)) {
+        const ai = sel.indexOf(activeFigure);
+        if (want.dxf) exportDxfMulti(sel, `${baseName}.dxf`, holes, ai);
+        if (want.plt) exportPltMulti(sel, `${baseName}.plt`, holes, ai, pltOpts);
+        if (want.pdf) await exportDimensionsPdfMulti(sel, holes, ai, `${baseName}.pdf`, { notes });
       } else {
         // Цвет фигуры — в DXF/PLT своим слоем и цветом.
         const colored = activeFigure?.color ? { ...(splitOpts || {}), color: activeFigure.color } : splitOpts;
@@ -2292,24 +2401,25 @@ export default function DatasheetConstructor() {
   const bookSheetCount = sheets.filter((x) => x.bookId === currentBookId).length;
 
   // Экспорт из режима рисования: всё видимое уходит независимыми объектами.
-  const exportDrawDxf = useCallback(() => {
-    exportDrawObjects(drawObjects, `datasheet_${data.model || "draw"}.dxf`, { layers: toolLayers });
+  const exportDrawDxf = useCallback((objs = drawObjects) => {
+    exportDrawObjects(objs, `datasheet_${data.model || "draw"}.dxf`, { layers: toolLayers });
   }, [drawObjects, data.model, toolLayers]);
 
-  const exportDrawPdf = useCallback(async () => {
+  const exportDrawPdf = useCallback(async (objs = drawObjects) => {
     try {
-      await exportDrawObjectsPdf(drawObjects, `datasheet_${data.model || "draw"}.pdf`, { notes });
+      await exportDrawObjectsPdf(objs, `datasheet_${data.model || "draw"}.pdf`, { notes });
     } catch (e) {
       notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
     }
   }, [drawObjects, data.model, notes]);
-  const handleDrawExport = async ({ scope, formats }) => {
+  const handleDrawExport = async ({ scope, formats, onlySelected }) => {
     if (scope === "book") { await handleExportBook(formats); return; }
-    if (formats.dxf) exportDrawDxf();
+    const objs = onlySelected && drawSelectedIds.length ? drawObjects.filter((o) => drawSelectedIds.includes(o.id)) : drawObjects;
+    if (formats.dxf) exportDrawDxf(objs);
     if (formats.plt) {
-      try { savePltFile(buildPltDraw(drawObjects, { layers: toolLayers }), `datasheet_${data.model || "draw"}.plt`); } catch (e) { notify(tr("Ошибка экспорта: ") + (e.message || e), "error"); }
+      try { savePltFile(buildPltDraw(objs, { layers: toolLayers }), `datasheet_${data.model || "draw"}.plt`); } catch (e) { notify(tr("Ошибка экспорта: ") + (e.message || e), "error"); }
     }
-    if (formats.pdf) await exportDrawPdf();
+    if (formats.pdf) await exportDrawPdf(objs);
     if (formats.xlsx) {
       try { await exportSheetsXlsx(false, `datasheet_${data.model || "draw"}`); } catch (e) { notify(tr("Ошибка экспорта: ") + (e.message || e), "error"); }
     }
@@ -2365,7 +2475,7 @@ export default function DatasheetConstructor() {
   }, [drawObjects, drawSelectedId, drawSelectedVertex]);
 
   // «Применить к модели»: замкнутые контуры рисунка заменяют фигуры 3D-модели и
-  // «Все DXF». Настройки профиля берутся у первой фигуры. После применения рисунок
+  // «2D модель». Настройки профиля берутся у первой фигуры. После применения рисунок
   // считается совпадающим с моделью — при возврате в рисование он не пересобирается.
   const drawDeclinedRef = useRef(null);
   // Сколько фигур получится в модели из рисунка (замкнутые области).
@@ -2398,7 +2508,7 @@ export default function DatasheetConstructor() {
   const handleApplyDrawing = useCallback(async () => {
     const ok = await confirmDialog({
       title: tr("Применить рисунок к модели?"),
-      description: tr("Фигуры 3D-модели и «Все DXF» будут заменены замкнутыми областями рисунка (фигур: {0}).", drawRegionCount),
+      description: tr("Фигуры 3D-модели и «2D модель» будут заменены замкнутыми областями рисунка (фигур: {0}).", drawRegionCount),
       confirmText: tr("Применить"),
     });
     if (ok) applyDrawingToModel();
@@ -2409,8 +2519,9 @@ export default function DatasheetConstructor() {
   // дальше работа идёт только с ними — понятий «фигура» и «внутренний контур» нет.
   // Rəsm macetlərdən qurulur. Macetlər dəyişməyibsə əvvəlki rəsm olduğu kimi qalır;
   // dəyişibsə və rəsmdə öz düzəlişlər varsa, istifadəçidən soruşulur — rəsm səssizcə silinmir.
-  const handleViewMode = useCallback(async (mode) => {
-    // Выход из правки фигур в «Все DXF»: дальше setDrawObjects — снова рисунок листа.
+  const handleViewMode = useCallback(async (mode0) => {
+    const mode = VIEW_MODE_OF(mode0);
+    // Выход из правки фигур в «2D модель»: дальше setDrawObjects — снова рисунок листа.
     if (linkedRef.current) { linkedRef.current = false; setLinkObjects(null); }
     // Выход из рисования с неприменёнными правками: спросить, переносить ли их в модель.
     if (viewMode === "draw" && mode !== "draw" && drawChangedSinceSync()) {
@@ -3219,8 +3330,8 @@ export default function DatasheetConstructor() {
     return () => window.removeEventListener('keydown', handler);
   }, [drawMode, linked, drawSelectedVertex, handleDeleteVertex, drawSelectedIds, deleteSelectedObjects]);
 
-  // «Свойства»: сведения о выделенном и правка (фигуры — в модели и «Все DXF»,
-  // объекты — в рисунке и при правке контуров в «Все DXF»).
+  // «Свойства»: сведения о выделенном и правка (фигуры — в модели и «2D модель»,
+  // объекты — в рисунке и при правке контуров в «2D модель»).
   const propsPanel = (() => {
     if (!propsOpen) return null;
     const close = () => setPropsOpen(false);
@@ -3335,7 +3446,7 @@ export default function DatasheetConstructor() {
     );
   })();
 
-  // Панель рисования (рисунок и «Все DXF») — общая для компьютера и телефона;
+  // Панель рисования (рисунок и «2D модель») — общая для компьютера и телефона;
   // на телефоне компактная: одни значки, своя позиция, без видео-подсказки.
   const drawToolsBlock = (mobile) => (
             <>
@@ -3551,6 +3662,7 @@ export default function DatasheetConstructor() {
           viewMode={viewMode}
           setViewMode={handleViewMode}
           onNew={handleNew}
+          onNewBook={addBook}
           onClearSheet={clearThisSheet}
           onSave={handleSave}
           saving={saving}
@@ -3589,25 +3701,7 @@ export default function DatasheetConstructor() {
                   </div>
                 )}
                 <div className="space-y-2 border-t border-zinc-200 pt-3">
-                  <Button className="w-full gap-1.5" onClick={handleCreateLayout} disabled={!layoutDraft}>
-                    <SquareIcon className="w-4 h-4" />
-                    {tr("Создать макет")}
-                  </Button>
-                  <p className="text-[11px] leading-tight text-zinc-500">
-                    {layoutDraft
-                      ? (layoutDraft.kind === "ring" ? tr("Макет между контурами.") : tr("Заполненный макет по контуру."))
-                      : tr("Выделите один замкнутый контур либо два — один внутри другого.")}
-                  </p>
-                  <Button variant="outline" className="w-full gap-1.5" onClick={handleApplyDrawing} disabled={!drawRegionCount} title={tr("Замкнутые контуры рисунка заменят фигуры 3D-модели и «Все DXF»")}>
-                    <Box className="w-4 h-4" />
-                    {tr("Применить к модели")}
-                  </Button>
-                  <p className="text-[11px] leading-tight text-zinc-500">
-                    {drawRegionCount
-                      ? tr("Замкнутых областей в рисунке: {0} — столько фигур будет в модели.", drawRegionCount)
-                      : tr("В рисунке нет замкнутых областей.")}
-                  </p>
-                  <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} collect={(req) => collectFiles(() => handleDrawExport(req))} modelName={data.model} />
+                  <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} selection={drawSelection} onExport={handleDrawExport} collect={(req) => collectFiles(() => handleDrawExport(req))} modelName={data.model} />
                 </div>
                 <div className="border-t border-zinc-200 pt-3">
                   <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
@@ -3669,6 +3763,12 @@ export default function DatasheetConstructor() {
                 state={activeFigure?.exportState || DEFAULT_EXPORT_STATE}
                 onChange={updateSelectedExportState}
                 multiCount={selectedFigureIndices.length > 1 ? selectedFigureIndices.length : 0}
+                selection={modelSelection}
+                onDetachPieces={detachPieces}
+                onGroup={canGroup ? groupSelected : null}
+                onUngroup={canUngroup ? ungroupSelected : null}
+                toolsSlot={cutPanelOpen && !drawMode ? toolsSlot : null}
+                onOpenTools={() => { setNestOpen(false); setCutPanelOpen(true); }}
                 interactionMode={interactionMode}
                 onInteractionModeChange={setInteractionMode}
                 copyCount={copyCount}
@@ -3698,11 +3798,12 @@ export default function DatasheetConstructor() {
             bookSheets={bookSheetCount}
             pltPens={drawMode ? undefined : activeFigure?.exportState?.pltPens}
             onPltPensChange={drawMode ? undefined : (v) => updateFigureExportState(activeIndex, { pltPens: v })}
+            selection={drawMode ? drawSelection : modelSelection}
             onExport={async (req) => {
               setActiveTab(null);
               if (drawMode) await handleDrawExport(req);
               else if (req.scope === "book") await handleExportBook(req.formats);
-              else await handleConfirmExport(exportReadyRef.current.holes, exportReadyRef.current.splitOpts, req.formats);
+              else await handleConfirmExport(exportReadyRef.current.holes, exportReadyRef.current.splitOpts, req.formats, req.onlySelected);
             }}
             collect={(req) => collectFiles(async () => {
               if (drawMode) await handleDrawExport(req);
@@ -3734,6 +3835,7 @@ export default function DatasheetConstructor() {
             can={can}
             onLoad={handleLoadAnyTemplate}
             onDelete={handleDelete}
+            onDeleteMany={handleDeleteMany}
             onDuplicate={handleDuplicate}
             onRename={handleRename}
           />
@@ -3787,7 +3889,7 @@ export default function DatasheetConstructor() {
                 title={tr("Режим отображения: 3D-модель или плоское DXF-превью")}
               >
                 {viewMode === "draw" ? <Pencil className="w-4 h-4" /> : viewMode === "model" ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                {viewMode === "draw" ? tr("Рисование") : viewMode === "model" ? tr("3D модель") : viewMode === "all" ? tr("Все DXF") : viewMode === "pieces" ? tr("Только детали") : tr("DXF модели")}
+                {viewMode === "draw" ? tr("Рисование") : viewMode === "model" ? tr("3D модель") : tr("2D модель")}
                 <ChevronDown className="w-3.5 h-3.5" />
               </Button>
             </DropdownMenuTrigger>
@@ -3796,13 +3898,7 @@ export default function DatasheetConstructor() {
                 <Eye className="w-4 h-4" /> {tr("3D модель")}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleViewMode("all")} className="gap-2">
-                <EyeOff className="w-4 h-4" /> {tr("Все DXF")}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => handleViewMode("active")} className="gap-2">
-                <EyeOff className="w-4 h-4" /> {tr("DXF выбранной")}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => handleViewMode("pieces")} className="gap-2">
-                <EyeOff className="w-4 h-4" /> {tr("Только детали")}
+                <EyeOff className="w-4 h-4" /> {tr("2D модель")}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleViewMode("draw")} className="gap-2">
                 <Pencil className="w-4 h-4" /> {tr("Рисование")}
@@ -3810,7 +3906,7 @@ export default function DatasheetConstructor() {
             </DropdownMenuContent>
           </DropdownMenu>
           {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); if (nestOpen) setNestOpen(false); else openNest(); }} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
-          {!drawMode && <Button variant={cutPanelOpen ? "default" : "outline"} className="gap-1.5" onClick={() => { setNestOpen(false); setCutPanelOpen((v) => !v); }} title={tr("Инструменты станка для контуров и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
+          {!drawMode && <Button variant={cutPanelOpen ? "default" : "outline"} className="gap-1.5" onClick={() => { setNestOpen(false); setCutPanelOpen((v) => !v); }} title={tr("Отверстия, деление, шип-паз, инструменты станка и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
           {!drawMode && <Button variant="outline" className="gap-1.5" disabled={!figures[activeIndex]} onClick={() => setBendOpen(true)} title={tr("Гибка (3D): линии гиба и согнутая деталь")}><FoldVertical className="w-4 h-4" />{tr("Гибка")}</Button>}
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
           {!drawMode && (
@@ -3822,20 +3918,34 @@ export default function DatasheetConstructor() {
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="gap-1.5" title={tr("Новый лист или этот лист заново")}>
+              <Button variant="outline" className="gap-1.5" title={tr("Новый лист, новая книга или этот лист заново")}>
                 <Plus className="w-4 h-4" />
                 {tr("Новый")}
                 <ChevronDown className="w-3.5 h-3.5 opacity-60" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              <DropdownMenuItem onSelect={handleNew} className="flex-col items-start gap-0">
-                <span className="font-medium">{tr("Новый лист")}</span>
-                <span className="text-[11px] text-zinc-500">{tr("Новая вкладка в этой книге — текущая остаётся")}</span>
+            <DropdownMenuContent align="end" className="w-72">
+              <DropdownMenuItem onSelect={handleNew} className="items-start gap-2.5 py-2">
+                <FilePlus2 className="mt-0.5 h-5 w-5 shrink-0 text-blue-600" />
+                <span className="flex flex-col">
+                  <span className="font-medium">{tr("Новый лист")}</span>
+                  <span className="text-[11px] text-zinc-500">{tr("Новая вкладка в этой книге — текущая остаётся")}</span>
+                </span>
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={clearThisSheet} className="flex-col items-start gap-0">
-                <span className="font-medium">{tr("Этот лист заново")}</span>
-                <span className="text-[11px] text-zinc-500">{tr("Очистить фигуры и рисунок текущего листа")}</span>
+              <DropdownMenuItem onSelect={addBook} className="items-start gap-2.5 py-2">
+                <BookPlus className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+                <span className="flex flex-col">
+                  <span className="font-medium">{tr("Новая книга")}</span>
+                  <span className="text-[11px] text-zinc-500">{tr("Пустая книга с одним листом — рядом с текущей")}</span>
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={clearThisSheet} className="items-start gap-2.5 py-2">
+                <Eraser className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                <span className="flex flex-col">
+                  <span className="font-medium">{tr("Этот лист заново")}</span>
+                  <span className="text-[11px] text-zinc-500">{tr("Очистить фигуры и рисунок текущего листа")}</span>
+                </span>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -4117,6 +4227,10 @@ export default function DatasheetConstructor() {
                 icon: ClipboardPaste, hint: "Ctrl+V", disabled: !clipInfo,
                 onClick: () => pasteClipRef.current?.(ctxMenu?.mm || null),
               },
+              ...(!drawMode ? [
+                { label: tr("Группировать"), icon: Group, hint: "Ctrl+G", disabled: !canGroup, onClick: groupSelected },
+                { label: tr("Разгруппировать"), icon: Ungroup, hint: "Ctrl+Shift+G", disabled: !canUngroup, onClick: ungroupSelected },
+              ] : []),
             ]}
           />
           <BackgroundImagePanel
@@ -4166,33 +4280,8 @@ export default function DatasheetConstructor() {
           <div className="ui-card p-3 border-b border-zinc-200">
             {drawMode ? (
               <div className="space-y-2">
-                <Button
-                  className="w-full gap-1.5"
-                  onClick={handleCreateLayout}
-                  disabled={!layoutDraft}
-                  title={tr("Выделите один замкнутый контур или два — один внутри другого")}
-                >
-                  <SquareIcon className="w-4 h-4" />
-                  {tr("Создать макет")}
-                </Button>
-                <p className="text-[11px] leading-tight text-zinc-500">
-                  {layoutDraft
-                    ? (layoutDraft.kind === "ring"
-                      ? tr("Макет между контурами: заполнится область между внешним и внутренним.")
-                      : tr("Заполненный макет по выделенному замкнутому контуру."))
-                    : tr("Выделите один замкнутый контур либо два — один внутри другого.")}
-                </p>
-                <Button variant="outline" className="w-full gap-1.5" onClick={handleApplyDrawing} disabled={!drawRegionCount} title={tr("Замкнутые контуры рисунка заменят фигуры 3D-модели и «Все DXF»")}>
-                  <Box className="w-4 h-4" />
-                  {tr("Применить к модели")}
-                </Button>
-                <p className="text-[11px] leading-tight text-zinc-500">
-                  {drawRegionCount
-                    ? tr("Замкнутых областей в рисунке: {0} — столько фигур будет в модели.", drawRegionCount)
-                    : tr("В рисунке нет замкнутых областей.")}
-                </p>
-                <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground pt-1">{tr("Экспорт всего видимого")}</div>
-                <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} onExport={handleDrawExport} collect={(req) => collectFiles(() => handleDrawExport(req))} modelName={data.model} />
+                <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground">{tr("Экспорт всего видимого")}</div>
+                <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} selection={drawSelection} onExport={handleDrawExport} collect={(req) => collectFiles(() => handleDrawExport(req))} modelName={data.model} />
                 <p className="text-[11px] leading-tight text-zinc-500">
                   {tr("В файл уходят все видимые контуры и отрезки как независимые объекты.")}
                 </p>
@@ -4209,6 +4298,12 @@ export default function DatasheetConstructor() {
               state={activeFigure?.exportState || DEFAULT_EXPORT_STATE}
               onChange={updateSelectedExportState}
                 multiCount={selectedFigureIndices.length > 1 ? selectedFigureIndices.length : 0}
+                selection={modelSelection}
+                onDetachPieces={detachPieces}
+                onGroup={canGroup ? groupSelected : null}
+                onUngroup={canUngroup ? ungroupSelected : null}
+                toolsSlot={cutPanelOpen && !drawMode ? toolsSlot : null}
+                onOpenTools={() => { setNestOpen(false); setCutPanelOpen(true); }}
               interactionMode={interactionMode}
               onInteractionModeChange={setInteractionMode}
               copyCount={copyCount}
@@ -4246,6 +4341,7 @@ export default function DatasheetConstructor() {
               can={can}
               onLoad={handleLoadAnyTemplate}
               onDelete={handleDelete}
+              onDeleteMany={handleDeleteMany}
               onDuplicate={handleDuplicate}
               onRename={handleRename}
               activeId={books.find((x) => x.id === currentBookId)?.templateId ?? null}

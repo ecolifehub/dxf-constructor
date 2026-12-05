@@ -15,7 +15,7 @@ const MAX_ACTIONS = 40;
 const MAX_POINTS = 5000;
 const MAX_FIGURES = 200;
 const TYPES = ["polygon", "circle", "ellipse", "ovoid", "zigzag", "snake", "custom"];
-const VIEWS = ["model", "all", "active", "pieces", "draw"];
+const VIEWS = ["model", "all", "draw"];
 const FORMATS = ["dxf", "plt", "both"];
 const COLOR = /^#[0-9a-fA-F]{6}$/;
 const NUMBER_FIELDS = {
@@ -188,6 +188,8 @@ function cleanAction(raw) {
     case "save_template":
       return typeof raw.name === "string" && cleanText(raw.name) ? { type, name: cleanText(raw.name) } : null;
     case "set_view":
+      // Прежние режимы «active»/«pieces» убраны — это «all».
+      if (raw.mode === "active" || raw.mode === "pieces") return { type, mode: "all" };
       return VIEWS.includes(raw.mode) ? { type, mode: raw.mode } : null;
     case "export":
       return FORMATS.includes(raw.format) ? { type, format: raw.format } : null;

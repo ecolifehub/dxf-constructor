@@ -31,11 +31,12 @@ function TemplateItem({ t, editingId, editName, setEditName, startEdit, commitEd
     >
       {active && <span className="absolute inset-y-1.5 left-0 w-1 rounded-r bg-blue-600" />}
       <div className="flex items-center gap-2">
-        {can?.batchExport && (
+        {onToggleSelect && (
           <Checkbox
             checked={selected}
             onCheckedChange={() => onToggleSelect(t.id)}
             onClick={(e) => e.stopPropagation()}
+            aria-label={tr("Выбрать")}
             className="data-[state=checked]:bg-blue-600 shrink-0"
           />
         )}
@@ -128,10 +129,14 @@ function TemplateGroup({ name, count, children }) {
   );
 }
 
-export default function TemplateList({ templates: all, onLoad, onDelete, onDuplicate, onRename, loading, isAdmin, can, selectedIds = [], onToggleSelect, activeId = null, openIds = [] }) {
+export default function TemplateList({ templates: all, onLoad, onDelete, onDeleteMany, onDuplicate, onRename, loading, isAdmin, can, selectedIds: selProp, onToggleSelect: toggleProp, activeId = null, openIds = [] }) {
   const [editingId, setEditingId] = useState(null);
   const [editName, setEditName] = useState("");
   const hid = useHiddenItems("templates");
+  // Множественный выбор: флажки у книг, «Выбрать все», действия над выбранными.
+  const [selLocal, setSelLocal] = useState([]);
+  const selectedIds = (selProp || selLocal).filter((id) => all.some((t) => t.id === id));
+  const onToggleSelect = toggleProp || ((id) => setSelLocal((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])));
 
   if (loading) {
     return <div className="text-xs text-muted-foreground p-4">{tr("Загрузка шаблонов…")}</div>;
@@ -180,9 +185,50 @@ export default function TemplateList({ templates: all, onLoad, onDelete, onDupli
     cancelEdit();
   };
 
+  const visibleIds = templates.map((t) => t.id);
+  const selVisible = selectedIds.filter((id) => visibleIds.includes(id));
+  const allOn = visibleIds.length > 0 && selVisible.length === visibleIds.length;
+  const someOn = selVisible.length > 0 && !allOn;
+  const selTemplates = all.filter((t) => selectedIds.includes(t.id));
+  const allSelHidden = selTemplates.length > 0 && selTemplates.every((t) => hid.isHidden(t.id));
+  const btn = "rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-[11px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-40";
+  const selectBar = !toggleProp && (
+    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-md bg-zinc-50/95 px-3 py-1.5 text-[11px] text-zinc-600">
+      <label className="flex cursor-pointer items-center gap-2">
+        <Checkbox
+          checked={allOn ? true : someOn ? "indeterminate" : false}
+          onCheckedChange={() => setSelLocal(allOn ? [] : visibleIds)}
+          aria-label={tr("Выбрать все")}
+          className="data-[state=checked]:bg-blue-600 data-[state=indeterminate]:bg-blue-600"
+        />
+        {selectedIds.length ? tr("Выбрано: {0}", selectedIds.length) : tr("Выбрать все")}
+      </label>
+      {selectedIds.length > 0 && (
+        <div className="ml-auto flex items-center gap-1">
+          <button type="button" className={btn} onClick={() => {
+            if (allSelHidden) selectedIds.forEach((id) => hid.unhide(id));
+            else selectedIds.forEach((id) => hid.hide(id));
+            setSelLocal([]);
+          }}>
+            {allSelHidden ? tr("Показать") : tr("Скрыть")}
+          </button>
+          {can?.delete && onDeleteMany && (
+            <button type="button" className={`${btn} text-destructive`} onClick={async () => { if (await onDeleteMany(selTemplates)) setSelLocal([]); }}>
+              {tr("Удалить ({0})", selectedIds.length)}
+            </button>
+          )}
+          <button type="button" className={btn} onClick={() => setSelLocal([])} title={tr("Снять выбор")} aria-label={tr("Снять выбор")}>
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <ScrollArea className="h-[calc(100vh-220px)]">
       <div className="space-y-3 pr-1">
+        {selectBar}
         {isAdmin ? (
           groupKeys.map((key) => (
             <TemplateGroup key={key} name={key} count={groups[key].length}>
