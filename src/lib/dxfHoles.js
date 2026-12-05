@@ -341,6 +341,19 @@ export function holeOutline(h, n = 48, r = h.r) {
   });
 }
 
+// Отверстия «У линий реза»: своя форма и размер (пусто — как у отверстий
+// вдоль контура).
+export function cutHoleOpts(es) {
+  if (!es?.optimizeHoles) return null;
+  const n = (v) => Number(v) || 0;
+  const own = es.optDiameter != null && String(es.optDiameter).trim() !== "";
+  return {
+    enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset,
+    holeDiameter: own ? n(es.optDiameter) : n(es.diameter),
+    holeShape: holeShapeOf(es.optHoleShape || es.holeShape),
+  };
+}
+
 // Ручка поворота выделенного отверстия: точка по направлению его угла,
 // чуть дальше описанной окружности.
 export function holeHandlePos(h) {

@@ -1,4 +1,4 @@
-import { getPreviewData, generateHoles, holeParams } from "@/lib/dxfHoles";
+import { getPreviewData, generateHoles, holeParams, cutHoleOpts } from "@/lib/dxfHoles";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, jointSkipMap } from "@/lib/dxfSplit";
 
 function evalExpr(s) {
@@ -81,14 +81,7 @@ export function computeFigurePieces(data, exportState) {
 
   const hArr = generateHoles(data, holeParams(es));
 
-  const optimizeOpts = es.optimizeHoles
-    ? {
-        enabled: true,
-        edgeMargin: es.optEdgeMargin,
-        addInset: es.optAddInset,
-        holeDiameter: Number(es.diameter) || 0,
-      }
-    : null;
+  const optimizeOpts = cutHoleOpts(es);
 
   const built = buildSplitPieces(data, segments, hArr, Number(es.gap) || 0, {
     enabled: es.jointEnabled, size: Number(es.jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkipMap(es),

@@ -2041,3 +2041,18 @@ test('kvadrat/altıbucaqlı deşik kontur boyu: tərəf düz xəttə paralel, da
   assert.ok(Math.abs(rot[0].angle - hs[0].angle - 30) < 1e-9);
   assert.equal(rot[1].angle, hs[1].angle);
 });
+
+test('«У линий реза» öz tipi: kvadrat deşiyin tərəfi kəsim xəttinə paralel', () => {
+  const segs = [{ p1: { x: -300, y: -300 }, p2: { x: 300, y: 300 } }];
+  const pieces = g.buildSplitPieces(panel, segs, [], 0, null, { enabled: true, edgeMargin: 3, addInset: 12, holeDiameter: 8, holeShape: 'square' });
+  assert.equal(pieces.length, 2);
+  const hs = pieces.flatMap((p) => p.holes);
+  assert.ok(hs.length >= 2, `deşik: ${hs.length}`);
+  for (const h of hs) {
+    assert.equal(h.shape, 'square');
+    assert.ok(Math.abs(((h.angle - 45) % 90 + 90) % 90) < 1e-6, `bucaq ${h.angle}`);
+    // Kvadratın heç bir küncü kəsim xəttini keçmir.
+    const side = Math.sign(h.cy - h.cx);
+    assert.ok(g.holeOutline(h).every((q) => Math.sign(q.y - q.x) === side));
+  }
+});

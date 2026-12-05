@@ -193,6 +193,10 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       </div>
       {atCuts && (
         <div className="space-y-1.5 pl-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-muted-foreground">{tr("Тип")}</span>
+            <Seg small={small} value={es.optHoleShape || es.holeShape || "circle"} onChange={(v) => set({ optHoleShape: v })} options={SHAPES} />
+          </div>
           <div className="grid grid-cols-3 gap-2">
             <Field
               small={small} label={tr("Отступ, мм")}
@@ -204,11 +208,15 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
               title={tr("Отверстия, край которых ближе этого к линии реза, убираются")}
               value={es.optEdgeMargin} onChange={(v) => set({ optEdgeMargin: v })}
             />
-            {!contour && diameter}
+            <Field
+              small={small} label={sizeLabel(es.optHoleShape || es.holeShape)}
+              title={tr("{0}. Пусто — как у отверстий вдоль контура.", sizeTitle(es.optHoleShape || es.holeShape))}
+              value={es.optDiameter ?? es.diameter} onChange={(v) => set({ optDiameter: v })}
+            />
           </div>
           <p className="text-[11px] leading-snug text-muted-foreground">
             {split
-              ? tr("По 2 отверстия у концов каждого реза; отверстия ближе зазора к резу убираются.")
+              ? tr("По 2 отверстия у концов каждого реза (квадрат и шестигранник — стороной вдоль реза); отверстия ближе зазора к резу убираются.")
               : tr("Работает при «Разделить на части».")}
           </p>
         </div>
