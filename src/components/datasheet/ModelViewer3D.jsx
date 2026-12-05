@@ -1477,8 +1477,8 @@ export default function ModelViewer3D({
         e.preventDefault();
         // Правый щелчок без протяжки — контекстное меню (копировать / вставить).
         stateRef.current.ctxStart = { x: e.clientX, y: e.clientY };
-        // Рисование ведётся строго сверху: вид не вращается.
-        if (stateRef.current.drawMode) return;
+        // Рисование и «2D модель» — строго сверху: вид не вращается.
+        if (stateRef.current.drawMode || stateRef.current.hideModel) return;
         stateRef.current.dragging = true;
         stateRef.current.lastX = e.clientX;
         stateRef.current.lastY = e.clientY;
@@ -2328,6 +2328,7 @@ export default function ModelViewer3D({
         return;
       }
       if (!stateRef.current.dragging) return;
+      if (stateRef.current.hideModel || stateRef.current.drawMode) { stateRef.current.dragging = false; return; }
       const dx = e.clientX - stateRef.current.lastX;
       const dy = e.clientY - stateRef.current.lastY;
       stateRef.current.lastX = e.clientX;
