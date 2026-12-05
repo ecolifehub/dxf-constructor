@@ -797,6 +797,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Нарисовать мышью": "Siçanla çək",
+  "Фигуры: те же, что в «+ Фигура» (с размерами), и рисование мышью": "Fiqurlar: «+ Фигура»-dakı kimi (ölçülərlə) və siçanla çəkmək",
   "Шип-паз": "Şip-paz",
   "Шип-паз (мама/папа) между разделёнными деталями": "Bölünmüş detallar arasında şip-paz (ana/ata)",
   "Отверстия вдоль контура и у линий реза": "Kontur boyu və kəsim xətləri yanında deşiklər",

@@ -895,6 +895,19 @@ export default function DatasheetConstructor() {
    
   }, [figures, activeIndex, workPlane]);
 
+  // Фигура из меню в «Рисовании»: её контуры — объекты рисунка на свободном месте.
+  const addShapeDraw = (data) => {
+    const src = figuresToObjects([{ data: { ...DEFAULT_DATA, ...data } }]);
+    if (!src.length) return;
+    const box = src.map(objectBounds).reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), maxX: Math.max(a.maxX, b.maxX), minY: Math.min(a.minY, b.minY), maxY: Math.max(a.maxY, b.maxY) }));
+    const spot = placeBox(drawObjects.filter((o) => !o.hidden).map(objectBounds), box, workPlane);
+    const made = copyObjectsWithStep(src, src.map((o) => o.id), spot.offsetX, spot.offsetY, 1);
+    setDrawObjects((prev) => [...prev, ...made]);
+    setDrawSelectedIds(made.map((o) => o.id));
+    setDrawSelectedVertex(null);
+    setDrawTool(null);
+  };
+
   const [ribDialog, setRibDialog] = useState({ open: false, initial: null });
   // «Форма из панелей»: каждая панель — отдельная фигура, рядом с остальными.
   const addRibFigures = useCallback((items, sheetName, packOpts = {}) => {
@@ -3513,6 +3526,7 @@ export default function DatasheetConstructor() {
                 onPanel={drawMode ? undefined : enterLink}
                 propsOpen={propsOpen}
                 onProps={() => { setNestOpen(false); setCutPanelOpen(false); setFigPanel(null); setPropsOpen((v) => !v); }}
+                onAddShape={drawMode ? addShapeDraw : addShapeFigure}
                 figurePanel={drawMode ? null : figPanel}
                 onFigurePanel={drawMode ? undefined : (k) => (isMobile ? (setNestOpen(false), setPropsOpen(false), setCutPanelOpen(true)) : toggleFigPanel(k))}
                 onClear={clearDrawObjects}
