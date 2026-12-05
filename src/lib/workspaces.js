@@ -3,7 +3,7 @@
 // В браузер всё пишется плоским списком с меткой wsId — так картинки листов
 // всех областей одинаково уходят в IndexedDB (imageStash).
 
-export const DEFAULT_WS_NAME = "Рабочая область";
+export const DEFAULT_WS_NAME = "Maket";
 
 // Плоские books/sheets с wsId → [{ id, name, activeSheetId, books, sheets }].
 // Без списка областей (старое сохранение) всё — одна область.

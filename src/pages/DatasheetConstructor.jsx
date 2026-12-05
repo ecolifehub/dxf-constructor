@@ -48,7 +48,7 @@ import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, vali
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
 import SheetNotes from "@/components/datasheet/SheetNotes";
 import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
-import WorkPlaneSize, { WorkspaceChips } from "@/components/datasheet/WorkPlaneSize";
+import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
 import { splitByWorkspace, flattenWorkspaces, nextWorkspaceName, DEFAULT_WS_NAME } from "@/lib/workspaces";
 import { ViewAngleSelect } from "@/components/datasheet/ConstructionShapeEditor";
 import { readDefaultPlane } from "@/lib/planeSizes";
@@ -480,7 +480,7 @@ export default function DatasheetConstructor() {
     const { list, activeId } = splitByWorkspace({ books: carry?.books || [], sheets: carry?.sheets || [], workspaces: carry?.workspaces, activeWorkspaceId: carry?.activeWorkspaceId });
     const active = list.find((w) => w.id === activeId);
     const own = readScope({ ...active, activeSheetId: active.activeSheetId ?? carry?.activeSheetId ?? null });
-    const items = list.map((w, i) => ({ id: w.id, name: w.name || (i === 0 ? tr(DEFAULT_WS_NAME) : `${tr(DEFAULT_WS_NAME)} ${i + 1}`), stash: w.id === activeId ? null : readScope(w) }));
+    const items = list.map((w, i) => ({ id: w.id, name: w.name || (`${DEFAULT_WS_NAME} ${i + 1}`), stash: w.id === activeId ? null : readScope(w) }));
     return { items, activeId, own };
   });
   const [workspaces, setWorkspaces] = useState(wsInit.items);
@@ -3045,6 +3045,21 @@ export default function DatasheetConstructor() {
       return { id: it.w.id, name: it.w.name, x, w: Number(it.plane.width) || 0, h: Number(it.plane.height) || 0, rings };
     });
   }, [workspaces, activeWsId, workPlane.width]);
+  // Таблица макетов: у каждого название и размер листа (открытого — живой, остальных — из снимка).
+  const planeOfWs = (w) => {
+    if (w.id === activeWsId) return workPlane;
+    const st = w.stash;
+    const sh = st.sheets.find((x) => x.id === st.activeSheetId) || st.sheets[0];
+    return sh?.snap?.workPlane || readDefaultPlane();
+  };
+  const wsList = workspaces.map((w) => ({ id: w.id, name: w.name, plane: planeOfWs(w) }));
+  const setWsSize = (id, plane) => {
+    if (id === activeWsId) { setWorkPlane(plane); return; }
+    setWorkspaces((prev) => prev.map((w) => {
+      if (w.id !== id || !w.stash) return w;
+      return { ...w, stash: { ...w.stash, sheets: w.stash.sheets.map((x) => (x.id === w.stash.activeSheetId ? { ...x, snap: { ...(x.snap || emptySnap()), workPlane: plane } } : x)) } };
+    }));
+  };
   const sidePlanesRef = useRef(null);
   sidePlanesRef.current = sidePlanes;
   const enterWorkspace = (id, list = workspaces) => {
@@ -3071,7 +3086,7 @@ export default function DatasheetConstructor() {
     const book = { id: makeSheetId(), name: tr("Книга {0}", 1), auto: true, templateId: null };
     const sheet = { id: makeSheetId(), bookId: book.id, name: tr("Лист {0}", 1), auto: true, snap: null };
     wsNumberRef.current = Math.max(wsNumberRef.current, workspaces.length);
-    const name = nextWorkspaceName(workspaces.map((w) => w.name), tr(DEFAULT_WS_NAME));
+    const name = nextWorkspaceName(workspaces.map((w) => w.name), DEFAULT_WS_NAME);
     const id = `ws${Date.now().toString(36)}${++wsNumberRef.current}`;
     const ws = { id, name, stash: { books: [book], sheets: [sheet], activeSheetId: sheet.id, last: {}, sheetNum: 1, bookNum: 1 } };
     enterWorkspace(id, [...workspaces, ws]);
@@ -3079,14 +3094,14 @@ export default function DatasheetConstructor() {
   const renameWorkspace = async (id) => {
     const w = workspaces.find((x) => x.id === id);
     if (!w) return;
-    const name = (await promptDialog({ title: tr("Название рабочей области"), defaultValue: w.name, confirmText: tr("Сохранить") }))?.trim();
+    const name = (await promptDialog({ title: tr("Название макета"), defaultValue: w.name, confirmText: tr("Сохранить") }))?.trim();
     if (name) setWorkspaces((prev) => prev.map((x) => (x.id === id ? { ...x, name } : x)));
   };
   const deleteWorkspace = async (id) => {
     const w = workspaces.find((x) => x.id === id);
     if (!w || workspaces.length < 2) return;
     const ok = await confirmDialog({
-      title: tr("Удалить рабочую область «{0}»?", w.name),
+      title: tr("Удалить макет «{0}»?", w.name),
       description: tr("Закроются все её книги и листы. Книги, сохранённые в «Книги», останутся там."),
       confirmText: tr("Удалить"), destructive: true,
     });
@@ -4275,7 +4290,7 @@ export default function DatasheetConstructor() {
             />
             <div className="pb-3 border-b border-zinc-200">
               <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">{tr("Рабочая плоскость, мм")}</div>
-              <WorkPlaneSize plane={workPlane} onChange={setWorkPlane} workspaces={{ list: workspaces, activeId: activeWsId, onSwitch: (id) => enterWorkspace(id), onAdd: addWorkspace, onRename: renameWorkspace, onDelete: deleteWorkspace, selected: drawMode ? 0 : selectedFigureIndices.filter((i) => figures[i] && !isEmptyFigures([figures[i]])).length, onTransfer: (id) => transferFigures(id) }} />
+              <WorkPlaneSize plane={workPlane} onChange={setWorkPlane} workspaces={{ list: wsList, onSize: setWsSize, activeId: activeWsId, onSwitch: (id) => enterWorkspace(id), onAdd: addWorkspace, onRename: renameWorkspace, onDelete: deleteWorkspace, selected: drawMode ? 0 : selectedFigureIndices.filter((i) => figures[i] && !isEmptyFigures([figures[i]])).length, onTransfer: (id) => transferFigures(id) }} />
               <Button onClick={handleReverseAction} variant="outline" className="w-full mt-2 gap-1.5 border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 hover:text-amber-800">
                 <FlipHorizontal2 className="w-4 h-4" />
                 {tr("Реверс (негатив)")}
@@ -4459,8 +4474,7 @@ export default function DatasheetConstructor() {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <WorkPlaneSize plane={workPlane} onChange={setWorkPlane} compact workspaces={{ list: workspaces, activeId: activeWsId, onSwitch: (id) => enterWorkspace(id), onAdd: addWorkspace, onRename: renameWorkspace, onDelete: deleteWorkspace, selected: drawMode ? 0 : selectedFigureIndices.filter((i) => figures[i] && !isEmptyFigures([figures[i]])).length, onTransfer: (id) => transferFigures(id) }} />
-          <WorkspaceChips workspaces={workspaces} activeId={activeWsId} onSwitch={enterWorkspace} />
+          <WorkPlaneSize plane={workPlane} onChange={setWorkPlane} compact workspaces={{ list: wsList, onSize: setWsSize, activeId: activeWsId, onSwitch: (id) => enterWorkspace(id), onAdd: addWorkspace, onRename: renameWorkspace, onDelete: deleteWorkspace, selected: drawMode ? 0 : selectedFigureIndices.filter((i) => figures[i] && !isEmptyFigures([figures[i]])).length, onTransfer: (id) => transferFigures(id) }} />
           {viewMode === "model" && <ViewAngleSelect value={data.view_angle} customView={customView} onChange={selectViewAngle} />}
           {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); setFigPanel(null); if (nestOpen) setNestOpen(false); else openNest(); }} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
           {!drawMode && <Button variant={figPanel === "all" ? "default" : "outline"} className="gap-1.5" onClick={() => toggleFigPanel("all")} title={tr("Отверстия, деление, шип-паз, инструменты станка и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}

@@ -33,7 +33,7 @@ test("лист с неизвестной областью уходит в пер
 });
 
 test("имя новой области без повторов", () => {
-  assert.equal(nextWorkspaceName(["Рабочая область"]), "Рабочая область 2");
-  assert.equal(nextWorkspaceName(["Рабочая область", "Рабочая область 2"]), "Рабочая область 3");
-  assert.equal(nextWorkspaceName(["X", "Рабочая область 2"]), "Рабочая область 3");
+  assert.equal(nextWorkspaceName(["Maket"]), "Maket 2");
+  assert.equal(nextWorkspaceName(["Maket", "Maket 2"]), "Maket 3");
+  assert.equal(nextWorkspaceName(["X", "Maket 2"]), "Maket 3");
 });
