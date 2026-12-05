@@ -305,16 +305,13 @@ function restoreFigures(list = []) {
     fig.isReverse = f.isReverse === true;
     if (f.nestFrame) fig.nestFrame = true;
       if (f.group) fig.group = f.group;
-    if (f.splitOf) fig.splitOf = f.splitOf;
     return fig;
   });
 }
 
 const serializeFigures = (figures = []) => figures.map((f) => ({
-  data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}), ...(f.splitOf ? { splitOf: f.splitOf } : {}),
+  data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}),
 }));
-// Копия детали — самостоятельная фигура: связь с исходной разделённой фигурой не копируется.
-const unlinkSplit = (f) => { if (f.splitOf) delete f.splitOf; return f; };
 
 const isEmptyFigures = (figures = []) => figures.every((f) => f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length);
 
@@ -671,14 +668,11 @@ export default function DatasheetConstructor() {
     const list = piecesToFigures(pieces, src.transform);
     if (list.length < 2) return;
     const base = src.data?.model || src.data?.name || tr("Деталь");
-    // Связь с исходной разделённой фигурой: «Шип-паз» на детали собирает их обратно.
-    const splitOf = { id: `s${Date.now().toString(36)}`, snap: serializeFigures([src])[0] };
     const made = list.map((it, i) => {
       const nf = makeFigure({ ...src.data, construction_type: "custom", custom_contour: it.contour, side_lengths: [], angles: [], filled: true, shape_src: undefined, bends: undefined, model: `${base} · ${i + 1}` });
       nf.transform = it.transform;
       nf.color = src.color ?? null;
       nf.exportState = { ...DEFAULT_EXPORT_STATE };
-      nf.splitOf = splitOf;
       return nf;
     });
     setFigures((prev) => {
@@ -691,25 +685,6 @@ export default function DatasheetConstructor() {
     setActiveIndex(Math.max(0, figures.findIndex((f) => f.id === src.id)));
     setFigSelIds(made.map((f) => f.id));
     notify(tr("Детали стали отдельными фигурами: {0}. Сгруппировать — Ctrl+G, отменить — Ctrl+Z.", made.length), "success");
-  };
-  // Деталь, отделённая от разделённой фигуры: собрать все её детали обратно
-  // в исходную фигуру (деление, шип-паз, отверстия редактируются снова).
-  const rejoinSplit = () => {
-    const src = figures[activeIndex];
-    if (!src?.splitOf) return false;
-    const key = src.splitOf.id;
-    const sibs = figures.filter((f) => f.splitOf?.id === key);
-    const [whole] = restoreFigures([src.splitOf.snap]);
-    if (!whole) return false;
-    delete whole.splitOf;
-    const at = figures.findIndex((f) => f.splitOf?.id === key);
-    const next = figures.filter((f) => f.splitOf?.id !== key);
-    next.splice(at, 0, whole);
-    setFigures(next);
-    setActiveIndex(at);
-    setFigSelIds([]);
-    notify(tr("Детали собраны обратно в разделённую фигуру ({0}) — шип-паз и деление снова редактируются. Разгруппировать — Ctrl+Shift+G.", sibs.length), "success");
-    return true;
   };
   const pickFigures = (indices, additive) => {
     const ids = withGroups(indices.map((i) => figures[i]?.id).filter(Boolean));
@@ -1003,7 +978,7 @@ export default function DatasheetConstructor() {
     const made = [];
     for (let k = 1; k <= count; k++) {
       const regroup = new Map();
-      for (const f of restoreFigures(serializeFigures(src)).map(unlinkSplit)) {
+      for (const f of restoreFigures(serializeFigures(src))) {
         f.transform = { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx * k, offsetY: (Number(f.transform?.offsetY) || 0) + dy * k };
         if (f.group) { if (!regroup.has(f.group)) regroup.set(f.group, `g${Date.now().toString(36)}${k}_${regroup.size}`); f.group = regroup.get(f.group); }
         made.push(f);
@@ -1938,7 +1913,7 @@ export default function DatasheetConstructor() {
       return;
     }
     const list = clip.kind === "figures"
-      ? restoreFigures(clip.figures).map(unlinkSplit)
+      ? restoreFigures(clip.figures)
       : drawingToFigures(clip.objects, { baseData: DEFAULT_DATA, makeFigure }).figures;
     if (!list.length) { notify(tr("В буфере нет замкнутых контуров — в модель вставить нечего."), "info"); return; }
     const keep = isEmptyFigures(figures) ? [] : figures;
@@ -3668,7 +3643,7 @@ export default function DatasheetConstructor() {
                 groupState={canGroup ? "group" : canUngroup ? "ungroup" : null}
                 onGroupToggle={drawMode ? undefined : () => (canGroup ? groupSelected() : canUngroup ? ungroupSelected() : null)}
                 onCopyPanel={isMobile ? undefined : () => toggleFigPanel("copy")}
-                onFigurePanel={drawMode ? undefined : (k) => { if (k === "joint" && figures[activeIndex]?.splitOf) rejoinSplit(); if (isMobile) { setNestOpen(false); setPropsOpen(false); setCutPanelOpen(true); } else if (!(k === "joint" && figPanel === "joint" && figures[activeIndex]?.splitOf)) toggleFigPanel(k); }}
+                onFigurePanel={drawMode ? undefined : (k) => (isMobile ? (setNestOpen(false), setPropsOpen(false), setCutPanelOpen(true)) : toggleFigPanel(k))}
                 onClear={clearDrawObjects}
                 onDeleteObject={deleteSelectedObjects}
                 hasSelection={drawSelectedIds.length > 0}
