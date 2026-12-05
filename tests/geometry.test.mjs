@@ -24,6 +24,7 @@ await build({
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { piecesToFigures } from '@/lib/detachPieces';
+      export { symmetryRays } from '@/lib/symSplit';
       export { generateHoles, holeParams, holeEditsKey } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane } from '@/lib/reverseContour';
@@ -1923,4 +1924,24 @@ test('bölmə: detallar ayrıca fiqurlara çevrilir (yerində, deşiklər və k�
   assert.ok(Math.abs(hc.x - (190 + dx)) < 1e-3 && Math.abs(hc.y - (80 + dy)) < 1e-3, JSON.stringify(hc));
   // Qövslər bulge kimi bərpa olunur (çoxbucaqlı yox).
   assert.ok(pg.outer.some((p) => Number(p.bulge)), 'qövs');
+});
+
+test('simmetrik bölmə: qutu zaqotovkası oxlar üzrə 4 hissə, qabarıq fiqur təpələrə', () => {
+  // 1000×500, künclərdə 100×100 kəsik (qutu): əvvəl 12 şüa və nazik pazlar alınırdı.
+  const box = [
+    { x: -400, y: -250 }, { x: 400, y: -250 }, { x: 400, y: -150 }, { x: 500, y: -150 }, { x: 500, y: 150 }, { x: 400, y: 150 },
+    { x: 400, y: 250 }, { x: -400, y: 250 }, { x: -400, y: 150 }, { x: -500, y: 150 }, { x: -500, y: -150 }, { x: -400, y: -150 },
+  ];
+  const s = g.symmetryRays(box, 'vertices');
+  assert.equal(s.kind, 'axes');
+  assert.equal(s.rays.length, 4);
+  const ends = s.rays.map((r) => `${Math.round(r.vertex.x)},${Math.round(r.vertex.y)}`).sort();
+  assert.deepEqual(ends, ['-500,0', '0,-250', '0,250', '500,0'].sort());
+  const data = { construction_type: 'custom', filled: true, custom_contour: { polygons: [{ outer: box, holes: [] }] } };
+  const pieces = g.buildSplitPieces(data, s.rays.map((r) => ({ p1: r.vertex, p2: r.centroid })), [], 20, null, null);
+  assert.equal(pieces.length, 4);
+  // Qabarıq altıbucaqlı — əvvəlki kimi təpələrə 6 şüa.
+  const hex = Array.from({ length: 6 }, (_, i) => ({ x: 100 * Math.cos(i * Math.PI / 3), y: 100 * Math.sin(i * Math.PI / 3) }));
+  assert.equal(g.symmetryRays(hex, 'vertices').rays.length, 6);
+  assert.equal(g.symmetryRays(hex, 'midpoints').rays.length, 6);
 });

@@ -11,7 +11,7 @@ import { CUT_TOOLS, cleanLayer } from "@/lib/cutTools";
 // Полное описание — во всплывающей подсказке.
 const ToolNamesContext = React.createContext(false);
 
-function ToolButton({ icon: Icon, name, label, onClick, disabled, active }) {
+function ToolButton({ icon: Icon, name, label, onClick, disabled, active, noTip = false }) {
   const showName = React.useContext(ToolNamesContext) && !!name;
   return (
     <div className={`group relative ${showName ? "w-full" : ""}`}>
@@ -28,9 +28,9 @@ function ToolButton({ icon: Icon, name, label, onClick, disabled, active }) {
         <Icon className="w-4 h-4 shrink-0" />
         {showName && <span className="truncate">{name}</span>}
       </Button>
-      <span className="pointer-events-none absolute left-full ml-2 top-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-zinc-900 px-2 py-1 text-[11px] text-white opacity-0 group-hover:opacity-100 transition-opacity z-50 shadow-md">
+      {!noTip && <span className="pointer-events-none absolute left-full ml-2 top-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-zinc-900 px-2 py-1 text-[11px] text-white opacity-0 group-hover:opacity-100 transition-opacity z-50 shadow-md">
         {label}
-      </span>
+      </span>}
     </div>
   );
 }
@@ -403,6 +403,16 @@ export default function ContourDrawToolbar({
 }) {
   const [alignOpen, setAlignOpen] = useState(false);
   const [scaleOpen, setScaleOpen] = useState(false);
+  const [shapesOpen, setShapesOpen] = useState(false);
+  const [lastShape, setLastShape] = useStoredState("dxf.lastShapeTool", "rect");
+  const shapesRef = useRef(null);
+  // Список фигур закрывается щелчком мимо него.
+  React.useEffect(() => {
+    if (!shapesOpen) return undefined;
+    const close = (e) => { if (shapesRef.current && !shapesRef.current.contains(e.target)) setShapesOpen(false); };
+    document.addEventListener("pointerdown", close, true);
+    return () => document.removeEventListener("pointerdown", close, true);
+  }, [shapesOpen]);
   const [closeOpen, setCloseOpen] = useState(false);
   const [unionOpen, setUnionOpen] = useState(false);
   // Названия инструментов можно скрыть — остаются одни значки (выбор запоминается).
@@ -558,34 +568,50 @@ export default function ContourDrawToolbar({
       />
       </>)}
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
-      <ToolButton
-        icon={Square}
-        name={tr("Прямоугольник")}
-        label={tr("Прямоугольник: протяните мышью (Alt — от угла/от центра, Shift — квадрат)")}
-        active={drawTool === "rect"}
-        onClick={() => onToolChange?.("rect")}
-      />
-      <ToolButton
-        icon={Circle}
-        name={tr("Окружность")}
-        label={tr("Окружность: протяните мышью (Alt — от угла/от центра)")}
-        active={drawTool === "circle"}
-        onClick={() => onToolChange?.("circle")}
-      />
-      <ToolButton
-        icon={EllipseIcon}
-        name={tr("Эллипс")}
-        label={tr("Эллипс: протяните мышью (Alt — от угла/от центра, Shift — равные оси)")}
-        active={drawTool === "ellipse"}
-        onClick={() => onToolChange?.("ellipse")}
-      />
-      <ToolButton
-        icon={Hexagon}
-        name={tr("Многоугольник")}
-        label={tr("Многоугольник: протяните мышью; число сторон — справа (из центра — вершина смотрит на курсор)")}
-        active={drawTool === "polygon"}
-        onClick={() => onToolChange?.("polygon")}
-      />
+      {/* «Фигуры»: прямоугольник, окружность, эллипс, многоугольник, дуга,
+          скругление — одна кнопка, список раскрывается справа. */}
+      {(() => {
+        const shapeTools = [
+          { id: "rect", icon: Square, name: tr("Прямоугольник"), label: tr("Прямоугольник: протяните мышью (Alt — от угла/от центра, Shift — квадрат)") },
+          { id: "circle", icon: Circle, name: tr("Окружность"), label: tr("Окружность: протяните мышью (Alt — от угла/от центра)") },
+          { id: "ellipse", icon: EllipseIcon, name: tr("Эллипс"), label: tr("Эллипс: протяните мышью (Alt — от угла/от центра, Shift — равные оси)") },
+          { id: "polygon", icon: Hexagon, name: tr("Многоугольник"), label: tr("Многоугольник: протяните мышью; число сторон — справа (из центра — вершина смотрит на курсор)") },
+          ...(shapesOnly ? [] : [
+            { id: "arc", icon: Spline, name: tr("Дуга"), label: tr("Дуга по трём точкам: начало, точка на дуге, конец (Esc — отмена)") },
+            { id: "fillet", icon: FilletIcon, name: tr("Скругление"), label: tr("Скругление углов: щёлкните по углу контура") },
+          ]),
+        ];
+        const cur = shapeTools.find((t) => t.id === drawTool);
+        const shown = cur || shapeTools.find((t) => t.id === lastShape) || shapeTools[0];
+        return (
+          <div ref={shapesRef} className="relative w-full flex flex-col items-center">
+            <ToolButton
+              icon={shown.icon}
+              name={tr("Фигуры")}
+              label={tr("Фигуры: прямоугольник, окружность, эллипс, многоугольник, дуга, скругление")}
+              active={!!cur || shapesOpen}
+              noTip={shapesOpen}
+              onClick={() => setShapesOpen((v) => !v)}
+            />
+            {shapesOpen && (
+              <div className="absolute left-full top-0 ml-2 z-50 flex w-[160px] flex-col gap-1 rounded-lg border border-zinc-300 bg-white p-1.5 shadow-lg">
+                <ToolNamesContext.Provider value={true}>
+                  {shapeTools.map((t) => (
+                    <ToolButton
+                      key={t.id}
+                      icon={t.icon}
+                      name={t.name}
+                      label={t.label}
+                      active={drawTool === t.id}
+                      onClick={() => { setLastShape(t.id); setShapesOpen(false); onToolChange?.(t.id); }}
+                    />
+                  ))}
+                </ToolNamesContext.Provider>
+              </div>
+            )}
+          </div>
+        );
+      })()}
       {["rect", "circle", "ellipse", "polygon"].includes(drawTool) && (
         <ToolOptions>
           <SubToggle active={shapeFrom !== "center"} onClick={() => onShapeFromChange?.("corner")} title={tr("Протяжка от угла до угла")}>
@@ -600,20 +626,6 @@ export default function ContourDrawToolbar({
         </ToolOptions>
       )}
       {!shapesOnly && (<>
-      <ToolButton
-        icon={Spline}
-        name={tr("Дуга")}
-        label={tr("Дуга по трём точкам: начало, точка на дуге, конец (Esc — отмена)")}
-        active={drawTool === "arc"}
-        onClick={() => onToolChange?.("arc")}
-      />
-      <ToolButton
-        icon={FilletIcon}
-        name={tr("Скругление")}
-        label={tr("Скругление углов: щёлкните по углу контура")}
-        active={drawTool === "fillet"}
-        onClick={() => onToolChange?.("fillet")}
-      />
       {drawTool === "fillet" && (
         <ToolOptions>
           <NumberMini value={filletRadius} min={0.5} max={10000} step={1} onChange={onFilletRadiusChange} title={tr("Радиус скругления, мм")} prefix="R" />

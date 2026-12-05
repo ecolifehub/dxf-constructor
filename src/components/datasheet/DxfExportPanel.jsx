@@ -3,7 +3,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Trash2, Scissors, Move, Undo2, Redo2, Copy, Group, Ungroup } from "lucide-react";
+import { symmetryRays } from "@/lib/symSplit";
+import { notify } from "@/lib/dialogs";
+import { Trash2, Scissors, Undo2, Redo2, Copy, Group, Ungroup } from "lucide-react";
 import HoleSettings from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
 import { collectFiles } from "@/lib/fileOut";
@@ -572,8 +574,11 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     if (!splittable || !splittable.outer || splittable.outer.length < 3) return null;
     const n = splittable.outer.length;
     if (["circle", "ring", "ellipse", "ovoid"].includes(data.construction_type) || n >= 24) return { mode: "vertices", label: tr("на {0} частей", Number(es.symSegments) || 4) };
-    if (n === 3) return { mode: "vertices", label: tr("по вершинам на 3 части") };
-    return { mode: "vertices", label: tr("по вершинам на {0} частей", n) };
+    const sym = symmetryRays(splittable.outer, "vertices");
+    if (sym.kind === "axes") return { mode: "vertices", label: tr("по осям симметрии на {0} части", sym.rays.length) };
+    if (sym.kind === "none") return null;
+    if (sym.rays.length === 3) return { mode: "vertices", label: tr("по вершинам на 3 части") };
+    return { mode: "vertices", label: tr("по вершинам на {0} частей", sym.rays.length) };
   }, [splittable, data.construction_type, es.symSegments]);
 
   const makeLineThrough = useCallback((px, py, angleDeg) => {
@@ -640,7 +645,6 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       const ccx = pts.reduce((s, p) => s + p.x, 0) / n;
       const ccy = pts.reduce((s, p) => s + p.y, 0) / n;
       const ext = Math.max(geomW, geomH) * 0.08;
-      const centroid = { x: ccx, y: ccy };
       // Контур из точек кривой (ломаная окружность, дуга) делим веером на заданное
       // число частей: иначе разделители строились бы на каждую точку и ложились
       // друг на друга.
@@ -655,30 +659,19 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           const ey = ccy + Math.sin(ang) * r;
           newLines.push({ id: ++lineSeq, ...makeLineFromTo(ccx, ccy, ex, ey) });
         }
-      } else if (symMode === "vertices") {
-        for (let i = 0; i < n; i++) {
-          const curr = pts[i];
-          const dirX = curr.x - ccx, dirY = curr.y - ccy;
-          const dist = Math.hypot(dirX, dirY) || 1;
-          const ux = dirX / dist, uy = dirY / dist;
-          const ax = curr.x - ux * ext, ay = curr.y - uy * ext;
-          const bx = curr.x + ux * ext, by = curr.y + uy * ext;
-          newLines.push({ id: ++lineSeq, ...makeLineFromTo(ax, ay, bx, by), symVertex: { x: curr.x, y: curr.y }, symCentroid: centroid });
-        }
       } else {
-        for (let i = 0; i < n; i++) {
-          const p1 = pts[i], p2 = pts[(i + 1) % n];
-          const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
-          const dirX = mx - ccx, dirY = my - ccy;
+        // Выпуклый — к вершинам / серединам; невыпуклый — по осям симметрии.
+        const { rays } = symmetryRays(pts, symMode === "midpoints" ? "midpoints" : "vertices");
+        for (const r of rays) {
+          const v = r.vertex, cc = r.centroid;
+          const dirX = v.x - cc.x, dirY = v.y - cc.y;
           const dist = Math.hypot(dirX, dirY) || 1;
           const ux = dirX / dist, uy = dirY / dist;
-          const ax = mx - ux * ext, ay = my - uy * ext;
-          const bx = mx + ux * ext, by = my + uy * ext;
-          newLines.push({ id: ++lineSeq, ...makeLineFromTo(ax, ay, bx, by), symVertex: { x: mx, y: my }, symCentroid: centroid });
+          newLines.push({ id: ++lineSeq, ...makeLineFromTo(v.x - ux * ext, v.y - uy * ext, v.x + ux * ext, v.y + uy * ext), symVertex: { x: v.x, y: v.y }, symCentroid: { x: cc.x, y: cc.y } });
         }
       }
     }
-    if (newLines.length === 0) return;
+    if (newLines.length === 0) { notify(tr("Симметрию не нашли — добавьте линии деления вручную"), "info"); return; }
     if (!split) set({ split: true });
     addCutLines(newLines);
     setSelectedLineId(null);
@@ -1017,40 +1010,19 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         modelName={data.model}
       />
 
-      {/* Инструменты: перенос и копия деталей раскладки, группа фигур. */}
-      <div className="flex flex-wrap items-center gap-1">
-        <Button
-          type="button"
-          size="sm"
-          variant={interactionMode === "move" ? "default" : "outline"}
-          className="h-7 gap-1 px-2 text-xs"
-          disabled={selectedPieces.length === 0}
-          onClick={() => setInteractionMode(interactionMode === "move" ? "select" : "move")}
-          title={tr("Переместить выделенные детали")}
-        >
-          <Move className="w-3.5 h-3.5" /> {tr("Перенести")}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant={interactionMode === "copy" ? "default" : "outline"}
-          className="h-7 gap-1 px-2 text-xs"
-          disabled={selectedPieces.length === 0}
-          onClick={() => setInteractionMode(interactionMode === "copy" ? "select" : "copy")}
-          title={tr("Копировать выделенные детали")}
-        >
-          <Copy className="w-3.5 h-3.5" /> {tr("Копировать")}
-        </Button>
-        {onUngroup ? (
-          <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" onClick={onUngroup} title={tr("Каждая фигура снова отдельно (Ctrl+Shift+G)")}>
-            <Ungroup className="h-3.5 w-3.5" /> {tr("Разгруппировать")}
-          </Button>
-        ) : (
-          <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" disabled={!onGroup} onClick={() => onGroup?.()} title={tr("Объединить выделенные фигуры в группу (Ctrl+G)")}>
-            <Group className="h-3.5 w-3.5" /> {tr("Группировать")}
-          </Button>
-        )}
-      </div>
+      {(onGroup || onUngroup) && (
+        <div className="flex items-center gap-1">
+          {onUngroup ? (
+            <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" onClick={onUngroup} title={tr("Каждая фигура снова отдельно (Ctrl+Shift+G)")}>
+              <Ungroup className="h-3.5 w-3.5" /> {tr("Разгруппировать")}
+            </Button>
+          ) : (
+            <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" onClick={() => onGroup?.()} title={tr("Объединить выделенные фигуры в группу (Ctrl+G)")}>
+              <Group className="h-3.5 w-3.5" /> {tr("Группировать")}
+            </Button>
+          )}
+        </div>
+      )}
 
       {split && splittable && cutLines.length > 0 && piecesPreview.length > 0 && (
         <div className="flex items-center gap-2">

@@ -97,6 +97,7 @@ async function ui() {
   await view(page, /Rəsm|Рисование/);
   const n0 = Number(await count());
   // Dairə aləti dartmaqla çəkir: mərkəzdən kənara.
+  await main.getByRole('button', { name: /^(Fiqurlar|Фигуры)$/ }).first().click();
   await main.getByRole('button', { name: /^(Dairə|Окружность)$/ }).first().click();
   const box = await main.locator('canvas').first().boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
