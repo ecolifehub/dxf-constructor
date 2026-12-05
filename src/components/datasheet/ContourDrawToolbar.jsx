@@ -462,7 +462,7 @@ function GroupsPanel({ tools, groups, onChange, onClose, boundRef }) {
         <div className="font-medium">{editId ? tr("Изменить группу") : tr("Новая группа")}</div>
         <input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") save(); }}
           placeholder={tr("Название группы")} aria-label={tr("Название группы")} className="w-full rounded border border-zinc-300 px-1.5 py-1 text-[11px]" />
-        <div className="grid max-h-56 grid-cols-2 gap-x-2 gap-y-0.5 overflow-y-auto">
+        <div className="grid max-h-80 grid-cols-2 gap-x-2 gap-y-0.5 overflow-y-auto">
           {tools.map((t) => {
             const o = owner(t.id);
             return (
