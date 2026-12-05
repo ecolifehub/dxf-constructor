@@ -53,3 +53,45 @@ export function placeBox(taken = [], own, workPlane = { width: 1222, height: 244
   const right = Math.max(...taken.map((b) => b.maxX));
   return { offsetX: Math.round(right + GAP - own.minX), offsetY: 0 };
 }
+
+// Вставка из буфера: own — рамка вставляемого (как есть), at — желаемый центр
+// (точка щелчка или место оригинала). Копия встаёт как можно ближе к at,
+// целиком на листе и не на других фигурах; места нет — placeBox. Возвращает сдвиг {dx, dy}.
+export function placeNear(taken = [], own, workPlane = { width: 1222, height: 2444 }, at = null, gap = 10) {
+  if (!own) return { dx: 0, dy: 0 };
+  const w = own.maxX - own.minX, h = own.maxY - own.minY;
+  const halfW = (Number(workPlane.width) || 1222) / 2, halfH = (Number(workPlane.height) || 2444) / 2;
+  const ocx = (own.minX + own.maxX) / 2, ocy = (own.minY + own.maxY) / 2;
+  const target = at || { x: ocx, y: ocy };
+  const hits = (cx, cy) => taken.some((b) => cx - w / 2 < b.maxX + gap && cx + w / 2 > b.minX - gap && cy - h / 2 < b.maxY + gap && cy + h / 2 > b.minY - gap);
+  const fits = w <= 2 * halfW && h <= 2 * halfH;
+  const clampX = (x) => (fits ? Math.min(halfW - w / 2, Math.max(-halfW + w / 2, x)) : x);
+  const clampY = (y) => (fits ? Math.min(halfH - h / 2, Math.max(-halfH + h / 2, y)) : y);
+  const tx = clampX(target.x), ty = clampY(target.y);
+  const res = (cx, cy) => ({ dx: Math.round(cx - ocx), dy: Math.round(cy - ocy) });
+  if (!hits(tx, ty)) return res(tx, ty);
+  if (fits) {
+    // Кандидаты: вплотную к занятым рамкам (4 стороны) и сетка листа — ближайший к at.
+    const cands = [];
+    for (const b of taken) {
+      cands.push([b.maxX + gap + w / 2, ty], [b.minX - gap - w / 2, ty], [tx, b.maxY + gap + h / 2], [tx, b.minY - gap - h / 2]);
+    }
+    const step = Math.max(10, Math.min(w, h) / 3, Math.max(halfW, halfH) / 80);
+    for (let y = -halfH + h / 2; y <= halfH - h / 2 + 1e-6; y += step) {
+      for (let x = -halfW + w / 2; x <= halfW - w / 2 + 1e-6; x += step) cands.push([x, y]);
+    }
+    let best = null, bd = Infinity;
+    for (const [x0, y0] of cands) {
+      const x = clampX(x0), y = clampY(y0);
+      const d = Math.hypot(x - target.x, y - target.y);
+      if (d < bd && !hits(x, y)) { bd = d; best = [x, y]; }
+    }
+    if (best) return res(best[0], best[1]);
+  }
+  const p = placeBox(taken, { minX: own.minX - ocx, maxX: own.maxX - ocx, minY: own.minY - ocy, maxY: own.maxY - ocy }, workPlane);
+  return res(p.offsetX, p.offsetY);
+}
+
+export const unionBounds = (boxes) => boxes.filter(Boolean).reduce((a, b) => (a ? {
+  minX: Math.min(a.minX, b.minX), maxX: Math.max(a.maxX, b.maxX), minY: Math.min(a.minY, b.minY), maxY: Math.max(a.maxY, b.maxY),
+} : { ...b }), null);

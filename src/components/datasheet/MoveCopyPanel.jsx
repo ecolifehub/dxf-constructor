@@ -10,7 +10,7 @@ const num = (v) => (String(v ?? "").trim() === "" ? 0 : evalNumber(v));
 // Выделенные объекты рисунка: перенос на ΔX/ΔY, копия (с переносом) и копии
 // с интервалом — копия k встаёт на k·(ΔX, ΔY). Мышью: тянуть выделенные,
 // с Alt — копия.
-export default function MoveCopyPanel({ count, onMove, onCopy }) {
+export default function MoveCopyPanel({ count, onMove, onCopy, hint }) {
   const [dx, setDx] = useState("100");
   const [dy, setDy] = useState("0");
   const [n, setN] = useState("1");
@@ -51,7 +51,7 @@ export default function MoveCopyPanel({ count, onMove, onCopy }) {
       </div>
       {error
         ? <p className="text-[11px] text-red-600">{error}</p>
-        : <p className="text-[11px] leading-snug text-muted-foreground">{tr("Мышью: тяните выделенные объекты; с Alt — копия на новом месте.")}</p>}
+        : <p className="text-[11px] leading-snug text-muted-foreground">{hint || tr("Мышью: тяните выделенные объекты; с Alt — копия на новом месте.")}</p>}
     </div>
   );
 }

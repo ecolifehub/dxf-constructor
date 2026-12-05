@@ -95,7 +95,7 @@ import SettingsDialog from "@/components/datasheet/SettingsDialog";
 import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
-import { placeBeside, placeBox } from "@/lib/placement";
+import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
 import { packRibs } from "@/lib/ribForm";
 import { Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
@@ -959,6 +959,30 @@ export default function DatasheetConstructor() {
     setActiveIndex(idx + 1);
   }, [workPlane]);
 
+  // Панель «Копировать» (2D модель): перенос выделенных фигур на ΔX/ΔY и копии с шагом.
+  const moveSelectedFigures = (dx, dy) => {
+    const ids = new Set(selectedFigureIdList);
+    setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } } : f)));
+  };
+  const copySelectedFigures = (dx, dy, count = 1) => {
+    const src = selectedFigureIndices.map((i) => figures[i]).filter((f) => f && !isEmptyFigures([f]));
+    if (!src.length) { notify(tr("Сначала выберите фигуру."), "info"); return; }
+    const made = [];
+    for (let k = 1; k <= count; k++) {
+      const regroup = new Map();
+      for (const f of restoreFigures(serializeFigures(src))) {
+        f.transform = { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx * k, offsetY: (Number(f.transform?.offsetY) || 0) + dy * k };
+        if (f.group) { if (!regroup.has(f.group)) regroup.set(f.group, `g${Date.now().toString(36)}${k}_${regroup.size}`); f.group = regroup.get(f.group); }
+        made.push(f);
+      }
+    }
+    setFigures((prev) => [...prev, ...made]);
+    setActiveIndex(figures.length + made.length - 1);
+    setFigSelIds(made.length > 1 ? made.map((f) => f.id) : []);
+    const off = made.filter((f) => figureOffPlane(f, workPlane)).length;
+    if (off) notify(tr("Копий за пределами листа: {0}.", off), "info");
+  };
+
   useEffect(() => {
     const handler = (e) => {
       if (e.key !== "Delete" && e.key !== "Backspace") return;
@@ -1576,7 +1600,7 @@ export default function DatasheetConstructor() {
   const [slotSplit, setSlotSplit] = useState(null);
   const [slotJoint, setSlotJoint] = useState(null);
   const [slotHoles, setSlotHoles] = useState(null);
-  useEffect(() => { if (drawMode) setFigPanel(null); }, [drawMode]);
+  useEffect(() => { setFigPanel((p) => (p === "copy" ? p : null)); }, [drawMode]);
   const toggleFigPanel = (k) => {
     setNestOpen(false);
     setPropsOpen(false);
@@ -1604,9 +1628,9 @@ export default function DatasheetConstructor() {
   const cutPanel = isMobile && cutPanelOpen && !drawMode ? (
     <CutToolsPanel {...cutToolsProps(false)}>{slotDivs(["split", "joint", "holes"])}</CutToolsPanel>
   ) : null;
-  const FIG_PANEL_TITLES = { split: "Разделить на части", joint: "Шип-паз", holes: "Отверстия", cut: "Инструменты и порядок резки", all: "Инструменты" };
-  const FIG_PANEL_ICONS = { split: Scissors, joint: Puzzle, holes: CircleDot, cut: Flame, all: Paintbrush };
-  const figPanelEl = !isMobile && figPanel && !drawMode ? (() => {
+  const FIG_PANEL_TITLES = { split: "Разделить на части", joint: "Шип-паз", holes: "Отверстия", cut: "Инструменты и порядок резки", all: "Инструменты", copy: "Копировать" };
+  const FIG_PANEL_ICONS = { split: Scissors, joint: Puzzle, holes: CircleDot, cut: Flame, all: Paintbrush, copy: Copy };
+  const figPanelEl = !isMobile && figPanel && (!drawMode || figPanel === "copy") ? (() => {
     const Icon = FIG_PANEL_ICONS[figPanel];
     const kinds = figPanel === "all" ? ["split", "joint", "holes"] : [figPanel];
     return (
@@ -1617,9 +1641,19 @@ export default function DatasheetConstructor() {
           <button type="button" onClick={() => setFigPanel(null)} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Закрыть")}><X className="h-4 w-4" /></button>
         </div>
         <div className="space-y-3 overflow-auto px-3 py-2">
+          {figPanel === "copy" ? (drawMode ? (
+            drawSelectedIds.length
+              ? <MoveCopyPanel count={drawSelectedIds.length} onMove={(dx, dy) => moveDrawObjects(drawSelectedIds, dx, dy)} onCopy={(dx, dy, k) => copyDrawObjects(drawSelectedIds, dx, dy, k)} />
+              : <p className="text-[11px] text-zinc-500">{tr("Выделите объекты на листе.")}</p>
+          ) : (
+            selectedFigureIndices.some((i) => figures[i] && !isEmptyFigures([figures[i]]))
+              ? <MoveCopyPanel count={selectedFigureIndices.length} onMove={moveSelectedFigures} onCopy={copySelectedFigures} hint={tr("Правый щелчок → «Копировать» / «Вставить» — копия встаёт рядом с местом щелчка, на свободное место листа.")} />
+              : <p className="text-[11px] text-zinc-500">{tr("Выделите фигуру на листе.")}</p>
+          )) : (<>
           {!figures[activeIndex] && <p className="text-[11px] text-zinc-500">{tr("Выделите фигуру на листе.")}</p>}
           {slotDivs(kinds)}
           {(figPanel === "cut" || figPanel === "all") && <CutToolsPanel {...cutToolsProps(true)} />}
+          </>)}
         </div>
       </div>
     );
@@ -1797,12 +1831,8 @@ export default function DatasheetConstructor() {
       const src = clip.kind === "objects" ? clip.objects : figuresToObjects(restoreFigures(clip.figures));
       if (!src.length) return;
       const box = src.map(objectBounds).reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), maxX: Math.max(a.maxX, b.maxX), minY: Math.min(a.minY, b.minY), maxY: Math.max(a.maxY, b.maxY) }));
-      let dx = 0, dy = 0;
-      if (at) { dx = at.x - (box.minX + box.maxX) / 2; dy = at.y - (box.minY + box.maxY) / 2; }
-      else {
-        const spot = placeBox(drawObjects.filter((o) => !o.hidden).map(objectBounds), box, workPlane);
-        dx = spot.offsetX; dy = spot.offsetY;
-      }
+      // Рядом с точкой щелчка (Ctrl+V — рядом с оригиналом), на листе и не поверх других.
+      const { dx, dy } = placeNear(drawObjects.filter((o) => !o.hidden).map(objectBounds), box, workPlane, at);
       const made = copyObjectsWithStep(src, src.map((o) => o.id), dx, dy, 1);
       setDrawObjects((prev) => [...prev, ...made]);
       setDrawSelectedIds(made.map((o) => o.id));
@@ -1814,17 +1844,16 @@ export default function DatasheetConstructor() {
       : drawingToFigures(clip.objects, { baseData: DEFAULT_DATA, makeFigure }).figures;
     if (!list.length) { notify(tr("В буфере нет замкнутых контуров — в модель вставить нечего."), "info"); return; }
     const keep = isEmptyFigures(figures) ? [] : figures;
-    let placed = [];
-    if (at) {
-      const cx = list.reduce((s0, f) => s0 + (Number(f.transform?.offsetX) || 0), 0) / list.length;
-      const cy = list.reduce((s0, f) => s0 + (Number(f.transform?.offsetY) || 0), 0) / list.length;
-      placed = list.map((f) => ({ ...f, transform: { ...f.transform, offsetX: Math.round((Number(f.transform?.offsetX) || 0) + at.x - cx), offsetY: Math.round((Number(f.transform?.offsetY) || 0) + at.y - cy) } }));
-    } else {
-      for (const f of list) {
-        const t = placeBeside([...keep, ...placed], { ...f, transform: { offsetX: 0, offsetY: 0, angle: f.transform?.angle || 0 } }, workPlane);
-        placed.push({ ...f, transform: { ...f.transform, ...t } });
-      }
-    }
+    // Вставка целиком, без изменений: рядом с точкой щелчка (Ctrl+V — рядом
+    // с оригиналом), на листе и не поверх других фигур.
+    const own = unionBounds(list.map(figureBounds));
+    const { dx, dy } = placeNear(keep.map(figureBounds).filter(Boolean), own, workPlane, at);
+    const regroup = new Map();
+    const placed = list.map((f) => {
+      const nf = { ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } };
+      if (f.group) { if (!regroup.has(f.group)) regroup.set(f.group, `g${Date.now().toString(36)}${regroup.size}`); nf.group = regroup.get(f.group); }
+      return nf;
+    });
     setFigures([...keep, ...placed]);
     setActiveIndex(keep.length + placed.length - 1);
     setFigSelIds(placed.length > 1 ? placed.map((f) => f.id) : []);
@@ -3542,6 +3571,8 @@ export default function DatasheetConstructor() {
                 onProps={() => { setNestOpen(false); setCutPanelOpen(false); setFigPanel(null); setPropsOpen((v) => !v); }}
                 onAddShape={drawMode ? addShapeDraw : addShapeFigure}
                 figurePanel={drawMode ? null : figPanel}
+                copyActive={figPanel === "copy"}
+                onCopyPanel={isMobile ? undefined : () => toggleFigPanel("copy")}
                 onFigurePanel={drawMode ? undefined : (k) => (isMobile ? (setNestOpen(false), setPropsOpen(false), setCutPanelOpen(true)) : toggleFigPanel(k))}
                 onClear={clearDrawObjects}
                 onDeleteObject={deleteSelectedObjects}
