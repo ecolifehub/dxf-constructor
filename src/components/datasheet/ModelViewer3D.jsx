@@ -412,6 +412,7 @@ export default function ModelViewer3D({
   onShapeDrawn = null,
   // Другие рабочие области рядом с этой: [{ id, name, x, w, h, rings }] (x — центр по оси X, мм).
   sidePlanes = null,
+  onSidePlaneClick = null,
   workPlaneName = "",
   bgImages = [],
   bgSelectedId = null,
@@ -616,6 +617,8 @@ export default function ModelViewer3D({
   stateRef.current.onEditDimension = onEditDimension;
   stateRef.current.onShapeDrawn = onShapeDrawn;
   stateRef.current.bgImages = bgImages;
+  stateRef.current.sidePlanes = sidePlanes;
+  stateRef.current.onSidePlaneClick = onSidePlaneClick;
   stateRef.current.bgSelectedId = bgSelectedId;
   stateRef.current.onBgChange = onBgChange;
   stateRef.current.onBgSelect = onBgSelect;
@@ -2747,6 +2750,21 @@ export default function ModelViewer3D({
       }
     };
     const dom = renderer.domElement;
+    // Простой щелчок по соседней рабочей области открывает её.
+    let clickAt = null;
+    const sideDown = (e) => { clickAt = e.button === 0 ? { x: e.clientX, y: e.clientY } : null; };
+    const sideUp = (e) => {
+      const c = clickAt;
+      clickAt = null;
+      const st = stateRef.current;
+      if (!c || !st.sidePlanes?.length || !st.onSidePlaneClick || Math.hypot(e.clientX - c.x, e.clientY - c.y) > 4) return;
+      const mm = screenToMm(e);
+      if (!mm) return;
+      const hit = st.sidePlanes.find((p) => Math.abs(mm.x - p.x) <= p.w / 2 && Math.abs(mm.y) <= p.h / 2);
+      if (hit) st.onSidePlaneClick(hit.id);
+    };
+    dom.addEventListener("mousedown", sideDown);
+    dom.addEventListener("mouseup", sideUp);
     dom.addEventListener("mousedown", onDown);
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
@@ -2777,6 +2795,8 @@ export default function ModelViewer3D({
     return () => {
       if (stateRef.current.raf) cancelAnimationFrame(stateRef.current.raf);
       dom.removeEventListener("mousedown", onDown);
+      dom.removeEventListener("mousedown", sideDown);
+      dom.removeEventListener("mouseup", sideUp);
       dom.removeEventListener("wheel", onWheel);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);

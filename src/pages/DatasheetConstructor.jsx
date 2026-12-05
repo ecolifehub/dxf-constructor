@@ -4130,6 +4130,7 @@ export default function DatasheetConstructor() {
               workPlane={workPlane}
               hideModel={hideModel}
               sidePlanes={drawMode ? null : sidePlanes}
+              onSidePlaneClick={(id) => enterWorkspace(id)}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
               dxfShapeTool={dxfDrawOn && !linked ? dxfDrawTool : null}
@@ -4758,6 +4759,7 @@ export default function DatasheetConstructor() {
               workPlane={workPlane}
               hideModel={hideModel}
               sidePlanes={drawMode ? null : sidePlanes}
+              onSidePlaneClick={(id) => enterWorkspace(id)}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
               dxfShapeTool={dxfDrawOn && !linked ? dxfDrawTool : null}
