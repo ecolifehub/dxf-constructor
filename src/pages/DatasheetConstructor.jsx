@@ -418,6 +418,7 @@ export default function DatasheetConstructor() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [vizData, setVizData] = useState({ holes: [], cutLines: [] });
+  const [splitFocus, setSplitFocus] = useState(0);
   const [workPlane, setWorkPlane] = useState(() => carry?.workPlane || readDefaultPlane());
   const [viewMode, setViewMode] = useState(() => carry?.viewMode || "model"); // "model" | "all" | "draw"
   const [customView, setCustomView] = useState(false);
@@ -784,8 +785,25 @@ export default function DatasheetConstructor() {
       return;
     }
     setDxfDrawTool(null);
+    // «Разделить» в «2D модель» — деление самих фигур (линии, симметрия,
+    // зазор, детали отдельными фигурами) в панели «Инструменты», без перехода
+    // к правке контуров как в «Рисовании».
+    if (t === "split") {
+      exitLink();
+      openFigureSplit();
+      return;
+    }
     enterLink();
     handleSelectTool(t);
+  };
+  const openFigureSplit = () => {
+    const fig = figures[activeIndex];
+    if (!fig) { notify(tr("Сначала выделите фигуру, которую нужно разделить."), "info"); return; }
+    if (!fig.exportState?.split) updateSelectedExportState({ split: true });
+    setPropsOpen(false);
+    setNestOpen(false);
+    setCutPanelOpen(true);
+    setSplitFocus((n) => n + 1);
   };
   const SHAPE_NAMES = { rect: "Прямоугольник", circle: "Окружность", ellipse: "Эллипс", polygon: "Многоугольник" };
   const shapeFigure = (points, opts, base) => {
@@ -3768,6 +3786,7 @@ export default function DatasheetConstructor() {
                 onGroup={canGroup ? groupSelected : null}
                 onUngroup={canUngroup ? ungroupSelected : null}
                 toolsSlot={cutPanelOpen && !drawMode ? toolsSlot : null}
+                splitFocus={splitFocus}
                 onOpenTools={() => { setNestOpen(false); setCutPanelOpen(true); }}
                 interactionMode={interactionMode}
                 onInteractionModeChange={setInteractionMode}
@@ -4303,6 +4322,7 @@ export default function DatasheetConstructor() {
                 onGroup={canGroup ? groupSelected : null}
                 onUngroup={canUngroup ? ungroupSelected : null}
                 toolsSlot={cutPanelOpen && !drawMode ? toolsSlot : null}
+                splitFocus={splitFocus}
                 onOpenTools={() => { setNestOpen(false); setCutPanelOpen(true); }}
               interactionMode={interactionMode}
               onInteractionModeChange={setInteractionMode}

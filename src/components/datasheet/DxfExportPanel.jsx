@@ -78,7 +78,11 @@ const SIDE_LABELS = {
   top: tr("Сверху"), bottom: tr("Снизу"),
 };
 
-export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null }) {
+export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null, splitFocus = 0 }) {
+  const splitRef = useRef(null);
+  useEffect(() => {
+    if (splitFocus && toolsSlot) splitRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [splitFocus, toolsSlot]);
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
   const set = useCallback((patch) => onChange?.(patch), [onChange]);
 
@@ -1029,22 +1033,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           правая часть — для шаблонов и книг. Состояние панели остаётся здесь. */}
       {toolsSlot ? createPortal(
         <div className="space-y-2 text-sm">
-      {split && splittable && cutLines.length > 0 && piecesPreview.length > 0 && (
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id="use-layout"
-            checked={useLayoutForExport}
-            onCheckedChange={(v) => set({ useLayoutForExport: v === true })}
-          />
-          <Label htmlFor="use-layout" className="text-xs cursor-pointer">
-            {tr("Учитывать раскладку при экспорте")}
-          </Label>
-        </div>
-      )}
-
-      <HoleSettings es={es} set={set} data={data} split={!!(split && splittable)} idPrefix="dxf-holes" />
-
-      <div className="border-t border-zinc-200 pt-2 space-y-2">
+      <div ref={splitRef} className="space-y-2">
         <div className="flex items-center gap-2">
           <Checkbox id="split" checked={split} onCheckedChange={(v) => set({ split: v === true })} />
           <Label htmlFor="split" className="text-sm cursor-pointer flex items-center gap-1.5">
@@ -1463,6 +1452,23 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
             )}
           </>
         )}
+      </div>
+
+      {split && splittable && cutLines.length > 0 && piecesPreview.length > 0 && (
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="use-layout"
+            checked={useLayoutForExport}
+            onCheckedChange={(v) => set({ useLayoutForExport: v === true })}
+          />
+          <Label htmlFor="use-layout" className="text-xs cursor-pointer">
+            {tr("Учитывать раскладку при экспорте")}
+          </Label>
+        </div>
+      )}
+
+      <div className="border-t border-zinc-200 pt-2">
+        <HoleSettings es={es} set={set} data={data} split={!!(split && splittable)} idPrefix="dxf-holes" />
       </div>
         </div>,
         toolsSlot,

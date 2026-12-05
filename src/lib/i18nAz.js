@@ -797,6 +797,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Сначала выделите фигуру, которую нужно разделить.": "Əvvəlcə bölmək istədiyiniz fiquru seçin.",
   "Чертёж откроется в «Рисовании» как есть, дуги останутся дугами. Замкните контуры инструментом «Замкнуть и сгладить».": "Çertyoj «Рисование»-də olduğu kimi açılacaq, qövslər qövs qalacaq. Konturları «Замкнуть и сгладить» aləti ilə qapadın.",
   "Автосохранённых макетов нет.": "Avtomatik saxlanmış maket yoxdur.",
   "Введите число": "Ədəd daxil edin",
