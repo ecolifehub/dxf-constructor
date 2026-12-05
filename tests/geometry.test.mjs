@@ -27,7 +27,7 @@ await build({
       export { symmetryRays } from '@/lib/symSplit';
       export { generateHoles, holeParams, holeEditsKey } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
-      export { createReverseContour, figureOnPlane, figureRegions } from '@/lib/reverseContour';
+      export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
       export { buildCustomContourGroup } from '@/lib/customContour3d';
       export * as book from '@/lib/exportBook';
@@ -1977,4 +1977,15 @@ test('doldurma: qövs seqmentləri düz sütunla (sürüşməsiz) düzülür', (
   assert.ok(res.counts.a >= 36, `seqment: ${res.counts.a}`);
   const xs = res.placements.filter((p) => p.angle === 0).map((p) => p.x);
   assert.ok(xs.length && Math.max(...xs) - Math.min(...xs) < 1, 'sütun şaquli, yana sürüşmür');
+});
+
+test('figureOffPlane: tam vərəqdən kənardakı fiqur ixrac olunmur, qismən kənardakı qalır', () => {
+  const plane = { width: 1222, height: 2444 };
+  const sq = (x, y) => ({ data: { construction_type: 'custom', custom_contour: { polygons: [{ outer: [{ x: -50, y: -50 }, { x: 50, y: -50 }, { x: 50, y: 50 }, { x: -50, y: 50 }], holes: [] }] } }, transform: { offsetX: x, offsetY: y, angle: 0 } });
+  assert.equal(g.figureOffPlane(sq(0, 0), plane), false);
+  assert.equal(g.figureOffPlane(sq(611, 0), plane), false, 'yarısı vərəqdə');
+  assert.equal(g.figureOffPlane(sq(900, 0), plane), true, 'tam kənarda');
+  // İdxal yeni başlığı (IN;PA;) və CRLF-i oxuyur.
+  const back = g.importPlt('IN;PA;SP1;PU0,0;PD4000,0,4000,4000,0,4000,0,0;\r\nSP0;PG;\r\n');
+  assert.ok(back && !back.error, 'PLT oxunur');
 });

@@ -23,7 +23,7 @@ import { exportDimensionsPdf, exportDimensionsPdfMulti, exportDrawObjectsPdf } f
 import { collectFiles } from "@/lib/fileOut";
 import ExportMenu from "@/components/datasheet/ExportMenu";
 import { DEFAULT_EXPORT_STATE } from "@/components/datasheet/DxfExportPanel";
-import { createReverseContour, figureOnPlane } from '@/lib/reverseContour';
+import { createReverseContour, figureOffPlane, figureOnPlane } from '@/lib/reverseContour';
 import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDialog';
 import NestPanel from '@/components/datasheet/NestPanel';
 import CutToolsPanel from '@/components/datasheet/CutToolsPanel';
@@ -2257,9 +2257,15 @@ export default function DatasheetConstructor() {
         : (format || { dxf: true, pdf: true });
       const pltOpts = { pens: activeFigure?.exportState?.pltPens === "pens" ? "pens" : "flat" };
       // «Только выделенное»: выделенные фигуры (одна — как отдельная фигура).
-      const sel = onlySelected ? figures.filter((f) => selectedFigureIdList.includes(f.id)) : figures;
+      const picked = onlySelected ? figures.filter((f) => selectedFigureIdList.includes(f.id)) : figures;
+      // Фигуры целиком за листом (исходник, вынесенный в сторону) в файл не
+      // идут: иначе чертёж шире листа и станок его не принимает.
+      const onSheet = picked.filter((f) => !figureOffPlane(f, workPlane));
+      const sel = onSheet.length && onSheet.length < picked.length ? onSheet : picked;
+      const dropped = picked.length - sel.length;
+      if (dropped && (want.dxf || want.plt || want.pdf)) notify(tr("Фигуры за пределами листа не выгружены: {0}.", dropped), "info");
       const one = sel.length === 1 && sel[0] === activeFigure;
-      if (!one && sel.length > 1 && exportsAllFigures(viewMode, sel.length)) {
+      if (!one && (dropped || sel.length > 1) && (dropped || exportsAllFigures(viewMode, sel.length))) {
         const ai = sel.indexOf(activeFigure);
         if (want.dxf) exportDxfMulti(sel, `${baseName}.dxf`, holes, ai);
         if (want.plt) exportPltMulti(sel, `${baseName}.plt`, holes, ai, pltOpts);

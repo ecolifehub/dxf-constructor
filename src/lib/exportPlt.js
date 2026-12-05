@@ -208,7 +208,8 @@ function dxfToHpgl(dxfText, { pens = "flat", cutSegments = [], penOf = null } = 
 
   const coord = (p) => `${Math.round((p.x - minX) * UNITS_PER_MM)},${Math.round((p.y - minY) * UNITS_PER_MM)}`;
 
-  let out = "IN;";
+  // Как у Corel: явный абсолютный режим, строки с переводом Windows (CRLF).
+  let out = "IN;PA;";
   let currentPen = null;
   for (const path of paths) {
     if (path.pen !== currentPen) {
@@ -222,9 +223,9 @@ function dxfToHpgl(dxfText, { pens = "flat", cutSegments = [], penOf = null } = 
     for (let i = 0; i < rest.length; i += 8) {
       out += `PD${rest.slice(i, i + 8).map(coord).join(",")};`;
     }
-    out += "\n";
+    out += "\r\n";
   }
-  return out + "SP0;PG;";
+  return out + "SP0;PG;\r\n";
 }
 
 export function buildPlt(data, holes = [], splitOpts = null, opts = {}) {

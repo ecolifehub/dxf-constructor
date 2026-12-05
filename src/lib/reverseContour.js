@@ -55,3 +55,17 @@ export function figureOnPlane(figure, workPlane) {
   const eps = 1e-6;
   return regions.every((r) => r.outer.every((p) => Math.abs(p.x) <= w / 2 + eps && Math.abs(p.y) <= h / 2 + eps));
 }
+
+// Фигура целиком за листом (ни одна её точка не на рабочей плоскости):
+// такие — «склад» рядом с листом, в DXF/PLT листа не выгружаются.
+export function figureOffPlane(figure, workPlane) {
+  const w = Number(workPlane?.width), h = Number(workPlane?.height);
+  if (!(w > 0 && h > 0)) return false;
+  let regions;
+  try { regions = figureRegions(figure); } catch { return false; }
+  if (!regions.length) return false;
+  const pts = regions.flatMap((r) => r.outer);
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  const eps = 1e-6;
+  return Math.min(...xs) >= w / 2 - eps || Math.max(...xs) <= -w / 2 + eps || Math.min(...ys) >= h / 2 - eps || Math.max(...ys) <= -h / 2 + eps;
+}
