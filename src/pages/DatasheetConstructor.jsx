@@ -2023,6 +2023,41 @@ export default function DatasheetConstructor() {
     }
   };
 
+  // Удалить несколько книг одним подтверждением. → true, если удаляли.
+  const handleDeleteMany = async (list) => {
+    if (!list?.length) return false;
+    if (list.length === 1) { await handleDelete(list[0]); return true; }
+    const sheetsCount = list.reduce((n, t) => n + ((t.book?.sheets || []).length), 0);
+    const openCount = list.filter((t) => t.book && books.some((x) => x.templateId === t.id)).length;
+    const ok = await confirmDialog({
+      title: tr("Удалить книги: {0}?", list.length),
+      description: [
+        tr("Листов в них: {0}. Книги удалятся для всех пользователей, вернуть их будет нельзя.", sheetsCount),
+        openCount ? tr("Открытых внизу: {0} — их вкладки тоже закроются.", openCount) : "",
+      ].filter(Boolean).join(" "),
+      confirmText: tr("Удалить книги"),
+      destructive: true,
+    });
+    if (!ok) return false;
+    let failed = 0;
+    for (const t of list) {
+      try { await removeTemplate(t); } catch { failed += 1; }
+    }
+    if (failed) notify(tr("Не удалось удалить: {0}", failed), "error");
+    return true;
+  };
+
+  const removeTemplate = async (t) => {
+    await base44.entities.Datasheet.delete(t.id);
+    if (data.id === t.id) handleNew();
+    const tab = t.book ? booksRef.current.find((x) => x.templateId === t.id) : null;
+    if (tab) {
+      dirtyBooksRef.current.delete(tab.id);
+      removeSheetsRef.current(sheetsRef.current.filter((x) => x.bookId === tab.id).map((x) => x.id), { dropBook: tab.id });
+    }
+    dropTemplate(t.id);
+  };
+
   const handleDelete = async (t) => {
     // Книга, открытая внизу, удаляется вместе со своими вкладками — иначе
     // автосохранение записало бы её снова.
@@ -2040,14 +2075,7 @@ export default function DatasheetConstructor() {
       : { title: tr("Удалить шаблон «{0}»?", t.model || t.name), confirmText: tr("Удалить"), destructive: true });
     if (!ok) return;
     try {
-      await base44.entities.Datasheet.delete(t.id);
-      if (data.id === t.id) handleNew();
-      const tab = t.book ? booksRef.current.find((x) => x.templateId === t.id) : null;
-      if (tab) {
-        dirtyBooksRef.current.delete(tab.id);
-        removeSheetsRef.current(sheetsRef.current.filter((x) => x.bookId === tab.id).map((x) => x.id), { dropBook: tab.id });
-      }
-      dropTemplate(t.id);
+      await removeTemplate(t);
     } catch (e) {
       notify(tr("Не удалось удалить: ") + (e.message || e), "error");
     }
@@ -3734,6 +3762,7 @@ export default function DatasheetConstructor() {
             can={can}
             onLoad={handleLoadAnyTemplate}
             onDelete={handleDelete}
+            onDeleteMany={handleDeleteMany}
             onDuplicate={handleDuplicate}
             onRename={handleRename}
           />
@@ -4246,6 +4275,7 @@ export default function DatasheetConstructor() {
               can={can}
               onLoad={handleLoadAnyTemplate}
               onDelete={handleDelete}
+              onDeleteMany={handleDeleteMany}
               onDuplicate={handleDuplicate}
               onRename={handleRename}
               activeId={books.find((x) => x.id === currentBookId)?.templateId ?? null}
