@@ -78,7 +78,7 @@ const SIDE_LABELS = {
   top: tr("Сверху"), bottom: tr("Снизу"),
 };
 
-export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null }) {
+export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null, detachRef = null, onDetachAvail = null }) {
   // toolsSlot: { split, joint, holes } — узлы окон панели инструментов.
   const slots = toolsSlot || {};
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
@@ -685,6 +685,12 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   // часть листа выгружается галочкой «Только выделенное» или после
   // «Детали — отдельными фигурами».
   const allPieceIdx = useMemo(() => transformedPieces.map((_, i) => i), [transformedPieces]);
+  // Разделённая фигура — как группа: «Разгруппировать» делает детали отдельными фигурами.
+  const detachList = () => transformedPieces.filter((_, i) => !(i < piecesPreview.length && (es.hiddenPieces || []).includes(i)));
+  if (detachRef) detachRef.current = transformedPieces.length > 1 && onDetachPieces ? () => onDetachPieces(detachList()) : null;
+  const detachAvail = transformedPieces.length > 1 && !!onDetachPieces;
+  useEffect(() => { onDetachAvail?.(detachAvail); }, [detachAvail]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { onDetachAvail?.(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const exportSplitOpts = useMemo(() => {
     const splitGap = Number(gap) > 0 ? Number(gap) : 20;
     return (split && splittable && cutLines.length)
@@ -1127,7 +1133,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 type="button"
                 size="sm"
                 className="w-full gap-1.5"
-                onClick={() => onDetachPieces(transformedPieces.filter((_, i) => !(i < piecesPreview.length && (es.hiddenPieces || []).includes(i))))}
+                onClick={() => onDetachPieces(detachList())}
                 title={tr("Каждая деталь (с шип-пазом и отверстиями) станет отдельной фигурой на своём месте: её можно двигать, выделять и экспортировать отдельно. Отменить — Ctrl+Z.")}
               >
                 <Scissors className="h-3.5 w-3.5" />

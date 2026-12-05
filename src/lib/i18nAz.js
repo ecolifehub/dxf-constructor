@@ -797,6 +797,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Детали собраны обратно в разделённую фигуру ({0}) — шип-паз и деление снова редактируются. Разгруппировать — Ctrl+Shift+G.": "Detallar yenidən bölünmüş fiqura yığıldı ({0}) — şip-paz və bölmə yenidən redaktə olunur. Qrupu açmaq — Ctrl+Shift+G.",
   "Обведите на листе область, куда раскладывать: левой кнопкой — прямоугольник, с нажатой правой — лассо": "Vərəqdə düzüləcək sahəni çəkin: sol düymə — düzbucaqlı, basılı sağ düymə — lasso",
   "Обведите область: ЛКМ — прямоугольник, ПКМ — лассо (Esc — отмена)": "Sahəni çəkin: sol düymə — düzbucaqlı, sağ düymə — lasso (Esc — ləğv)",
   "Куда ← обвести область": "Куда ← sahəni çək",
