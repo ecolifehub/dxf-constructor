@@ -3,7 +3,7 @@ const loadJsPdf = async () => (await import("jspdf")).jsPDF;
 import { buildSplitPieces } from "./dxfSplit";
 import { transformPiece } from "./pieceTransform";
 import { registerFonts } from "./pdfFont";
-import { getContours, roundedContourPoints } from "./dxfHoles";
+import { getContours, roundedContourPoints, holeOutline, holeShapeOf } from "./dxfHoles";
 import { computeFigureExport, pieceBounds } from "./figureExport";
 import { objectPolyline, objectMetrics, isCircleObject } from "./drawObjects";
 import { tr } from "@/lib/i18n";
@@ -244,7 +244,7 @@ function getContourData(data, holes = [], splitOpts = null) {
         const fillColor = (splitOpts.pieceTransforms?.[i]?.color) || "#2563eb";
         polylines.push({ pts, closed: true, fillColor });
         for (const ih of (tp.innerHoles || [])) polylines.push({ pts: ih, closed: true, isHole: true });
-        for (const h of (tp.holes || [])) circles.push({ cx: h.cx, cy: h.cy, r: h.r });
+        for (const h of (tp.holes || [])) circles.push(holeMark(h));
       }
       // copies: transforms beyond allPieces.length with copyOf field (always exported, matching screen)
       const transforms = Array.isArray(splitOpts.pieceTransforms) ? splitOpts.pieceTransforms : [];
@@ -257,7 +257,7 @@ function getContourData(data, holes = [], splitOpts = null) {
         const fillColor = ct.color || "#2563eb";
         polylines.push({ pts, closed: true, fillColor });
         for (const ih of (tp.innerHoles || [])) polylines.push({ pts: ih, closed: true, isHole: true });
-        for (const h of (tp.holes || [])) circles.push({ cx: h.cx, cy: h.cy, r: h.r });
+        for (const h of (tp.holes || [])) circles.push(holeMark(h));
       }
       return { polylines, circles };
     }
@@ -271,8 +271,29 @@ function getContourData(data, holes = [], splitOpts = null) {
     polylines.push({ pts, closed: c.closed !== false, isHole: c.role === 'inner' });
   }
 
-  for (const h of (holes || [])) circles.push({ cx: h.cx, cy: h.cy, r: h.r });
+  for (const h of (holes || [])) circles.push(holeMark(h));
   return { polylines, circles };
+}
+
+// Отверстие для PDF: круг — центр и радиус, квадрат/шестигранник — ещё и
+// вершины (pts) в координатах страницы-чертежа.
+function holeMark(h, map = null, extra = {}) {
+  const m = map || ((p) => ({ x: p.x, y: p.y }));
+  const c = m({ x: h.cx, y: h.cy });
+  const out = { cx: c.x, cy: c.y, r: h.r, ...extra };
+  if (holeShapeOf(h.shape) !== "circle") out.pts = holeOutline(h).map(m);
+  return out;
+}
+
+function drawHoleMark(pdf, c, sx, sy, scale) {
+  if (c.pts && c.pts.length > 2) {
+    for (let i = 0; i < c.pts.length; i++) {
+      const a = c.pts[i], b = c.pts[(i + 1) % c.pts.length];
+      pdf.line(sx(a.x), sy(a.y), sx(b.x), sy(b.y));
+    }
+    return;
+  }
+  drawHoleMark(pdf, c, sx, sy, scale);
 }
 
 function getBounds(polylines, circles) {
@@ -365,7 +386,7 @@ export async function exportDimensionsPdf(data, holes = [], splitOpts = null, fi
   }
   for (const c of circles) {
     pdf.setDrawColor(figStroke.r, figStroke.g, figStroke.b);
-    pdf.circle(sx(c.cx), sy(c.cy), Math.max(c.r * scale, 0.3));
+    drawHoleMark(pdf, c, sx, sy, scale);
   }
 
   pdf.setFontSize(7);
@@ -591,8 +612,7 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
         polylines.push({ pts: pts.map((p) => pdfPt(p, t)), closed: true, strokeColor, fillColor: f.color || "#64748b" });
         for (const ih of (tp.innerHoles || [])) polylines.push({ pts: ih.map((p) => pdfPt(p, t)), closed: true, isHole: true, strokeColor });
         for (const h of (tp.holes || [])) {
-          const c = pdfPt({ x: h.cx, y: h.cy }, t);
-          circles.push({ cx: c.x, cy: c.y, r: h.r, strokeColor });
+          circles.push(holeMark(h, (p) => pdfPt(p, t), { strokeColor }));
         }
       }
       // copies: transforms beyond pieces.length with copyOf field
@@ -604,8 +624,7 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
         polylines.push({ pts: pts.map((p) => pdfPt(p, t)), closed: true, strokeColor, fillColor: ct.color || f.color || "#64748b" });
         for (const ih of (tp.innerHoles || [])) polylines.push({ pts: ih.map((p) => pdfPt(p, t)), closed: true, isHole: true, strokeColor });
         for (const h of (tp.holes || [])) {
-          const c = pdfPt({ x: h.cx, y: h.cy }, t);
-          circles.push({ cx: c.x, cy: c.y, r: h.r, strokeColor });
+          circles.push(holeMark(h, (p) => pdfPt(p, t), { strokeColor }));
         }
       }
     } else {
@@ -620,14 +639,12 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
     }
     if (!(fe.pieces && fe.pieces.length) && !(fi === activeIndex && activeHoles && activeHoles.length)) {
       for (const h of figHoles) {
-        const center = pdfPt({ x: h.cx, y: h.cy }, t);
-        circles.push({ cx: center.x, cy: center.y, r: h.r, strokeColor });
+        circles.push(holeMark(h, (p) => pdfPt(p, t), { strokeColor }));
       }
     }
     if (fi === activeIndex && activeHoles && activeHoles.length) {
       for (const h of activeHoles) {
-        const center = pdfPt({ x: h.cx, y: h.cy }, t);
-        circles.push({ cx: center.x, cy: center.y, r: h.r, strokeColor: { r: 220, g: 38, b: 38 } });
+        circles.push(holeMark(h, (p) => pdfPt(p, t), { strokeColor: { r: 220, g: 38, b: 38 } }));
       }
     }
 
@@ -703,7 +720,7 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
   for (const c of circles) {
     const sc = c.strokeColor || { r: 40, g: 40, b: 40 };
     pdf.setDrawColor(sc.r, sc.g, sc.b);
-    pdf.circle(sx(c.cx), sy(c.cy), Math.max(c.r * scale, 0.3));
+    drawHoleMark(pdf, c, sx, sy, scale);
   }
 
   drawMeasures(pdf, opts, sx, sy);

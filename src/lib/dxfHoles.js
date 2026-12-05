@@ -306,12 +306,43 @@ export function holeParams(es) {
     // Сдвиг по контуру: мм или градусы (es.holeShiftUnit = "deg").
     shift: es.holeShiftUnit === "deg" ? 0 : n(es.holeShift), shiftDeg: es.holeShiftUnit === "deg" ? n(es.holeShift) : 0,
     corners: !!es.holeCorners, fromCenter: es.holeFrom === "center",
+    shape: holeShapeOf(es.holeShape),
     rows: (Array.isArray(es.holeRows) ? es.holeRows : []).map((r) => ({
       edgeOffset: n(r.edgeOffset), step: n(r.step), diameter: n(r.diameter) || n(es.diameter),
       side: "outer", count: cnt(r.mode, r.count), shift: r.shiftUnit === "deg" ? 0 : n(r.shift), shiftDeg: r.shiftUnit === "deg" ? n(r.shift) : 0, fromCenter: r.from === "center",
+      shape: holeShapeOf(r.shape || es.holeShape),
     })),
     edits: es.holeEdits || null,
   };
+}
+
+// Тип отверстия: круг (по умолчанию), квадрат (сторона = Ø) или шестигранник
+// (размер «под ключ» = Ø, вершины слева и справа). Стороны — по осям фигуры.
+export const HOLE_SHAPES = ["circle", "square", "hex"];
+export function holeShapeOf(v) { return HOLE_SHAPES.includes(v) ? v : "circle"; }
+// Радиус описанной окружности к половине размера: по нему отверстие ставится
+// (не задевает край, вырез и соседей).
+export function holeReach(shape) { return shape === "square" ? Math.SQRT2 : shape === "hex" ? 2 / Math.sqrt(3) : 1; }
+
+// Контур отверстия в координатах фигуры: квадрат/шестигранник — вершины,
+// круг — ломаная из n точек.
+export function holeOutline(h, n = 48, r = h.r) {
+  const shape = holeShapeOf(h.shape);
+  if (shape === "square") return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => ({ x: h.cx + x * r, y: h.cy + y * r }));
+  const R = shape === "hex" ? r * holeReach("hex") : r;
+  const k = shape === "hex" ? 6 : n;
+  return Array.from({ length: k }, (_, i) => {
+    const a = (2 * Math.PI * i) / k;
+    return { x: h.cx + R * Math.cos(a), y: h.cy + R * Math.sin(a) };
+  });
+}
+
+// Периметр и площадь отверстия (для сводок).
+export function holeMetrics(h) {
+  const r = Number(h.r) || 0, shape = holeShapeOf(h.shape);
+  if (shape === "square") return { len: 8 * r, area: 4 * r * r };
+  if (shape === "hex") return { len: 6 * r * holeReach("hex"), area: 2 * Math.sqrt(3) * r * r };
+  return { len: 2 * Math.PI * r, area: Math.PI * r * r };
 }
 
 // Ручные сдвиги отверстий действуют, пока параметры те же (иначе номера
@@ -328,10 +359,18 @@ export function baseHoles(data, params) {
 export function generateHoles(data, params) {
   if (!params) return [];
   // row — номер ряда (0 — основной): по нему фаска ряда.
-  const holes = generateRow(data, params).map((h) => ({ ...h, row: 0 }));
+  // Квадрат и шестигранник ставятся по описанной окружности, потом r — половина
+  // размера (сторона / «под ключ»).
+  const shaped = (p, row) => {
+    const shape = holeShapeOf(p.shape), k = holeReach(shape);
+    const list = generateRow(data, k === 1 ? p : { ...p, diameter: (Number(p.diameter) || 0) * k });
+    return list.map((h) => (k === 1 ? { ...h, row } : { ...h, r: h.r / k, shape, reach: h.r, row }));
+  };
+  const reach = (h) => h.reach || h.r;
+  const holes = shaped(params, 0);
   (params.rows || []).forEach((row, ri) => {
-    for (const h of generateRow(data, row)) {
-      if (!holes.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < o.r + h.r - 1e-6)) holes.push({ ...h, row: ri + 1 });
+    for (const h of shaped(row, ri + 1)) {
+      if (!holes.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < reach(o) + reach(h) - 1e-6)) holes.push(h);
     }
   });
   // Ручные сдвиги отдельных отверстий: { key, count, moves: { номер: { dx, dy } } }.

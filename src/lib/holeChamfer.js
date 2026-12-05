@@ -16,6 +16,8 @@ export function chamferSpecs(es) {
 // Фаска отверстия, если она реально получится (R > r, d > 0).
 export function holeChamfer(h, specs) {
   const s = specs && specs[h.row || 0];
+  // Фаска (зенковка) — только у круглого отверстия.
+  if (h && h.shape && h.shape !== "circle") return null;
   return s && s.R > h.r + 1e-9 && s.d > 0 ? s : null;
 }
 

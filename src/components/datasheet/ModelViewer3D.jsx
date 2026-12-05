@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState, useCallback } from "react";
 import { Ruler, StickyNote, Crosshair, CircleDot, Focus } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
-import { generateHoles, getContours, holeParams, roundedContourPoints } from "@/lib/dxfHoles";
+import { generateHoles, getContours, holeParams, holeOutline, holeShapeOf, roundedContourPoints } from "@/lib/dxfHoles";
 import { chamferSpecs, holeChamfer } from "@/lib/holeChamfer";
 import { figureRegions } from "@/lib/reverseContour";
 import { figureBounds } from "@/lib/placement";
@@ -3127,6 +3127,25 @@ export default function ModelViewer3D({
               : [[rs, bot], [rs, top - ds], [Rs, top]];
             maskGeo = new THREE.LatheGeometry([[0, bot], ...prof, [0, top]].map(([x, y]) => new THREE.Vector2(x, y)), 48);
             wallGeo = new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), 48);
+          } else if (holeShapeOf(h.shape) !== "circle") {
+            // Квадрат/шестигранник: призма по контуру отверстия (оси фигуры).
+            const outl = holeOutline(h).map((q) => toScene(q.x, q.y)).map((q) => ({ x: q.x - c.x, z: q.z - c.z }));
+            const prism = (closedEnds) => {
+              const pos = [], idx = [], n = outl.length;
+              for (const q of outl) pos.push(q.x, bot, q.z, q.x, top, q.z);
+              for (let k = 0; k < n; k++) {
+                const a = 2 * k, b = 2 * ((k + 1) % n);
+                idx.push(a, b, a + 1, b, b + 1, a + 1);
+              }
+              if (closedEnds) for (let k = 1; k < n - 1; k++) { idx.push(0, 2 * k, 2 * (k + 1)); idx.push(1, 2 * (k + 1) + 1, 2 * k + 1); }
+              const g = new THREE.BufferGeometry();
+              g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+              g.setIndex(idx);
+              g.computeVertexNormals();
+              return g;
+            };
+            maskGeo = prism(true);
+            wallGeo = prism(false);
           } else {
             maskGeo = new THREE.CylinderGeometry(rs, rs, hgt, 48);
             wallGeo = new THREE.CylinderGeometry(rs, rs, hgt, 48, 1, true);
@@ -3135,6 +3154,8 @@ export default function ModelViewer3D({
           mask.position.copy(parent.worldToLocal(new THREE.Vector3(c.x, (y0 + y1) / 2, c.z)));
           // Группа фигуры масштабирована — маска в мировых размерах.
           mask.scale.set(1 / parent.scale.x, 1 / parent.scale.y, 1 / parent.scale.z);
+          // и без поворота группы: призма квадрата/шестигранника уже в осях листа
+          mask.rotation.y = -parent.rotation.y;
           // внутри группы фигуры: порядок отрисовки сравнивается внутри группы,
           // маска должна попасть в трафарет раньше металла
           mask.renderOrder = -10;
@@ -3147,12 +3168,7 @@ export default function ModelViewer3D({
           // Кромка отверстия (и фаски) на поверхности — линия не тоньше пикселя:
           // мелкие отверстия видны и на общем виде листа.
           const edgeR = ch ? ch.R : h.r;
-          const ePts = [];
-          for (let k = 0; k < 48; k++) {
-            const a = (2 * Math.PI * k) / 48;
-            const q = toScene(h.cx + edgeR * Math.cos(a), h.cy + edgeR * Math.sin(a));
-            ePts.push(new THREE.Vector3(q.x, y1 + 0.001, q.z));
-          }
+          const ePts = holeOutline(h, 48, edgeR).map((q0) => { const q = toScene(q0.x, q0.y); return new THREE.Vector3(q.x, y1 + 0.001, q.z); });
           overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ePts), edgeMat));
         }
       }
@@ -3196,12 +3212,7 @@ export default function ModelViewer3D({
     // Отверстие — красный контур точно в размер (не пятно): окружность радиуса r
     // в координатах фигуры, через toScene (поворот и сдвиг фигуры).
     const holeRing = (h, toScene, y, color = 0xdc2626, faint = false) => {
-      const n = 48, pts = [];
-      for (let i = 0; i < n; i++) {
-        const a = (2 * Math.PI * i) / n;
-        const pos = toScene(h.cx + h.r * Math.cos(a), h.cy + h.r * Math.sin(a));
-        pts.push(new THREE.Vector3(pos.x, y, pos.z));
-      }
+      const pts = holeOutline(h, 48).map((q) => { const pos = toScene(q.x, q.y); return new THREE.Vector3(pos.x, y, pos.z); });
       return new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial(faint ? { color, transparent: true, opacity: 0.45 } : { color }));
     };
 
