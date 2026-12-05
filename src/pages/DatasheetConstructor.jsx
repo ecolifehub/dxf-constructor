@@ -769,6 +769,9 @@ export default function DatasheetConstructor() {
         return { ...f, color: from?.color || null, transform: c.transform };
       },
     });
+    // Всё удалено («Очистить всё») — лист остаётся с пустой заготовкой:
+    // рабочая плоскость, её размер и вид не пропадают.
+    if (!res.figures.length) res.figures = [makeFigure(EMPTY_DATA)];
     linkSyncRef.current = { figures: res.figures, objects: res.objects };
     if (res.figures !== figures) {
       setFigures(res.figures);
