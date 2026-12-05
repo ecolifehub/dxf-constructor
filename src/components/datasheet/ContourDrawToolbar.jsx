@@ -583,6 +583,7 @@ export default function ContourDrawToolbar({
   // помещается — поднимается, а если и так длинная — встаёт в две колонки.
   const [cols, setCols] = useState(1);
   const [fitY, setFitY] = useState(null);
+  const [fitX, setFitX] = useState(null);
   const natH = useRef(0);
   // Состав панели изменился — заново мерим в одну колонку.
   React.useEffect(() => { setCols(1); }, [toolGroups, showNames]);
@@ -599,13 +600,16 @@ export default function ContourDrawToolbar({
       if (cols === 2 && natH.current && natH.current <= ph - 16) { setCols(1); return; }
       const y = Math.max(0, Math.min(position.y, ph - 8 - h));
       setFitY(y === position.y ? null : y);
+      // Окно стало уже (или панель утащили за край) — панель не уходит за правый край.
+      const x = Math.max(0, Math.min(position.x, parent.clientWidth - box.offsetWidth - 4));
+      setFitX(x === position.x ? null : x);
     };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(box);
     ro.observe(parent);
     return () => ro.disconnect();
-  }, [compact, cols, position.y]);
+  }, [compact, cols, position.x, position.y]);
 
   // Панель перетаскивается за ручку сверху и не выходит за пределы рабочей области.
   const startDrag = (e) => {
@@ -956,7 +960,7 @@ export default function ContourDrawToolbar({
     <div
       ref={boxRef}
       data-draw-toolbar=""
-      style={compact ? { left: position.x, top: position.y, maxHeight: `calc(100% - ${position.y + 8}px)` } : { left: position.x, top: fitY ?? position.y }}
+      style={compact ? { left: position.x, top: position.y, maxHeight: `calc(100% - ${position.y + 8}px)` } : { left: fitX ?? position.x, top: fitY ?? position.y }}
       className={`absolute z-30 flex flex-col items-center gap-1.5 bg-white border border-zinc-300 rounded-lg shadow-lg ${compact ? "overflow-y-auto overscroll-contain p-1.5" : "p-2"} ${showNames ? (cols === 2 ? "w-[290px]" : "w-[150px]") : ""}`}
     >
       <div
