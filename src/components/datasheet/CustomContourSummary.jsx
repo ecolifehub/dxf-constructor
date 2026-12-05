@@ -15,7 +15,7 @@ export default function CustomContourSummary({ data, onChange }) {
     <div className="rounded-md border border-border bg-muted p-3 text-xs space-y-1">
       <div className="font-medium">{size}</div>
       <div className="text-muted-foreground">{tr("Областей материала:")} {polygons.length} {tr("· Вырезов:")} {polygons.reduce((n, p) => n + (p.holes || []).length, 0)}</div>
-      <p className="text-muted-foreground">{tr("Контур зафиксирован при создании или импорте. Отверстия и разрезы настраиваются справа; экспортируются все фигуры, а в режиме «DXF выбранной» — только выбранная.")}</p>
+      <p className="text-muted-foreground">{tr("Контур зафиксирован при создании или импорте. Отверстия и разрезы настраиваются справа; экспортируются все фигуры, а с галочкой «Только выделенное» — только выделенные.")}</p>
     </div>
   </div>;
 }

@@ -75,7 +75,7 @@ const SIDE_LABELS = {
   top: tr("Сверху"), bottom: tr("Снизу"),
 };
 
-export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0 }) {
+export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null }) {
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
   const set = useCallback((patch) => onChange?.(patch), [onChange]);
 
@@ -691,7 +691,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       ? { cutLines: segments, gap: splitGap, selectedIndices: selectedPieces, pieceTransforms, hiddenPieces: es.hiddenPieces || [], useLayout: useLayoutForExport, copies: pieceTransforms.slice(piecesPreview.length).filter((t) => t && t.copyOf != null), jointOpts: { enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkip }, optimizeOpts: es.optimizeHoles ? { enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset, holeDiameter: Number(diameter) || 0 } : null }
       : null;
   }, [split, splittable, cutLines, gap, selectedPieces, segments, pieceTransforms, useLayoutForExport, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, diameter]);
-  const handleExport = (format = "dxf") => onExport(exportHoles, exportSplitOpts, format);
+  const handleExport = (format = "dxf", onlySelected = false) => onExport(exportHoles, exportSplitOpts, format, onlySelected);
 
   useEffect(() => {
     onExportReady?.(exportHoles, exportSplitOpts);
@@ -1008,7 +1008,8 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         pltPens={es.pltPens}
         onPltPensChange={(v) => set({ pltPens: v })}
         disabled={split && splittable && cutLines.length > 0 && selectedPieces.length === 0}
-        onExport={({ scope, formats }) => (scope === "book" ? onExportBook?.(formats) : handleExport(formats))}
+        selection={selection}
+        onExport={({ scope, formats, onlySelected }) => (scope === "book" ? onExportBook?.(formats) : handleExport(formats, onlySelected))}
         collect={({ scope, formats }) => collectFiles(async () => (scope === "book" ? onExportBook?.(formats) : handleExport(formats)))}
         modelName={data.model}
       />

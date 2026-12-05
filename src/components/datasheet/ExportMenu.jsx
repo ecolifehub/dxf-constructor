@@ -18,7 +18,9 @@ const validChoice = (v) => v && typeof v === "object" && (v.scope === "sheet" ||
 // Меню экспорта: что выгружать (лист или вся книга) и в каких форматах.
 // formats — форматы, доступные для листа; выбор запоминается в браузере.
 // inline — без всплывающего окна: галочки и «Скачать» прямо на месте (телефон).
-export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheets = 0, pltPens, onPltPensChange, disabled, onExport, inline = false, collect, modelName = "" }) {
+// selection — { count, total }: выделено фигур/объектов из всех на листе;
+// если выделена часть — предлагается выгрузить только выделенное.
+export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheets = 0, pltPens, onPltPensChange, disabled, onExport, inline = false, collect, modelName = "", selection = null }) {
   const [open, setOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
   const [choice, setChoice] = useStoredState("dxf.exportChoice", DEFAULT_CHOICE, validChoice);
@@ -26,10 +28,19 @@ export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheet
   const allowed = (f) => formats.includes(f) && (scope === "sheet" ? !BOOK_ONLY.includes(f) : BOOK_FORMATS.includes(f));
   const picked = formats.filter((f) => allowed(f) && choice[f]);
   const toggle = (f, on) => setChoice((c) => ({ ...c, [f]: on }));
+  // По умолчанию галочка стоит, если выделение сделано явно (несколько фигур
+  // или объекты рисунка); одна активная фигура — выгружается весь лист.
+  const [selOverride, setSelOverride] = useState(null);
+  const onlySel = selOverride ?? !!selection?.explicit;
+  const setOnlySel = setSelOverride;
+  const selKey = selection ? `${selection.count}/${selection.total}/${selection.explicit ? 1 : 0}` : "";
+  React.useEffect(() => { setSelOverride(null); }, [selKey]);
+  const canSel = scope === "sheet" && selection && selection.count > 0 && selection.count < selection.total;
+  const onlySelected = !!(canSel && onlySel);
   const run = () => {
     if (!picked.length) return;
     setOpen(false);
-    onExport?.({ scope, formats: Object.fromEntries(picked.map((f) => [f, true])) });
+    onExport?.({ scope, onlySelected, formats: Object.fromEntries(picked.map((f) => [f, true])) });
   };
   const seg = (value, label) => (
     <button
@@ -48,6 +59,12 @@ export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheet
             {seg("sheet", tr("Текущий лист"))}
             {seg("book", tr("Вся книга ({0})", bookSheets))}
           </div>
+        )}
+        {canSel && (
+          <label className="flex cursor-pointer items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-2 py-1.5 text-sm text-blue-800">
+            <Checkbox checked={onlySel} onCheckedChange={(v) => setOnlySel(v === true)} aria-label={tr("Только выделенное")} />
+            {tr("Только выделенное ({0} из {1})", selection.count, selection.total)}
+          </label>
         )}
         <div className="grid grid-cols-2 gap-x-3 gap-y-2">
           {formats.map((f) => {
@@ -85,7 +102,7 @@ export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheet
         <p className="text-[11px] leading-snug text-muted-foreground">
           {scope === "book"
             ? tr("PDF — страница на каждый лист книги. Excel — сводка и отдельный лист на каждый лист книги. Файл книги — вся книга для «Импорта» на другом сайте.")
-            : tr("Каждый формат скачивается отдельным файлом.")}
+            : onlySelected ? tr("Выгружается только выделенное. Каждый формат — отдельным файлом.") : tr("Каждый формат скачивается отдельным файлом.")}
         </p>
         <Button className="w-full gap-1.5" onClick={run} disabled={!picked.length}>
           <Download className="h-4 w-4" />

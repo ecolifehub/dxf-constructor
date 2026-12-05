@@ -42,8 +42,6 @@ export default function MobileTabBar({ activeTab, onTabChange, viewMode, setView
         <DropdownMenuContent align="end" side="top">
           <DropdownMenuItem onClick={() => setViewMode("model")} className="gap-2"><Eye className="w-4 h-4" /> {tr("3D модель")}</DropdownMenuItem>
           <DropdownMenuItem onClick={() => setViewMode("all")} className="gap-2"><EyeOff className="w-4 h-4" /> {tr("Все DXF")}</DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setViewMode("active")} className="gap-2"><EyeOff className="w-4 h-4" /> {tr("DXF выбранной")}</DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setViewMode("pieces")} className="gap-2"><EyeOff className="w-4 h-4" /> {tr("Только детали")}</DropdownMenuItem>
           <DropdownMenuItem onClick={() => setViewMode("draw")} className="gap-2"><Pencil className="w-4 h-4" /> {tr("Рисование")}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

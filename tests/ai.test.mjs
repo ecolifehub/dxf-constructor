@@ -67,6 +67,11 @@ test('naməlum və yanlış əməliyyatlar rədd edilir', () => {
   assert.equal(rejected, 10);
 });
 
+test('köhnə baxış rejimləri (active, pieces) «all» olur', () => {
+  const { actions } = validateActions([{ type: 'set_view', mode: 'active' }, { type: 'set_view', mode: 'pieces' }, { type: 'set_view', mode: 'draw' }]);
+  assert.deepEqual(actions.map((a) => a.mode), ['all', 'all', 'draw']);
+});
+
 test('məlumatdakı naməlum sahələr atılır', () => {
   const { actions } = validateActions([{ type: 'add_figure', data: { ...rect, id: 'x', evil: true } }]);
   assert.equal(actions[0].data.id, undefined);
