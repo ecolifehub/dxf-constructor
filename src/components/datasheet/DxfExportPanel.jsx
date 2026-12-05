@@ -4,8 +4,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { symmetryRays } from "@/lib/symSplit";
+import { createPortal } from "react-dom";
 import { notify } from "@/lib/dialogs";
-import { Trash2, Scissors, Undo2, Redo2, Copy, Group, Ungroup } from "lucide-react";
+import { Wrench, Trash2, Scissors, Undo2, Redo2, Copy, Group, Ungroup } from "lucide-react";
 import HoleSettings from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
 import { collectFiles } from "@/lib/fileOut";
@@ -77,7 +78,7 @@ const SIDE_LABELS = {
   top: tr("Сверху"), bottom: tr("Снизу"),
 };
 
-export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null }) {
+export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null }) {
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
   const set = useCallback((patch) => onChange?.(patch), [onChange]);
 
@@ -1024,6 +1025,10 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         </div>
       )}
 
+      {/* Отверстия, деление и шип-паз живут в панели «Инструменты» (портал):
+          правая часть — для шаблонов и книг. Состояние панели остаётся здесь. */}
+      {toolsSlot ? createPortal(
+        <div className="space-y-2 text-sm">
       {split && splittable && cutLines.length > 0 && piecesPreview.length > 0 && (
         <div className="flex items-center gap-2">
           <Checkbox
@@ -1459,6 +1464,13 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           </>
         )}
       </div>
+        </div>,
+        toolsSlot,
+      ) : onOpenTools ? (
+        <button type="button" onClick={onOpenTools} className="flex w-full items-center gap-1.5 rounded-md border border-dashed border-zinc-300 px-2.5 py-1.5 text-left text-xs text-zinc-600 hover:bg-zinc-50">
+          <Wrench className="h-3.5 w-3.5 shrink-0" /> {tr("Отверстия, деление и шип-паз — в «Инструменты»")}
+        </button>
+      ) : null}
 
     </div>
   );

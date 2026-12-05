@@ -797,6 +797,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Отверстия, деление, шип-паз, инструменты станка и порядок резки": "Deşiklər, bölmə, şip-paz, dəzgah alətləri və kəsim ardıcıllığı",
+  "Отверстия, деление и шип-паз — в «Инструменты»": "Deşiklər, bölmə və şip-paz — «Инструменты»-da",
   "Фигуры": "Fiqurlar",
   "Фигуры: прямоугольник, окружность, эллипс, многоугольник, дуга, скругление": "Fiqurlar: düzbucaqlı, dairə, ellips, çoxbucaqlı, qövs, yumrulama",
   "по осям симметрии на {0} части": "simmetriya oxları üzrə {0} hissəyə",

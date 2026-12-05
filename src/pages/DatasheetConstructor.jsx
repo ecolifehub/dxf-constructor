@@ -1533,6 +1533,8 @@ export default function DatasheetConstructor() {
       return { ...f, data: { ...f.data, cut_tools: Object.keys(cut).length ? cut : undefined } };
     }));
   };
+  // Узел внутри «Инструментов», куда DxfExportPanel выводит отверстия / деление / шип-паз.
+  const [toolsSlot, setToolsSlot] = useState(null);
   const cutPanel = cutPanelOpen && !drawMode ? (
     <CutToolsPanel
       selected={figures.filter((f) => selectedFigureIdList.includes(f.id))}
@@ -1542,6 +1544,7 @@ export default function DatasheetConstructor() {
       layers={toolLayers} onLayers={setToolLayers}
       onBridges={(bridges) => setFigures((prev) => prev.map((f) => (selectedFigureIdList.includes(f.id) ? { ...f, exportState: { ...(f.exportState || DEFAULT_EXPORT_STATE), bridges: { ...(f.exportState?.bridges || {}), ...bridges } } } : f)))}
       onClose={() => setCutPanelOpen(false)}
+      onSlot={setToolsSlot}
     />
   ) : null;
 
@@ -3782,6 +3785,8 @@ export default function DatasheetConstructor() {
                 onDetachPieces={detachPieces}
                 onGroup={canGroup ? groupSelected : null}
                 onUngroup={canUngroup ? ungroupSelected : null}
+                toolsSlot={cutPanelOpen && !drawMode ? toolsSlot : null}
+                onOpenTools={() => { setNestOpen(false); setCutPanelOpen(true); }}
                 interactionMode={interactionMode}
                 onInteractionModeChange={setInteractionMode}
                 copyCount={copyCount}
@@ -3919,7 +3924,7 @@ export default function DatasheetConstructor() {
             </DropdownMenuContent>
           </DropdownMenu>
           {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); if (nestOpen) setNestOpen(false); else openNest(); }} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
-          {!drawMode && <Button variant={cutPanelOpen ? "default" : "outline"} className="gap-1.5" onClick={() => { setNestOpen(false); setCutPanelOpen((v) => !v); }} title={tr("Инструменты станка для контуров и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
+          {!drawMode && <Button variant={cutPanelOpen ? "default" : "outline"} className="gap-1.5" onClick={() => { setNestOpen(false); setCutPanelOpen((v) => !v); }} title={tr("Отверстия, деление, шип-паз, инструменты станка и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
           {!drawMode && <Button variant="outline" className="gap-1.5" disabled={!figures[activeIndex]} onClick={() => setBendOpen(true)} title={tr("Гибка (3D): линии гиба и согнутая деталь")}><FoldVertical className="w-4 h-4" />{tr("Гибка")}</Button>}
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
           {!drawMode && (
@@ -4340,6 +4345,8 @@ export default function DatasheetConstructor() {
                 onDetachPieces={detachPieces}
                 onGroup={canGroup ? groupSelected : null}
                 onUngroup={canUngroup ? ungroupSelected : null}
+                toolsSlot={cutPanelOpen && !drawMode ? toolsSlot : null}
+                onOpenTools={() => { setNestOpen(false); setCutPanelOpen(true); }}
               interactionMode={interactionMode}
               onInteractionModeChange={setInteractionMode}
               copyCount={copyCount}
