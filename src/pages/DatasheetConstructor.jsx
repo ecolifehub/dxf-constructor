@@ -102,7 +102,8 @@ import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/l
 import { packRibs } from "@/lib/ribForm";
 import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
-import { getPreviewData } from "@/lib/dxfHoles";
+import { getPreviewData, holeOutline, holeShapeOf } from "@/lib/dxfHoles";
+import { circleContour as holeCircleContour } from "@/lib/contourArcs";
 import { defaultThickness, figureThickness, rememberThickness } from "@/lib/thickness";
 
 const DEFAULT_DATA = {
@@ -2759,7 +2760,22 @@ export default function DatasheetConstructor() {
         });
       }
       if (rebuild) {
-        const objects = figuresToObjects(figures);
+        // Отверстия фигур переходят в рисунок отдельными объектами (круг —
+        // окружностью, квадрат/шестигранник — контуром): их можно выделять,
+        // двигать и поворачивать, как любой объект.
+        const holeObjs = figures.flatMap((f) => {
+          const es = f.exportState || {};
+          if (es.split && (es.cutLines || []).length) return [];
+          let hs = [];
+          try { hs = computeFigureExport(f.data, es).holes || []; } catch { hs = []; }
+          const t = f.transform || {};
+          const a = ((Number(t.angle) || 0) * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
+          const tp = (p) => ({ ...p, x: p.x * c - p.y * sn + (Number(t.offsetX) || 0), y: p.x * sn + p.y * c + (Number(t.offsetY) || 0) });
+          return hs.filter((h) => h.r > 0).map((h) => makeDrawObject(
+            (holeShapeOf(h.shape) === "circle" ? holeCircleContour(h.cx, h.cy, h.r) : holeOutline(h)).map(tp),
+            { closed: true, color: f.color || null }));
+        });
+        const objects = [...figuresToObjects(figures), ...holeObjs];
         drawSourceRef.current = { figures, objects };
         setDrawObjects(objects);
         setMeasurements([]);
