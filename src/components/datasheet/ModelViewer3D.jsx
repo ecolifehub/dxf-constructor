@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState, useCallback } from "react";
 import { Ruler, StickyNote, Crosshair, CircleDot, Focus } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
-import { generateHoles, getContours, holeParams, holeOutline, holeShapeOf, holeHandlePos, roundedContourPoints } from "@/lib/dxfHoles";
+import { generateHoles, getContours, holeGuides, holeParams, holeOutline, holeShapeOf, holeHandlePos, roundedContourPoints } from "@/lib/dxfHoles";
 import { chamferSpecs, holeChamfer } from "@/lib/holeChamfer";
 import { figureRegions } from "@/lib/reverseContour";
 import { figureBounds } from "@/lib/placement";
@@ -3114,6 +3114,19 @@ export default function ModelViewer3D({
         const wallMatCh = new THREE.MeshBasicMaterial({ color: base, side: THREE.FrontSide });
         const toScene = makeMmToScene(fig, layoutOffsets[fi]);
         const chSpecs = chamferSpecs(es);
+        // Линия ряда — пунктир (галочка «Показывать линию ряда»).
+        if (es.holeGuide !== false) {
+          const cs = stateRef.current.commonScale || 1;
+          const fb = getMmBounds(fig.data);
+          const dash = Math.min(40, Math.max(1.5, Math.max(fb.maxX - fb.minX, fb.maxY - fb.minY) / 120)) * cs;
+          for (const g of holeGuides(fig.data, holeParams(es))) {
+            const pts = g.pts.map((q) => { const pos = toScene(q.x, q.y); return new THREE.Vector3(pos.x, topY + 0.55, pos.z); });
+            const line = new (g.closed ? THREE.LineLoop : THREE.Line)(new THREE.BufferGeometry().setFromPoints(pts),
+              new THREE.LineDashedMaterial({ color, dashSize: dash, gapSize: dash * 0.7, transparent: true, opacity: 0.7 }));
+            line.computeLineDistances();
+            overlayGroup.add(line);
+          }
+        }
         for (const h of holes) {
           const c = toScene(h.cx, h.cy), rs = h.r * commonScale;
           if (!(rs > 0)) continue;

@@ -126,6 +126,10 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
             <Checkbox id={`${idPrefix}-corners`} checked={!!es.holeCorners} onCheckedChange={(v) => set({ holeCorners: v === true })} />
             <Label htmlFor={`${idPrefix}-corners`} className="cursor-pointer text-xs">{tr("В углах (симметрично)")}</Label>
           </div>
+          <div className="flex items-center gap-2" title={tr("Пунктиром показать линию, на которой сидят отверстия (у каждого ряда)")}>
+            <Checkbox id={`${idPrefix}-guide`} checked={es.holeGuide !== false} onCheckedChange={(v) => set({ holeGuide: v === true })} />
+            <Label htmlFor={`${idPrefix}-guide`} className="cursor-pointer text-xs">{tr("Показывать линию ряда (пунктир)")}</Label>
+          </div>
           <div className="grid grid-cols-3 gap-2">
             {es.holeFrom === "center"
               ? <Field small={small} label={tr("От центра, мм")} title={tr("От центра фигуры до ближайшего ряда отверстий (только внешний контур)")} value={es.edgeOffset} onChange={(v) => set({ edgeOffset: v })} />

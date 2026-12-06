@@ -1,6 +1,6 @@
 // Геометрия контуров и генерация отверстий для DXF-экспорта.
 import { buildSnakePath, computeTruncationAngle, ellipsePolygon, ovoidPolygon } from "./construction";
-import { customContourHoles } from '@/lib/customContourHoles';
+import { customContourHoles, offsetRing } from '@/lib/customContourHoles';
 import { detectCircle, tessellateContour } from '@/lib/contourArcs';
 
 const num = (v) => Number(v) || 0;
@@ -495,6 +495,95 @@ function figureCenter(data) {
   if (!pts.length) return null;
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+}
+
+// Линии, на которых сидят ряды отверстий (основной + доп. ряды): контур,
+// смещённый внутрь на отступ (или окружность «от центра»). Для показа пунктиром.
+// → [{ pts: [{x,y}], closed }]
+export function holeGuides(data, params) {
+  if (!params) return [];
+  const out = [];
+  [params, ...(params.rows || [])].forEach((p) => { try { out.push(...rowGuides(data, p)); } catch { /* пропуск */ } });
+  return out.filter((g) => g.pts.length > 1);
+}
+
+function circlePts(cx, cy, r, a0 = 0, a1 = 2 * Math.PI) {
+  const n = Math.max(24, Math.min(360, Math.ceil(Math.abs(a1 - a0) * 40)));
+  return Array.from({ length: n + 1 }, (_, i) => { const a = a0 + ((a1 - a0) * i) / n; return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) }; });
+}
+
+function rowGuides(data, params) {
+  const want = (role) => !params.side || params.side === "both" || params.side === role;
+  const off0 = Number(params.edgeOffset) || 0;
+  const type = data.construction_type || "linear";
+  const w = num(data.width_mm);
+  if (!(off0 > 0) && !params.fromCenter) return [];
+  if (type === "linear") {
+    if (params.fromCenter) return [];
+    const L = num(data.length_mm), y = w / 2 - off0, g = [];
+    if (y > 0 && want("outer")) g.push({ pts: [{ x: -L / 2, y }, { x: L / 2, y }], closed: false });
+    if (y > 0 && want("inner")) g.push({ pts: [{ x: -L / 2, y: -y }, { x: L / 2, y: -y }], closed: false });
+    return g;
+  }
+  if (type === "snake" || type === "zigzag" || type === "double_sided") {
+    if (params.fromCenter) return [];
+    const c = getContours(data).find((cc) => cc.centerline);
+    const o = w / 2 - off0, g = [];
+    if (c && o > 0) {
+      if (want("outer")) g.push({ pts: offsetPath(c.centerline, o), closed: false });
+      if (want("inner")) g.push({ pts: offsetPath(c.centerline, -o), closed: false });
+    }
+    return g;
+  }
+  if ((type === "circle" || type === "ring") && !params.corners) {
+    const R = num(data.ring_radius_mm), Ri = w > 0 && w < R ? R - w : 0;
+    if (params.fromCenter) return off0 > 0 && want("outer") ? [{ pts: circlePts(0, 0, off0), closed: true }] : [];
+    if (data.circle_truncated) {
+      const th = computeTruncationAngle(data), g = [];
+      if (!(th > 0.001 && th < 2 * Math.PI - 0.001)) return [];
+      const rOut = R - off0, rIn = Math.max(R - w, 0.01) + off0;
+      if (rOut > 0 && want("outer")) g.push({ pts: circlePts(0, 0, rOut, th / 2, 2 * Math.PI - th / 2), closed: false });
+      if (w > 0 && rIn < rOut && want("inner")) g.push({ pts: circlePts(0, 0, rIn, th / 2, 2 * Math.PI - th / 2), closed: false });
+      return g;
+    }
+    const g = [];
+    if (R - off0 > 0 && want("outer")) g.push({ pts: circlePts(0, 0, R - off0), closed: true });
+    if (Ri > 0 && Ri + off0 < R - off0 && want("inner")) g.push({ pts: circlePts(0, 0, Ri + off0), closed: true });
+    return g;
+  }
+  // Многоугольники и произвольный контур: кольца, смещённые внутрь материала.
+  const all = getContours(data);
+  const filled = all.some((c) => c.filled);
+  const rings = [];
+  for (const c of all) {
+    if (c.closed === false) continue;
+    const role = c.role === "inner" ? "inner" : "outer";
+    if (role === "inner" && filled) continue;
+    let pts;
+    if (c.kind === "circle") pts = circlePts(c.cx, c.cy, c.r).slice(0, -1);
+    else if (c.kind === "polyline" && c.points?.length > 2) pts = (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points.map((q) => ({ x: q.x, y: q.y }));
+    else continue;
+    let a = 0;
+    for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a += p.x * q.y - q.x * p.y; }
+    // Материал слева: внешний — против часовой, вырез — по часовой.
+    if ((a > 0) !== (role === "outer")) pts = pts.slice().reverse();
+    rings.push({ pts, role });
+  }
+  let off = off0;
+  if (params.fromCenter) {
+    const c = figureCenter(data);
+    if (!c) return [];
+    let dmin = Infinity;
+    for (const r of rings) if (r.role === "outer") for (let i = 0; i < r.pts.length; i++) {
+      const p = r.pts[i], q = r.pts[(i + 1) % r.pts.length], dx = q.x - p.x, dy = q.y - p.y, L2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((c.x - p.x) * dx + (c.y - p.y) * dy) / L2));
+      dmin = Math.min(dmin, Math.hypot(p.x + dx * t - c.x, p.y + dy * t - c.y));
+    }
+    off = dmin - off0;
+    if (!(off > 0)) return [];
+    return rings.filter((r) => r.role === "outer").map((r) => ({ pts: offsetRing(r.pts, off), closed: true }));
+  }
+  return rings.filter((r) => want(r.role)).map((r) => ({ pts: offsetRing(r.pts, off), closed: true }));
 }
 
 // Один ряд отверстий.

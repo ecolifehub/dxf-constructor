@@ -797,6 +797,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Пунктиром показать линию, на которой сидят отверстия (у каждого ряда)": "Deşiklərin oturduğu xətti punktirlə göstər (hər sıra üçün)",
+  "Показывать линию ряда (пунктир)": "Sıranın xəttini göstər (punktir)",
   "Фигура по размерам": "Ölçülərlə fiqur",
   "Фигура по размерам: те же, что в «+ Фигура»": "Ölçülərlə fiqur: «+ Фигура»dakı kimi",
   "{0}. Пусто — как у отверстий вдоль контура.": "{0}. Boş — kontur boyu deşiklər kimi.",
