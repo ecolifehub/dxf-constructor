@@ -402,8 +402,7 @@ export default function ModelViewer3D({
   onAddMeasurement = () => {},
   selectedMeasureId = null,
   onSelectMeasure = null,
-  selectedDimKey = null,
-  onSelectDim = null,
+  onHideDim = null,
   hiddenDims = [],
   drawShapeOptions = { from: "corner", sides: 6 },
   // «2D модель»: фигура протяжкой сразу становится новой фигурой листа.
@@ -607,8 +606,6 @@ export default function ModelViewer3D({
   stateRef.current.onPaintAt = onPaintAt;
   stateRef.current.onAddMeasurement = onAddMeasurement;
   stateRef.current.onSelectMeasure = onSelectMeasure;
-  stateRef.current.onSelectDim = onSelectDim;
-  stateRef.current.selectedDimKey = selectedDimKey;
   stateRef.current.measurements = measurements;
   stateRef.current.selectedMeasureId = selectedMeasureId;
   stateRef.current.drawShapeOptions = drawShapeOptions;
@@ -1621,9 +1618,6 @@ export default function ModelViewer3D({
           if (measureHit) { stateRef.current.onSelectMeasure?.(measureHit); return; }
         }
         if (measureHit || stateRef.current.selectedMeasureId) stateRef.current.onSelectMeasure?.(measureHit);
-        // Надпись «Размеров»: щелчок выделяет (Delete — убрать), мимо — снимает.
-        const dimHit = hitKey && !hitKey.startsWith("m:") ? hitKey : null;
-        if (dimHit || stateRef.current.selectedDimKey) stateRef.current.onSelectDim?.(dimHit);
         if (hitLabel) {
           const key = hitLabel.userData.labelKey;
           stateRef.current.draggingLabel = {
@@ -3833,8 +3827,7 @@ export default function ModelViewer3D({
         for (const l of dimensionLabels(drawObjects, dimOffsetMm)) {
           if (hiddenDims.includes(l.key)) continue;
           // Углы — мельче и другим цветом, чтобы отличались от длин.
-          const style = l.key === selectedDimKey ? { height: l.angle ? h * 0.7 : h * 0.85, color: "#c2410c", border: "#f97316" }
-            : l.angle ? { height: h * 0.7, color: "#7c3aed", border: "#ddd6fe" } : { height: h * 0.85, color: "#334155", border: "#cbd5e1" };
+          const style = l.angle ? { height: h * 0.7, color: "#7c3aed", border: "#ddd6fe" } : { height: h * 0.85, color: "#334155", border: "#cbd5e1" };
           addLabel(l.key, l, l.text, style, topY + 0.8);
         }
       }
@@ -3911,7 +3904,7 @@ export default function ModelViewer3D({
     stateRef.current.lastBox = overallBox.clone();
     if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox, !!stateRef.current.userView);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, selectedDimKey, JSON.stringify(hiddenDims), showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
@@ -4008,6 +4001,12 @@ export default function ModelViewer3D({
             inputMode="decimal"
             className="w-24 rounded-md border-2 border-blue-600 bg-white px-2 py-1 text-center font-mono text-sm shadow-lg focus:outline-none"
           />
+          {onHideDim && !String(labelEdit.key || "").startsWith("m:") && (
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onHideDim(labelEdit.key); setLabelEdit(null); }}
+              className="mt-1 whitespace-nowrap rounded border border-zinc-300 bg-white px-2 py-0.5 text-[11px] text-zinc-700 shadow hover:border-red-400 hover:text-red-600">
+              ✕ {tr("Убрать размер")}
+            </button>
+          )}
           {labelEdit.error && <span className="mt-1 whitespace-nowrap rounded bg-red-600 px-2 py-0.5 text-[11px] text-white">{labelEdit.error}</span>}
         </form>
       )}

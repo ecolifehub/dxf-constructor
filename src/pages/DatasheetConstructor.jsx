@@ -507,8 +507,7 @@ export default function DatasheetConstructor() {
   const measurementsRef = useRef([]);
   measurementsRef.current = measurements;
   const [selMeasureId, setSelMeasureId] = useState(null);
-  // «Размеры»: выделенная надпись (Delete — убрать) и убранные надписи.
-  const [selDimKey, setSelDimKey] = useState(null);
+  // «Размеры»: убранные надписи (повторное включение возвращает все).
   const [hiddenDims, setHiddenDims] = useState([]);
   const lastEditAtRef = useRef(0);
   const [showDims, setShowDims] = useState(false);
@@ -3381,21 +3380,6 @@ export default function DatasheetConstructor() {
     setSelMeasureId(null);
   }, [setMeasuresUndoable]);
 
-  // Выделенная надпись «Размеров» убирается клавишей Delete (до удаления объектов).
-  useEffect(() => {
-    if (!selDimKey) return;
-    const handler = (e) => {
-      if (e.key !== "Delete" && e.key !== "Backspace") return;
-      const tag = (e.target?.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      setHiddenDims((h) => (h.includes(selDimKey) ? h : [...h, selDimKey]));
-      setSelDimKey(null);
-    };
-    window.addEventListener("keydown", handler, true);
-    return () => window.removeEventListener("keydown", handler, true);
-  }, [selDimKey]);
   // «Размеры» в «2D модель» считаются по контурам фигур — нужен слой правки
   // контуров (пока не рисуется новая фигура протяжкой).
   useEffect(() => {
@@ -3823,7 +3807,7 @@ export default function DatasheetConstructor() {
                 onMove={mobile ? setMobileToolbarPos : setToolbarPos}
                 compact={mobile}
                 showDims={showDims}
-                onToggleDims={() => { if (!showDims) setHiddenDims([]); setSelDimKey(null); setShowDims((v) => !v); }}
+                onToggleDims={() => { if (!showDims) setHiddenDims([]); setShowDims((v) => !v); }}
               />
               {splitPanelOpen && (
                 <DrawSplitPanel
@@ -3958,8 +3942,7 @@ export default function DatasheetConstructor() {
               onAddMeasurement={addMeasurement}
               selectedMeasureId={selMeasureId}
               onSelectMeasure={setSelMeasureId}
-              selectedDimKey={selDimKey}
-              onSelectDim={setSelDimKey}
+              onHideDim={(k) => setHiddenDims((h) => (h.includes(k) ? h : [...h, k]))}
               hiddenDims={hiddenDims}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
@@ -4587,8 +4570,7 @@ export default function DatasheetConstructor() {
               onAddMeasurement={addMeasurement}
               selectedMeasureId={selMeasureId}
               onSelectMeasure={setSelMeasureId}
-              selectedDimKey={selDimKey}
-              onSelectDim={setSelDimKey}
+              onHideDim={(k) => setHiddenDims((h) => (h.includes(k) ? h : [...h, k]))}
               hiddenDims={hiddenDims}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
