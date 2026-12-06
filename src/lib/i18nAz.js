@@ -797,6 +797,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Размеры: длины рёбер, углы, радиусы, диаметр. Надпись перетаскивается; щелчок — выделить, Delete — убрать; повторное нажатие — скрыть все": "Ölçülər: tillərin uzunluğu, bucaqlar, radiuslar, diametr. Yazı dartılır; klik — seçmək, Delete — silmək; təkrar basmaq — hamısını gizlətmək",
   "Пунктиром показать линию, на которой сидят отверстия (у каждого ряда)": "Deşiklərin oturduğu xətti punktirlə göstər (hər sıra üçün)",
   "Показывать линию ряда (пунктир)": "Sıranın xəttini göstər (punktir)",
   "Фигура по размерам": "Ölçülərlə fiqur",

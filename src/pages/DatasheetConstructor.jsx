@@ -507,6 +507,9 @@ export default function DatasheetConstructor() {
   const measurementsRef = useRef([]);
   measurementsRef.current = measurements;
   const [selMeasureId, setSelMeasureId] = useState(null);
+  // «Размеры»: выделенная надпись (Delete — убрать) и убранные надписи.
+  const [selDimKey, setSelDimKey] = useState(null);
+  const [hiddenDims, setHiddenDims] = useState([]);
   const lastEditAtRef = useRef(0);
   const [showDims, setShowDims] = useState(false);
   // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
@@ -2371,7 +2374,7 @@ export default function DatasheetConstructor() {
   // (координаты плана). Для одной фигуры — в её собственные координаты.
   const pdfMeasureOpts = useCallback((fig = null) => {
     let list = measurements.map((m) => ({ p1: m.p1, p2: m.p2 }));
-    let labels = showDims && (drawMode || linked) ? dimensionLabels(drawObjects, 3) : [];
+    let labels = showDims && (drawMode || linked) ? dimensionLabels(drawObjects, 3).filter((l) => !hiddenDims.includes(l.key)) : [];
     if (fig) {
       const t = fig.transform || {};
       const a = (-(Number(t.angle) || 0) * Math.PI) / 180;
@@ -2384,7 +2387,7 @@ export default function DatasheetConstructor() {
       labels = labels.map((l) => ({ ...l, ...inv(l) }));
     }
     return { measurements: list, dimLabels: labels };
-  }, [measurements, showDims, drawMode, linked, drawObjects]);
+  }, [measurements, showDims, drawMode, linked, drawObjects, hiddenDims]);
 
   const handleConfirmExport = async (holes, splitOpts, format = "dxf", onlySelected = false) => {
     try {
@@ -3378,6 +3381,27 @@ export default function DatasheetConstructor() {
     setSelMeasureId(null);
   }, [setMeasuresUndoable]);
 
+  // Выделенная надпись «Размеров» убирается клавишей Delete (до удаления объектов).
+  useEffect(() => {
+    if (!selDimKey) return;
+    const handler = (e) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setHiddenDims((h) => (h.includes(selDimKey) ? h : [...h, selDimKey]));
+      setSelDimKey(null);
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
+  }, [selDimKey]);
+  // «Размеры» в «2D модель» считаются по контурам фигур — нужен слой правки
+  // контуров (пока не рисуется новая фигура протяжкой).
+  useEffect(() => {
+    if (showDims && dxfDrawOn && !linked && !dxfDrawTool) enterLink();
+  }, [showDims, dxfDrawOn, linked, dxfDrawTool]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Выбранный размер удаляется клавишей Delete (раньше удаления объектов).
   useEffect(() => {
     if (!selMeasureId) return;
@@ -3799,7 +3823,7 @@ export default function DatasheetConstructor() {
                 onMove={mobile ? setMobileToolbarPos : setToolbarPos}
                 compact={mobile}
                 showDims={showDims}
-                onToggleDims={() => setShowDims((v) => !v)}
+                onToggleDims={() => { if (!showDims) setHiddenDims([]); setSelDimKey(null); setShowDims((v) => !v); }}
               />
               {splitPanelOpen && (
                 <DrawSplitPanel
@@ -3934,6 +3958,9 @@ export default function DatasheetConstructor() {
               onAddMeasurement={addMeasurement}
               selectedMeasureId={selMeasureId}
               onSelectMeasure={setSelMeasureId}
+              selectedDimKey={selDimKey}
+              onSelectDim={setSelDimKey}
+              hiddenDims={hiddenDims}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
               onEditDimension={handleEditDimensionLabel}
@@ -4560,6 +4587,9 @@ export default function DatasheetConstructor() {
               onAddMeasurement={addMeasurement}
               selectedMeasureId={selMeasureId}
               onSelectMeasure={setSelMeasureId}
+              selectedDimKey={selDimKey}
+              onSelectDim={setSelDimKey}
+              hiddenDims={hiddenDims}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
               onEditDimension={handleEditDimensionLabel}
