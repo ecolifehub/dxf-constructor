@@ -9,7 +9,8 @@ import { figureBounds } from "@/lib/placement";
 import { computeFigurePieces } from "@/lib/figurePieces";
 import { transformPiece } from "@/lib/pieceTransform";
 import { pointInPolygon } from "@/lib/dxfSplit";
-import { copyContourPoint, edgePathPoints, getFullCircle } from "@/lib/contourArcs";
+import { arcSteps, copyContourPoint, edgePathPoints, getFullCircle } from "@/lib/contourArcs";
+import { ellipsePolygon } from "@/lib/construction";
 import { objectPolyline, objectBounds, offsetObjectPoints } from "@/lib/drawObjects";
 import { ellipseAxisPoints, ellipsePolyline, resizeEllipseHandle } from "@/lib/drawEllipse";
 import { guideTargets, objectBox, snapBox, snapPoint } from "@/lib/drawAlign";
@@ -3503,7 +3504,8 @@ export default function ModelViewer3D({
         for (const c of contours) {
           const mat = c.role === "inner" ? figInnerMat : outerMat;
           if (c.kind === "circle") {
-            const segs = 72;
+            // Отрезков столько, чтобы прогиб ≤ 0,05 мм — при увеличении круг остаётся гладким.
+            const segs = arcSteps(c.r, Math.PI * 2);
             const pts = [];
             for (let i = 0; i <= segs; i++) {
               const ang = (i / segs) * Math.PI * 2;
@@ -3513,7 +3515,9 @@ export default function ModelViewer3D({
             overlayGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
           } else if (c.points && c.points.length >= 2) {
             // Скругления углов — как в DXF-файле.
-            const src = (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
+            // Эллипс — гуще, чем в расчётах (96 точек), чтобы не был ломаным при увеличении.
+            const src = c.ellipse && c.points.length === 96 ? ellipsePolygon(c.ellipse.rx, c.ellipse.ry, arcSteps(Math.max(c.ellipse.rx, c.ellipse.ry), Math.PI * 2))
+              : (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
             const pts = src.map((p) => {
               const pos = figMmToScene(p.x, p.y);
               return new THREE.Vector3(pos.x, topY, pos.z);

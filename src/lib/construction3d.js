@@ -2,6 +2,9 @@ import * as THREE from "three";
 import { DEFAULT_FIGURE_COLOR_HEX } from "./figureColors";
 import { buildSnakePath, ovoidPolygon } from "./construction";
 import { buildCustomContourGroup } from '@/lib/customContour3d';
+import { arcSteps } from "./contourArcs";
+// Круг/эллипс на экране — столько отрезков, чтобы прогиб был ≤ 0,05 мм (не видно ломаной при увеличении).
+const roundSegs = (rMm) => arcSteps(Math.max(Number(rMm) || 0, 1), Math.PI * 2);
 
 export function buildPath(sides, angles) {
   const pts = [];
@@ -160,7 +163,7 @@ export function buildConstructionGroup({ type, sides = [], angles = [], radius =
       } else {
         buildTruncatedAnnulusShape(shape, ro, Math.max(ri, ro * 0.15), startAng, endAng, useRound ? cr : 0);
       }
-      const m = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 96 }), mat);
+      const m = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: roundSegs(R_outer_mm) }), mat);
       m.rotation.x = -Math.PI / 2;
       return m;
     };
@@ -198,12 +201,12 @@ export function buildConstructionGroup({ type, sides = [], angles = [], radius =
       }
       return s;
     };
-    const body = new THREE.Mesh(new THREE.ExtrudeGeometry(makeShape(ax, ay, isFilled ? 0 : bx, isFilled ? 0 : by), { depth: H, bevelEnabled: false, curveSegments: 96 }), bodyMat);
+    const body = new THREE.Mesh(new THREE.ExtrudeGeometry(makeShape(ax, ay, isFilled ? 0 : bx, isFilled ? 0 : by), { depth: H, bevelEnabled: false, curveSegments: roundSegs(Math.max(rx_mm, ry_mm)) }), bodyMat);
     body.rotation.x = -Math.PI / 2;
     body.position.y = -H / 2;
     group.add(body);
     const mkLight = (rxo, ryo, rxi, ryi, y) => {
-      const m = new THREE.Mesh(new THREE.ExtrudeGeometry(makeShape(rxo, ryo, rxi, ryi), { depth: 1.4, bevelEnabled: false, curveSegments: 96 }), lightMat);
+      const m = new THREE.Mesh(new THREE.ExtrudeGeometry(makeShape(rxo, ryo, rxi, ryi), { depth: 1.4, bevelEnabled: false, curveSegments: roundSegs(Math.max(rx_mm, ry_mm)) }), lightMat);
       m.rotation.x = -Math.PI / 2;
       m.position.y = y;
       group.add(m);
