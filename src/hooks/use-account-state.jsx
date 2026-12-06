@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { base44 } from "@/api/base44Client";
 import AuthContext from "@/lib/AuthContext";
 import { useStoredState } from "@/hooks/use-stored-state";
@@ -12,6 +12,7 @@ export function useAccountState(key, initial, isValid = () => true) {
   const name = user?.full_name || user?.email || "";
   const id = name ? `${key}:${name}`.replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 80) : "";
   const sync = useRef({ id: "", loaded: false, sent: null, exists: false });
+  const [loadedId, setLoadedId] = useState("");
 
   // Загрузка: значение из учётной записи главнее браузерного.
   useEffect(() => {
@@ -23,7 +24,7 @@ export function useAccountState(key, initial, isValid = () => true) {
       const v = item?.value;
       sync.current.exists = !!item;
       if (v !== undefined && isValid(v)) { sync.current.sent = JSON.stringify(v); setValue(v); }
-    }).catch(() => {}).finally(() => { if (alive) sync.current.loaded = true; });
+    }).catch(() => {}).finally(() => { if (alive) { sync.current.loaded = true; setLoadedId(id); } });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -31,7 +32,7 @@ export function useAccountState(key, initial, isValid = () => true) {
   // Сохранение: после загрузки каждое изменение уходит в учётную запись.
   useEffect(() => {
     const s = sync.current;
-    if (!id || s.id !== id || !s.loaded) return undefined;
+    if (!id || s.id !== id || !s.loaded || loadedId !== id) return undefined;
     const raw = JSON.stringify(value);
     if (raw === s.sent) return undefined;
     const t = setTimeout(() => {
@@ -42,7 +43,7 @@ export function useAccountState(key, initial, isValid = () => true) {
         .catch(() => { s.sent = null; });
     }, 600);
     return () => clearTimeout(t);
-  }, [id, value]);
+  }, [id, value, loadedId]);
 
   return [value, setValue];
 }
