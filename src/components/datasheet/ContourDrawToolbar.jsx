@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderClosed, FolderPlus, Shapes, X } from "lucide-react";
 import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useStoredState } from "@/hooks/use-stored-state";
+import { useAccountState } from "@/hooks/use-account-state";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
 import { evalNumber } from "@/lib/calc";
@@ -574,8 +575,8 @@ export default function ContourDrawToolbar({
   // Названия инструментов можно скрыть — остаются одни значки (выбор запоминается).
   const [storedNames, setShowNames] = useStoredState("dxf.toolNames", true, (v) => typeof v === "boolean");
   const showNames = compact ? false : storedNames;
-  // Пользовательские группы инструментов (запоминаются в браузере).
-  const [toolGroups, setToolGroups] = useStoredState("dxf.toolGroups", DEFAULT_TOOL_GROUPS, (v) => Array.isArray(v));
+  // Пользовательские группы инструментов — в учётной записи (и копия в браузере).
+  const [toolGroups, setToolGroups] = useAccountState("dxf.toolGroups", DEFAULT_TOOL_GROUPS, (v) => Array.isArray(v));
   const [openGroup, setOpenGroup] = useState(null);
   const [groupsOpen, setGroupsOpen] = useState(false);
   const closeGroup = React.useCallback(() => setOpenGroup(null), []);
