@@ -4091,6 +4091,7 @@ export default function DatasheetConstructor() {
             <div className="border-t border-zinc-200 pt-3">
               <DxfExportPanel
                 key={activeFigure?.id}
+                holesLocked={!!activeFigure?.group}
                 data={data}
                 onExport={handleConfirmExport}
               onExportBook={handleExportBook}
@@ -4662,6 +4663,7 @@ export default function DatasheetConstructor() {
             ) : (
             <DxfExportPanel
               key={activeFigure?.id}
+              holesLocked={!!activeFigure?.group}
               data={data}
               onExport={handleConfirmExport}
               onExportBook={handleExportBook}

@@ -797,6 +797,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Фигура сгруппирована — отверстия не перетаскиваются. Правьте их в «Рисование» или разгруппируйте (Ctrl+Shift+G).": "Fiqur qruplaşdırılıb — deşiklər dartılmır. Onları «Рисование»-də düzəldin və ya qrupu açın (Ctrl+Shift+G).",
   "Размеры: длины рёбер, углы, радиусы, диаметр. Надпись перетаскивается; щелчок — правка значения и «Убрать размер»; повторное нажатие — скрыть все": "Ölçülər: tillərin uzunluğu, bucaqlar, radiuslar, diametr. Yazı dartılır; klik — qiymətin düzəlişi və «Убрать размер»; təkrar basmaq — hamısını gizlətmək",
   "Убрать размер": "Ölçünü sil",
   "Пунктиром показать линию, на которой сидят отверстия (у каждого ряда)": "Deşiklərin oturduğu xətti punktirlə göstər (hər sıra üçün)",
