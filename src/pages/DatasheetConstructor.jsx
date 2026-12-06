@@ -3912,6 +3912,7 @@ export default function DatasheetConstructor() {
               onCreateFigureShape={createFigureShape}
               onEditFigureShape={editFigureShape}
               drawMode={drawMode || linked}
+              figureHoles={linked && !drawMode}
               drawObjects={drawObjects}
               drawSelectedId={drawSelectedId}
               drawSelectedIds={drawSelectedIds}
@@ -4540,6 +4541,7 @@ export default function DatasheetConstructor() {
               onCreateFigureShape={createFigureShape}
               onEditFigureShape={editFigureShape}
               drawMode={drawMode || linked}
+              figureHoles={linked && !drawMode}
               drawObjects={drawObjects}
               drawSelectedId={drawSelectedId}
               drawSelectedIds={drawSelectedIds}
