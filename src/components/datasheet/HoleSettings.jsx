@@ -153,7 +153,16 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
             )}
           </div>
           {(es.holeShape || "circle") === "circle" && <ChamferFields small={small} R={es.holeChamferR} d={es.holeChamferD} issues={chIssues[0]} onChange={(c) => set("R" in c ? { holeChamferR: c.R } : { holeChamferD: c.d })} />}
-          <p className="text-[11px] leading-snug text-muted-foreground">{tr("Отверстие выделяется щелчком на чертеже (вид сверху, «2D модель») и перетаскивается мышью; квадрат и шестигранник поворачиваются за синюю точку (Shift — шаг 15°). При смене параметров отверстия встают на места заново.")}</p>
+          {/* Отверстия сгруппированы с фигурой (по умолчанию): двигаются только вместе с ней. */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-medium">{es.holesFree ? tr("Отверстия разгруппированы") : tr("Отверстия сгруппированы с фигурой")}</span>
+            <button type="button" onClick={() => set({ holesFree: !es.holesFree })} className="rounded border border-zinc-300 px-1.5 py-0.5 text-[11px] hover:bg-zinc-100">
+              {es.holesFree ? tr("Группировать") : tr("Разгруппировать")}
+            </button>
+          </div>
+          <p className="text-[11px] leading-snug text-muted-foreground">{es.holesFree
+            ? tr("Отверстие выделяется щелчком на чертеже (вид сверху, «2D модель») и перетаскивается мышью; квадрат и шестигранник поворачиваются за синюю точку (Shift — шаг 15°). При смене параметров отверстия встают на места заново.")
+            : tr("Отверстия двигаются только вместе с фигурой. Чтобы сдвинуть или повернуть отдельное отверстие — «Разгруппировать» (Ctrl+Shift+G) или правьте в «Рисование».")}</p>
           {rows.map((r, i) => (
             <div key={i} className="space-y-1.5 rounded-md border border-zinc-200 p-2">
               <div className="flex items-center justify-between gap-2">

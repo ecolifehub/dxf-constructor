@@ -778,14 +778,15 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       shown.forEach((h, i) => { const d = Math.hypot(h.cx - mmX, h.cy - mmY); if (d < bd) { bd = d; best = i; } });
       const tolMm = Math.max((shown[best]?.r || 0) * ((shown[best]?.shape ? 1.3 : 1) * 1.2), pickMm || Math.max(geomW, geomH) * 0.006);
       if (best < 0 || bd > tolMm) { if (selHole != null) setSelHole(null); return null; }
-      // Сгруппированная фигура: отверстия не двигаются (правка — в «Рисование»
-      // или после «Разгруппировать»); щелчок идёт фигуре/группе.
+      // Отверстия сгруппированы с фигурой (по умолчанию) или фигура в группе:
+      // отверстия не двигаются (правка — в «Рисование» или после «Разгруппировать»);
+      // щелчок идёт фигуре/группе.
       if (holesLocked) {
         if (selHole != null) setSelHole(null);
         const now = Date.now();
         if (now - (interactionRef.current.lockedNoteAt || 0) > 4000) {
           interactionRef.current.lockedNoteAt = now;
-          notify(tr("Фигура сгруппирована — отверстия не перетаскиваются. Правьте их в «Рисование» или разгруппируйте (Ctrl+Shift+G)."), "info");
+          notify(tr("Отверстия сгруппированы с фигурой — по одному не двигаются. Разгруппируйте (Ctrl+Shift+G) или правьте в «Рисование»."), "info");
         }
         return null;
       }

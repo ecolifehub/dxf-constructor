@@ -661,9 +661,21 @@ export default function DatasheetConstructor() {
   const detachRef = useRef(null);
   const [detachAvail, setDetachAvail] = useState(false);
   const splitUngroup = selectedFigureIndices.length === 1 && detachAvail && !!figures[activeIndex]?.exportState?.split;
-  const canUngroup = splitUngroup || selectedFigureIndices.some((i) => figures[i]?.group);
+  // Отверстия при создании сгруппированы с фигурой (es.holesFree — разгруппированы):
+  // одна фигура с отверстиями — Ctrl+Shift+G освобождает отверстия, Ctrl+G — снова группирует.
+  const holeFig = selectedFigureIndices.length <= 1 && !figures[activeIndex]?.group && figures[activeIndex]?.exportState?.addHoles ? figures[activeIndex] : null;
+  const holesUngroup = !!holeFig && !holeFig.exportState.holesFree;
+  const holesGroup = !!holeFig && !!holeFig.exportState.holesFree;
+  const setHolesFree = (free) => {
+    const id = holeFig?.id;
+    if (!id) return;
+    setFigures((prev) => prev.map((f) => (f.id === id ? { ...f, exportState: { ...(f.exportState || {}), holesFree: free } } : f)));
+    notify(free ? tr("Отверстия разгруппированы — их можно двигать по одному") : tr("Отверстия сгруппированы с фигурой"), "success");
+  };
+  const canUngroup = splitUngroup || selectedFigureIndices.some((i) => figures[i]?.group) || holesUngroup;
+  const canGroupAny = canGroup || holesGroup;
   const groupSelected = () => {
-    if (selectedFigureIndices.length < 2) return;
+    if (selectedFigureIndices.length < 2) { if (holesGroup) setHolesFree(false); return; }
     const g = `g${Date.now().toString(36)}`;
     const ids = new Set(selectedFigureIdList);
     setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, group: g } : f)));
@@ -671,6 +683,7 @@ export default function DatasheetConstructor() {
   };
   const ungroupSelected = () => {
     if (splitUngroup && !selectedFigureIndices.some((i) => figures[i]?.group)) { detachRef.current?.(); return; }
+    if (holesUngroup && !selectedFigureIndices.some((i) => figures[i]?.group)) { setHolesFree(true); return; }
     const ids = new Set(selectedFigureIdList);
     setFigures((prev) => prev.map((f) => {
       if (!ids.has(f.id) || !f.group) return f;
@@ -680,7 +693,7 @@ export default function DatasheetConstructor() {
     notify(tr("Группа разгруппирована"), "success");
   };
   const groupKeyRef = useRef(null);
-  groupKeyRef.current = (shift) => { if (drawMode) return; if (shift) { if (canUngroup) ungroupSelected(); } else if (canGroup) groupSelected(); };
+  groupKeyRef.current = (shift) => { if (drawMode) return; if (shift) { if (canUngroup) ungroupSelected(); } else if (canGroupAny) groupSelected(); };
   // Детали деления → отдельные фигуры (на месте фигуры, все выделены).
   const detachPieces = (pieces) => {
     const src = figures[activeIndex];
@@ -3772,11 +3785,11 @@ export default function DatasheetConstructor() {
                 onAddShape={drawMode ? addShapeDraw : addShapeFigure}
                 figurePanel={drawMode ? null : figPanel}
                 copyActive={figPanel === "copy"}
-                groupState={canGroup ? "group" : canUngroup ? "ungroup" : null}
+                groupState={canGroupAny ? "group" : canUngroup ? "ungroup" : null}
                 onReverse={drawMode ? undefined : handleReverseAction}
                 figColor={activeFigure?.color ?? null}
                 onFigColor={drawMode ? undefined : colorSelectedFigures}
-                onGroupToggle={drawMode ? undefined : () => (canGroup ? groupSelected() : canUngroup ? ungroupSelected() : null)}
+                onGroupToggle={drawMode ? undefined : () => (canGroupAny ? groupSelected() : canUngroup ? ungroupSelected() : null)}
                 onCopyPanel={isMobile ? undefined : () => toggleFigPanel("copy")}
                 onFigurePanel={drawMode ? undefined : (k) => (isMobile ? (setNestOpen(false), setPropsOpen(false), setCutPanelOpen(true)) : toggleFigPanel(k))}
                 onClear={clearDrawObjects}
@@ -4091,7 +4104,7 @@ export default function DatasheetConstructor() {
             <div className="border-t border-zinc-200 pt-3">
               <DxfExportPanel
                 key={activeFigure?.id}
-                holesLocked={!!activeFigure?.group}
+                holesLocked={!!activeFigure?.group || !activeFigure?.exportState?.holesFree}
                 data={data}
                 onExport={handleConfirmExport}
               onExportBook={handleExportBook}
@@ -4106,7 +4119,7 @@ export default function DatasheetConstructor() {
                 onDetachPieces={detachPieces}
                 detachRef={detachRef}
                 onDetachAvail={setDetachAvail}
-                onGroup={canGroup ? groupSelected : null}
+                onGroup={canGroupAny ? groupSelected : null}
                 onUngroup={canUngroup ? ungroupSelected : null}
                 toolsSlot={toolsSlots}
                 onOpenTools={() => { if (isMobile) { setNestOpen(false); setCutPanelOpen(true); } else toggleFigPanel("all"); }}
@@ -4602,7 +4615,7 @@ export default function DatasheetConstructor() {
                 onClick: () => pasteClipRef.current?.(ctxMenu?.mm || null),
               },
               ...(!drawMode ? [
-                { label: tr("Группировать"), icon: Group, hint: "Ctrl+G", disabled: !canGroup, onClick: groupSelected },
+                { label: tr("Группировать"), icon: Group, hint: "Ctrl+G", disabled: !canGroupAny, onClick: groupSelected },
                 { label: tr("Разгруппировать"), icon: Ungroup, hint: "Ctrl+Shift+G", disabled: !canUngroup, onClick: ungroupSelected },
               ] : []),
             ]}
@@ -4663,7 +4676,7 @@ export default function DatasheetConstructor() {
             ) : (
             <DxfExportPanel
               key={activeFigure?.id}
-              holesLocked={!!activeFigure?.group}
+              holesLocked={!!activeFigure?.group || !activeFigure?.exportState?.holesFree}
               data={data}
               onExport={handleConfirmExport}
               onExportBook={handleExportBook}
@@ -4677,7 +4690,7 @@ export default function DatasheetConstructor() {
                 onDetachPieces={detachPieces}
                 detachRef={detachRef}
                 onDetachAvail={setDetachAvail}
-                onGroup={canGroup ? groupSelected : null}
+                onGroup={canGroupAny ? groupSelected : null}
                 onUngroup={canUngroup ? ungroupSelected : null}
                 toolsSlot={toolsSlots}
                 onOpenTools={() => { if (isMobile) { setNestOpen(false); setCutPanelOpen(true); } else toggleFigPanel("all"); }}
