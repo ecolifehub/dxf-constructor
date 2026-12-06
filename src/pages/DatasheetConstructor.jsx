@@ -2838,6 +2838,10 @@ export default function DatasheetConstructor() {
   // Modeldə geri al / irəli al: макеты, активный макет и рабочая плоскость.
   // Быстрые подряд изменения (ввод числа, перетаскивание) — один шаг.
   const modelHistoryRef = useRef({ past: [], future: [], last: null, skip: false, at: 0 });
+  // Настройки и правка отверстий (в т.ч. перетаскивание) — шаги истории модели.
+  const holeKeyOf = (k) => /^(hole|opt)/.test(k) || k === "addHoles" || k === "edgeOffset" || k === "step" || k === "diameter";
+  const holeState = (es) => Object.fromEntries(Object.entries(es || {}).filter(([k]) => holeKeyOf(k)));
+  const holeSig = (es) => JSON.stringify(holeState(es));
   const [modelHistoryVersion, setModelHistoryVersion] = useState(0);
   useEffect(() => {
     const h = modelHistoryRef.current;
@@ -2845,7 +2849,8 @@ export default function DatasheetConstructor() {
     // exportState (настройки экспорта, обновляются сами) — не шаг истории.
     const sameFigures = (a, b) => a === b || (a.length === b.length && a.every((f, i) => {
       const g = b[i];
-      return f === g || (f.data === g.data && f.transform === g.transform && f.color === g.color && f.isReverse === g.isReverse && f.id === g.id);
+      return f === g || (f.data === g.data && f.transform === g.transform && f.color === g.color && f.isReverse === g.isReverse && f.id === g.id
+        && (f.exportState === g.exportState || holeSig(f.exportState) === holeSig(g.exportState)));
     }));
     const changed = h.last && (!sameFigures(h.last.figures, figures) || h.last.workPlane !== workPlane);
     if (h.skip) {
@@ -2870,7 +2875,10 @@ export default function DatasheetConstructor() {
     const current = new Map(figures.map((f) => [f.id, f]));
     setFigures(snap.figures.map((f) => {
       const cur = current.get(f.id);
-      return cur && cur.exportState !== f.exportState ? { ...f, exportState: cur.exportState } : f;
+      if (!cur || cur.exportState === f.exportState) return f;
+      // Отверстия — из снимка, остальное (деление, детали) — текущее.
+      const rest = Object.fromEntries(Object.entries(cur.exportState || {}).filter(([k]) => !holeKeyOf(k)));
+      return { ...f, exportState: { ...rest, ...holeState(f.exportState) } };
     }));
     setActiveIndex(Math.min(snap.activeIndex, Math.max(snap.figures.length - 1, 0)));
     setWorkPlane(snap.workPlane);

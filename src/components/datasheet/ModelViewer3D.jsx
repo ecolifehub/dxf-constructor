@@ -1093,6 +1093,12 @@ export default function ModelViewer3D({
       if (!s) return null;
       return stateRef.current.sceneToMm(s.x, s.z);
     };
+    // Точка для отверстий — всегда в координатах активной фигуры.
+    const holeMm = (e) => {
+      const p = screenToMm(e);
+      if (!p || !(stateRef.current.drawMode && stateRef.current.figureHoles) || !stateRef.current.planToActive) return p;
+      return stateRef.current.planToActive(p.x, p.y);
+    };
 
     // Точка измерения цепляется к вершине объекта, если вершина рядом.
     const snapMeasurePoint = (mm) => {
@@ -1633,6 +1639,15 @@ export default function ModelViewer3D({
           return;
         }
         const tool = stateRef.current.drawTool || "none";
+
+        // Правка контуров в «2D модель»: отверстие фигуры берётся мышью
+        // (за край или изнутри), как и без правки контуров.
+        if ((tool === "none" || tool === "select") && stateRef.current.figureHoles && interactionRef?.current?.onHoleDown) {
+          const hm = holeMm(e);
+          const b8 = hm ? holeMm({ clientX: e.clientX + 8, clientY: e.clientY }) : null;
+          const tol8 = hm && b8 ? Math.hypot(b8.x - hm.x, b8.y - hm.y) : 0;
+          if (hm && interactionRef.current.onHoleDown(hm.x, hm.y, tol8) === "drag-hole") { stateRef.current.dragMode = "hole"; return; }
+        }
 
         // Фигуры рисуются протягиванием: начало — точка нажатия (с привязкой к
         // вершинам), размер виден у курсора, фигура появляется при отпускании.
@@ -2447,7 +2462,7 @@ export default function ModelViewer3D({
         return;
       }
       if (stateRef.current.dragMode === "hole") {
-        const mm = screenToMm(e);
+        const mm = holeMm(e);
         if (mm) interactionRef?.current?.onHoleDrag?.(mm.x, mm.y, e.shiftKey);
         return;
       }
@@ -3198,6 +3213,12 @@ export default function ModelViewer3D({
         };
     stateRef.current.mmToScene = mmToScene;
     stateRef.current.sceneToMm = sceneToMm;
+    // Точка листа → координаты активной фигуры (отверстия при правке контуров).
+    stateRef.current.planToActive = (x, y) => {
+      const sxx = x - aOx, syy = y - aOy;
+      return { x: sxx * aCos + syy * aSin, y: -sxx * aSin + syy * aCos };
+    };
+    stateRef.current.figureHoles = figureHoles;
 
     const aBox = activeParent ? new THREE.Box3().setFromObject(activeParent) : new THREE.Box3();
     const topY = hasObjects ? 0.8 : ((activeParent && isFinite(aBox.max.y)) ? aBox.max.y + 0.8 : 0.5);
