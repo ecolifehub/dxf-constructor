@@ -10,7 +10,7 @@ import { Wrench, Trash2, Scissors, Undo2, Redo2, Copy, Group, Ungroup } from "lu
 import HoleSettings from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
 import { collectFiles } from "@/lib/fileOut";
-import { getPreviewData, generateHoles, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts } from "@/lib/dxfHoles";
+import { getPreviewData, generateHoles, holeGuides, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts } from "@/lib/dxfHoles";
 import SplitLineButtons from "./SplitLineButtons";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap, cutLinesKey } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
@@ -548,8 +548,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       selectedPieceAngle: interactionMode !== "select" ? selectedPieceAngle : null,
       orthoMode,
       selectedHole: selH,
+      holeGuides: es.holeGuide !== false ? holeGuides(data, params) : [],
     });
-  }, [selHole, params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
+  }, [es.holeGuide, selHole, params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
 
   const togglePiece = (i) => {
     setSelectedPieces((prev) =>

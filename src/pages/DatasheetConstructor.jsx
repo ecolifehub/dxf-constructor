@@ -3883,6 +3883,7 @@ export default function DatasheetConstructor() {
               onUpdateTransform={updateTransform}
               onUpdateWorkPlane={updateWorkPlane}
               holes={vizData.holes}
+              holeGuides={vizData.holeGuides}
               cutLines={vizData.cutLines}
               pieces={vizData.pieces || []}
               selectedPieces={vizData.selectedPieces || []}
@@ -4508,6 +4509,7 @@ export default function DatasheetConstructor() {
               onUpdateTransform={updateTransform}
               onUpdateWorkPlane={updateWorkPlane}
               holes={vizData.holes}
+              holeGuides={vizData.holeGuides}
               cutLines={vizData.cutLines}
               pieces={vizData.pieces || []}
               selectedPieces={vizData.selectedPieces || []}
