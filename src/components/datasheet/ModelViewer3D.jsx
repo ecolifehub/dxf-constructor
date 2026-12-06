@@ -1601,6 +1601,12 @@ export default function ModelViewer3D({
         stateRef.current.setLabelEdit?.(null);
         const mm = screenToMm(e);
         if (!mm) return;
+        const tool0 = stateRef.current.drawTool || "none";
+        // Щелчок внутри отверстия фигуры — само отверстие, даже если над ним надпись размера.
+        if ((tool0 === "none" || tool0 === "select") && stateRef.current.figureHoles && interactionRef?.current?.onHoleDown) {
+          const hm = holeMm(e);
+          if (hm && interactionRef.current.onHoleDown(hm.x, hm.y, 0) === "drag-hole") { stateRef.current.dragMode = "hole"; return; }
+        }
         // Надпись значения под курсором тянется мышью — так её уводят с контура.
         const rect = renderer.domElement.getBoundingClientRect();
         const hitLabel = pickLabelSprite(
