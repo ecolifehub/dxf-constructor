@@ -48,7 +48,8 @@ export function initConstruction(type, length_mm = 1200, faces = 6) {
   return { side_lengths, angles, ring_radius_mm, ellipse_rx_mm, ellipse_ry_mm, egg_width_mm, egg_height_mm, egg_sharpness_k, equilateral: true };
 }
 
-export function buildSnakePath(radii, arcAngles) {
+// stepRad — шаг дуги (экспорт берёт мельче и превращает точки в настоящие дуги).
+export function buildSnakePath(radii, arcAngles, stepRad = 0.1) {
   const pts = [{ x: 0, y: 0 }];
   const segBounds = [];
   let x = 0, y = 0, dir = 0;
@@ -63,7 +64,7 @@ export function buildSnakePath(radii, arcAngles) {
     const cy = y + R * Math.sin(perpDir);
     const startAng = Math.atan2(y - cy, x - cx);
     const endAng = startAng + theta;
-    const steps = Math.max(Math.ceil(Math.abs(theta) / 0.1), 4);
+    const steps = Math.max(Math.ceil(Math.abs(theta) / stepRad), 4);
     for (let s = 1; s <= steps; s++) {
       const a = startAng + theta * (s / steps);
       pts.push({ x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) });

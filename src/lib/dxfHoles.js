@@ -2,6 +2,10 @@
 import { buildSnakePath, computeTruncationAngle, ellipsePolygon, ovoidPolygon } from "./construction";
 import { customContourHoles, offsetRing } from '@/lib/customContourHoles';
 import { detectCircle, tessellateContour } from '@/lib/contourArcs';
+import { fitCurve } from '@/lib/fitCurve';
+// Густая ломаная по кривой → дуги (bulge), отклонение ≤ 0,01 мм.
+const arcFit = (pts, closed) => { const f = fitCurve(pts, { tol: 0.01, cornerDeg: 20, closed }); return f.length >= 2 ? f : pts; };
+const eggSteps = (w0, h0) => Math.min(6000, Math.max(720, Math.ceil((Math.PI * (w0 + h0)) / 2)));
 
 const num = (v) => Number(v) || 0;
 
@@ -121,7 +125,8 @@ function getTruncatedCirclePoints(data, R, Ri) {
 // Возвращает массив контуров конструкции.
 // raw=true — произвольный контур как он есть (с дугами), по умолчанию дуги
 // разбиваются на короткие отрезки для отображения и расчётов.
-export function getContours(data, raw = false) {
+// arcs — для экспорта: яйцо и змейка отдаются дугами (bulge), а не ломаной.
+export function getContours(data, raw = false, arcs = false) {
   if (data.construction_type === 'custom') {
     // Кольцо контура: окружность, пришедшая ломаной, отдаётся настоящей
     // окружностью — и в 3D-модели, и в рисовании, и в экспорте она остаётся
@@ -186,11 +191,12 @@ export function getContours(data, raw = false) {
     const H = num(data.egg_height_mm);
     const K = num(data.egg_sharpness_k);
     if (W > 0 && H > 0) {
-      contours.push({ kind: "polyline", points: ovoidPolygon(W, H, K, 128), closed: true, role: "outer", filled: !!data.filled });
+      const egg = (w0, h0) => (arcs ? arcFit(ovoidPolygon(w0, h0, K, eggSteps(w0, h0)), true) : ovoidPolygon(w0, h0, K, 128));
+      contours.push({ kind: "polyline", points: egg(W, H), closed: true, role: "outer", filled: !!data.filled });
       if (!data.filled && w > 0) {
         const innerW = Math.max(W - 2 * w, W * 0.15);
         const innerH = Math.max(H - 2 * w, H * 0.15);
-        contours.push({ kind: "polyline", points: ovoidPolygon(innerW, innerH, K, 128), closed: true, role: "inner", filled: false });
+        contours.push({ kind: "polyline", points: egg(innerW, innerH), closed: true, role: "inner", filled: false });
       }
     }
   } else if (type === "snake" || type === "zigzag" || type === "double_sided") {
@@ -198,7 +204,7 @@ export function getContours(data, raw = false) {
     if (type === "snake") {
       const radii = Array.isArray(data.side_lengths) ? data.side_lengths : [];
       const arcAngles = Array.isArray(data.angles) ? data.angles : [];
-      pts = buildSnakePath(radii, arcAngles).pts;
+      pts = buildSnakePath(radii, arcAngles, arcs ? 0.005 : 0.1).pts;
     } else {
       const sides = Array.isArray(data.side_lengths) ? data.side_lengths : [];
       const angles = Array.isArray(data.angles) ? data.angles : [];
@@ -207,13 +213,14 @@ export function getContours(data, raw = false) {
     if (pts.length >= 2) {
       const centered = centerPts(pts);
       const halfW = w / 2;
+      const sm = (q) => (arcs && type === "snake" ? arcFit(q, false) : q);
       if (halfW > 0) {
         const outer = offsetPath(centered, halfW);
         const inner = offsetPath(centered, -halfW).reverse();
-        contours.push({ kind: "polyline", points: outer, closed: false, role: "outer", filled: false, centerline: centered });
-        contours.push({ kind: "polyline", points: inner, closed: false, role: "inner", filled: false, centerline: centered });
+        contours.push({ kind: "polyline", points: sm(outer), closed: false, role: "outer", filled: false, centerline: centered });
+        contours.push({ kind: "polyline", points: sm(inner), closed: false, role: "inner", filled: false, centerline: centered });
       } else {
-        contours.push({ kind: "polyline", points: centered, closed: false, role: "outer", filled: true, centerline: centered });
+        contours.push({ kind: "polyline", points: sm(centered), closed: false, role: "outer", filled: true, centerline: centered });
       }
     }
   } else {

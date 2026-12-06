@@ -55,6 +55,8 @@ await build({
       export { importDxf } from '@/lib/importDxf';
       export { importPlt } from '@/lib/importPlt';
       export { buildPlt } from '@/lib/exportPlt';
+      export { buildDxfMulti } from '@/lib/exportDxf';
+      export { buildPltMulti } from '@/lib/exportPlt';
     `,
     resolveDir: root,
   },
@@ -2082,4 +2084,23 @@ test('deşik sırasının xətti (punktir): deşiklərin mərkəzləri xəttin �
     for (const h of holes) assert.ok(near(h, guides) < 0.6, `${data.construction_type}: deşik xəttdə (${near(h, guides).toFixed(2)})`);
   }
   assert.deepEqual(g.holeGuides(frame, null), []);
+});
+
+test('DXF/PLT: yumurta və ilan qövslərlə yazılır (sınıq xətt yox), dairə — CIRCLE', () => {
+  const count = (s, re) => (s.match(re) || []).length;
+  for (const id of ['ovoid', 'snake']) {
+    const shape = g.START_SHAPES.find((s) => s.id === id);
+    const values = Object.fromEntries(shape.fields.map(([k, , v]) => [k, v]));
+    const { data } = g.buildShape(shape, values, { fill: false, w: 40 });
+    for (const dxf of [g.buildDxf(data), g.buildDxfMulti([{ id: 1, data, transform: {}, exportState: {} }], [], 0)]) {
+      const verts = count(dxf, /\nVERTEX\n/g), bulges = count(dxf.split('ENTITIES')[1], /\n42\n/g);
+      assert.ok(verts > 0 && verts <= 120, `${id}: az təpə (${verts})`);
+      assert.ok(bulges >= verts / 2, `${id}: əksəriyyəti qövs (${bulges}/${verts})`);
+    }
+    const r = g.dxft.readTemplateDxf(g.buildDxf(data));
+    assert.ok(r.custom_contour.polygons.length >= 1, `${id}: DXF oxunur`);
+  }
+  const circle = g.START_SHAPES.find((s) => s.id === 'circle');
+  const { data: cd } = g.buildShape(circle, { d: 600 }, { fill: true });
+  assert.equal(count(g.buildDxf(cd), /\nCIRCLE\n/g), 1);
 });

@@ -220,6 +220,13 @@ function polylineR12Raw(pts, closed = true, layer = 0, color = null) {
   return s + `0\nSEQEND\n8\n${layer}\n`;
 }
 
+// Кривая из густых точек (яйцо, змейка) → дуги (bulge): в DXF и PLT линия гладкая,
+// а не из отрезков. Точки должны лежать на кривой достаточно густо.
+function arcPolyline(pts, closed = true, layer = 0) {
+  const fit = fitCurve(pts, { tol: 0.01, cornerDeg: 20, closed });
+  return polylineR12(fit.length >= 2 ? fit : pts, closed, layer);
+}
+
 function lwpolyline(pts, closed = true, layer = 0, color = null) {
   return polylineR12(pts.map((p) => ({ x: p.x, y: p.y })), closed, layer, color);
 }
@@ -438,11 +445,13 @@ export function buildDxf(data, holes = [], splitOpts = null) {
     const H = num(data.egg_height_mm);
     const K = num(data.egg_sharpness_k);
     if (W > 0 && H > 0) {
-      entities += lwpolyline(ovoidPolygon(W, H, K, 128));
+      // Густо (шаг ≈ 1 мм, не меньше 720 точек) → дуги.
+      const eggSteps = (w0, h0) => Math.min(6000, Math.max(720, Math.ceil(Math.PI * (w0 + h0) / 2)));
+      entities += arcPolyline(ovoidPolygon(W, H, K, eggSteps(W, H)));
       if (!data.filled && w > 0) {
         const innerW = Math.max(W - 2 * w, W * 0.15);
         const innerH = Math.max(H - 2 * w, H * 0.15);
-        entities += lwpolyline(ovoidPolygon(innerW, innerH, K, 128));
+        entities += arcPolyline(ovoidPolygon(innerW, innerH, K, eggSteps(innerW, innerH)));
       }
     }
   } else if (type === "snake" || type === "zigzag" || type === "double_sided") {
@@ -450,7 +459,7 @@ export function buildDxf(data, holes = [], splitOpts = null) {
     if (type === "snake") {
       const radii = Array.isArray(data.side_lengths) ? data.side_lengths : [];
       const arcAngles = Array.isArray(data.angles) ? data.angles : [];
-      pts = buildSnakePath(radii, arcAngles).pts;
+      pts = buildSnakePath(radii, arcAngles, 0.005).pts;
     } else {
       const sides = Array.isArray(data.side_lengths) ? data.side_lengths : [];
       const angles = Array.isArray(data.angles) ? data.angles : [];
@@ -462,9 +471,9 @@ export function buildDxf(data, holes = [], splitOpts = null) {
       if (halfW > 0) {
         const outer = offsetPath(centered, halfW);
         const inner = offsetPath(centered, -halfW).reverse();
-        entities += lwpolyline([...outer, ...inner], true);
+        entities += type === "snake" ? arcPolyline([...outer, ...inner], true) : lwpolyline([...outer, ...inner], true);
       } else {
-        entities += lwpolyline(centered, false);
+        entities += type === "snake" ? arcPolyline(centered, false) : lwpolyline(centered, false);
       }
     }
   } else {
@@ -609,7 +618,7 @@ export function buildDxfMulti(figures, activeHoles = [], activeIndex = 0) {
     }
 
     if (!drawn) {
-      const contours = getContours(data, true);
+      const contours = getContours(data, true, true);
       for (const c of contours) {
         const role = c.role === "inner" ? "inner" : "outer";
         const base = c.role === "inner" ? 2 : 0;
