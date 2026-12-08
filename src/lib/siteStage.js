@@ -66,5 +66,5 @@ export function applySiteFavicon() {
     link.type = "image/png";
     link.href = c.toDataURL("image/png");
   };
-  img.src = appUrl("/ecolife-favicon.png");
+  img.src = appUrl("/dxf-favicon.png");
 }
