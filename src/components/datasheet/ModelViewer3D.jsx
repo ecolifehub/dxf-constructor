@@ -1,4 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
+import SheetTexts from "./SheetTexts";
 import { Ruler, StickyNote, Crosshair, CircleDot, Focus } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
@@ -348,6 +349,10 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
 }
 
 export default function ModelViewer3D({
+  texts = null,
+  onTextsChange = null,
+  textPlacing = false,
+  onTextPlaced = null,
   onAddNote = null,
   areaPick = false,
   onAreaPicked = null,
@@ -3983,6 +3988,9 @@ export default function ModelViewer3D({
   return (
     <div className="relative w-full h-full overflow-hidden">
       <div ref={mountRef} className="w-full h-full overflow-hidden" />
+      {onTextsChange && (
+        <SheetTexts texts={texts || []} onChange={onTextsChange} figures={figures} stateRef={stateRef} placing={textPlacing} onPlaced={onTextPlaced} />
+      )}
       {orthoMode && (
         <div className={`absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-700 text-[11px] font-medium pointer-events-none`}>
           {tr("ОРТО (F8)")}

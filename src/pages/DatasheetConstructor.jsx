@@ -46,6 +46,7 @@ import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, obj
 import { editDimension, filletAll, unfilletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
+import { validTexts } from "@/lib/sheetTexts";
 import SheetNotes from "@/components/datasheet/SheetNotes";
 import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
 import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
@@ -280,6 +281,7 @@ function parseCarry(raw) {
       activeSheetId: carry.activeSheetId ?? null,
       bgImages: validBgList(carry.bgImages, carry.bgImage),
       notes: validNotes(carry.notes),
+      texts: validTexts(carry.texts),
       pendingImages: wanted,
     };
   } catch {
@@ -338,6 +340,7 @@ function snapFromProject(p, fallbackPlane) {
     measurements: [],
     bgImages: validBgList(p?.bgImages, p?.bgImage),
     notes: validNotes(p?.notes),
+    texts: validTexts(p?.texts),
   };
 }
 
@@ -352,6 +355,7 @@ const projectFromSnap = (snap) => ({
     return list.length ? { bgImages: list } : {};
   })(),
   ...(snap.notes?.length ? { notes: snap.notes } : {}),
+  ...(snap.texts?.length ? { texts: snap.texts } : {}),
 });
 
 // → промис: true — проект (и большие картинки в IndexedDB) сохранён.
@@ -546,6 +550,9 @@ export default function DatasheetConstructor() {
   const bgImage = bgImages.find((b) => b.id === bgSelectedId) || null;
   // Примечания листа: текстовые поля поверх чертежа (src/lib/sheetNotes.js).
   const [notes, setNotes] = useState(() => carry?.notes || []);
+  // Надписи на листе (инструмент «Текст»).
+  const [texts, setTexts] = useState(() => carry?.texts || []);
+  const [textTool, setTextTool] = useState(false);
   const [bgCalibrating, setBgCalibrating] = useState(false);
   const aiRequestRef = useRef(null);
   const [layouts, setLayouts] = useState([]);
@@ -2088,6 +2095,12 @@ export default function DatasheetConstructor() {
   };
 
   useEffect(() => {
+    if (!textTool) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setTextTool(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [textTool]);
+  useEffect(() => {
     if (!bgCalibrating) return undefined;
     const onKey = (e) => { if (e.key === "Escape") setBgCalibrating(false); };
     window.addEventListener("keydown", onKey);
@@ -2186,6 +2199,7 @@ export default function DatasheetConstructor() {
     activeSheetId: currentSheetId,
     bgImages: bgsForSave(bgImages, BG_SAVE_LIMIT),
     notes,
+    texts,
   });
 
   const changeLanguage = (value) => {
@@ -2933,15 +2947,15 @@ export default function DatasheetConstructor() {
   // ---- Вкладки и книги ----
   const captureSheet = () => ({
     figures, activeIndex, workPlane, viewMode, drawObjects: rawDrawObjects,
-    drawSource: drawSourceRef.current, projectTemplateId, measurements, bgImages, notes,
+    drawSource: drawSourceRef.current, projectTemplateId, measurements, bgImages, notes, texts,
     modelHistory: modelHistoryRef.current, drawHistory: drawHistoryRef.current,
   });
   const emptySnap = () => ({
     // Новый лист — с размером плоскости по умолчанию (галочка в списке размеров).
     figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane: readDefaultPlane(), viewMode: viewMode === "all" ? "all" : "model", drawObjects: [],
-    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImages: [], notes: [],
+    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImages: [], notes: [], texts: [],
   });
-  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !(snap.bgImages || []).length && !(snap.notes || []).length);
+  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !(snap.bgImages || []).length && !(snap.notes || []).length && !(snap.texts || []).length);
   const sheetSnap = (sheet) => (sheet.id === currentSheetId ? captureSheet() : sheet.snap || emptySnap());
   const applySheetSnap = (snap) => {
     const x = snap || emptySnap();
@@ -2961,6 +2975,7 @@ export default function DatasheetConstructor() {
     setSelMeasureId(null);
     setBgImages(x.bgImages || []);
     setNotes(x.notes || []);
+    setTexts(x.texts || []);
     setFigSelIds([]);
     setBgSelectedId(null);
     setBgCalibrating(false);
@@ -3147,7 +3162,7 @@ export default function DatasheetConstructor() {
     autoTimerRef.current = setTimeout(flushAutoSave, 2500);
     return () => clearTimeout(local);
    
-  }, [figures, activeIndex, workPlane, viewMode, rawDrawObjects, bgImages, notes, books, sheets, currentSheetId]);
+  }, [figures, activeIndex, workPlane, viewMode, rawDrawObjects, bgImages, notes, texts, books, sheets, currentSheetId]);
   // Закрытие страницы: открытое — в браузер сразу, без ожидания.
   const flushLocalRef = useRef(null);
   flushLocalRef.current = () => putWorkspace(workspaceSnapshot());
@@ -3829,6 +3844,8 @@ export default function DatasheetConstructor() {
                 compact={mobile}
                 showDims={showDims}
                 onToggleDims={() => { if (!showDims) setHiddenDims([]); setShowDims((v) => !v); }}
+                textActive={textTool}
+                onTextTool={() => setTextTool((v) => !v)}
               />
               {splitPanelOpen && (
                 <DrawSplitPanel
@@ -3896,6 +3913,10 @@ export default function DatasheetConstructor() {
             <ModelViewer3D
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
+              texts={texts}
+              onTextsChange={setTexts}
+              textPlacing={textTool}
+              onTextPlaced={() => setTextTool(false)}
               bgImages={bgImages}
               bgSelectedId={bgSelectedId}
               onBgChange={(next) => next?.id && updateBg(next.id, next)}
@@ -4524,6 +4545,10 @@ export default function DatasheetConstructor() {
             <ModelViewer3D
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
+              texts={texts}
+              onTextsChange={setTexts}
+              textPlacing={textTool}
+              onTextPlaced={() => setTextTool(false)}
               onAddNote={addNote}
               onContextMenu={handleCanvasMenu}
               bgImages={bgImages}
