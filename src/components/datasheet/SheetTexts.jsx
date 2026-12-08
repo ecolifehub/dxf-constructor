@@ -8,7 +8,7 @@ import { Lock, LockOpen, Pencil, Trash2, AArrowDown, AArrowUp } from "lucide-rea
 import { tr } from "@/lib/i18n";
 import { notify } from "@/lib/dialogs";
 import { getContours } from "@/lib/dxfHoles";
-import { clampTextSize, defaultTextSize, makeTextId, pinText, planToFigure, textPlanPoint, unpinText } from "@/lib/sheetTexts";
+import { clampTextSize, defaultTextSize, figureToPlan, makeTextId, pinText, planToFigure, textPlanPoint, unpinText } from "@/lib/sheetTexts";
 
 const inPoly = (pts, x, y) => {
   let inside = false;
@@ -35,10 +35,46 @@ export function figureAtPlan(figures, x, y) {
   return null;
 }
 
+// Контуры фигуры (свои координаты) — кэш по data, чтобы не пересчитывать каждый кадр.
+const contourCache = new WeakMap();
+const outerContours = (data) => {
+  if (!data) return [];
+  if (contourCache.has(data)) return contourCache.get(data);
+  let cs = [];
+  try { cs = getContours(data).filter((c) => c.role !== "inner"); } catch { cs = []; }
+  contourCache.set(data, cs);
+  return cs;
+};
+
+// Ближайшая к (x, y) точка контура фигуры (свои координаты); null — точка внутри фигуры.
+export function anchorOnFigure(data, x, y) {
+  let best = null, bd = Infinity;
+  for (const c of outerContours(data)) {
+    if (c.kind === "circle") {
+      const dx = x - c.cx, dy = y - c.cy, d = Math.hypot(dx, dy);
+      if (d <= c.r) return null;
+      if (d - c.r < bd) { bd = d - c.r; best = { x: c.cx + (dx / d) * c.r, y: c.cy + (dy / d) * c.r }; }
+      continue;
+    }
+    const pts = c.points || [];
+    if (pts.length < 3) continue;
+    if (inPoly(pts, x, y)) return null;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      const vx = b.x - a.x, vy = b.y - a.y, L = vx * vx + vy * vy;
+      const t = L > 0 ? Math.max(0, Math.min(1, ((x - a.x) * vx + (y - a.y) * vy) / L)) : 0;
+      const px = a.x + vx * t, py = a.y + vy * t, d = Math.hypot(x - px, y - py);
+      if (d < bd) { bd = d; best = { x: px, y: py }; }
+    }
+  }
+  return best;
+}
+
 const figName = (f) => f?.data?.model || f?.data?.name || tr("фигура");
 
 export default function SheetTexts({ texts = [], onChange, figures = [], stateRef, placing = false, onPlaced }) {
   const els = useRef(new Map());
+  const leaders = useRef(new Map()); // линии привязки: id текста → <line>
   const drag = useRef(null);
   const [sel, setSel] = useState(null);
   const [editing, setEditing] = useState(null); // { id, value, isNew }
@@ -83,6 +119,25 @@ export default function SheetTexts({ texts = [], onChange, figures = [], stateRe
         el.style.top = `${s.y}px`;
         el.style.fontSize = `${Math.max(1, t.size * s.ppm)}px`;
         el.style.display = "block";
+        // Закреплённая надпись вне своей фигуры — линия от края фигуры до текста.
+        const ln = leaders.current.get(t.id);
+        if (!ln) continue;
+        const fig = t.figId != null ? figs.find((f) => f.id === t.figId) : null;
+        const lp = fig ? planToFigure(fig.transform, p.x, p.y) : null;
+        const an = lp ? anchorOnFigure(fig.data, lp.x, lp.y) : null;
+        const a = an ? screenOf(figureToPlan(fig.transform, an.x, an.y)) : null;
+        const g = ln.parentNode;
+        if (!a) { g.style.display = "none"; continue; }
+        // Конец линии — на рамке надписи, а не в её центре.
+        const hw = el.offsetWidth / 2 + 2, hh = el.offsetHeight / 2 + 2;
+        const dx = a.x - s.x, dy = a.y - s.y;
+        const k = Math.min(Math.abs(dx) > 1e-6 ? hw / Math.abs(dx) : Infinity, Math.abs(dy) > 1e-6 ? hh / Math.abs(dy) : Infinity);
+        if (!(k < 1)) { g.style.display = "none"; continue; }
+        ln.setAttribute("x1", a.x); ln.setAttribute("y1", a.y);
+        ln.setAttribute("x2", s.x + dx * k); ln.setAttribute("y2", s.y + dy * k);
+        const dot = ln.nextSibling;
+        if (dot) { dot.setAttribute("cx", a.x); dot.setAttribute("cy", a.y); }
+        g.style.display = "";
       }
       raf = requestAnimationFrame(tick);
     };
@@ -189,6 +244,17 @@ export default function SheetTexts({ texts = [], onChange, figures = [], stateRe
           title={tr("Щёлкните, где поставить текст (Esc — отмена)")}
         />
       )}
+      <svg className="pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible">
+        {texts.filter((t) => t.figId != null && figures.some((f) => f.id === t.figId)).map((t) => (
+          <g key={t.id} style={{ display: "none" }}>
+            <line
+              ref={(el) => { if (el) leaders.current.set(t.id, el); else leaders.current.delete(t.id); }}
+              stroke="#d97706" strokeWidth="1.25" strokeDasharray="4 3"
+            />
+            <circle r="3" fill="#d97706" />
+          </g>
+        ))}
+      </svg>
       {texts.map((t) => {
         const pinned = t.figId != null && figures.some((f) => f.id === t.figId);
         const isSel = sel === t.id;
