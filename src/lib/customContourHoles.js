@@ -113,7 +113,7 @@ export function customContourHoles(contour, params) {
 }
 
 // Контур, сдвинутый влево (в материал) на off: вершины — по биссектрисе (митра).
-function offsetRing(ring, off) {
+export function offsetRing(ring, off) {
   const n = ring.length;
   const out = [];
   for (let i = 0; i < n; i++) {

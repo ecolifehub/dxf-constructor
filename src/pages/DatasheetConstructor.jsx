@@ -507,6 +507,8 @@ export default function DatasheetConstructor() {
   const measurementsRef = useRef([]);
   measurementsRef.current = measurements;
   const [selMeasureId, setSelMeasureId] = useState(null);
+  // «Размеры»: убранные надписи (повторное включение возвращает все).
+  const [hiddenDims, setHiddenDims] = useState([]);
   const lastEditAtRef = useRef(0);
   const [showDims, setShowDims] = useState(false);
   // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
@@ -659,9 +661,21 @@ export default function DatasheetConstructor() {
   const detachRef = useRef(null);
   const [detachAvail, setDetachAvail] = useState(false);
   const splitUngroup = selectedFigureIndices.length === 1 && detachAvail && !!figures[activeIndex]?.exportState?.split;
-  const canUngroup = splitUngroup || selectedFigureIndices.some((i) => figures[i]?.group);
+  // Отверстия при создании сгруппированы с фигурой (es.holesFree — разгруппированы):
+  // одна фигура с отверстиями — Ctrl+Shift+G освобождает отверстия, Ctrl+G — снова группирует.
+  const holeFig = selectedFigureIndices.length <= 1 && !figures[activeIndex]?.group && figures[activeIndex]?.exportState?.addHoles ? figures[activeIndex] : null;
+  const holesUngroup = !!holeFig && !holeFig.exportState.holesFree;
+  const holesGroup = !!holeFig && !!holeFig.exportState.holesFree;
+  const setHolesFree = (free) => {
+    const id = holeFig?.id;
+    if (!id) return;
+    setFigures((prev) => prev.map((f) => (f.id === id ? { ...f, exportState: { ...(f.exportState || {}), holesFree: free } } : f)));
+    notify(free ? tr("Отверстия разгруппированы — их можно двигать по одному") : tr("Отверстия сгруппированы с фигурой"), "success");
+  };
+  const canUngroup = splitUngroup || selectedFigureIndices.some((i) => figures[i]?.group) || holesUngroup;
+  const canGroupAny = canGroup || holesGroup;
   const groupSelected = () => {
-    if (selectedFigureIndices.length < 2) return;
+    if (selectedFigureIndices.length < 2) { if (holesGroup) setHolesFree(false); return; }
     const g = `g${Date.now().toString(36)}`;
     const ids = new Set(selectedFigureIdList);
     setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, group: g } : f)));
@@ -669,6 +683,7 @@ export default function DatasheetConstructor() {
   };
   const ungroupSelected = () => {
     if (splitUngroup && !selectedFigureIndices.some((i) => figures[i]?.group)) { detachRef.current?.(); return; }
+    if (holesUngroup && !selectedFigureIndices.some((i) => figures[i]?.group)) { setHolesFree(true); return; }
     const ids = new Set(selectedFigureIdList);
     setFigures((prev) => prev.map((f) => {
       if (!ids.has(f.id) || !f.group) return f;
@@ -678,7 +693,7 @@ export default function DatasheetConstructor() {
     notify(tr("Группа разгруппирована"), "success");
   };
   const groupKeyRef = useRef(null);
-  groupKeyRef.current = (shift) => { if (drawMode) return; if (shift) { if (canUngroup) ungroupSelected(); } else if (canGroup) groupSelected(); };
+  groupKeyRef.current = (shift) => { if (drawMode) return; if (shift) { if (canUngroup) ungroupSelected(); } else if (canGroupAny) groupSelected(); };
   // Детали деления → отдельные фигуры (на месте фигуры, все выделены).
   const detachPieces = (pieces) => {
     const src = figures[activeIndex];
@@ -2371,7 +2386,7 @@ export default function DatasheetConstructor() {
   // (координаты плана). Для одной фигуры — в её собственные координаты.
   const pdfMeasureOpts = useCallback((fig = null) => {
     let list = measurements.map((m) => ({ p1: m.p1, p2: m.p2 }));
-    let labels = showDims && (drawMode || linked) ? dimensionLabels(drawObjects, 3) : [];
+    let labels = showDims && (drawMode || linked) ? dimensionLabels(drawObjects, 3).filter((l) => !hiddenDims.includes(l.key)) : [];
     if (fig) {
       const t = fig.transform || {};
       const a = (-(Number(t.angle) || 0) * Math.PI) / 180;
@@ -2384,7 +2399,7 @@ export default function DatasheetConstructor() {
       labels = labels.map((l) => ({ ...l, ...inv(l) }));
     }
     return { measurements: list, dimLabels: labels };
-  }, [measurements, showDims, drawMode, linked, drawObjects]);
+  }, [measurements, showDims, drawMode, linked, drawObjects, hiddenDims]);
 
   const handleConfirmExport = async (holes, splitOpts, format = "dxf", onlySelected = false) => {
     try {
@@ -2836,6 +2851,10 @@ export default function DatasheetConstructor() {
   // Modeldə geri al / irəli al: макеты, активный макет и рабочая плоскость.
   // Быстрые подряд изменения (ввод числа, перетаскивание) — один шаг.
   const modelHistoryRef = useRef({ past: [], future: [], last: null, skip: false, at: 0 });
+  // Настройки и правка отверстий (в т.ч. перетаскивание) — шаги истории модели.
+  const holeKeyOf = (k) => /^(hole|opt)/.test(k) || k === "addHoles" || k === "edgeOffset" || k === "step" || k === "diameter";
+  const holeState = (es) => Object.fromEntries(Object.entries(es || {}).filter(([k]) => holeKeyOf(k)));
+  const holeSig = (es) => JSON.stringify(holeState(es));
   const [modelHistoryVersion, setModelHistoryVersion] = useState(0);
   useEffect(() => {
     const h = modelHistoryRef.current;
@@ -2843,7 +2862,8 @@ export default function DatasheetConstructor() {
     // exportState (настройки экспорта, обновляются сами) — не шаг истории.
     const sameFigures = (a, b) => a === b || (a.length === b.length && a.every((f, i) => {
       const g = b[i];
-      return f === g || (f.data === g.data && f.transform === g.transform && f.color === g.color && f.isReverse === g.isReverse && f.id === g.id);
+      return f === g || (f.data === g.data && f.transform === g.transform && f.color === g.color && f.isReverse === g.isReverse && f.id === g.id
+        && (f.exportState === g.exportState || holeSig(f.exportState) === holeSig(g.exportState)));
     }));
     const changed = h.last && (!sameFigures(h.last.figures, figures) || h.last.workPlane !== workPlane);
     if (h.skip) {
@@ -2868,7 +2888,10 @@ export default function DatasheetConstructor() {
     const current = new Map(figures.map((f) => [f.id, f]));
     setFigures(snap.figures.map((f) => {
       const cur = current.get(f.id);
-      return cur && cur.exportState !== f.exportState ? { ...f, exportState: cur.exportState } : f;
+      if (!cur || cur.exportState === f.exportState) return f;
+      // Отверстия — из снимка, остальное (деление, детали) — текущее.
+      const rest = Object.fromEntries(Object.entries(cur.exportState || {}).filter(([k]) => !holeKeyOf(k)));
+      return { ...f, exportState: { ...rest, ...holeState(f.exportState) } };
     }));
     setActiveIndex(Math.min(snap.activeIndex, Math.max(snap.figures.length - 1, 0)));
     setWorkPlane(snap.workPlane);
@@ -3378,6 +3401,12 @@ export default function DatasheetConstructor() {
     setSelMeasureId(null);
   }, [setMeasuresUndoable]);
 
+  // «Размеры» в «2D модель» считаются по контурам фигур — нужен слой правки
+  // контуров (пока не рисуется новая фигура протяжкой).
+  useEffect(() => {
+    if (showDims && dxfDrawOn && !linked && !dxfDrawTool) enterLink();
+  }, [showDims, dxfDrawOn, linked, dxfDrawTool]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Выбранный размер удаляется клавишей Delete (раньше удаления объектов).
   useEffect(() => {
     if (!selMeasureId) return;
@@ -3756,11 +3785,11 @@ export default function DatasheetConstructor() {
                 onAddShape={drawMode ? addShapeDraw : addShapeFigure}
                 figurePanel={drawMode ? null : figPanel}
                 copyActive={figPanel === "copy"}
-                groupState={canGroup ? "group" : canUngroup ? "ungroup" : null}
+                groupState={canGroupAny ? "group" : canUngroup ? "ungroup" : null}
                 onReverse={drawMode ? undefined : handleReverseAction}
                 figColor={activeFigure?.color ?? null}
                 onFigColor={drawMode ? undefined : colorSelectedFigures}
-                onGroupToggle={drawMode ? undefined : () => (canGroup ? groupSelected() : canUngroup ? ungroupSelected() : null)}
+                onGroupToggle={drawMode ? undefined : () => (canGroupAny ? groupSelected() : canUngroup ? ungroupSelected() : null)}
                 onCopyPanel={isMobile ? undefined : () => toggleFigPanel("copy")}
                 onFigurePanel={drawMode ? undefined : (k) => (isMobile ? (setNestOpen(false), setPropsOpen(false), setCutPanelOpen(true)) : toggleFigPanel(k))}
                 onClear={clearDrawObjects}
@@ -3799,7 +3828,7 @@ export default function DatasheetConstructor() {
                 onMove={mobile ? setMobileToolbarPos : setToolbarPos}
                 compact={mobile}
                 showDims={showDims}
-                onToggleDims={() => setShowDims((v) => !v)}
+                onToggleDims={() => { if (!showDims) setHiddenDims([]); setShowDims((v) => !v); }}
               />
               {splitPanelOpen && (
                 <DrawSplitPanel
@@ -3883,6 +3912,7 @@ export default function DatasheetConstructor() {
               onUpdateTransform={updateTransform}
               onUpdateWorkPlane={updateWorkPlane}
               holes={vizData.holes}
+              holeGuides={vizData.holeGuides}
               cutLines={vizData.cutLines}
               pieces={vizData.pieces || []}
               selectedPieces={vizData.selectedPieces || []}
@@ -3903,6 +3933,7 @@ export default function DatasheetConstructor() {
               onCreateFigureShape={createFigureShape}
               onEditFigureShape={editFigureShape}
               drawMode={drawMode || linked}
+              figureHoles={linked && !drawMode}
               drawObjects={drawObjects}
               drawSelectedId={drawSelectedId}
               drawSelectedIds={drawSelectedIds}
@@ -3933,6 +3964,8 @@ export default function DatasheetConstructor() {
               onAddMeasurement={addMeasurement}
               selectedMeasureId={selMeasureId}
               onSelectMeasure={setSelMeasureId}
+              onHideDim={(k) => setHiddenDims((h) => (h.includes(k) ? h : [...h, k]))}
+              hiddenDims={hiddenDims}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
               onEditDimension={handleEditDimensionLabel}
@@ -4071,6 +4104,7 @@ export default function DatasheetConstructor() {
             <div className="border-t border-zinc-200 pt-3">
               <DxfExportPanel
                 key={activeFigure?.id}
+                holesLocked={!!activeFigure?.group || !activeFigure?.exportState?.holesFree}
                 data={data}
                 onExport={handleConfirmExport}
               onExportBook={handleExportBook}
@@ -4085,7 +4119,7 @@ export default function DatasheetConstructor() {
                 onDetachPieces={detachPieces}
                 detachRef={detachRef}
                 onDetachAvail={setDetachAvail}
-                onGroup={canGroup ? groupSelected : null}
+                onGroup={canGroupAny ? groupSelected : null}
                 onUngroup={canUngroup ? ungroupSelected : null}
                 toolsSlot={toolsSlots}
                 onOpenTools={() => { if (isMobile) { setNestOpen(false); setCutPanelOpen(true); } else toggleFigPanel("all"); }}
@@ -4508,6 +4542,7 @@ export default function DatasheetConstructor() {
               onUpdateTransform={updateTransform}
               onUpdateWorkPlane={updateWorkPlane}
               holes={vizData.holes}
+              holeGuides={vizData.holeGuides}
               cutLines={vizData.cutLines}
               pieces={vizData.pieces || []}
               selectedPieces={vizData.selectedPieces || []}
@@ -4528,6 +4563,7 @@ export default function DatasheetConstructor() {
               onCreateFigureShape={createFigureShape}
               onEditFigureShape={editFigureShape}
               drawMode={drawMode || linked}
+              figureHoles={linked && !drawMode}
               drawObjects={drawObjects}
               drawSelectedId={drawSelectedId}
               drawSelectedIds={drawSelectedIds}
@@ -4558,6 +4594,8 @@ export default function DatasheetConstructor() {
               onAddMeasurement={addMeasurement}
               selectedMeasureId={selMeasureId}
               onSelectMeasure={setSelMeasureId}
+              onHideDim={(k) => setHiddenDims((h) => (h.includes(k) ? h : [...h, k]))}
+              hiddenDims={hiddenDims}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
               onEditDimension={handleEditDimensionLabel}
@@ -4577,7 +4615,7 @@ export default function DatasheetConstructor() {
                 onClick: () => pasteClipRef.current?.(ctxMenu?.mm || null),
               },
               ...(!drawMode ? [
-                { label: tr("Группировать"), icon: Group, hint: "Ctrl+G", disabled: !canGroup, onClick: groupSelected },
+                { label: tr("Группировать"), icon: Group, hint: "Ctrl+G", disabled: !canGroupAny, onClick: groupSelected },
                 { label: tr("Разгруппировать"), icon: Ungroup, hint: "Ctrl+Shift+G", disabled: !canUngroup, onClick: ungroupSelected },
               ] : []),
             ]}
@@ -4638,6 +4676,7 @@ export default function DatasheetConstructor() {
             ) : (
             <DxfExportPanel
               key={activeFigure?.id}
+              holesLocked={!!activeFigure?.group || !activeFigure?.exportState?.holesFree}
               data={data}
               onExport={handleConfirmExport}
               onExportBook={handleExportBook}
@@ -4651,7 +4690,7 @@ export default function DatasheetConstructor() {
                 onDetachPieces={detachPieces}
                 detachRef={detachRef}
                 onDetachAvail={setDetachAvail}
-                onGroup={canGroup ? groupSelected : null}
+                onGroup={canGroupAny ? groupSelected : null}
                 onUngroup={canUngroup ? ungroupSelected : null}
                 toolsSlot={toolsSlots}
                 onOpenTools={() => { if (isMobile) { setNestOpen(false); setCutPanelOpen(true); } else toggleFigPanel("all"); }}

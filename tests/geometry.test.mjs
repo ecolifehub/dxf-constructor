@@ -25,7 +25,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
-      export { generateHoles, holeParams, holeEditsKey, holeOutline } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
@@ -55,6 +55,8 @@ await build({
       export { importDxf } from '@/lib/importDxf';
       export { importPlt } from '@/lib/importPlt';
       export { buildPlt } from '@/lib/exportPlt';
+      export { buildDxfMulti } from '@/lib/exportDxf';
+      export { buildPltMulti } from '@/lib/exportPlt';
     `,
     resolveDir: root,
   },
@@ -2055,4 +2057,50 @@ test('«У линий реза» öz tipi: kvadrat deşiyin tərəfi kəsim xət
     const side = Math.sign(h.cy - h.cx);
     assert.ok(g.holeOutline(h).every((q) => Math.sign(q.y - q.x) === side));
   }
+});
+
+test('deşik sırasının xətti (punktir): deşiklərin mərkəzləri xəttin üstündədir', () => {
+  const near = (h, guides) => Math.min(...guides.flatMap((gd) => gd.pts.map((p, i) => {
+    const q = gd.pts[(i + 1) % gd.pts.length];
+    if (!gd.closed && i === gd.pts.length - 1) return Infinity;
+    const dx = q.x - p.x, dy = q.y - p.y, L2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((h.cx - p.x) * dx + (h.cy - p.y) * dy) / L2));
+    return Math.hypot(p.x + dx * t - h.cx, p.y + dy * t - h.cy);
+  })));
+  const frame = { construction_type: 'square', side_lengths: [400, 400, 400, 400], angles: [90, 90, 90, 90], filled: false, width_mm: 100 };
+  const ring = g.buildShape(g.START_SHAPES.find((s) => s.id === 'circle'), { d: 1000 }, { fill: false, w: 200 }).data;
+  const rect = g.buildShape(g.START_SHAPES.find((s) => s.id === 'rect'), { length: 600, height: 300 }, { fill: true, round: true, radius: 40 }).data;
+  const cases = [
+    [frame, { addHoles: true, edgeOffset: 10, step: 50, diameter: 4 }, 2],
+    [ring, { addHoles: true, edgeOffset: 30, step: 80, diameter: 6, holeRows: [{ edgeOffset: 80, step: 100 }] }, 3],
+    [rect, { addHoles: true, edgeOffset: 20, step: 60, diameter: 5 }, 1],
+    [rect, { addHoles: true, edgeOffset: 20, step: 60, diameter: 5, holeCorners: true }, 1],
+  ];
+  for (const [data, es, n] of cases) {
+    const p = g.holeParams(es);
+    const holes = g.generateHoles(data, p), guides = g.holeGuides(data, p);
+    assert.equal(guides.length, n, `${data.construction_type}: xətt sayı`);
+    assert.ok(holes.length > 0);
+    for (const h of holes) assert.ok(near(h, guides) < 0.6, `${data.construction_type}: deşik xəttdə (${near(h, guides).toFixed(2)})`);
+  }
+  assert.deepEqual(g.holeGuides(frame, null), []);
+});
+
+test('DXF/PLT: yumurta və ilan qövslərlə yazılır (sınıq xətt yox), dairə — CIRCLE', () => {
+  const count = (s, re) => (s.match(re) || []).length;
+  for (const id of ['ovoid', 'snake']) {
+    const shape = g.START_SHAPES.find((s) => s.id === id);
+    const values = Object.fromEntries(shape.fields.map(([k, , v]) => [k, v]));
+    const { data } = g.buildShape(shape, values, { fill: false, w: 40 });
+    for (const dxf of [g.buildDxf(data), g.buildDxfMulti([{ id: 1, data, transform: {}, exportState: {} }], [], 0)]) {
+      const verts = count(dxf, /\nVERTEX\n/g), bulges = count(dxf.split('ENTITIES')[1], /\n42\n/g);
+      assert.ok(verts > 0 && verts <= 120, `${id}: az təpə (${verts})`);
+      assert.ok(bulges >= verts / 2, `${id}: əksəriyyəti qövs (${bulges}/${verts})`);
+    }
+    const r = g.dxft.readTemplateDxf(g.buildDxf(data));
+    assert.ok(r.custom_contour.polygons.length >= 1, `${id}: DXF oxunur`);
+  }
+  const circle = g.START_SHAPES.find((s) => s.id === 'circle');
+  const { data: cd } = g.buildShape(circle, { d: 600 }, { fill: true });
+  assert.equal(count(g.buildDxf(cd), /\nCIRCLE\n/g), 1);
 });
