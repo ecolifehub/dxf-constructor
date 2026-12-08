@@ -44,6 +44,11 @@ export default function WorkPlaneSize({ plane, onChange, compact = false, worksp
     <div className={compact ? "" : "space-y-1"}>
       <div className={compact ? "flex items-center gap-1.5" : "flex items-end gap-2"}>
         {fields}
+        {compact && workspaces && (
+          <button type="button" onClick={workspaces.onAdd} className="flex h-9 shrink-0 items-center gap-1 rounded-md border border-input bg-background px-2 text-sm text-zinc-700 hover:bg-zinc-50" title={tr("Добавить макет")} aria-label={tr("Добавить макет")}>
+            <Plus className="h-4 w-4" />{tr("Макет")}
+          </button>
+        )}
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <button

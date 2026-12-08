@@ -506,6 +506,7 @@ export const AZ = {
   "Фигуры лягут на лист «{0}» этой области.": "Fiqurlar bu sahənin «{0}» vərəqinə düşəcək.",
   "Переместить — убрать из этой области": "Köçür — bu sahədən sil",
   "Копировать — оставить и здесь": "Kopyala — burada da qalsın",
+  "Макет": "Maket",
   "Макеты": "Maketlər",
   "Открытый макет": "Açıq maket",
   "Перенести выделенные фигуры в этот макет": "Seçilmiş fiqurları bu makete köçür",
