@@ -24,11 +24,8 @@ export default function WorkPlaneSize({ plane, onChange, compact = false, worksp
     if (samePlane(def, p)) setDef(FALLBACK_PLANE);
   };
   const activeWs = workspaces?.list.find((w) => w.id === workspaces.activeId);
-  const fields = compact ? (
-    <div className="flex h-9 items-center rounded-md border border-input bg-background px-3 text-sm font-medium" title={tr("Рабочая область: размер плоскости, мм")}>
-      <span className="max-w-[220px] truncate">{activeWs ? `${activeWs.name} ${plane.width}x${plane.height}` : `${tr("Лист")} ${plane.width}x${plane.height}`}</span>
-    </div>
-  ) : (
+  const label = activeWs ? `${activeWs.name} ${plane.width}x${plane.height}` : `${tr("Лист")} ${plane.width}x${plane.height}`;
+  const fields = compact ? null : (
     <>
       <div className="min-w-0 flex-1 space-y-1">
         <Label className="text-[11px] text-muted-foreground">{tr("Ширина")}</Label>
@@ -44,27 +41,29 @@ export default function WorkPlaneSize({ plane, onChange, compact = false, worksp
     <div className={compact ? "" : "space-y-1"}>
       <div className={compact ? "flex items-center gap-1.5" : "flex items-end gap-2"}>
         {fields}
-        {compact && workspaces && (
-          <button type="button" onClick={workspaces.onAdd} className="flex h-9 shrink-0 items-center gap-1 rounded-md border border-input bg-background px-2 text-sm text-zinc-700 hover:bg-zinc-50" title={tr("Добавить макет")} aria-label={tr("Добавить макет")}>
-            <Plus className="h-4 w-4" />{tr("Макет")}
-          </button>
-        )}
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
-            <button
-              type="button"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-input bg-background text-zinc-600 hover:bg-zinc-50"
-              title={tr("Выбрать размер из списка")}
-              aria-label={tr("Выбрать размер из списка")}
-            >
-              <ChevronDown className="h-4 w-4" />
-            </button>
+            {compact ? (
+              <button type="button" className="flex h-9 items-center gap-2 rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-zinc-50" title={tr("Рабочая область: размер плоскости, мм")} aria-label={tr("Выбрать размер из списка")}>
+                <span className="max-w-[220px] truncate">{label}</span>
+                <ChevronDown className="h-4 w-4 text-zinc-600" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-input bg-background text-zinc-600 hover:bg-zinc-50"
+                title={tr("Выбрать размер из списка")}
+                aria-label={tr("Выбрать размер из списка")}
+              >
+                <ChevronDown className="h-4 w-4" />
+              </button>
+            )}
           </PopoverTrigger>
           <PopoverContent align="end" className="w-[22rem] p-2">
             {workspaces && (
               <div className="mb-2 border-b border-zinc-200 pb-2">
                 <div className="mb-1 grid grid-cols-[1fr_64px_64px_auto] items-center gap-1 px-1 text-[11px] text-muted-foreground">
-                  <span>{tr("Макеты")}</span><span className="text-center">{tr("Ширина")}</span><span className="text-center">{tr("Высота")}</span><span />
+                  <span className="flex items-center gap-1"><span>{tr("Макеты")}</span><button type="button" className="flex h-5 w-5 items-center justify-center rounded border border-zinc-300 text-zinc-700 hover:bg-zinc-100" onClick={() => { setOpen(false); workspaces.onAdd(); }} title={tr("Добавить макет")} aria-label={tr("Добавить макет")}><Plus className="h-3.5 w-3.5" /></button></span><span className="text-center">{tr("Ширина")}</span><span className="text-center">{tr("Высота")}</span><span />
                 </div>
                 <div className="max-h-64 space-y-0.5 overflow-y-auto">
                   {workspaces.list.map((w) => {
@@ -95,9 +94,6 @@ export default function WorkPlaneSize({ plane, onChange, compact = false, worksp
                     );
                   })}
                 </div>
-                <button type="button" className="mt-1 flex w-full items-center gap-1.5 rounded border border-dashed border-zinc-300 px-2 py-1.5 text-xs text-zinc-600 hover:bg-zinc-50" onClick={() => { setOpen(false); workspaces.onAdd(); }}>
-                  <Plus className="h-3.5 w-3.5" />{tr("Добавить макет")}
-                </button>
                 <p className="mt-1.5 px-1 text-[10px] leading-snug text-zinc-400">{tr("Макеты видны рядом: щелчок по макету открывает его, фигуру можно перетащить на другой макет.")}</p>
               </div>
             )}
