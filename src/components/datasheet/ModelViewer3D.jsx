@@ -2992,6 +2992,18 @@ export default function ModelViewer3D({
           new THREE.LineBasicMaterial({ color: 0x94a3b8, depthTest: false, depthWrite: false })
         );
         wpGroup.add(b2);
+        for (const reg of sp.fills || []) {
+          try {
+            const shape = new THREE.Shape(reg.outer.map((q) => new THREE.Vector2(q.x, q.y)));
+            shape.holes = (reg.holes || []).map((h) => new THREE.Path(h.map((q) => new THREE.Vector2(q.x, q.y))));
+            const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: new THREE.Color(reg.color || "#3b82f6"), side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
+            mesh.rotation.x = Math.PI / 2;
+            mesh.scale.set(commonScale, commonScale, 1);
+            mesh.position.set(cx, wpY + 0.3, 0);
+            mesh.renderOrder = 1;
+            wpGroup.add(mesh);
+          } catch { /* контур без площади */ }
+        }
         const lm = new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false, depthWrite: false });
         for (const ring of sp.rings || []) {
           if (ring.length < 2) continue;

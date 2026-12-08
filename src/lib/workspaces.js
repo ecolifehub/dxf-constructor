@@ -35,3 +35,28 @@ export function nextWorkspaceName(names = [], base = DEFAULT_WS_NAME) {
     if (!taken.has(name)) return name;
   }
 }
+
+// Кольца-контуры (массивы точек) → области для заливки: чётная вложенность — внешний
+// контур, нечётная — вырез в ближайшем внешнем.
+export function regionsFromRings(rings = []) {
+  const area = (r) => { let a = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; a += p.x * q.y - q.x * p.y; } return a / 2; };
+  const inside = (pt, r) => {
+    let c = false;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      if ((r[i].y > pt.y) !== (r[j].y > pt.y) && pt.x < ((r[j].x - r[i].x) * (pt.y - r[i].y)) / (r[j].y - r[i].y) + r[i].x) c = !c;
+    }
+    return c;
+  };
+  const list = rings.filter((r) => r.length >= 3).map((pts) => ({ pts, a: Math.abs(area(pts)) })).sort((x, y) => y.a - x.a);
+  const depth = [], parent = [];
+  list.forEach((r, i) => {
+    depth[i] = 0; parent[i] = -1;
+    for (let j = i - 1; j >= 0; j--) if (inside(r.pts[0], list[j].pts)) { parent[i] = j; depth[i] = depth[j] + 1; break; }
+  });
+  const regions = [], at = [];
+  list.forEach((r, i) => {
+    if (depth[i] % 2 === 0) { at[i] = regions.length; regions.push({ outer: r.pts, holes: [] }); }
+    else if (parent[i] >= 0 && at[parent[i]] !== undefined) regions[at[parent[i]]].holes.push(r.pts);
+  });
+  return regions;
+}

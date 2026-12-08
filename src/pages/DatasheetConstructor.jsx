@@ -49,7 +49,7 @@ import { makeNoteId, validNotes } from "@/lib/sheetNotes";
 import SheetNotes from "@/components/datasheet/SheetNotes";
 import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
 import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
-import { splitByWorkspace, flattenWorkspaces, nextWorkspaceName, DEFAULT_WS_NAME } from "@/lib/workspaces";
+import { splitByWorkspace, flattenWorkspaces, nextWorkspaceName, regionsFromRings, DEFAULT_WS_NAME } from "@/lib/workspaces";
 import { ViewAngleSelect } from "@/components/datasheet/ConstructionShapeEditor";
 import { readDefaultPlane } from "@/lib/planeSizes";
 import { BOOK_FILE_EXT, bookToFile, downloadText } from "@/lib/bookFile";
@@ -3066,7 +3066,19 @@ export default function DatasheetConstructor() {
         if (o.hidden) continue;
         try { const pts = objectPolyline(o); if (pts.length > 1) rings.push(pts); } catch { /* пропуск */ }
       }
-      return { id: it.w.id, name: it.w.name, x, w: Number(it.plane.width) || 0, h: Number(it.plane.height) || 0, rings };
+      // Фигуры модели — залитые, своим цветом (как на своём листе); рисунок — только контуры.
+      const fills = [];
+      if (it.snap?.viewMode !== "draw") {
+        for (const f of it.snap?.figures || []) {
+          const own = [];
+          for (const o of figuresToObjects([f])) {
+            if (o.hidden) continue;
+            try { const pts = objectPolyline(o); if (pts.length > 2) own.push(pts); } catch { /* пропуск */ }
+          }
+          for (const r of regionsFromRings(own)) fills.push({ ...r, color: f.color || "#3b82f6" });
+        }
+      }
+      return { id: it.w.id, name: it.w.name, x, w: Number(it.plane.width) || 0, h: Number(it.plane.height) || 0, rings, fills };
     });
   }, [workspaces, activeWsId, workPlane.width]);
   // Таблица макетов: у каждого название и размер листа (открытого — живой, остальных — из снимка).
