@@ -2788,8 +2788,11 @@ export default function ModelViewer3D({
       clickAt = null;
       const st = stateRef.current;
       if (!c || !st.sidePlanes?.length || !st.onSidePlaneClick || Math.hypot(e.clientX - c.x, e.clientY - c.y) > 4) return;
-      const mm = screenToMm(e);
-      if (!mm) return;
+      // Координаты листа (не активной фигуры — она может быть сдвинута/повёрнута).
+      const sc = screenToScene(e);
+      if (!sc) return;
+      const k = st.commonScale || 1;
+      const mm = { x: sc.x / k, y: sc.z / k };
       const hit = st.sidePlanes.find((p) => Math.abs(mm.x - p.x) <= p.w / 2 && Math.abs(mm.y) <= p.h / 2);
       if (hit) st.onSidePlaneClick(hit.id);
     };
