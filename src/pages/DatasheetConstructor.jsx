@@ -317,12 +317,16 @@ function restoreFigures(list = []) {
     fig.isReverse = f.isReverse === true;
     if (f.nestFrame) fig.nestFrame = true;
       if (f.group) fig.group = f.group;
+    // Общая фигура вне листов: видна во всех макетах и листах (looseBase — центр макета в ряду).
+    if (f.loose) { fig.loose = true; fig.looseBase = Number(f.looseBase) || 0; }
     return fig;
   });
 }
 
-const serializeFigures = (figures = []) => figures.map((f) => ({
+// keepLoose — пометка «общая» сохраняется только для открытого рабочего места; копии — обычные фигуры.
+const serializeFigures = (figures = [], keepLoose = false) => figures.map((f) => ({
   data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}),
+  ...(keepLoose && f.loose ? { loose: true, looseBase: f.looseBase || 0 } : {}),
 }));
 
 const isEmptyFigures = (figures = []) => figures.every((f) => f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length);
@@ -1377,7 +1381,7 @@ export default function DatasheetConstructor() {
           model: name,
           is_template: true,
           project: {
-            figures: serializeFigures(figures),
+            figures: serializeFigures(figures.filter((f) => !f.loose)),
             workPlane,
             activeIndex,
           },
@@ -2150,7 +2154,7 @@ export default function DatasheetConstructor() {
     if (!ok) return;
     linkedRef.current = false;
     setLinkObjects(null);
-    setFigures([makeFigure(EMPTY_DATA)]);
+    setFigures(withLoose([makeFigure(EMPTY_DATA)]));
     setActiveIndex(0);
     setFigSelIds([]);
     setProjectTemplateId(null);
@@ -2217,7 +2221,7 @@ export default function DatasheetConstructor() {
 
   // Всё открытое: текущий лист — живыми данными, остальные — снимками.
   const workspaceSnapshot = () => ({
-    figures: serializeFigures(figures),
+    figures: serializeFigures(figures, true),
     activeIndex, workPlane, viewMode, drawObjects: rawDrawObjects, projectTemplateId,
     drawSynced: rawDrawObjects.length > 0 && rawDrawObjects === drawSourceRef.current.objects,
     ...(() => {
@@ -2979,8 +2983,18 @@ export default function DatasheetConstructor() {
   const canRedoAny = drawMode ? canRedoDraw : canRedoModel || (dxfMode && dxfHistory.canRedo);
 
   // ---- Вкладки и книги ----
+  // Общие фигуры (брошены в пустое место вне листов) живут в фигурах открытого
+  // листа с пометкой loose; в снимок листа не входят и переходят на любой лист/макет.
+  const ownFigures = (list) => {
+    const own = list.filter((f) => !f.loose);
+    return own.length ? own : [makeFigure(EMPTY_DATA)];
+  };
+  const withLoose = (list) => {
+    const loose = figures.filter((f) => f.loose);
+    return loose.length ? [...(list || []).filter((f) => !f.loose), ...loose] : list;
+  };
   const captureSheet = () => ({
-    figures, activeIndex, workPlane, viewMode, drawObjects: rawDrawObjects,
+    figures: ownFigures(figures), activeIndex: Math.min(activeIndex, ownFigures(figures).length - 1), workPlane, viewMode, drawObjects: rawDrawObjects,
     drawSource: drawSourceRef.current, projectTemplateId, measurements, bgImages, notes, texts,
     modelHistory: modelHistoryRef.current, drawHistory: drawHistoryRef.current,
   });
@@ -2997,7 +3011,7 @@ export default function DatasheetConstructor() {
     modelHistoryRef.current = x.modelHistory || { past: [], future: [], last: null, skip: false, at: 0 };
     drawHistoryRef.current = x.drawHistory || { past: [], future: [], last: null, skip: false };
     drawSourceRef.current = x.drawSource || { figures: null, objects: null };
-    setFigures(x.figures);
+    setFigures(withLoose(x.figures));
     setActiveIndex(x.activeIndex);
     setWorkPlane(x.workPlane);
     setViewMode(x.viewMode);
@@ -3113,6 +3127,29 @@ export default function DatasheetConstructor() {
       return { ...w, stash: { ...w.stash, sheets: w.stash.sheets.map((x) => (x.id === w.stash.activeSheetId ? { ...x, snap: { ...(x.snap || emptySnap()), workPlane: plane } } : x)) } };
     }));
   };
+  // Центр открытого макета в общем ряду: общие фигуры хранят координаты от него
+  // (looseBase) и при смене макета/ширины листа остаются на своём месте ряда.
+  const hereX = useMemo(() => {
+    const GAP = 300;
+    let pos = 0, here = 0;
+    for (const w of workspaces) {
+      const st = w.stash;
+      const sh = st ? (st.sheets.find((x) => x.id === st.activeSheetId) || st.sheets[0]) : null;
+      const width = Number((w.id === activeWsId ? workPlane : (sh?.snap?.workPlane || readDefaultPlane())).width) || 0;
+      if (w.id === activeWsId) here = pos + width / 2;
+      pos += width + GAP;
+    }
+    return here;
+  }, [workspaces, activeWsId, workPlane.width]);
+  const hereXRef = useRef(hereX);
+  hereXRef.current = hereX;
+  useEffect(() => {
+    setFigures((prev) => (prev.some((f) => f.loose && f.looseBase !== hereX)
+      ? prev.map((f) => (f.loose && f.looseBase !== hereX
+        ? { ...f, looseBase: hereX, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + (f.looseBase || 0) - hereX } }
+        : f))
+      : prev));
+  }, [hereX, figures]);
   const sidePlanesRef = useRef(null);
   sidePlanesRef.current = sidePlanes;
   const enterWorkspace = (id, list = workspaces) => {
@@ -3246,6 +3283,8 @@ export default function DatasheetConstructor() {
   // на место, а что с ней сделать — спрашивает окно (переместить / копировать).
   const figuresRef = useRef(figures);
   figuresRef.current = figures;
+  const workPlaneRef = useRef(workPlane);
+  workPlaneRef.current = workPlane;
   useEffect(() => {
     let start = null;
     const down = (e) => {
@@ -3274,7 +3313,22 @@ export default function DatasheetConstructor() {
           if (hit) target = { id: hit.id, shiftX: hit.x };
         }
       }
-      if (!target) return;
+      if (!target) {
+        // Брошена в пустое место вне листа — фигура становится общей (видна во всех
+        // макетах и листах, годится, например, для «Заполнить»); вернули на лист — снова своя.
+        const plane = workPlaneRef.current;
+        const flip = new Map(moved.map((f) => [f.id, figureOffPlane(f, plane)]).filter(([id, off]) => !!figuresRef.current.find((f) => f.id === id)?.loose !== off));
+        if (!flip.size) return;
+        setFigures((prev) => prev.map((f) => {
+          if (!flip.has(f.id)) return f;
+          if (flip.get(f.id)) return { ...f, loose: true, looseBase: hereXRef.current };
+          const { loose: _l, looseBase: _b, ...own } = f;
+          return own;
+        }));
+        const nowLoose = [...flip.values()].filter(Boolean).length;
+        if (nowLoose) notify(tr("Фигура вне листа стала общей: она видна во всех макетах и листах (например, для «Заполнить»). Верните её на лист — снова станет фигурой этого листа."), "info");
+        return;
+      }
       setFigures((prev) => prev.map((f) => (was.has(f.id) && moved.some((m) => m.id === f.id) ? { ...f, transform: was.get(f.id) } : f)));
       // Фигура уже стоит на новом месте: переносим её с тем же положением (ставим «как брошена»).
       const drop = { ids: moved.map((f) => f.id), shiftX: target.shiftX, at: new Map(moved.map((f) => [f.id, { ...f.transform }])) };
