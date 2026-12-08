@@ -2,14 +2,15 @@ import React, { useRef, useEffect, useState, useCallback } from "react";
 import { Ruler, StickyNote, Crosshair, CircleDot, Focus } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
-import { generateHoles, getContours, holeParams, holeOutline, holeShapeOf, holeHandlePos, roundedContourPoints } from "@/lib/dxfHoles";
+import { generateHoles, getContours, holeGuides, holeParams, holeOutline, holeShapeOf, holeHandlePos, roundedContourPoints } from "@/lib/dxfHoles";
 import { chamferSpecs, holeChamfer } from "@/lib/holeChamfer";
 import { figureRegions } from "@/lib/reverseContour";
 import { figureBounds } from "@/lib/placement";
 import { computeFigurePieces } from "@/lib/figurePieces";
 import { transformPiece } from "@/lib/pieceTransform";
 import { pointInPolygon } from "@/lib/dxfSplit";
-import { copyContourPoint, edgePathPoints, getFullCircle } from "@/lib/contourArcs";
+import { arcSteps, copyContourPoint, edgePathPoints, getFullCircle } from "@/lib/contourArcs";
+import { ellipsePolygon } from "@/lib/construction";
 import { objectPolyline, objectBounds, offsetObjectPoints } from "@/lib/drawObjects";
 import { ellipseAxisPoints, ellipsePolyline, resizeEllipseHandle } from "@/lib/drawEllipse";
 import { guideTargets, objectBox, snapBox, snapPoint } from "@/lib/drawAlign";
@@ -353,7 +354,7 @@ export default function ModelViewer3D({
   nestArea = null,
   figures = [],
   activeIndex = 0,
-  holes: vizHoles = [], cutLines: vizCutLines = [], pieces: vizPieces = [], selectedPieces: vizSelectedPieces = [],
+  holes: vizHoles = [], holeGuides: vizGuides = null, cutLines: vizCutLines = [], pieces: vizPieces = [], selectedPieces: vizSelectedPieces = [],
   selectedLineIndex = null,
   selectedHole = null,
   selectedLineAngle = null,
@@ -402,6 +403,9 @@ export default function ModelViewer3D({
   onAddMeasurement = () => {},
   selectedMeasureId = null,
   onSelectMeasure = null,
+  onHideDim = null,
+  figureHoles = false,
+  hiddenDims = [],
   drawShapeOptions = { from: "corner", sides: 6 },
   // «2D модель»: фигура протяжкой сразу становится новой фигурой листа.
   dxfShapeTool = null,
@@ -1096,6 +1100,12 @@ export default function ModelViewer3D({
       if (!s) return null;
       return stateRef.current.sceneToMm(s.x, s.z);
     };
+    // Точка для отверстий — всегда в координатах активной фигуры.
+    const holeMm = (e) => {
+      const p = screenToMm(e);
+      if (!p || !(stateRef.current.drawMode && stateRef.current.figureHoles) || !stateRef.current.planToActive) return p;
+      return stateRef.current.planToActive(p.x, p.y);
+    };
 
     // Точка измерения цепляется к вершине объекта, если вершина рядом.
     const snapMeasurePoint = (mm) => {
@@ -1598,6 +1608,12 @@ export default function ModelViewer3D({
         stateRef.current.setLabelEdit?.(null);
         const mm = screenToMm(e);
         if (!mm) return;
+        const tool0 = stateRef.current.drawTool || "none";
+        // Щелчок внутри отверстия фигуры — само отверстие, даже если над ним надпись размера.
+        if ((tool0 === "none" || tool0 === "select") && stateRef.current.figureHoles && interactionRef?.current?.onHoleDown) {
+          const hm = holeMm(e);
+          if (hm && interactionRef.current.onHoleDown(hm.x, hm.y, 0) === "drag-hole") { stateRef.current.dragMode = "hole"; return; }
+        }
         // Надпись значения под курсором тянется мышью — так её уводят с контура.
         const rect = renderer.domElement.getBoundingClientRect();
         const hitLabel = pickLabelSprite(
@@ -1636,6 +1652,15 @@ export default function ModelViewer3D({
           return;
         }
         const tool = stateRef.current.drawTool || "none";
+
+        // Правка контуров в «2D модель»: отверстие фигуры берётся мышью
+        // (за край или изнутри), как и без правки контуров.
+        if ((tool === "none" || tool === "select") && stateRef.current.figureHoles && interactionRef?.current?.onHoleDown) {
+          const hm = holeMm(e);
+          const b8 = hm ? holeMm({ clientX: e.clientX + 8, clientY: e.clientY }) : null;
+          const tol8 = hm && b8 ? Math.hypot(b8.x - hm.x, b8.y - hm.y) : 0;
+          if (hm && interactionRef.current.onHoleDown(hm.x, hm.y, tol8) === "drag-hole") { stateRef.current.dragMode = "hole"; return; }
+        }
 
         // Фигуры рисуются протягиванием: начало — точка нажатия (с привязкой к
         // вершинам), размер виден у курсора, фигура появляется при отпускании.
@@ -2450,7 +2475,7 @@ export default function ModelViewer3D({
         return;
       }
       if (stateRef.current.dragMode === "hole") {
-        const mm = screenToMm(e);
+        const mm = holeMm(e);
         if (mm) interactionRef?.current?.onHoleDrag?.(mm.x, mm.y, e.shiftKey);
         return;
       }
@@ -3268,6 +3293,12 @@ export default function ModelViewer3D({
         };
     stateRef.current.mmToScene = mmToScene;
     stateRef.current.sceneToMm = sceneToMm;
+    // Точка листа → координаты активной фигуры (отверстия при правке контуров).
+    stateRef.current.planToActive = (x, y) => {
+      const sxx = x - aOx, syy = y - aOy;
+      return { x: sxx * aCos + syy * aSin, y: -sxx * aSin + syy * aCos };
+    };
+    stateRef.current.figureHoles = figureHoles;
 
     const aBox = activeParent ? new THREE.Box3().setFromObject(activeParent) : new THREE.Box3();
     const topY = hasObjects ? 0.8 : ((activeParent && isFinite(aBox.max.y)) ? aBox.max.y + 0.8 : 0.5);
@@ -3433,7 +3464,9 @@ export default function ModelViewer3D({
     // Отверстия вдоль контура — часть фигуры: у всех фигур и во всех видах
     // (3D модель, DXF, «2D модель» с правкой контуров), кроме «Рисования».
     // У разделённой фигуры отверстия рисуют её части.
-    if (activeParent && !drawMode && (hideModel || showHoles) && !holes3dOn) {
+    // В «2D модель» при правке контуров (слой linkObjects, figureHoles) фигуры
+    // не строятся, но их отверстия всё равно видны.
+    if ((figureHoles || (activeParent && !drawMode)) && (hideModel || showHoles) && !holes3dOn) {
       for (let fi = 0; fi < figures.length; fi++) {
         const fig = figures[fi];
         const isActive = fi === activeIndex;
@@ -3447,6 +3480,20 @@ export default function ModelViewer3D({
         const color = ht ? parseInt(cutTool(ht).hex.slice(1), 16) : 0xdc2626;
         const toScene = makeMmToScene(fig, layoutOffsets[fi]);
         const chSpecs = chamferSpecs(es);
+        // Линия ряда — пунктир (галочка «Показывать линию ряда»).
+        const guides = isActive && vizGuides ? vizGuides : (es.holeGuide !== false ? holeGuides(fig.data, holeParams(es)) : []);
+        if (guides.length) {
+          const cs = stateRef.current.commonScale || 1;
+          const fb = getMmBounds(fig.data);
+          const dash = Math.min(40, Math.max(1.5, Math.max(fb.maxX - fb.minX, fb.maxY - fb.minY) / 120)) * cs;
+          for (const g of guides) {
+            const pts = g.pts.map((q) => { const pos = toScene(q.x, q.y); return new THREE.Vector3(pos.x, topY + 0.55, pos.z); });
+            const line = new (g.closed ? THREE.LineLoop : THREE.Line)(new THREE.BufferGeometry().setFromPoints(pts),
+              new THREE.LineDashedMaterial({ color, dashSize: dash, gapSize: dash * 0.7, transparent: true, opacity: 0.7 }));
+            line.computeLineDistances();
+            overlayGroup.add(line);
+          }
+        }
         holes.forEach((h, hi) => {
           const sel = isActive && hi === selectedHole;
           overlayGroup.add(holeRing(h, toScene, topY + 0.6, sel ? 0x2563eb : color));
@@ -3530,7 +3577,8 @@ export default function ModelViewer3D({
         for (const c of contours) {
           const mat = c.role === "inner" ? figInnerMat : outerMat;
           if (c.kind === "circle") {
-            const segs = 72;
+            // Отрезков столько, чтобы прогиб ≤ 0,05 мм — при увеличении круг остаётся гладким.
+            const segs = arcSteps(c.r, Math.PI * 2);
             const pts = [];
             for (let i = 0; i <= segs; i++) {
               const ang = (i / segs) * Math.PI * 2;
@@ -3540,7 +3588,9 @@ export default function ModelViewer3D({
             overlayGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
           } else if (c.points && c.points.length >= 2) {
             // Скругления углов — как в DXF-файле.
-            const src = (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
+            // Эллипс — гуще, чем в расчётах (96 точек), чтобы не был ломаным при увеличении.
+            const src = c.ellipse && c.points.length === 96 ? ellipsePolygon(c.ellipse.rx, c.ellipse.ry, arcSteps(Math.max(c.ellipse.rx, c.ellipse.ry), Math.PI * 2))
+              : (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
             const pts = src.map((p) => {
               const pos = figMmToScene(p.x, p.y);
               return new THREE.Vector3(pos.x, topY, pos.z);
@@ -3882,6 +3932,7 @@ export default function ModelViewer3D({
       if (showDims) {
         const dimOffsetMm = Math.max((h / (commonScale || 1)) * 0.7, 2);
         for (const l of dimensionLabels(drawObjects, dimOffsetMm)) {
+          if (hiddenDims.includes(l.key)) continue;
           // Углы — мельче и другим цветом, чтобы отличались от длин.
           const style = l.angle ? { height: h * 0.7, color: "#7c3aed", border: "#ddd6fe" } : { height: h * 0.85, color: "#334155", border: "#cbd5e1" };
           addLabel(l.key, l, l.text, style, topY + 0.8);
@@ -3960,7 +4011,7 @@ export default function ModelViewer3D({
     stateRef.current.lastBox = overallBox.clone();
     if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox, !!stateRef.current.userView);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), selectedHole, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), figureHoles, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
@@ -4057,6 +4108,12 @@ export default function ModelViewer3D({
             inputMode="decimal"
             className="w-24 rounded-md border-2 border-blue-600 bg-white px-2 py-1 text-center font-mono text-sm shadow-lg focus:outline-none"
           />
+          {onHideDim && !String(labelEdit.key || "").startsWith("m:") && (
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onHideDim(labelEdit.key); setLabelEdit(null); }}
+              className="mt-1 whitespace-nowrap rounded border border-zinc-300 bg-white px-2 py-0.5 text-[11px] text-zinc-700 shadow hover:border-red-400 hover:text-red-600">
+              ✕ {tr("Убрать размер")}
+            </button>
+          )}
           {labelEdit.error && <span className="mt-1 whitespace-nowrap rounded bg-red-600 px-2 py-0.5 text-[11px] text-white">{labelEdit.error}</span>}
         </form>
       )}

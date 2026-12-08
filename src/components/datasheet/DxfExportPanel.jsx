@@ -10,7 +10,7 @@ import { Wrench, Trash2, Scissors, Undo2, Redo2, Copy, Group, Ungroup } from "lu
 import HoleSettings from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
 import { collectFiles } from "@/lib/fileOut";
-import { getPreviewData, generateHoles, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts } from "@/lib/dxfHoles";
+import { getPreviewData, generateHoles, holeGuides, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts } from "@/lib/dxfHoles";
 import SplitLineButtons from "./SplitLineButtons";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap, cutLinesKey } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
@@ -78,7 +78,7 @@ const SIDE_LABELS = {
   top: tr("Сверху"), bottom: tr("Снизу"),
 };
 
-export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null, detachRef = null, onDetachAvail = null }) {
+export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null, detachRef = null, onDetachAvail = null, holesLocked = false }) {
   // toolsSlot: { split, joint, holes } — узлы окон панели инструментов.
   const slots = toolsSlot || {};
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
@@ -548,8 +548,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       selectedPieceAngle: interactionMode !== "select" ? selectedPieceAngle : null,
       orthoMode,
       selectedHole: selH,
+      holeGuides: es.holeGuide !== false ? holeGuides(data, params) : [],
     });
-  }, [selHole, params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
+  }, [es.holeGuide, selHole, params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
 
   const togglePiece = (i) => {
     setSelectedPieces((prev) =>
@@ -766,7 +767,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       const key = holeEditsKey(params);
       // Поворот выделенного квадрата/шестигранника — за синюю точку рядом с ним.
       const sh = selHole != null ? shown[selHole] : null;
-      if (sh && sh.shape) {
+      if (sh && sh.shape && !holesLocked) {
         const hp = holeHandlePos(sh);
         if (Math.hypot(hp.x - mmX, hp.y - mmY) <= Math.max(pickMm * 1.5, sh.r * 0.4)) {
           interactionRef.current.holeDrag = { index: selHole, base, key, rotate: true };
@@ -777,6 +778,18 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       shown.forEach((h, i) => { const d = Math.hypot(h.cx - mmX, h.cy - mmY); if (d < bd) { bd = d; best = i; } });
       const tolMm = Math.max((shown[best]?.r || 0) * ((shown[best]?.shape ? 1.3 : 1) * 1.2), pickMm || Math.max(geomW, geomH) * 0.006);
       if (best < 0 || bd > tolMm) { if (selHole != null) setSelHole(null); return null; }
+      // Отверстия сгруппированы с фигурой (по умолчанию) или фигура в группе:
+      // отверстия не двигаются (правка — в «Рисование» или после «Разгруппировать»);
+      // щелчок идёт фигуре/группе.
+      if (holesLocked) {
+        if (selHole != null) setSelHole(null);
+        const now = Date.now();
+        if (now - (interactionRef.current.lockedNoteAt || 0) > 4000) {
+          interactionRef.current.lockedNoteAt = now;
+          notify(tr("Отверстия сгруппированы с фигурой — по одному не двигаются. Разгруппируйте (Ctrl+Shift+G) или правьте в «Рисование»."), "info");
+        }
+        return null;
+      }
       const h = shown[best];
       setSelHole(best);
       interactionRef.current.holeDrag = { index: best, base, grab: { x: mmX - h.cx, y: mmY - h.cy }, key };
