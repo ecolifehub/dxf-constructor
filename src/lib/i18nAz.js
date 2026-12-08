@@ -822,6 +822,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Закрыть — пустой лист": "Bağla — boş vərəq",
   "Удалить выделенные фигуры": "Seçilmiş fiqurları sil",
   "Закрепить на «{0}»?": "«{0}» üzərində bərkidilsin?",
   "Закрепить на фигуре под текстом": "Mətnin altındakı fiqura bərkit",

@@ -580,6 +580,8 @@ export default function DatasheetConstructor() {
   // Надписи на листе (инструмент «Текст»).
   const [texts, setTexts] = useState(() => carry?.texts || []);
   const [textTool, setTextTool] = useState(false);
+  // Листы, где «С чего начать» закрыли (щелчок мимо меню) — показываем пустой лист.
+  const [startHidden, setStartHidden] = useState({});
   const [bgCalibrating, setBgCalibrating] = useState(false);
   const aiRequestRef = useRef(null);
   const [layouts, setLayouts] = useState([]);
@@ -4135,9 +4137,16 @@ export default function DatasheetConstructor() {
               )}
             </>);
   // «С чего начать» на пустом листе.
+  const hideStart = () => setStartHidden((m) => ({ ...m, [currentSheetId]: true }));
   const startOverlay = (
-            <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
-              <div className="pointer-events-auto w-[380px] max-w-[calc(100%-32px)] rounded-xl border border-zinc-200 bg-white/95 p-5 shadow-lg backdrop-blur">
+            <div
+              className="absolute inset-0 z-20 flex items-center justify-center"
+              // Щелчок по пустому месту — меню закрывается, остаётся пустой лист.
+              onPointerDown={(e) => { if (e.target === e.currentTarget) hideStart(); }}
+              onWheel={hideStart}
+            >
+              <div className="relative w-[380px] max-w-[calc(100%-32px)] rounded-xl border border-zinc-200 bg-white/95 p-5 shadow-lg backdrop-blur">
+                <button type="button" onClick={hideStart} className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" title={tr("Закрыть — пустой лист")}>✕</button>
                 <h2 className="text-base font-semibold text-zinc-900">{tr("С чего начать")}</h2>
                 <p className="mt-1 text-xs leading-relaxed text-zinc-500">
                   {isMobile
@@ -4279,7 +4288,7 @@ export default function DatasheetConstructor() {
             />
           )}
           {isMobile && !activeTab && (drawMode || dxfDrawOn) && drawToolsBlock(true)}
-          {isMobile && !activeTab && !drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && startOverlay}
+          {isMobile && !activeTab && !drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && !startHidden[currentSheetId] && startOverlay}
           {isMobile && !activeTab && nestPanel}
           {isMobile && !activeTab && !nestOpen && cutPanel}
           {isMobile && !activeTab && !nestOpen && !cutPanelOpen && propsPanel}
@@ -4900,7 +4909,7 @@ export default function DatasheetConstructor() {
               onEditDimension={handleEditDimensionLabel}
             />
           )}
-          {!drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && startOverlay}
+          {!drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && !startHidden[currentSheetId] && startOverlay}
           <SheetNotes notes={notes} onChange={setNotes} />
           <CanvasContextMenu
             menu={ctxMenu}
