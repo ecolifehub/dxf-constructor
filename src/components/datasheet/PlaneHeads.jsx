@@ -58,9 +58,9 @@ export default function PlaneHeads({ heads = [], collapsed = [], stateRef, onMin
         >
           <div
             className={`pointer-events-auto min-w-0 truncate rounded px-1 text-[11px] leading-5 ${p.active ? "bg-blue-50 font-semibold text-blue-800" : "bg-white/80 text-zinc-600"}`}
-            title={`${p.name} · ${p.book} · ${p.sheet}`}
+            title={`${p.book} · ${p.sheet}`}
           >
-            <span className="text-zinc-400">{p.name} · </span>{p.book} · {p.sheet}
+            {p.book} · {p.sheet}
           </div>
           <div className="pointer-events-auto flex shrink-0 items-center rounded border border-zinc-200 bg-white/90 shadow-sm">
             <button type="button" className={btn} disabled={!many} onClick={() => onMinimize?.(p.id)} title={tr("Свернуть макет")}>
