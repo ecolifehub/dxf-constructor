@@ -488,7 +488,7 @@ export default function DatasheetConstructor() {
     const { list, activeId } = splitByWorkspace({ books: carry?.books || [], sheets: carry?.sheets || [], workspaces: carry?.workspaces, activeWorkspaceId: carry?.activeWorkspaceId });
     const active = list.find((w) => w.id === activeId);
     const own = readScope({ ...active, activeSheetId: active.activeSheetId ?? carry?.activeSheetId ?? null });
-    const items = list.map((w, i) => ({ id: w.id, name: w.name || (`${DEFAULT_WS_NAME} ${i + 1}`), stash: w.id === activeId ? null : readScope(w) }));
+    const items = list.map((w, i) => ({ id: w.id, name: w.name || (`${DEFAULT_WS_NAME} ${i + 1}`), stash: w.id === activeId ? null : readScope(w), ...(w.collapsed && w.id !== activeId ? { collapsed: true } : {}) }));
     return { items, activeId, own };
   });
   const [workspaces, setWorkspaces] = useState(wsInit.items);
@@ -2231,7 +2231,7 @@ export default function DatasheetConstructor() {
       }));
       const flat = flattenWorkspaces(workspaces.map((w) => (w.id === activeWsId
         ? { id: w.id, name: w.name, activeSheetId: currentSheetId, books, sheets: pack(sheets) }
-        : { id: w.id, name: w.name, activeSheetId: w.stash.activeSheetId, books: w.stash.books, sheets: pack(w.stash.sheets) })));
+        : { id: w.id, name: w.name, collapsed: !!w.collapsed, activeSheetId: w.stash.activeSheetId, books: w.stash.books, sheets: pack(w.stash.sheets) })));
       return { ...flat, activeWorkspaceId: activeWsId };
     })(),
     activeSheetId: currentSheetId,
@@ -3078,14 +3078,16 @@ export default function DatasheetConstructor() {
   // Остальные рабочие области видны рядом: у каждой своё место в ряду (по порядку),
   // открытая область всегда в центре, остальные сдвинуты относительно неё.
   const sidePlanes = useMemo(() => {
-    if (workspaces.length < 2) return null;
+    const shown = workspaces.filter((w) => w.id === activeWsId || !w.collapsed);
+    if (shown.length < 2) return null;
     const GAP = 300;
-    const info = workspaces.map((w) => {
+    const info = shown.map((w) => {
       const st = w.stash;
       const sh = st ? (st.sheets.find((x) => x.id === st.activeSheetId) || st.sheets[0]) : null;
       const snap = sh?.snap;
       const plane = w.id === activeWsId ? workPlane : (snap?.workPlane || readDefaultPlane());
-      return { w, plane, snap };
+      const book = st ? st.books.find((b) => b.id === sh?.bookId) : null;
+      return { w, plane, snap, book: book?.name || "", sheet: sh?.name || "" };
     });
     let pos = 0;
     const centers = info.map((it) => { const c = pos + (Number(it.plane.width) || 0) / 2; pos += (Number(it.plane.width) || 0) + GAP; return c; });
@@ -3109,7 +3111,7 @@ export default function DatasheetConstructor() {
           for (const r of regionsFromRings(own)) fills.push({ ...r, color: f.color || "#3b82f6" });
         }
       }
-      return { id: it.w.id, name: it.w.name, x, w: Number(it.plane.width) || 0, h: Number(it.plane.height) || 0, rings, fills };
+      return { id: it.w.id, name: it.w.name, book: it.book, sheet: it.sheet, x, w: Number(it.plane.width) || 0, h: Number(it.plane.height) || 0, rings, fills };
     });
   }, [workspaces, activeWsId, workPlane.width]);
   // Таблица макетов: у каждого название и размер листа (открытого — живой, остальных — из снимка).
@@ -3133,6 +3135,7 @@ export default function DatasheetConstructor() {
     const GAP = 300;
     let pos = 0, here = 0;
     for (const w of workspaces) {
+      if (w.collapsed && w.id !== activeWsId) continue;
       const st = w.stash;
       const sh = st ? (st.sheets.find((x) => x.id === st.activeSheetId) || st.sheets[0]) : null;
       const width = Number((w.id === activeWsId ? workPlane : (sh?.snap?.workPlane || readDefaultPlane())).width) || 0;
@@ -3158,7 +3161,7 @@ export default function DatasheetConstructor() {
     const st = target.stash;
     const live = sheets.map((x) => (x.id === currentSheetId ? { ...x, snap: captureSheet() } : x));
     const leaving = { books, sheets: live, activeSheetId: currentSheetId, last: { ...bookLastSheetRef.current }, sheetNum: sheetNumberRef.current, bookNum: bookNumberRef.current };
-    setWorkspaces(list.map((w) => (w.id === activeWsId ? { ...w, stash: leaving } : w.id === id ? { ...w, stash: null } : w)));
+    setWorkspaces(list.map((w) => (w.id === activeWsId ? { ...w, stash: leaving } : w.id === id ? { ...w, stash: null, collapsed: false } : w)));
     setActiveWsId(id);
     setBooks(st.books);
     setSheets(st.sheets);
@@ -3172,6 +3175,30 @@ export default function DatasheetConstructor() {
     const cur = st.sheets.find((x) => x.id === st.activeSheetId) || st.sheets[0];
     applySheetSnap(cur.snap);
   };
+  // Шапки макетов: над каждым — книга и лист; кнопки «свернуть / открыть / закрыть».
+  const planeHeads = [
+    {
+      id: activeWsId, x: 0, w: Number(workPlane.width) || 0, h: Number(workPlane.height) || 0, active: true,
+      name: workspaces.find((w) => w.id === activeWsId)?.name || "",
+      book: books.find((b) => b.id === currentBookId)?.name || "",
+      sheet: sheets.find((x) => x.id === currentSheetId)?.name || "",
+    },
+    ...(sidePlanes || []).map((p) => ({ id: p.id, x: p.x, w: p.w, h: p.h, name: p.name, book: p.book, sheet: p.sheet })),
+  ];
+  const collapsedPlanes = workspaces.filter((w) => w.collapsed && w.id !== activeWsId).map((w) => ({ id: w.id, name: w.name }));
+  const minimizeWorkspace = (id) => {
+    if (id !== activeWsId) { setWorkspaces((prev) => prev.map((w) => (w.id === id ? { ...w, collapsed: true } : w))); return; }
+    // Открытый макет сворачивается — открываем соседний (развёрнутый, если есть).
+    const others = workspaces.filter((w) => w.id !== id);
+    const next = others.find((w) => !w.collapsed) || others[0];
+    if (!next) return;
+    enterWorkspace(next.id, workspaces.map((w) => (w.id === id ? { ...w, collapsed: true } : w)));
+  };
+  const openWorkspace = (id) => {
+    if (id === activeWsId) { setCustomView(false); setViewResetVersion((v) => v + 1); return; }
+    enterWorkspace(id);
+  };
+  const restoreWorkspace = (id) => setWorkspaces((prev) => prev.map((w) => (w.id === id ? { ...w, collapsed: false } : w)));
   const addWorkspace = () => {
     const book = { id: makeSheetId(), name: tr("Книга {0}", 1), auto: true, templateId: null };
     const sheet = { id: makeSheetId(), bookId: book.id, name: tr("Лист {0}", 1), auto: true, snap: null };
@@ -4291,6 +4318,12 @@ export default function DatasheetConstructor() {
               workPlane={workPlane}
               hideModel={hideModel}
               sidePlanes={sidePlanes}
+              planeHeads={planeHeads}
+              collapsedPlanes={collapsedPlanes}
+              onPlaneMinimize={minimizeWorkspace}
+              onPlaneOpen={openWorkspace}
+              onPlaneClose={deleteWorkspace}
+              onPlaneRestore={restoreWorkspace}
               onSidePlaneClick={(id) => enterWorkspace(id)}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
@@ -4928,6 +4961,12 @@ export default function DatasheetConstructor() {
               workPlane={workPlane}
               hideModel={hideModel}
               sidePlanes={sidePlanes}
+              planeHeads={planeHeads}
+              collapsedPlanes={collapsedPlanes}
+              onPlaneMinimize={minimizeWorkspace}
+              onPlaneOpen={openWorkspace}
+              onPlaneClose={deleteWorkspace}
+              onPlaneRestore={restoreWorkspace}
               onSidePlaneClick={(id) => enterWorkspace(id)}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}

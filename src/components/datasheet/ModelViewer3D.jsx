@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
 import SheetTexts from "./SheetTexts";
+import PlaneHeads from "./PlaneHeads";
 import { Ruler, StickyNote, Crosshair, CircleDot, Focus } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
@@ -349,6 +350,12 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
 }
 
 export default function ModelViewer3D({
+  planeHeads = null,
+  collapsedPlanes = [],
+  onPlaneMinimize = null,
+  onPlaneOpen = null,
+  onPlaneClose = null,
+  onPlaneRestore = null,
   texts = null,
   onTextsChange = null,
   textPlacing = false,
@@ -4076,6 +4083,9 @@ export default function ModelViewer3D({
   return (
     <div className="relative w-full h-full overflow-hidden">
       <div ref={mountRef} className="w-full h-full overflow-hidden" />
+      {planeHeads && (
+        <PlaneHeads heads={planeHeads} collapsed={collapsedPlanes} stateRef={stateRef} onMinimize={onPlaneMinimize} onOpen={onPlaneOpen} onClose={onPlaneClose} onRestore={onPlaneRestore} />
+      )}
       {onTextsChange && (
         <SheetTexts texts={texts || []} onChange={onTextsChange} figures={figures} stateRef={stateRef} placing={textPlacing} onPlaced={onTextPlaced} />
       )}

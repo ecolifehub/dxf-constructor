@@ -9,7 +9,7 @@ export const DEFAULT_WS_NAME = "Maket";
 // Без списка областей (старое сохранение) всё — одна область.
 export function splitByWorkspace({ books = [], sheets = [], workspaces = null, activeWorkspaceId = null } = {}) {
   const raw = Array.isArray(workspaces) ? workspaces.filter((w) => w && w.id) : [];
-  const list = raw.length ? raw.map((w) => ({ id: w.id, name: w.name || "", activeSheetId: w.activeSheetId ?? null })) : [{ id: "ws1", name: "", activeSheetId: null }];
+  const list = raw.length ? raw.map((w) => ({ id: w.id, name: w.name || "", activeSheetId: w.activeSheetId ?? null, ...(w.collapsed ? { collapsed: true } : {}) })) : [{ id: "ws1", name: "", activeSheetId: null }];
   const known = new Set(list.map((w) => w.id));
   const first = list[0].id;
   const idOf = (x) => (known.has(x.wsId) ? x.wsId : first);
@@ -21,7 +21,7 @@ export function splitByWorkspace({ books = [], sheets = [], workspaces = null, a
 // Обратное: области → то, что пишется в сохранение.
 export function flattenWorkspaces(list = []) {
   return {
-    workspaces: list.map((w) => ({ id: w.id, name: w.name, activeSheetId: w.activeSheetId ?? null })),
+    workspaces: list.map((w) => ({ id: w.id, name: w.name, activeSheetId: w.activeSheetId ?? null, ...(w.collapsed ? { collapsed: true } : {}) })),
     books: list.flatMap((w) => w.books.map((b) => ({ ...b, wsId: w.id }))),
     sheets: list.flatMap((w) => w.sheets.map((s) => ({ ...s, wsId: w.id }))),
   };
