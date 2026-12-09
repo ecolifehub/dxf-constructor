@@ -30,6 +30,7 @@ export function validTexts(list) {
       y: num(t.y),
       size: clampTextSize(t.size),
       ...(t.figId != null ? { figId: t.figId, lx: num(t.lx), ly: num(t.ly) } : {}),
+      ...(Number.isInteger(t.figIdx) && t.figIdx >= 0 ? { figIdx: t.figIdx, lx: num(t.lx), ly: num(t.ly) } : {}),
     }));
 }
 
@@ -63,4 +64,25 @@ export function unpinText(t, figures = []) {
   const p = textPlanPoint(t, figures);
   const { figId: _f, lx: _x, ly: _y, ...rest } = t;
   return { ...rest, x: p.x, y: p.y };
+}
+
+// Сохранение: id фигур при чтении создаются заново, поэтому привязка пишется
+// номером фигуры в списке (figIdx); x, y — текущее место надписи на листе.
+export function textsToSaved(list = [], figures = []) {
+  return (list || []).map((t) => {
+    const p = textPlanPoint(t, figures);
+    const { figId, figIdx: _i, ...rest } = t;
+    const idx = figId != null ? figures.findIndex((f) => f.id === figId) : -1;
+    return idx >= 0 ? { ...rest, x: p.x, y: p.y, figIdx: idx } : { ...rest, x: p.x, y: p.y, lx: undefined, ly: undefined };
+  }).map((t) => JSON.parse(JSON.stringify(t)));
+}
+// Чтение: figIdx → id фигуры прочитанного списка (нет фигуры — надпись свободная).
+export function textsFromSaved(list = [], figures = []) {
+  return (list || []).map((t) => {
+    const { figIdx, figId: _f, ...rest } = t;
+    const f = Number.isInteger(figIdx) ? figures[figIdx] : null;
+    if (f) return { ...rest, figId: f.id };
+    const { lx: _x, ly: _y, ...free } = rest;
+    return free;
+  });
 }

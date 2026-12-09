@@ -46,7 +46,7 @@ import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, obj
 import { editDimension, filletAll, unfilletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
-import { validTexts } from "@/lib/sheetTexts";
+import { validTexts, textPlanPoint, makeTextId, clampTextSize, figureToPlan, textsToSaved, textsFromSaved } from "@/lib/sheetTexts";
 import SheetNotes from "@/components/datasheet/SheetNotes";
 import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
 import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
@@ -259,16 +259,7 @@ function parseCarry(raw) {
     // Большие картинки лежат в IndexedDB: метки вынимаются, картинки вернутся после загрузки.
     const { ws: carry, wanted } = takeStashed(JSON.parse(raw) || {});
     if (!Array.isArray(carry?.figures) || !carry.figures.length) return null;
-    const figures = carry.figures.map((f) => {
-      const fig = makeFigure(f.data);
-      fig.transform = { offsetX: 0, offsetY: 0, angle: 0, ...(f.transform || {}) };
-      fig.color = f.color ?? null;
-      fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
-      fig.isReverse = f.isReverse === true;
-      if (f.nestFrame) fig.nestFrame = true;
-      if (f.group) fig.group = f.group;
-      return fig;
-    });
+    const figures = restoreFigures(carry.figures);
     return {
       figures,
       activeIndex: Math.min(Math.max(Number(carry.activeIndex) || 0, 0), figures.length - 1),
@@ -284,7 +275,7 @@ function parseCarry(raw) {
       activeSheetId: carry.activeSheetId ?? null,
       bgImages: validBgList(carry.bgImages, carry.bgImage),
       notes: validNotes(carry.notes),
-      texts: validTexts(carry.texts),
+      texts: textsFromSaved(validTexts(carry.texts), figures),
       pendingImages: wanted,
     };
   } catch {
@@ -347,7 +338,7 @@ function snapFromProject(p, fallbackPlane) {
     measurements: [],
     bgImages: validBgList(p?.bgImages, p?.bgImage),
     notes: validNotes(p?.notes),
-    texts: validTexts(p?.texts),
+    texts: textsFromSaved(validTexts(p?.texts), figures),
   };
 }
 
@@ -362,7 +353,7 @@ const projectFromSnap = (snap) => ({
     return list.length ? { bgImages: list } : {};
   })(),
   ...(snap.notes?.length ? { notes: snap.notes } : {}),
-  ...(snap.texts?.length ? { texts: snap.texts } : {}),
+  ...(snap.texts?.length ? { texts: textsToSaved(snap.texts, snap.figures) } : {}),
 });
 
 // Книги и листы из сохранения (рабочего места или области) → состояния страницы.
@@ -1194,11 +1185,38 @@ export default function DatasheetConstructor() {
     try { await base44.entities.DxfTemplate.delete(t.id); } catch (e) { notify(tr("Не удалось удалить: ") + (e.message || e), "error"); loadDxfTemplates(); }
   };
   // Готовый шаблон из DXF-текста (контуры в мм) → нормализованная запись.
-  const templateRecord = (dxfText, name) => {
+  const templateRecord = (dxfText, name, tTexts = []) => {
     const result = readTemplateDxf(dxfText);
     const dxf = buildDxf(templateFigureData(result, name));
     if (dxf.length > DXF_TEMPLATE_LIMIT) throw new Error(tr("Контур слишком подробный для шаблона. Упростите его («Замкнуть и сгладить»)."));
-    return { name, dxf, width: Math.round(result.width * 10) / 10, height: Math.round(result.height * 10) / 10 };
+    return { name, dxf, width: Math.round(result.width * 10) / 10, height: Math.round(result.height * 10) / 10, ...(tTexts.length ? { texts: tTexts } : {}) };
+  };
+  // Надписи для шаблона: координаты от центра контуров шаблона (как у его фигуры
+  // после чтения DXF). pick(t, p, inBox) — брать ли надпись.
+  const templateTexts = (objs, pick) => {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const o of objs) {
+      let pts = [];
+      try { pts = objectPolyline(o); } catch { pts = []; }
+      for (const q of pts) { minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x); minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y); }
+    }
+    if (!(maxX >= minX)) return [];
+    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    const inBox = (p) => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY;
+    return texts.map((t) => ({ t, p: textPlanPoint(t, figures) }))
+      .filter(({ t, p }) => t.text && pick(t, p, inBox))
+      .map(({ t, p }) => ({ text: t.text, size: t.size, x: p.x - cx, y: p.y - cy, pin: true }));
+  };
+  // Надписи шаблона → тексты листа (fig — фигура шаблона на листе, иначе сдвиг dx/dy).
+  const placeTemplateTexts = (template, fig, dx = 0, dy = 0) => {
+    const list = Array.isArray(template?.texts) ? template.texts.filter((t) => t && typeof t.text === "string" && t.text) : [];
+    if (!list.length) return;
+    const made = list.map((t) => {
+      const x = Number(t.x) || 0, y = Number(t.y) || 0;
+      const p = fig ? figureToPlan(fig.transform, x, y) : { x: x + dx, y: y + dy };
+      return { id: makeTextId(), text: t.text, size: clampTextSize(t.size), x: p.x, y: p.y, ...(fig ? { figId: fig.id, lx: x, ly: y } : {}) };
+    });
+    setTexts((prev) => [...prev, ...made]);
   };
   // «Загрузить DXF» в блоке шаблонов: каждый файл — отдельный шаблон с именем файла.
   const importTemplateFiles = async (files) => {
@@ -1257,7 +1275,11 @@ export default function DatasheetConstructor() {
     const closed = figureLinkObjects(figs).filter((o) => !o.hidden && (o.closed || o.ellipse));
     if (!closed.length) throw new Error(tr("У выделенных фигур нет замкнутых контуров."));
     const one = figs.length === 1 ? (figs[0].data.model || figs[0].data.name) : "";
-    return { dxf: buildDrawDxf(closed), name: one || sheets.find((x) => x.id === currentSheetId)?.name };
+    // В шаблон идут только надписи, закреплённые на выделенных фигурах; свободные
+    // надписи — примечания листа, остаются только в книге.
+    const ids = new Set(figs.map((f) => f.id));
+    const tTexts = templateTexts(closed, (t) => t.figId != null && ids.has(t.figId));
+    return { dxf: buildDrawDxf(closed), texts: tTexts, name: one || sheets.find((x) => x.id === currentSheetId)?.name };
   };
   const saveSelectionTemplate = async () => {
     let made;
@@ -1265,7 +1287,7 @@ export default function DatasheetConstructor() {
     const name = await promptDialog({ title: tr("Выделенное — в шаблон"), description: tr("Название шаблона — так он будет виден в «Готовых шаблонах»."), defaultValue: made.name || tr("Шаблон"), confirmText: tr("Сохранить") });
     if (!name || !name.trim()) return;
     try {
-      await base44.entities.DxfTemplate.create(templateRecord(made.dxf, name.trim()));
+      await base44.entities.DxfTemplate.create(templateRecord(made.dxf, name.trim(), made.texts || []));
       await loadDxfTemplates();
       notify(tr("Шаблон «{0}» сохранён в «Готовые шаблоны».", name.trim()), "success");
     } catch (e) {
@@ -1284,15 +1306,18 @@ export default function DatasheetConstructor() {
       notify(tr("Не удалось прочитать шаблон: ") + (e.message || e), "error");
       return;
     }
-    const snap = { ...emptySnap(), viewMode: "draw", drawObjects: objs };
+    const tTexts = (Array.isArray(template.texts) ? template.texts : []).filter((t) => t && t.text)
+      .map((t) => ({ id: makeTextId(), text: t.text, size: clampTextSize(t.size), x: Number(t.x) || 0, y: Number(t.y) || 0 }));
+    const snap = { ...emptySnap(), viewMode: "draw", drawObjects: objs, texts: tTexts };
     const sheet = newSheet(currentBookId, { name: tr("Шаблон: {0}", name), auto: false, snap });
     goToSheet(sheet.id, [...sheets, sheet]);
-    setTemplateEdit({ sheetId: sheet.id, name, user, id: template.id });
+    setTemplateEdit({ sheetId: sheet.id, name, user, id: template.id, texts: Array.isArray(template.texts) ? template.texts : [] });
   };
   const saveTemplateEdit = async () => {
     if (!templateEdit) return;
     try {
-      const rec = templateRecord(drawingTemplateDxf(), templateEdit.name);
+      // Надписи шаблона (закреплённые на его фигуре) сохраняются как были.
+      const rec = templateRecord(drawingTemplateDxf(), templateEdit.name, templateEdit.texts || []);
       if (templateEdit.user) await base44.entities.DxfTemplate.update(templateEdit.id, rec);
       else {
         // Встроенный шаблон: изменённый становится своим, встроенный убирается
@@ -2186,7 +2211,8 @@ export default function DatasheetConstructor() {
         // Свободное место на листе рядом с рисунком (как у новых фигур макета).
         const spot = placeBox(visible.map(objectBounds), nb, workPlane);
         objs = moveObjects(objs, objs.map((o) => o.id), spot.offsetX, spot.offsetY);
-      }
+        placeTemplateTexts(template, null, spot.offsetX, spot.offsetY);
+      } else placeTemplateTexts(template, null);
       setDrawObjects((prev) => [...prev, ...objs]);
       setDrawSelectedIds(objs.map((o) => o.id));
       setDrawSelectedVertex(null);
@@ -2194,9 +2220,10 @@ export default function DatasheetConstructor() {
       nameCurrentSheet(name);
       const figure = makeFigure(data);
       figure.transform = { offsetX: 0, offsetY: 0, angle: 0 };
-      setFigures([figure]);
+      setFigures(withLoose([figure]));
       setActiveIndex(0);
       setViewResetVersion((v) => v + 1);
+      placeTemplateTexts(template, figure);
     } else {
       const figure = makeFigure(data);
       // Активная фигура пуста (только что «+ Фигура») — шаблон встаёт на её место.
@@ -2204,6 +2231,7 @@ export default function DatasheetConstructor() {
       const emptyActive = active && active.data.construction_type === "custom" && !(active.data.custom_contour?.polygons || []).length;
       const others = emptyActive ? figures.filter((_, i) => i !== activeIndex) : figures;
       figure.transform = { ...placeBeside(others, figure, workPlane), angle: 0 };
+      placeTemplateTexts(template, figure);
       if (emptyActive) {
         setFigures((prev) => prev.map((f, i) => (i === activeIndex ? figure : f)));
       } else {
@@ -2237,7 +2265,7 @@ export default function DatasheetConstructor() {
     activeSheetId: currentSheetId,
     bgImages: bgsForSave(bgImages, BG_SAVE_LIMIT),
     notes,
-    texts,
+    texts: textsToSaved(texts, figures),
   });
 
   const changeLanguage = (value) => {
