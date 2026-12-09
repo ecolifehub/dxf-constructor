@@ -2104,3 +2104,18 @@ test('DXF/PLT: yumurta və ilan qövslərlə yazılır (sınıq xətt yox), dair
   const { data: cd } = g.buildShape(circle, { d: 600 }, { fill: true });
   assert.equal(count(g.buildDxf(cd), /\nCIRCLE\n/g), 1);
 });
+
+test('openEnds: açıq konturun qırılma nöqtələri, birləşən uclar və T-qovşaq sayılmır', () => {
+  const { openEnds } = g.closeSmooth;
+  const L = (pts) => ({ points: pts.map(([x, y]) => ({ x, y })), closed: false });
+  // Düzbucaqlı dörd xətdən, birinin ucunda 2 mm boşluq.
+  const rect = [L([[0, 0], [100, 0]]), L([[100, 0], [100, 50]]), L([[100, 50], [0, 50]]), L([[0, 50], [0, 2]])];
+  const gaps = openEnds(rect);
+  assert.equal(gaps.length, 2);
+  assert.ok(gaps.some((p) => p.x === 0 && p.y === 2) && gaps.some((p) => p.x === 0 && p.y === 0));
+  // Qapalı kontur və T-qovşaq — boşluq yoxdur.
+  const closed = [L([[0, 0], [100, 0], [100, 50], [0, 50], [0, 0]]), L([[50, 0], [50, 50]])];
+  assert.equal(openEnds(closed).length, 0);
+  // Tək açıq profil — iki ucu.
+  assert.equal(openEnds([L([[0, 0], [0, 20], [30, 20], [30, 0]])]).length, 2);
+});

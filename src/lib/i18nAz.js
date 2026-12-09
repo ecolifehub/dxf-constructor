@@ -822,6 +822,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Незамкнутые контуры фигурами не станут — точки разрыва отмечены красными точками (разрывов: {0}). Чтобы они стали фигурами, сначала замкните их инструментом «Замкнуть».": "Açıq konturlar fiqur olmayacaq — qırılma nöqtələri qırmızı nöqtələrlə göstərilib (qırılma: {0}). Fiqur olmaları üçün əvvəlcə «Замкнуть» aləti ilə qapadın.",
+  "Линии рисунка, которые не стали фигурами (незамкнутые: профили, надписи импорта): показать / скрыть": "Fiqur olmayan rəsm xətləri (açıq: profillər, idxal yazıları): göstər / gizlət",
   "Свернуть макет": "Maketi kiçilt",
   "Открыть макет": "Maketi aç",
   "Закрыть (удалить) макет": "Maketi bağla (sil)",

@@ -1,7 +1,7 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
 import SheetTexts from "./SheetTexts";
 import PlaneHeads from "./PlaneHeads";
-import { Ruler, StickyNote, Crosshair, CircleDot, Focus } from "lucide-react";
+import { Ruler, StickyNote, Crosshair, CircleDot, Focus, Spline } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
 import { generateHoles, getContours, holeGuides, holeParams, holeOutline, holeShapeOf, holeHandlePos, roundedContourPoints } from "@/lib/dxfHoles";
@@ -15,6 +15,7 @@ import { arcSteps, copyContourPoint, edgePathPoints, getFullCircle } from "@/lib
 import { ellipsePolygon } from "@/lib/construction";
 import { objectPolyline, objectBounds, offsetObjectPoints } from "@/lib/drawObjects";
 import { ellipseAxisPoints, ellipsePolyline, resizeEllipseHandle } from "@/lib/drawEllipse";
+import { openEnds } from "@/lib/drawCloseSmooth";
 import { guideTargets, objectBox, snapBox, snapPoint } from "@/lib/drawAlign";
 import { arcThrough, bulgeThrough, circleFromDrag, edgeMidpoint, ellipseFromDrag, parseDimensionKey, pointsCenter, polygonFromDrag, polygonUnit, rectFromDrag, rotatePoints, setArcRadius } from "@/lib/drawShapes";
 import {
@@ -54,6 +55,21 @@ const screenSized = (mesh, px, r0) => {
   mesh.userData.r0 = r0;
   return mesh;
 };
+
+// Красные точки на концах незамкнутых линий (разрывы контура), постоянного
+// размера на экране.
+function addGapDots(group, objects, toScene) {
+  const gaps = openEnds(objects);
+  if (!gaps.length) return;
+  const geom = new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xdc2626, depthTest: false, depthWrite: false, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
+  for (const p of gaps) {
+    const m = screenSized(new THREE.Mesh(geom, mat), 4, 1);
+    m.position.copy(toScene(p));
+    m.renderOrder = 5;
+    group.add(m);
+  }
+}
 
 function makeNumberSprite(num, color) {
   const canvas = document.createElement("canvas");
@@ -391,6 +407,7 @@ export default function ModelViewer3D({
   viewResetVersion = 0,
   drawMode = false,
   drawObjects = null,
+  underlayObjects = null,
   drawSelectedId = null,
   drawSelectedIds = [],
   onSelectObject = () => {},
@@ -453,6 +470,9 @@ export default function ModelViewer3D({
   const [gridUnit, setGridUnit] = useStoredState("dxf.gridUnit.v2", "cm", (v) => v === null || v === "mm" || v === "cm");
   // Центральные оси листа (начало координат «Свойств» — их пересечение).
   const [showAxes, setShowAxes] = useStoredState("dxf.centerAxes", true, (v) => typeof v === "boolean");
+  // Линии рисунка листа (незамкнутые: профили, надписи импорта) поверх модели.
+  const [showUnderlay, setShowUnderlay] = useStoredState("dxf.drawUnderlay", true, (v) => typeof v === "boolean");
+  const hasUnderlay = !drawMode && !!(underlayObjects && underlayObjects.length);
   // Отверстия в 3D: false — красные контуры (как в DXF), true — сквозные в металле.
   const [holes3d, setHoles3d] = useStoredState("dxf.holes3d", true, (v) => typeof v === "boolean");
   // Линейки вдоль верхнего и левого края рабочей плоскости (в см) — только в виде сверху.
@@ -3121,6 +3141,23 @@ export default function ModelViewer3D({
       stateRef.current.axesGroup = g;
     }
 
+    // Незамкнутые линии рисунка листа (импорт: профили, надписи) — серым поверх
+    // плоскости, в «2D модель» и 3D. Это не фигуры: в экспорт не идут.
+    if (hasUnderlay && showUnderlay) {
+      const gy = (stateRef.current.planeCorner?.y ?? 0) + 0.002;
+      const mat = new THREE.LineBasicMaterial({ color: 0x64748b, depthTest: false, depthWrite: false });
+      for (const o of underlayObjects) {
+        if (o.hidden || (o.points || []).length < 2) continue;
+        const pts = o.ellipse ? ellipsePolyline(o.points) : objectPolyline(o);
+        if (pts.length < 2) continue;
+        const geom = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(p.x * commonScale, gy, p.y * commonScale)));
+        const line = o.closed ? new THREE.LineLoop(geom, mat) : new THREE.Line(geom, mat);
+        line.renderOrder = -0.3;
+        overlayGroup.add(line);
+      }
+      addGapDots(overlayGroup, underlayObjects, (p) => new THREE.Vector3(p.x * commonScale, gy + 0.001, p.y * commonScale));
+    }
+
     const overallBox = new THREE.Box3();
     overallBox.union(new THREE.Box3().setFromObject(wpGroup));
     let activeParent = null;
@@ -3760,6 +3797,8 @@ export default function ModelViewer3D({
         const s = mmToScene(p.x, p.y);
         return new THREE.Vector3(s.x, topY + (dy || 0), s.z);
       };
+      // Точки разрыва незамкнутых контуров — красным.
+      if (drawTool !== "paint") addGapDots(overlayGroup, drawObjects.filter((o) => !o.hidden), (p) => toVec(p, 0.4));
       // Допуск попадания — от габарита самих объектов.
       let oMinX = Infinity, oMaxX = -Infinity, oMinY = Infinity, oMaxY = -Infinity;
       for (const o of drawObjects) {
@@ -4038,7 +4077,7 @@ export default function ModelViewer3D({
     stateRef.current.lastBox = overallBox.clone();
     if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox, !!stateRef.current.userView);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), figureHoles, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, showUnderlay, JSON.stringify(hasUnderlay ? underlayObjects : null), holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), figureHoles, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
@@ -4181,6 +4220,17 @@ export default function ModelViewer3D({
         >
           <Crosshair className="h-3.5 w-3.5" />
         </button>
+        {hasUnderlay && (
+          <button
+            type="button"
+            onClick={() => setShowUnderlay(!showUnderlay)}
+            title={tr("Линии рисунка, которые не стали фигурами (незамкнутые: профили, надписи импорта): показать / скрыть")}
+            aria-pressed={showUnderlay}
+            className={`flex items-center justify-center rounded border px-1.5 py-0.5 ${showUnderlay ? "border-slate-600 bg-slate-600 text-white" : "border-zinc-300 bg-white text-zinc-600 hover:bg-zinc-50"}`}
+          >
+            <Spline className="h-3.5 w-3.5" />
+          </button>
+        )}
         {!hideModel && (
           <button
             type="button"

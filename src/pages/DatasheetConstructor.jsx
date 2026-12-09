@@ -68,7 +68,7 @@ import PropertiesPanel from '@/components/datasheet/PropertiesPanel';
 import { scaleObjects as scaleDrawObjects } from '@/lib/drawAlign';
 import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
-import { closeAndSmoothPaths } from '@/lib/drawCloseSmooth';
+import { closeAndSmoothPaths, openEnds } from '@/lib/drawCloseSmooth';
 import { removeOverlaps } from '@/lib/drawDedupe';
 import { CUT_TOOLS, paintObject, setToolPrefs, validOrder } from '@/lib/cutTools';
 
@@ -468,6 +468,8 @@ export default function DatasheetConstructor() {
   const [linkObjects, setLinkObjects] = useState(null);
   const linked = linkObjects !== null;
   const drawObjects = linked ? linkObjects : rawDrawObjects;
+  // Незамкнутые линии рисунка листа видны и вне «Рисования» (импорт: профили, надписи).
+  const underlayObjects = useMemo(() => (linked ? null : rawDrawObjects.filter((o) => !o.closed && !o.ellipse)), [linked, rawDrawObjects]);
   const linkedRef = useRef(false);
   linkedRef.current = linked;
   const setDrawObjects = useCallback((v) => (linkedRef.current ? setLinkObjects : setRawDrawObjects)(v), []);
@@ -2840,9 +2842,11 @@ export default function DatasheetConstructor() {
     if (linkedRef.current) { linkedRef.current = false; setLinkObjects(null); }
     // Выход из рисования с неприменёнными правками: спросить, переносить ли их в модель.
     if (viewMode === "draw" && mode !== "draw" && drawChangedSinceSync()) {
+      const openGaps = openEnds(drawObjects.filter((o) => !o.hidden)).length;
       const ok = await confirmDialog({
         title: tr("Применить изменения рисунка к модели?"),
-        description: tr("Рисунок отличается от 3D-модели. Фигуры модели будут заменены замкнутыми областями рисунка (фигур: {0}).", drawRegionCount),
+        description: tr("Рисунок отличается от 3D-модели. Фигуры модели будут заменены замкнутыми областями рисунка (фигур: {0}).", drawRegionCount)
+          + (openGaps ? " " + tr("Незамкнутые контуры фигурами не станут — точки разрыва отмечены красными точками (разрывов: {0}). Чтобы они стали фигурами, сначала замкните их инструментом «Замкнуть».", openGaps) : ""),
         confirmText: tr("Применить"),
         cancelText: tr("Оставить модель без изменений"),
       });
@@ -4361,6 +4365,7 @@ export default function DatasheetConstructor() {
               drawMode={drawMode || linked}
               figureHoles={linked && !drawMode}
               drawObjects={drawObjects}
+              underlayObjects={underlayObjects}
               drawSelectedId={drawSelectedId}
               drawSelectedIds={drawSelectedIds}
               onSelectObject={selectDrawObject}
@@ -5004,6 +5009,7 @@ export default function DatasheetConstructor() {
               drawMode={drawMode || linked}
               figureHoles={linked && !drawMode}
               drawObjects={drawObjects}
+              underlayObjects={underlayObjects}
               drawSelectedId={drawSelectedId}
               drawSelectedIds={drawSelectedIds}
               onSelectObject={selectDrawObject}
