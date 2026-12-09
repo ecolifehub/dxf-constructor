@@ -822,6 +822,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Удалить текст (Delete)": "Mətni sil (Delete)",
   "Фигура вне листа стала общей: она видна во всех макетах и листах (например, для «Заполнить»). Верните её на лист — снова станет фигурой этого листа.": "Vərəqdən kənardakı fiqur ümumi oldu: bütün maketlərdə və vərəqlərdə görünür (məs. «Заполнить» üçün). Vərəqə qaytarsanız — yenə bu vərəqin fiquru olar.",
   "Закрыть — пустой лист": "Bağla — boş vərəq",
   "Удалить выделенные фигуры": "Seçilmiş fiqurları sil",

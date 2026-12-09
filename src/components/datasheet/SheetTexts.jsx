@@ -154,6 +154,22 @@ export default function SheetTexts({ texts = [], onChange, figures = [], stateRe
 
   const update = (id, fn) => onChange(texts.map((t) => (t.id === id ? fn(t) : t)));
   const remove = (id) => { onChange(texts.filter((t) => t.id !== id)); setSel(null); setOffer(null); };
+  // Delete / Backspace удаляет выделенную надпись (фигуры при этом не трогаются).
+  const removeRef = useRef(remove);
+  removeRef.current = remove;
+  useEffect(() => {
+    if (!sel || editing) return undefined;
+    const key = (e) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || document.activeElement?.isContentEditable) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      removeRef.current(sel);
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [sel, editing]);
 
   const place = (e) => {
     const p = planOf(e);
@@ -329,7 +345,7 @@ export default function SheetTexts({ texts = [], onChange, figures = [], stateRe
                 <button type="button" className={btn} onClick={() => resize(t, 1.2)} title={tr("Шрифт больше")}>
                   <AArrowUp className="h-3.5 w-3.5" />
                 </button>
-                <button type="button" className={`${btn} text-red-600`} onClick={() => remove(t.id)} title={tr("Удалить текст")}>
+                <button type="button" className={`${btn} text-red-600`} onClick={() => remove(t.id)} title={tr("Удалить текст (Delete)")}>
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
