@@ -1,4 +1,6 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
+import SheetTexts from "./SheetTexts";
+import PlaneHeads from "./PlaneHeads";
 import { Ruler, StickyNote, Crosshair, CircleDot, Focus } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
@@ -348,6 +350,16 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
 }
 
 export default function ModelViewer3D({
+  planeHeads = null,
+  collapsedPlanes = [],
+  onPlaneMinimize = null,
+  onPlaneOpen = null,
+  onPlaneClose = null,
+  onPlaneRestore = null,
+  texts = null,
+  onTextsChange = null,
+  textPlacing = false,
+  onTextPlaced = null,
   onAddNote = null,
   areaPick = false,
   onAreaPicked = null,
@@ -2783,8 +2795,11 @@ export default function ModelViewer3D({
       clickAt = null;
       const st = stateRef.current;
       if (!c || !st.sidePlanes?.length || !st.onSidePlaneClick || Math.hypot(e.clientX - c.x, e.clientY - c.y) > 4) return;
-      const mm = screenToMm(e);
-      if (!mm) return;
+      // Координаты листа (не активной фигуры — она может быть сдвинута/повёрнута).
+      const sc = screenToScene(e);
+      if (!sc) return;
+      const k = st.commonScale || 1;
+      const mm = { x: sc.x / k, y: sc.z / k };
       const hit = st.sidePlanes.find((p) => Math.abs(mm.x - p.x) <= p.w / 2 && Math.abs(mm.y) <= p.h / 2);
       if (hit) st.onSidePlaneClick(hit.id);
     };
@@ -4068,6 +4083,12 @@ export default function ModelViewer3D({
   return (
     <div className="relative w-full h-full overflow-hidden">
       <div ref={mountRef} className="w-full h-full overflow-hidden" />
+      {planeHeads && (
+        <PlaneHeads heads={planeHeads} collapsed={collapsedPlanes} stateRef={stateRef} onMinimize={onPlaneMinimize} onOpen={onPlaneOpen} onClose={onPlaneClose} onRestore={onPlaneRestore} />
+      )}
+      {onTextsChange && (
+        <SheetTexts texts={texts || []} onChange={onTextsChange} figures={figures} stateRef={stateRef} placing={textPlacing} onPlaced={onTextPlaced} />
+      )}
       {orthoMode && (
         <div className={`absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-700 text-[11px] font-medium pointer-events-none`}>
           {tr("ОРТО (F8)")}

@@ -46,6 +46,7 @@ import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, obj
 import { editDimension, filletAll, unfilletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
+import { validTexts } from "@/lib/sheetTexts";
 import SheetNotes from "@/components/datasheet/SheetNotes";
 import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
 import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
@@ -283,6 +284,7 @@ function parseCarry(raw) {
       activeSheetId: carry.activeSheetId ?? null,
       bgImages: validBgList(carry.bgImages, carry.bgImage),
       notes: validNotes(carry.notes),
+      texts: validTexts(carry.texts),
       pendingImages: wanted,
     };
   } catch {
@@ -315,12 +317,16 @@ function restoreFigures(list = []) {
     fig.isReverse = f.isReverse === true;
     if (f.nestFrame) fig.nestFrame = true;
       if (f.group) fig.group = f.group;
+    // Общая фигура вне листов: видна во всех макетах и листах (looseBase — центр макета в ряду).
+    if (f.loose) { fig.loose = true; fig.looseBase = Number(f.looseBase) || 0; }
     return fig;
   });
 }
 
-const serializeFigures = (figures = []) => figures.map((f) => ({
+// keepLoose — пометка «общая» сохраняется только для открытого рабочего места; копии — обычные фигуры.
+const serializeFigures = (figures = [], keepLoose = false) => figures.map((f) => ({
   data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}),
+  ...(keepLoose && f.loose ? { loose: true, looseBase: f.looseBase || 0 } : {}),
 }));
 
 const isEmptyFigures = (figures = []) => figures.every((f) => f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length);
@@ -341,6 +347,7 @@ function snapFromProject(p, fallbackPlane) {
     measurements: [],
     bgImages: validBgList(p?.bgImages, p?.bgImage),
     notes: validNotes(p?.notes),
+    texts: validTexts(p?.texts),
   };
 }
 
@@ -355,6 +362,7 @@ const projectFromSnap = (snap) => ({
     return list.length ? { bgImages: list } : {};
   })(),
   ...(snap.notes?.length ? { notes: snap.notes } : {}),
+  ...(snap.texts?.length ? { texts: snap.texts } : {}),
 });
 
 // Книги и листы из сохранения (рабочего места или области) → состояния страницы.
@@ -480,7 +488,7 @@ export default function DatasheetConstructor() {
     const { list, activeId } = splitByWorkspace({ books: carry?.books || [], sheets: carry?.sheets || [], workspaces: carry?.workspaces, activeWorkspaceId: carry?.activeWorkspaceId });
     const active = list.find((w) => w.id === activeId);
     const own = readScope({ ...active, activeSheetId: active.activeSheetId ?? carry?.activeSheetId ?? null });
-    const items = list.map((w, i) => ({ id: w.id, name: w.name || (`${DEFAULT_WS_NAME} ${i + 1}`), stash: w.id === activeId ? null : readScope(w) }));
+    const items = list.map((w, i) => ({ id: w.id, name: w.name || (`${DEFAULT_WS_NAME} ${i + 1}`), stash: w.id === activeId ? null : readScope(w), ...(w.collapsed && w.id !== activeId ? { collapsed: true } : {}) }));
     return { items, activeId, own };
   });
   const [workspaces, setWorkspaces] = useState(wsInit.items);
@@ -573,6 +581,11 @@ export default function DatasheetConstructor() {
   const bgImage = bgImages.find((b) => b.id === bgSelectedId) || null;
   // Примечания листа: текстовые поля поверх чертежа (src/lib/sheetNotes.js).
   const [notes, setNotes] = useState(() => carry?.notes || []);
+  // Надписи на листе (инструмент «Текст»).
+  const [texts, setTexts] = useState(() => carry?.texts || []);
+  const [textTool, setTextTool] = useState(false);
+  // Листы, где «С чего начать» закрыли (щелчок мимо меню) — показываем пустой лист.
+  const [startHidden, setStartHidden] = useState({});
   const [bgCalibrating, setBgCalibrating] = useState(false);
   const aiRequestRef = useRef(null);
   const [layouts, setLayouts] = useState([]);
@@ -1368,7 +1381,7 @@ export default function DatasheetConstructor() {
           model: name,
           is_template: true,
           project: {
-            figures: serializeFigures(figures),
+            figures: serializeFigures(figures.filter((f) => !f.loose)),
             workPlane,
             activeIndex,
           },
@@ -2115,6 +2128,12 @@ export default function DatasheetConstructor() {
   };
 
   useEffect(() => {
+    if (!textTool) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setTextTool(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [textTool]);
+  useEffect(() => {
     if (!bgCalibrating) return undefined;
     const onKey = (e) => { if (e.key === "Escape") setBgCalibrating(false); };
     window.addEventListener("keydown", onKey);
@@ -2135,7 +2154,7 @@ export default function DatasheetConstructor() {
     if (!ok) return;
     linkedRef.current = false;
     setLinkObjects(null);
-    setFigures([makeFigure(EMPTY_DATA)]);
+    setFigures(withLoose([makeFigure(EMPTY_DATA)]));
     setActiveIndex(0);
     setFigSelIds([]);
     setProjectTemplateId(null);
@@ -2202,7 +2221,7 @@ export default function DatasheetConstructor() {
 
   // Всё открытое: текущий лист — живыми данными, остальные — снимками.
   const workspaceSnapshot = () => ({
-    figures: serializeFigures(figures),
+    figures: serializeFigures(figures, true),
     activeIndex, workPlane, viewMode, drawObjects: rawDrawObjects, projectTemplateId,
     drawSynced: rawDrawObjects.length > 0 && rawDrawObjects === drawSourceRef.current.objects,
     ...(() => {
@@ -2212,12 +2231,13 @@ export default function DatasheetConstructor() {
       }));
       const flat = flattenWorkspaces(workspaces.map((w) => (w.id === activeWsId
         ? { id: w.id, name: w.name, activeSheetId: currentSheetId, books, sheets: pack(sheets) }
-        : { id: w.id, name: w.name, activeSheetId: w.stash.activeSheetId, books: w.stash.books, sheets: pack(w.stash.sheets) })));
+        : { id: w.id, name: w.name, collapsed: !!w.collapsed, activeSheetId: w.stash.activeSheetId, books: w.stash.books, sheets: pack(w.stash.sheets) })));
       return { ...flat, activeWorkspaceId: activeWsId };
     })(),
     activeSheetId: currentSheetId,
     bgImages: bgsForSave(bgImages, BG_SAVE_LIMIT),
     notes,
+    texts,
   });
 
   const changeLanguage = (value) => {
@@ -2963,17 +2983,27 @@ export default function DatasheetConstructor() {
   const canRedoAny = drawMode ? canRedoDraw : canRedoModel || (dxfMode && dxfHistory.canRedo);
 
   // ---- Вкладки и книги ----
+  // Общие фигуры (брошены в пустое место вне листов) живут в фигурах открытого
+  // листа с пометкой loose; в снимок листа не входят и переходят на любой лист/макет.
+  const ownFigures = (list) => {
+    const own = list.filter((f) => !f.loose);
+    return own.length ? own : [makeFigure(EMPTY_DATA)];
+  };
+  const withLoose = (list) => {
+    const loose = figures.filter((f) => f.loose);
+    return loose.length ? [...(list || []).filter((f) => !f.loose), ...loose] : list;
+  };
   const captureSheet = () => ({
-    figures, activeIndex, workPlane, viewMode, drawObjects: rawDrawObjects,
-    drawSource: drawSourceRef.current, projectTemplateId, measurements, bgImages, notes,
+    figures: ownFigures(figures), activeIndex: Math.min(activeIndex, ownFigures(figures).length - 1), workPlane, viewMode, drawObjects: rawDrawObjects,
+    drawSource: drawSourceRef.current, projectTemplateId, measurements, bgImages, notes, texts,
     modelHistory: modelHistoryRef.current, drawHistory: drawHistoryRef.current,
   });
   const emptySnap = () => ({
     // Новый лист — с размером плоскости по умолчанию (галочка в списке размеров).
     figures: [makeFigure(EMPTY_DATA)], activeIndex: 0, workPlane: readDefaultPlane(), viewMode: viewMode === "all" ? "all" : "model", drawObjects: [],
-    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImages: [], notes: [],
+    drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImages: [], notes: [], texts: [],
   });
-  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !(snap.bgImages || []).length && !(snap.notes || []).length);
+  const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !(snap.bgImages || []).length && !(snap.notes || []).length && !(snap.texts || []).length);
   const sheetSnap = (sheet) => (sheet.id === currentSheetId ? captureSheet() : sheet.snap || emptySnap());
   const applySheetSnap = (snap) => {
     const x = snap || emptySnap();
@@ -2981,7 +3011,7 @@ export default function DatasheetConstructor() {
     modelHistoryRef.current = x.modelHistory || { past: [], future: [], last: null, skip: false, at: 0 };
     drawHistoryRef.current = x.drawHistory || { past: [], future: [], last: null, skip: false };
     drawSourceRef.current = x.drawSource || { figures: null, objects: null };
-    setFigures(x.figures);
+    setFigures(withLoose(x.figures));
     setActiveIndex(x.activeIndex);
     setWorkPlane(x.workPlane);
     setViewMode(x.viewMode);
@@ -2993,6 +3023,7 @@ export default function DatasheetConstructor() {
     setSelMeasureId(null);
     setBgImages(x.bgImages || []);
     setNotes(x.notes || []);
+    setTexts(x.texts || []);
     setFigSelIds([]);
     setBgSelectedId(null);
     setBgCalibrating(false);
@@ -3047,14 +3078,16 @@ export default function DatasheetConstructor() {
   // Остальные рабочие области видны рядом: у каждой своё место в ряду (по порядку),
   // открытая область всегда в центре, остальные сдвинуты относительно неё.
   const sidePlanes = useMemo(() => {
-    if (workspaces.length < 2) return null;
+    const shown = workspaces.filter((w) => w.id === activeWsId || !w.collapsed);
+    if (shown.length < 2) return null;
     const GAP = 300;
-    const info = workspaces.map((w) => {
+    const info = shown.map((w) => {
       const st = w.stash;
       const sh = st ? (st.sheets.find((x) => x.id === st.activeSheetId) || st.sheets[0]) : null;
       const snap = sh?.snap;
       const plane = w.id === activeWsId ? workPlane : (snap?.workPlane || readDefaultPlane());
-      return { w, plane, snap };
+      const book = st ? st.books.find((b) => b.id === sh?.bookId) : null;
+      return { w, plane, snap, book: book?.name || "", sheet: sh?.name || "" };
     });
     let pos = 0;
     const centers = info.map((it) => { const c = pos + (Number(it.plane.width) || 0) / 2; pos += (Number(it.plane.width) || 0) + GAP; return c; });
@@ -3078,7 +3111,7 @@ export default function DatasheetConstructor() {
           for (const r of regionsFromRings(own)) fills.push({ ...r, color: f.color || "#3b82f6" });
         }
       }
-      return { id: it.w.id, name: it.w.name, x, w: Number(it.plane.width) || 0, h: Number(it.plane.height) || 0, rings, fills };
+      return { id: it.w.id, name: it.w.name, book: it.book, sheet: it.sheet, x, w: Number(it.plane.width) || 0, h: Number(it.plane.height) || 0, rings, fills };
     });
   }, [workspaces, activeWsId, workPlane.width]);
   // Таблица макетов: у каждого название и размер листа (открытого — живой, остальных — из снимка).
@@ -3096,6 +3129,30 @@ export default function DatasheetConstructor() {
       return { ...w, stash: { ...w.stash, sheets: w.stash.sheets.map((x) => (x.id === w.stash.activeSheetId ? { ...x, snap: { ...(x.snap || emptySnap()), workPlane: plane } } : x)) } };
     }));
   };
+  // Центр открытого макета в общем ряду: общие фигуры хранят координаты от него
+  // (looseBase) и при смене макета/ширины листа остаются на своём месте ряда.
+  const hereX = useMemo(() => {
+    const GAP = 300;
+    let pos = 0, here = 0;
+    for (const w of workspaces) {
+      if (w.collapsed && w.id !== activeWsId) continue;
+      const st = w.stash;
+      const sh = st ? (st.sheets.find((x) => x.id === st.activeSheetId) || st.sheets[0]) : null;
+      const width = Number((w.id === activeWsId ? workPlane : (sh?.snap?.workPlane || readDefaultPlane())).width) || 0;
+      if (w.id === activeWsId) here = pos + width / 2;
+      pos += width + GAP;
+    }
+    return here;
+  }, [workspaces, activeWsId, workPlane.width]);
+  const hereXRef = useRef(hereX);
+  hereXRef.current = hereX;
+  useEffect(() => {
+    setFigures((prev) => (prev.some((f) => f.loose && f.looseBase !== hereX)
+      ? prev.map((f) => (f.loose && f.looseBase !== hereX
+        ? { ...f, looseBase: hereX, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + (f.looseBase || 0) - hereX } }
+        : f))
+      : prev));
+  }, [hereX, figures]);
   const sidePlanesRef = useRef(null);
   sidePlanesRef.current = sidePlanes;
   const enterWorkspace = (id, list = workspaces) => {
@@ -3104,7 +3161,7 @@ export default function DatasheetConstructor() {
     const st = target.stash;
     const live = sheets.map((x) => (x.id === currentSheetId ? { ...x, snap: captureSheet() } : x));
     const leaving = { books, sheets: live, activeSheetId: currentSheetId, last: { ...bookLastSheetRef.current }, sheetNum: sheetNumberRef.current, bookNum: bookNumberRef.current };
-    setWorkspaces(list.map((w) => (w.id === activeWsId ? { ...w, stash: leaving } : w.id === id ? { ...w, stash: null } : w)));
+    setWorkspaces(list.map((w) => (w.id === activeWsId ? { ...w, stash: leaving } : w.id === id ? { ...w, stash: null, collapsed: false } : w)));
     setActiveWsId(id);
     setBooks(st.books);
     setSheets(st.sheets);
@@ -3118,6 +3175,30 @@ export default function DatasheetConstructor() {
     const cur = st.sheets.find((x) => x.id === st.activeSheetId) || st.sheets[0];
     applySheetSnap(cur.snap);
   };
+  // Шапки макетов: над каждым — книга и лист; кнопки «свернуть / открыть / закрыть».
+  const planeHeads = [
+    {
+      id: activeWsId, x: 0, w: Number(workPlane.width) || 0, h: Number(workPlane.height) || 0, active: true,
+      name: workspaces.find((w) => w.id === activeWsId)?.name || "",
+      book: books.find((b) => b.id === currentBookId)?.name || "",
+      sheet: sheets.find((x) => x.id === currentSheetId)?.name || "",
+    },
+    ...(sidePlanes || []).map((p) => ({ id: p.id, x: p.x, w: p.w, h: p.h, name: p.name, book: p.book, sheet: p.sheet })),
+  ];
+  const collapsedPlanes = workspaces.filter((w) => w.collapsed && w.id !== activeWsId).map((w) => ({ id: w.id, name: w.name }));
+  const minimizeWorkspace = (id) => {
+    if (id !== activeWsId) { setWorkspaces((prev) => prev.map((w) => (w.id === id ? { ...w, collapsed: true } : w))); return; }
+    // Открытый макет сворачивается — открываем соседний (развёрнутый, если есть).
+    const others = workspaces.filter((w) => w.id !== id);
+    const next = others.find((w) => !w.collapsed) || others[0];
+    if (!next) return;
+    enterWorkspace(next.id, workspaces.map((w) => (w.id === id ? { ...w, collapsed: true } : w)));
+  };
+  const openWorkspace = (id) => {
+    if (id === activeWsId) { setCustomView(false); setViewResetVersion((v) => v + 1); return; }
+    enterWorkspace(id);
+  };
+  const restoreWorkspace = (id) => setWorkspaces((prev) => prev.map((w) => (w.id === id ? { ...w, collapsed: false } : w)));
   const addWorkspace = () => {
     const book = { id: makeSheetId(), name: tr("Книга {0}", 1), auto: true, templateId: null };
     const sheet = { id: makeSheetId(), bookId: book.id, name: tr("Лист {0}", 1), auto: true, snap: null };
@@ -3229,6 +3310,8 @@ export default function DatasheetConstructor() {
   // на место, а что с ней сделать — спрашивает окно (переместить / копировать).
   const figuresRef = useRef(figures);
   figuresRef.current = figures;
+  const workPlaneRef = useRef(workPlane);
+  workPlaneRef.current = workPlane;
   useEffect(() => {
     let start = null;
     const down = (e) => {
@@ -3257,7 +3340,22 @@ export default function DatasheetConstructor() {
           if (hit) target = { id: hit.id, shiftX: hit.x };
         }
       }
-      if (!target) return;
+      if (!target) {
+        // Брошена в пустое место вне листа — фигура становится общей (видна во всех
+        // макетах и листах, годится, например, для «Заполнить»); вернули на лист — снова своя.
+        const plane = workPlaneRef.current;
+        const flip = new Map(moved.map((f) => [f.id, figureOffPlane(f, plane)]).filter(([id, off]) => !!figuresRef.current.find((f) => f.id === id)?.loose !== off));
+        if (!flip.size) return;
+        setFigures((prev) => prev.map((f) => {
+          if (!flip.has(f.id)) return f;
+          if (flip.get(f.id)) return { ...f, loose: true, looseBase: hereXRef.current };
+          const { loose: _l, looseBase: _b, ...own } = f;
+          return own;
+        }));
+        const nowLoose = [...flip.values()].filter(Boolean).length;
+        if (nowLoose) notify(tr("Фигура вне листа стала общей: она видна во всех макетах и листах (например, для «Заполнить»). Верните её на лист — снова станет фигурой этого листа."), "info");
+        return;
+      }
       setFigures((prev) => prev.map((f) => (was.has(f.id) && moved.some((m) => m.id === f.id) ? { ...f, transform: was.get(f.id) } : f)));
       // Фигура уже стоит на новом месте: переносим её с тем же положением (ставим «как брошена»).
       const drop = { ids: moved.map((f) => f.id), shiftX: target.shiftX, at: new Map(moved.map((f) => [f.id, { ...f.transform }])) };
@@ -3415,7 +3513,7 @@ export default function DatasheetConstructor() {
     autoTimerRef.current = setTimeout(flushAutoSave, 2500);
     return () => clearTimeout(local);
    
-  }, [figures, activeIndex, workPlane, viewMode, rawDrawObjects, bgImages, notes, books, sheets, currentSheetId, workspaces, activeWsId]);
+  }, [figures, activeIndex, workPlane, viewMode, rawDrawObjects, bgImages, notes, texts, books, sheets, currentSheetId, workspaces, activeWsId]);
   // Закрытие страницы: открытое — в браузер сразу, без ожидания.
   const flushLocalRef = useRef(null);
   flushLocalRef.current = () => putWorkspace(workspaceSnapshot());
@@ -4097,6 +4195,8 @@ export default function DatasheetConstructor() {
                 compact={mobile}
                 showDims={showDims}
                 onToggleDims={() => { if (!showDims) setHiddenDims([]); setShowDims((v) => !v); }}
+                textActive={textTool}
+                onTextTool={() => setTextTool((v) => !v)}
               />
               {splitPanelOpen && (
                 <DrawSplitPanel
@@ -4118,9 +4218,26 @@ export default function DatasheetConstructor() {
               )}
             </>);
   // «С чего начать» на пустом листе.
+  const hideStart = () => setStartHidden((m) => ({ ...m, [currentSheetId]: true }));
+  // Щелчок или колесо мимо меню — меню закрывается, а сам щелчок проходит дальше
+  // (например, открывает соседний макет).
+  const startShown = !drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && !startHidden[currentSheetId];
+  const hideStartRef = useRef(hideStart);
+  hideStartRef.current = hideStart;
+  useEffect(() => {
+    if (!startShown) return undefined;
+    const off = (e) => {
+      if (e.target?.tagName !== "CANVAS") return;
+      hideStartRef.current();
+    };
+    window.addEventListener("pointerdown", off, true);
+    window.addEventListener("wheel", off, true);
+    return () => { window.removeEventListener("pointerdown", off, true); window.removeEventListener("wheel", off, true); };
+  }, [startShown]);
   const startOverlay = (
             <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
-              <div className="pointer-events-auto w-[380px] max-w-[calc(100%-32px)] rounded-xl border border-zinc-200 bg-white/95 p-5 shadow-lg backdrop-blur">
+              <div data-start-card="" className="pointer-events-auto relative w-[380px] max-w-[calc(100%-32px)] rounded-xl border border-zinc-200 bg-white/95 p-5 shadow-lg backdrop-blur">
+                <button type="button" onClick={hideStart} className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" title={tr("Закрыть — пустой лист")}>✕</button>
                 <h2 className="text-base font-semibold text-zinc-900">{tr("С чего начать")}</h2>
                 <p className="mt-1 text-xs leading-relaxed text-zinc-500">
                   {isMobile
@@ -4164,6 +4281,10 @@ export default function DatasheetConstructor() {
             <ModelViewer3D
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
+              texts={texts}
+              onTextsChange={setTexts}
+              textPlacing={textTool}
+              onTextPlaced={() => setTextTool(false)}
               bgImages={bgImages}
               bgSelectedId={bgSelectedId}
               onBgChange={(next) => next?.id && updateBg(next.id, next)}
@@ -4197,6 +4318,12 @@ export default function DatasheetConstructor() {
               workPlane={workPlane}
               hideModel={hideModel}
               sidePlanes={sidePlanes}
+              planeHeads={planeHeads}
+              collapsedPlanes={collapsedPlanes}
+              onPlaneMinimize={minimizeWorkspace}
+              onPlaneOpen={openWorkspace}
+              onPlaneClose={deleteWorkspace}
+              onPlaneRestore={restoreWorkspace}
               onSidePlaneClick={(id) => enterWorkspace(id)}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
@@ -4258,7 +4385,7 @@ export default function DatasheetConstructor() {
             />
           )}
           {isMobile && !activeTab && (drawMode || dxfDrawOn) && drawToolsBlock(true)}
-          {isMobile && !activeTab && !drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && startOverlay}
+          {isMobile && !activeTab && !drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && !startHidden[currentSheetId] && startOverlay}
           {isMobile && !activeTab && nestPanel}
           {isMobile && !activeTab && !nestOpen && cutPanel}
           {isMobile && !activeTab && !nestOpen && !cutPanelOpen && propsPanel}
@@ -4795,6 +4922,10 @@ export default function DatasheetConstructor() {
             <ModelViewer3D
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
+              texts={texts}
+              onTextsChange={setTexts}
+              textPlacing={textTool}
+              onTextPlaced={() => setTextTool(false)}
               onAddNote={addNote}
               onContextMenu={handleCanvasMenu}
               bgImages={bgImages}
@@ -4830,6 +4961,12 @@ export default function DatasheetConstructor() {
               workPlane={workPlane}
               hideModel={hideModel}
               sidePlanes={sidePlanes}
+              planeHeads={planeHeads}
+              collapsedPlanes={collapsedPlanes}
+              onPlaneMinimize={minimizeWorkspace}
+              onPlaneOpen={openWorkspace}
+              onPlaneClose={deleteWorkspace}
+              onPlaneRestore={restoreWorkspace}
               onSidePlaneClick={(id) => enterWorkspace(id)}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
@@ -4875,7 +5012,7 @@ export default function DatasheetConstructor() {
               onEditDimension={handleEditDimensionLabel}
             />
           )}
-          {!drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && startOverlay}
+          {!drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && !startHidden[currentSheetId] && startOverlay}
           <SheetNotes notes={notes} onChange={setNotes} />
           <CanvasContextMenu
             menu={ctxMenu}

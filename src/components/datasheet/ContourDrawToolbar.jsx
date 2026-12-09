@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderClosed, FolderPlus, Shapes, X } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderClosed, FolderPlus, Shapes, X, Type } from "lucide-react";
 import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { useAccountState } from "@/hooks/use-account-state";
@@ -519,6 +519,9 @@ export default function ContourDrawToolbar({
   openCount = 0,
   showDims = false,
   onToggleDims,
+  // Инструмент «Текст» (надписи на листе).
+  textActive = false,
+  onTextTool = null,
   position = { x: 12, y: 12 },
   onMove,
   onUndo,
@@ -822,6 +825,17 @@ export default function ContourDrawToolbar({
         onClick={() => onToolChange?.("measure")}
       />
       </React.Fragment>) },
+    { id: "text", name: tr("Текст"), on: !!onTextTool, el: (<React.Fragment key="text">
+      {onTextTool && (
+        <ToolButton
+          icon={Type}
+          name={tr("Текст")}
+          label={tr("Текст: щёлкните на листе и введите надпись. Надпись перетаскивается; на фигуре её можно закрепить замком")}
+          active={textActive}
+          onClick={onTextTool}
+        />
+      )}
+      </React.Fragment>) },
     { id: "dims", name: tr("Размеры"), on: true, el: (<React.Fragment key="dims">
       <ToolButton
         icon={Ruler}
@@ -929,7 +943,7 @@ export default function ContourDrawToolbar({
   const activeOf = {
     props: propsOpen, vertex: drawTool === "vertex", edge: drawTool === "edge", cut: drawTool === "cut", paint: drawTool === "paint",
     split: drawTool === "split" || figurePanel === "split", joint: figurePanel === "joint", holes: figurePanel === "holes", cutTools: figurePanel === "cut",
-    color: colorOpen, copy: copyActive, measure: drawTool === "measure", dims: showDims, addShape: shapesOpen, rect: drawTool === "rect", circle: drawTool === "circle", ellipse: drawTool === "ellipse", polygon: drawTool === "polygon", arc: drawTool === "arc", fillet: drawTool === "fillet",
+    color: colorOpen, copy: copyActive, measure: drawTool === "measure", text: textActive, dims: showDims, addShape: shapesOpen, rect: drawTool === "rect", circle: drawTool === "circle", ellipse: drawTool === "ellipse", polygon: drawTool === "polygon", arc: drawTool === "arc", fillet: drawTool === "fillet",
     align: alignOpen, scale: scaleOpen, union: unionOpen, close: closeOpen,
   };
   const renderTools = () => {

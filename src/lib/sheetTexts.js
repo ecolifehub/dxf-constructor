@@ -1,0 +1,66 @@
+// Тексты (надписи) на листе. t = { id, text, x, y, size, figId?, lx?, ly? }
+// x, y — точка листа в мм (центр надписи), size — высота шрифта в мм (на листе,
+// при увеличении вида растёт вместе с чертежом). Закреплённый текст хранит
+// figId и точку в координатах фигуры (lx, ly): двигается и поворачивается с ней.
+
+export const TEXT_LIMIT = 2000;
+export const TEXT_SIZE_MIN = 1;
+export const TEXT_SIZE_MAX = 2000;
+
+let seq = 0;
+export const makeTextId = () => `t${Date.now().toString(36)}_${++seq}`;
+
+const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+export const clampTextSize = (v) => Math.min(TEXT_SIZE_MAX, Math.max(TEXT_SIZE_MIN, Math.round(num(v, 20) * 10) / 10));
+
+// Размер по умолчанию — от размера листа (≈ 1/40 меньшей стороны).
+export function defaultTextSize(wMm, hMm) {
+  const m = Math.min(num(wMm), num(hMm));
+  return m > 0 ? clampTextSize(Math.round(m / 40)) : 20;
+}
+
+export function validTexts(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((t) => t && typeof t.id === "string" && typeof t.text === "string" && t.text.length <= TEXT_LIMIT)
+    .map((t) => ({
+      id: t.id,
+      text: t.text,
+      x: num(t.x),
+      y: num(t.y),
+      size: clampTextSize(t.size),
+      ...(t.figId != null ? { figId: t.figId, lx: num(t.lx), ly: num(t.ly) } : {}),
+    }));
+}
+
+// Точка фигуры (lx, ly) → точка листа и обратно (transform: offsetX/offsetY/angle).
+export function figureToPlan(t, lx, ly) {
+  const a = (num(t?.angle) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  return { x: lx * c - ly * s + num(t?.offsetX), y: lx * s + ly * c + num(t?.offsetY) };
+}
+export function planToFigure(t, x, y) {
+  const a = (num(t?.angle) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const dx = x - num(t?.offsetX), dy = y - num(t?.offsetY);
+  return { x: dx * c + dy * s, y: -dx * s + dy * c };
+}
+
+// Где текст сейчас на листе: закреплённый — по своей фигуре (если она есть).
+export function textPlanPoint(t, figures = []) {
+  if (t.figId != null) {
+    const f = figures.find((g) => g.id === t.figId);
+    if (f) return figureToPlan(f.transform, num(t.lx), num(t.ly));
+  }
+  return { x: num(t.x), y: num(t.y) };
+}
+
+// Закрепить на фигуре / открепить (точка остаётся на месте).
+export function pinText(t, fig) {
+  const p = textPlanPoint(t, []);
+  const l = planToFigure(fig.transform, p.x, p.y);
+  return { ...t, figId: fig.id, lx: l.x, ly: l.y };
+}
+export function unpinText(t, figures = []) {
+  const p = textPlanPoint(t, figures);
+  const { figId: _f, lx: _x, ly: _y, ...rest } = t;
+  return { ...rest, x: p.x, y: p.y };
+}
