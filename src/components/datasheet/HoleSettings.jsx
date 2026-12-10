@@ -217,14 +217,14 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 <Pick small={small} label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={es.holeMode || "step"} onChange={(v) => set({ holeMode: v })} options={MODES} />
                 <Pick small={small} label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(es.holeFrom)} onChange={(v) => set({ holeFrom: v })} options={FROM} />
               </div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <div className="flex items-center gap-1.5" title={tr("Отверстие в каждом углу, между углами — поровну на каждой стороне")}>
+              <div className="flex items-center gap-4">
+                <div className="flex items-center gap-1.5" title={tr("В углах (симметрично)") + ": " + tr("Отверстие в каждом углу, между углами — поровну на каждой стороне")}>
                   <Checkbox id={`${idPrefix}-corners`} checked={!!es.holeCorners} onCheckedChange={(v) => set({ holeCorners: v === true })} />
-                  <Label htmlFor={`${idPrefix}-corners`} className="cursor-pointer text-xs">{tr("В углах (симметрично)")}</Label>
+                  <Label htmlFor={`${idPrefix}-corners`} className="cursor-pointer whitespace-nowrap text-xs">{tr("В углах")}</Label>
                 </div>
                 <div className="flex items-center gap-1.5" title={tr("Пунктиром показать линию, на которой сидят отверстия (у каждого ряда)")}>
                   <Checkbox id={`${idPrefix}-guide`} checked={es.holeGuide !== false} onCheckedChange={(v) => set({ holeGuide: v === true })} />
-                  <Label htmlFor={`${idPrefix}-guide`} className="cursor-pointer text-xs">{tr("Показывать линию ряда (пунктир)")}</Label>
+                  <Label htmlFor={`${idPrefix}-guide`} className="cursor-pointer whitespace-nowrap text-xs">{tr("Линия ряда")}</Label>
                 </div>
               </div>
               <div className="grid grid-cols-4 gap-1.5">

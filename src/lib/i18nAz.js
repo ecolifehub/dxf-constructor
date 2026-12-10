@@ -822,6 +822,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Линия ряда": "Sıra xətti",
+  "В углах": "Künclərdə",
   "Равноудалённо": "Bərabər məsafədə",
   "От края контура, от центра фигуры или равноудалённо — посередине материала между внешним и внутренним краем": "Konturun kənarından, fiqurun mərkəzindən və ya bərabər məsafədə — xarici və daxili kənar arasında materialın ortasında",
   "Ряд посередине материала: на равном расстоянии от внешнего и внутреннего края (рамка, кольцо)": "Sıra materialın ortasında: xarici və daxili kənardan bərabər məsafədə (çərçivə, halqa)",
