@@ -147,51 +147,6 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       return counts;
     } catch { return null; }
   }, [data, es]);
-  return (
-    <div className="space-y-2">
-      <p className="text-[11px] leading-snug text-muted-foreground">{tr("Фаска (зенковка) круглых отверстий: радиус на поверхности листа и глубина; 0 — без фаски.")}</p>
-      {list.map((x, i) => (
-        <div key={i} className="space-y-1">
-          {list.length > 1 && <div className="text-[11px] font-medium">{x.title}</div>}
-          {x.shape === "circle"
-            ? <ChamferFields small={small} R={x.R} d={x.d} issues={x.issues} onChange={x.onChange} />
-            : <p className="text-[11px] text-muted-foreground">{tr("Фаска — только у круглых отверстий.")}</p>}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-export default function HoleSettings({ es, set, data, split, idPrefix = "holes", small = false, noTitle = false }) {
-  const contour = !!es.addHoles;
-  const atCuts = !!es.optimizeHoles;
-  // Настройки «Вдоль контура» видны сразу (без лишнего шага с галочкой), пока
-  // пользователь сам не снял галочку (holesOff). Любая правка включает отверстия.
-  const showContour = contour || (!atCuts && !es.holesOff);
-  const setC = (p) => set(contour ? p : { addHoles: true, holesOff: false, ...p });
-  const text = small ? "text-xs" : "text-sm";
-  // Сдвинутые мышью отверстия (действуют, пока параметры те же).
-  // Сдвинутые и повёрнутые мышью отверстия (действуют, пока параметры те же).
-  const movedCount = es.holeEdits && es.holeEdits.key === holeEditsKey(holeParams(es))
-    ? new Set([...Object.keys(es.holeEdits.moves || {}), ...Object.keys(es.holeEdits.rots || {})]).size : 0;
-  // Дополнительные ряды отверстий: отступ от внешнего края.
-  const rows = Array.isArray(es.holeRows) ? es.holeRows : [];
-  // Сколько отверстий реально встало в каждом ряду (0 — ряд не помещается).
-  const rowCounts = useMemo(() => {
-    if (!data || !es.addHoles) return null;
-    try {
-      const p = holeParams(es);
-      if (!p) return null;
-      const counts = [];
-      let prev = generateHoles(data, { ...p, rows: [], edits: null }).length;
-      for (let i = 0; i < p.rows.length; i++) {
-        const n = generateHoles(data, { ...p, rows: p.rows.slice(0, i + 1), edits: null }).length;
-        counts.push(n - prev);
-        prev = n;
-      }
-      return counts;
-    } catch { return null; }
-  }, [data, es]);
   const setRows = (next) => setC({ holeRows: next });
   const setRow = (i, patch) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   // Новый ряд открывается пустым: все значения 0, отсчёт от края.
