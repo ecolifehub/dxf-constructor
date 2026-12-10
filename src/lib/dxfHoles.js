@@ -451,6 +451,14 @@ function contourRings(data) {
 // «Равноудалённо»: половина ширины материала между внешним контуром и
 // ближайшим внутренним (рамка, кольцо) — ряд идёт посередине полосы, на равном
 // расстоянии от обоих краёв. Нет внутреннего контура — null.
+// Круглая фигура (круг, кольцо): «От центра» — это радиус ряда.
+export function isRoundFigure(data) {
+  try {
+    const { rings, circles } = contourRings(data);
+    return circles.length > 0 && !rings.some((p) => p && p.length >= 3);
+  } catch { return false; }
+}
+
 export function bandHalfWidth(data) {
   let rc;
   try { rc = contourRings(data); } catch { return null; }

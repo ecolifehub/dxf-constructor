@@ -3,6 +3,7 @@ import { ChevronDown, GripHorizontal, Info, X } from "lucide-react";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { evalNumber } from "@/lib/calc";
 import { summarizeAngles } from "@/lib/objectInfo";
+import HoleSettings from "./HoleSettings";
 import { tr } from "@/lib/i18n";
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? (Math.round(v * 10 ** d) / 10 ** d).toLocaleString("ru-RU") : "—");
@@ -188,48 +189,14 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
           </Group>}
           {holes && !group && (
             <Group id="holes" title={`${tr("Отверстия вдоль контура")}${holes.enabled ? ` · ${holes.count}` : ""}`} open={!closed.holes} onToggle={toggle}>
-              <label className="flex items-center justify-between gap-2 text-zinc-600">
-                <span className="text-zinc-500">{tr("Включить")}</span>
-                <input type="checkbox" checked={!!holes.enabled} onChange={(e) => onHoles({ addHoles: e.target.checked })} />
-              </label>
-              {holes.enabled && (
-                <>
-                  <Grid>
-                    <label className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">{tr("Контур")}</span>
-                      <select value={holes.side} onChange={(e) => onHoles({ holeSide: e.target.value })} className="w-full rounded border border-zinc-300 px-1 py-0.5 text-xs">
-                        <option value="both">{tr("Оба")}</option>
-                        <option value="outer">{tr("Внешний")}</option>
-                        <option value="inner">{tr("Внутренний")}</option>
-                      </select>
-                    </label>
-                    <label className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">{tr("Расстановка")}</span>
-                      <select value={holes.mode} onChange={(e) => onHoles({ holeMode: e.target.value })} className="w-full rounded border border-zinc-300 px-1 py-0.5 text-xs">
-                        <option value="step">{tr("Шаг")}</option>
-                        <option value="count">{tr("Количество")}</option>
-                      </select>
-                    </label>
-                    <label className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">{tr("Отсчёт")}</span>
-                      <select value={holes.from || "edge"} onChange={(e) => onHoles({ holeFrom: e.target.value })} className="w-full rounded border border-zinc-300 px-1 py-0.5 text-xs">
-                        <option value="edge">{tr("От края")}</option>
-                        <option value="center">{tr("От центра")}</option>
-                      </select>
-                    </label>
-                    <NumField stack label={tr(holes.from === "center" ? "От центра" : "От края")} value={holes.edgeOffset} onCommit={(v) => onHoles({ edgeOffset: v })} />
-                    {holes.mode === "count"
-                      ? <NumField stack label={tr("Кол-во на контур")} value={holes.holeCount} unit="шт" onCommit={(v) => onHoles({ holeCount: Math.round(v) })} />
-                      : <NumField stack label={tr("Шаг")} value={holes.step} onCommit={(v) => onHoles({ step: v })} />}
-                    <NumField stack label="Ø" value={holes.diameter} onCommit={(v) => onHoles({ diameter: v })} />
-                  </Grid>
-                  <label className="flex items-center justify-between gap-2 text-zinc-600">
-                    <span className="text-zinc-500">{tr("В углах (симметрично)")}</span>
-                    <input type="checkbox" checked={!!holes.corners} onChange={(e) => onHoles({ holeCorners: e.target.checked })} />
-                  </label>
-                  {holes.rows > 0 && <Row label={tr("Доп. рядов")}>{holes.rows}</Row>}
-                </>
-              )}
+              {/* Те же настройки, что в окне «Отверстия»: вкладки рядов, отсчёт
+                  (у круга — «Радиус от центра»), «Равноудалённо». */}
+              {holes.es
+                ? <HoleSettings es={holes.es} set={onHoles} data={holes.data} small noTitle contourOnly idPrefix="props-holes" />
+                : <label className="flex items-center justify-between gap-2 text-zinc-600">
+                    <span className="text-zinc-500">{tr("Включить")}</span>
+                    <input type="checkbox" checked={!!holes.enabled} onChange={(e) => onHoles({ addHoles: e.target.checked })} />
+                  </label>}
             </Group>
           )}
         </div>

@@ -4,7 +4,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
-import { bandHalfWidth, generateHoles, holeEditsKey, holeParams } from "@/lib/dxfHoles";
+import { bandHalfWidth, isRoundFigure, generateHoles, holeEditsKey, holeParams } from "@/lib/dxfHoles";
 import { chamferIssues } from "@/lib/holeChamfer";
 import { figureThickness } from "@/lib/thickness";
 
@@ -117,7 +117,7 @@ export function HoleChamfer({ es, set, data, small = false }) {
   );
 }
 
-export default function HoleSettings({ es, set, data, split, idPrefix = "holes", small = false, noTitle = false }) {
+export default function HoleSettings({ es, set, data, split, idPrefix = "holes", small = false, noTitle = false, contourOnly = false }) {
   const contour = !!es.addHoles;
   const atCuts = !!es.optimizeHoles;
   // Настройки «Вдоль контура» видны сразу (без лишнего шага с галочкой), пока
@@ -165,6 +165,9 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
     if (!data) return null;
     try { return bandHalfWidth(data); } catch { return null; }
   }, [data]);
+  const round = useMemo(() => !!data && isRoundFigure(data), [data]);
+  // У круга «От центра» — радиус ряда.
+  const fromOpts = round ? FROM.map(([v, l]) => [v, v === "center" ? "Радиус от центра" : l]) : FROM;
   const offsetField = (from, value, onChange) => {
     if (from === "mid") {
       return (
@@ -177,7 +180,9 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       );
     }
     return from === "center"
-      ? <Field small={small} label={tr("От центра")} title={tr("От центра фигуры до ряда отверстий, мм (только внешний контур)")} value={value} onChange={onChange} />
+      ? (round
+        ? <Field small={small} label={tr("R от центра")} title={tr("Радиус ряда: от центра круга до центров отверстий, мм")} value={value} onChange={onChange} />
+        : <Field small={small} label={tr("От центра")} title={tr("От центра фигуры до ряда отверстий, мм (только внешний контур)")} value={value} onChange={onChange} />)
       : <Field small={small} label={tr("От края")} title={tr("От края контура до центра отверстия, мм")} value={value} onChange={onChange} />;
   };
   return (
@@ -215,7 +220,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 <Pick small={small} label={tr("Тип")} title={tr("Форма отверстия")} value={es.holeShape || "circle"} onChange={(v) => setC({ holeShape: v })} options={SHAPE_PICK} />
                 <Pick small={small} label={tr("Контур")} title={tr("Вдоль какого контура: внешнего, внутренних (вырезов) или обоих")} value={es.holeSide || "both"} onChange={(v) => setC({ holeSide: v })} options={SIDES} />
                 <Pick small={small} label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={es.holeMode || "step"} onChange={(v) => setC({ holeMode: v })} options={MODES} />
-                <Pick small={small} label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(es.holeFrom)} onChange={(v) => setC({ holeFrom: v })} options={FROM} />
+                <Pick small={small} label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(es.holeFrom)} onChange={(v) => setC({ holeFrom: v })} options={fromOpts} />
               </div>
               <div className="flex items-center gap-4">
                 <div className="flex items-center gap-1.5" title={tr("В углах (симметрично)") + ": " + tr("Отверстие в каждом углу, между углами — поровну на каждой стороне")}>
@@ -244,7 +249,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 <div className="grid grid-cols-4 gap-1.5">
                   <Pick small label={tr("Тип")} title={tr("Форма отверстия")} value={r.shape || es.holeShape || "circle"} onChange={(v) => setRow(i, { shape: v })} options={SHAPE_PICK} />
                   <Pick small label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
-                  <Pick small label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(r.from)} onChange={(v) => setRow(i, { from: v })} options={FROM} />
+                  <Pick small label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(r.from)} onChange={(v) => setRow(i, { from: v })} options={fromOpts} />
                 </div>
                 {rowCounts && rowCounts[i] === 0 && (
                   <p className="text-[11px] leading-snug text-amber-700">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
@@ -282,6 +287,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
         </div>
       )}
 
+      {!contourOnly && (<>
       <div className="flex items-center gap-2">
         <Checkbox id={`${idPrefix}-cuts`} checked={atCuts} onCheckedChange={(v) => set({ optimizeHoles: v === true })} />
         <Label htmlFor={`${idPrefix}-cuts`} className={`${text} cursor-pointer`}>{tr("У линий реза")}</Label>
@@ -316,6 +322,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
           </p>
         </div>
       )}
+      </>)}
     </div>
   );
 }

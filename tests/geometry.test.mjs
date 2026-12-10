@@ -25,7 +25,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
-      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
@@ -2157,4 +2157,15 @@ test('deşiklər: susmaya görə hər şey 0 — deşik yoxdur, donmur', () => {
     const h = g.generateHoles(rect, g.holeParams({ ...es, holeFrom: from }));
     assert.deepEqual(h, []);
   }
+});
+
+test('deşiklər: dairədə «Радиус от центра» — sıra verilmiş radiusda', () => {
+  const disc = g.buildShape(g.START_SHAPES.find((s) => s.id === 'circle'), { d: 600 }, { fill: true }).data;
+  const rect = g.buildShape(g.START_SHAPES.find((s) => s.id === 'rect'), { length: 600, height: 300 }, { fill: true }).data;
+  assert.equal(g.isRoundFigure(disc), true);
+  assert.equal(g.isRoundFigure(rect), false);
+  const holes = g.generateHoles(disc, g.holeParams({ addHoles: true, holeFrom: 'center', edgeOffset: 200, holeMode: 'count', holeCount: 6, diameter: 10 }));
+  assert.equal(holes.length, 6);
+  const c = holes.reduce((a, h) => ({ x: a.x + h.cx / 6, y: a.y + h.cy / 6 }), { x: 0, y: 0 });
+  for (const h of holes) assert.ok(Math.abs(Math.hypot(h.cx - c.x, h.cy - c.y) - 200) < 0.5);
 });

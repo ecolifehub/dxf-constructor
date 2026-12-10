@@ -4156,7 +4156,7 @@ export default function DatasheetConstructor() {
           group={figIds.length > 1
             ? groupOf(figIds.map((id) => figures.find((f) => f.id === id)).filter(Boolean).map(figName))
             : !linked ? groupOf(sel.map((o) => (isCircleObject(o) ? tr("Окружность") : o.ellipse ? tr("Эллипс") : o.closed ? tr("Замкнутый контур") : tr("Линия")))) : null}
-          holes={fig ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", corners: !!es.holeCorners, from: es.holeFrom === "center" ? "center" : "edge", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(fig.data, es).holes || []).length : 0 } : null}
+          holes={fig ? { es, data: fig.data, enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", corners: !!es.holeCorners, from: es.holeFrom === "center" ? "center" : "edge", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(fig.data, es).holes || []).length : 0 } : null}
           onHoles={(patch) => fi >= 0 && updateFigureExportState(fi, patch)}
           onClose={close}
         />
@@ -4229,7 +4229,7 @@ export default function DatasheetConstructor() {
             return { ...g, data: { ...g.data, custom_contour: { ...g.data.custom_contour, polygons: polys } } };
           }));
         }}
-        holes={one ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", corners: !!es.holeCorners, from: es.holeFrom === "center" ? "center" : "edge", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(one.data, es).holes || []).length : 0 } : null}
+        holes={one ? { es, data: one.data, enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", corners: !!es.holeCorners, from: es.holeFrom === "center" ? "center" : "edge", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(one.data, es).holes || []).length : 0 } : null}
         onHoles={(patch) => oneIdx >= 0 && updateFigureExportState(oneIdx, patch)}
         onClose={close}
       />
