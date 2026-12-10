@@ -2149,3 +2149,12 @@ test('deşiklər «Равноудалённо»: sıra çərçivə/halqa materia
   // Ortada: xarici kənardan (±200) 50 mm.
   for (const h of mid) assert.ok(Math.abs(Math.max(Math.abs(h.cx), Math.abs(h.cy)) - 150) < 1, `${h.cx},${h.cy}`);
 });
+
+test('deşiklər: susmaya görə hər şey 0 — deşik yoxdur, donmur', () => {
+  const rect = g.buildShape(g.START_SHAPES.find((s) => s.id === 'rect'), { length: 600, height: 300 }, { fill: true }).data;
+  const es = { addHoles: true, edgeOffset: 0, step: 0, diameter: 0, holeRows: [{ edgeOffset: 0, step: 0, diameter: 0, mode: 'step', count: 0, shift: 0, from: 'edge' }] };
+  for (const from of ['edge', 'center', 'mid']) {
+    const h = g.generateHoles(rect, g.holeParams({ ...es, holeFrom: from }));
+    assert.deepEqual(h, []);
+  }
+});

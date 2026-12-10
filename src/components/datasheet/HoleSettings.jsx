@@ -145,13 +145,9 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
   }, [data, es]);
   const setRows = (next) => set({ holeRows: next });
   const setRow = (i, patch) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  // Новый ряд открывается пустым: все значения 0, отсчёт от края.
   const addRow = () => {
-    const prev = rows.length ? rows[rows.length - 1] : { edgeOffset: Number(es.edgeOffset) || 4, step: es.step, diameter: es.diameter, mode: es.holeMode, count: es.holeCount, from: es.holeFrom };
-    const from = prev.from === "center" ? "center" : "edge";
-    const gap = Math.max(10, (Number(prev.diameter || es.diameter) || 2) * 3);
-    // От центра следующий ряд ближе к центру, от края — дальше от края.
-    const off = from === "center" ? Math.max(0, (Number(prev.edgeOffset) || 0) - gap) : (Number(prev.edgeOffset) || 0) + gap;
-    set({ holeTab: rows.length + 1, holeRows: [...rows, { edgeOffset: Math.round(off * 100) / 100, step: prev.step ?? 50, diameter: prev.diameter ?? es.diameter, mode: prev.mode || "step", count: prev.count ?? 8, from }] });
+    set({ holeTab: rows.length + 1, holeRows: [...rows, { edgeOffset: 0, step: 0, diameter: 0, mode: "step", count: 0, shift: 0, from: "edge" }] });
   };
   // Активная вкладка ряда: 0 — основной ряд, i — дополнительный ряд i-1.
   const tab = Math.max(0, Math.min(rows.length, Number(es.holeTab) || 0));
@@ -230,7 +226,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
               <div className="grid grid-cols-4 gap-1.5">
                 {offsetField(es.holeFrom, es.edgeOffset, (v) => set({ edgeOffset: v }))}
                 {es.holeMode === "count"
-                  ? <Field small={small} label={tr("Кол-во")} title={tr("Отверстий на каждый контур, поровну, шт")} value={es.holeCount ?? 8} onChange={(v) => set({ holeCount: v })} />
+                  ? <Field small={small} label={tr("Кол-во")} title={tr("Отверстий на каждый контур, поровну, шт")} value={es.holeCount ?? 0} onChange={(v) => set({ holeCount: v })} />
                   : <Field small={small} label={tr("Шаг")} title={tr("Расстояние между центрами отверстий, мм")} value={es.step} onChange={(v) => set({ step: v })} />}
                 <Field small={small} label={sizeShort(es.holeShape)} title={sizeTitle(es.holeShape) + ", " + tr("мм")} value={es.diameter} onChange={(v) => set({ diameter: v })} />
                 <Field small={small} signed label={tr("Сдвиг")} extra={<UnitToggle value={es.holeShiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => set({ holeShiftUnit: v })} />} title={es.holeShiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход; у круга — точный угол (можно с минусом)") : tr("Все отверстия ряда сдвигаются вдоль контура, мм (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => set({ holeShift: v })} />
@@ -252,7 +248,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 <div className="grid grid-cols-4 gap-1.5">
                   {offsetField(r.from, r.edgeOffset, (v) => setRow(i, { edgeOffset: v }))}
                   {r.mode === "count"
-                    ? <Field small label={tr("Кол-во")} title={tr("Отверстий в ряду, поровну, шт")} value={r.count ?? 8} onChange={(v) => setRow(i, { count: v })} />
+                    ? <Field small label={tr("Кол-во")} title={tr("Отверстий в ряду, поровну, шт")} value={r.count ?? 0} onChange={(v) => setRow(i, { count: v })} />
                     : <Field small label={tr("Шаг")} title={tr("Расстояние между центрами отверстий, мм")} value={r.step} onChange={(v) => setRow(i, { step: v })} />}
                   <Field small label={sizeShort(r.shape || es.holeShape)} title={sizeTitle(r.shape || es.holeShape) + ", " + tr("мм")} value={r.diameter} onChange={(v) => setRow(i, { diameter: v })} />
                   <Field small signed label={tr("Сдвиг")} extra={<UnitToggle value={r.shiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => setRow(i, { shiftUnit: v })} />} title={r.shiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход") : tr("Сдвиг ряда вдоль контура, мм")} value={r.shift ?? 0} onChange={(v) => setRow(i, { shift: v })} />

@@ -315,7 +315,7 @@ export function holeParams(es) {
     corners: !!es.holeCorners, fromCenter: es.holeFrom === "center", fromMid: es.holeFrom === "mid",
     shape: holeShapeOf(es.holeShape),
     rows: (Array.isArray(es.holeRows) ? es.holeRows : []).map((r) => ({
-      edgeOffset: n(r.edgeOffset), step: n(r.step), diameter: n(r.diameter) || n(es.diameter),
+      edgeOffset: n(r.edgeOffset), step: n(r.step), diameter: r.diameter == null || r.diameter === "" ? n(es.diameter) : n(r.diameter),
       side: "outer", count: cnt(r.mode, r.count), shift: r.shiftUnit === "deg" ? 0 : n(r.shift), shiftDeg: r.shiftUnit === "deg" ? n(r.shift) : 0, fromCenter: r.from === "center", fromMid: r.from === "mid",
       shape: holeShapeOf(r.shape || es.holeShape),
     })),
