@@ -4407,6 +4407,7 @@ export default function DatasheetConstructor() {
               selectedPieces={vizData.selectedPieces || []}
               selectedLineIndex={vizData.selectedLineIndex}
               selectedHole={vizData.selectedHole}
+              holeRowHighlight={figPanel === "holes" || figPanel === "all" ? (Number(activeFigure?.exportState?.holeTab) || 0) : null}
               selectedLineAngle={vizData.selectedLineAngle}
               selectedLineLength={vizData.selectedLineLength}
               selectedPieceIndex={vizData.selectedPieceIndex}
@@ -5051,6 +5052,7 @@ export default function DatasheetConstructor() {
               selectedPieces={vizData.selectedPieces || []}
               selectedLineIndex={vizData.selectedLineIndex}
               selectedHole={vizData.selectedHole}
+              holeRowHighlight={figPanel === "holes" || figPanel === "all" ? (Number(activeFigure?.exportState?.holeTab) || 0) : null}
               selectedLineAngle={vizData.selectedLineAngle}
               selectedLineLength={vizData.selectedLineLength}
               selectedPieceIndex={vizData.selectedPieceIndex}

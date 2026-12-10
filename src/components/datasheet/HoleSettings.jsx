@@ -4,7 +4,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
-import { generateHoles, holeEditsKey, holeParams } from "@/lib/dxfHoles";
+import { bandHalfWidth, generateHoles, holeEditsKey, holeParams } from "@/lib/dxfHoles";
 import { chamferIssues } from "@/lib/holeChamfer";
 import { figureThickness } from "@/lib/thickness";
 
@@ -86,7 +86,9 @@ function ChamferFields({ R, d, onChange, issues, small }) {
     </div>
   );
 }
-const FROM = [["edge", "От края"], ["center", "От центра"]];
+const FROM = [["edge", "От края"], ["center", "От центра"], ["mid", "Равноудалённо"]];
+const fromOf = (v) => (v === "center" || v === "mid" ? v : "edge");
+const FROM_TITLE = "От края контура, от центра фигуры или равноудалённо — посередине материала между внешним и внутренним краем";
 
 // «Фаска» — отдельный инструмент: фаска (зенковка) круглых отверстий каждого ряда.
 export function HoleChamfer({ es, set, data, small = false }) {
@@ -149,7 +151,34 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
     const gap = Math.max(10, (Number(prev.diameter || es.diameter) || 2) * 3);
     // От центра следующий ряд ближе к центру, от края — дальше от края.
     const off = from === "center" ? Math.max(0, (Number(prev.edgeOffset) || 0) - gap) : (Number(prev.edgeOffset) || 0) + gap;
-    setRows([...rows, { edgeOffset: Math.round(off * 100) / 100, step: prev.step ?? 50, diameter: prev.diameter ?? es.diameter, mode: prev.mode || "step", count: prev.count ?? 8, from }]);
+    set({ holeTab: rows.length + 1, holeRows: [...rows, { edgeOffset: Math.round(off * 100) / 100, step: prev.step ?? 50, diameter: prev.diameter ?? es.diameter, mode: prev.mode || "step", count: prev.count ?? 8, from }] });
+  };
+  // Активная вкладка ряда: 0 — основной ряд, i — дополнительный ряд i-1.
+  const tab = Math.max(0, Math.min(rows.length, Number(es.holeTab) || 0));
+  const setTab = (i) => { if (i !== (Number(es.holeTab) || 0)) set({ holeTab: i }); };
+  const removeRow = (i) => {
+    const next = rows.filter((_, j) => j !== i);
+    set({ holeRows: next, holeTab: Math.max(0, Math.min(next.length, tab > i + 1 ? tab - 1 : tab === i + 1 ? i : tab)) });
+  };
+  // «Равноудалённо» — ряд посередине материала (рамка, кольцо): половина ширины полосы.
+  const midHalf = useMemo(() => {
+    if (!data) return null;
+    try { return bandHalfWidth(data); } catch { return null; }
+  }, [data]);
+  const offsetField = (from, value, onChange) => {
+    if (from === "mid") {
+      return (
+        <div className="min-w-0 space-y-0.5" title={tr("Ряд посередине материала: на равном расстоянии от внешнего и внутреннего края (рамка, кольцо)")}>
+          <Label className="block truncate text-[11px] text-muted-foreground">{tr("От края")}</Label>
+          <div className={`flex items-center rounded-md border border-dashed border-zinc-300 bg-zinc-50 px-2 text-xs text-zinc-600 ${small ? "h-7" : "h-8"}`}>
+            {midHalf ? `${Math.round(midHalf * 100) / 100}` : tr("нет")}
+          </div>
+        </div>
+      );
+    }
+    return from === "center"
+      ? <Field small={small} label={tr("От центра")} title={tr("От центра фигуры до ряда отверстий, мм (только внешний контур)")} value={value} onChange={onChange} />
+      : <Field small={small} label={tr("От края")} title={tr("От края контура до центра отверстия, мм")} value={value} onChange={onChange} />;
   };
   return (
     <div className="space-y-2">
@@ -161,30 +190,76 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       </div>
       {contour && (
         <div className="space-y-2 pl-6">
-          <div className="grid grid-cols-4 gap-1.5">
-            <Pick small={small} label={tr("Тип")} title={tr("Форма отверстия")} value={es.holeShape || "circle"} onChange={(v) => set({ holeShape: v })} options={SHAPE_PICK} />
-            <Pick small={small} label={tr("Контур")} title={tr("Вдоль какого контура: внешнего, внутренних (вырезов) или обоих")} value={es.holeSide || "both"} onChange={(v) => set({ holeSide: v })} options={SIDES} />
-            <Pick small={small} label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={es.holeMode || "step"} onChange={(v) => set({ holeMode: v })} options={MODES} />
-            <Pick small={small} label={tr("Отсчёт")} title={tr("Ряд отсчитывается от края контура или от центра фигуры")} value={es.holeFrom === "center" ? "center" : "edge"} onChange={(v) => set({ holeFrom: v })} options={FROM} />
+          {/* Вкладки рядов (как листы книги): «Ряд 1» — основной, «+» — новый ряд.
+              Выбранная вкладка подсвечивает свои отверстия на макете. */}
+          <div className="flex flex-wrap items-end gap-0.5 border-b border-zinc-200">
+            {[null, ...rows].map((r, i) => (
+              <div
+                key={i}
+                className={`group flex items-center gap-0.5 rounded-t-md border border-b-0 px-2 py-0.5 text-[11px] ${tab === i ? "-mb-px border-zinc-300 bg-white font-medium text-blue-700" : "cursor-pointer border-transparent bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`}
+                onClick={() => setTab(i)}
+                title={tr("Показать отверстия этого ряда на макете")}
+              >
+                <span>{tr("Ряд {0}", i + 1)}</span>
+                {rowCounts && i > 0 && rowCounts[i - 1] === 0 && <span className="text-amber-600" title={tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}>!</span>}
+                {i > 0 && (
+                  <button type="button" onClick={(e) => { e.stopPropagation(); removeRow(i - 1); }} className="rounded p-px text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700" aria-label={tr("Удалить ряд")} title={tr("Удалить ряд")}><X className="h-3 w-3" /></button>
+                )}
+              </div>
+            ))}
+            <button type="button" onClick={addRow} className="mb-px ml-0.5 rounded p-0.5 text-blue-700 hover:bg-blue-50" title={tr("Добавить ряд")} aria-label={tr("Добавить ряд")}><Plus className="h-3.5 w-3.5" /></button>
           </div>
-          <div className="flex items-center gap-2" title={tr("Отверстие в каждом углу, между углами — поровну на каждой стороне")}>
-            <Checkbox id={`${idPrefix}-corners`} checked={!!es.holeCorners} onCheckedChange={(v) => set({ holeCorners: v === true })} />
-            <Label htmlFor={`${idPrefix}-corners`} className="cursor-pointer text-xs">{tr("В углах (симметрично)")}</Label>
-          </div>
-          <div className="flex items-center gap-2" title={tr("Пунктиром показать линию, на которой сидят отверстия (у каждого ряда)")}>
-            <Checkbox id={`${idPrefix}-guide`} checked={es.holeGuide !== false} onCheckedChange={(v) => set({ holeGuide: v === true })} />
-            <Label htmlFor={`${idPrefix}-guide`} className="cursor-pointer text-xs">{tr("Показывать линию ряда (пунктир)")}</Label>
-          </div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {es.holeFrom === "center"
-              ? <Field small={small} label={tr("От центра")} title={tr("От центра фигуры до ближайшего ряда отверстий, мм (только внешний контур)")} value={es.edgeOffset} onChange={(v) => set({ edgeOffset: v })} />
-              : <Field small={small} label={tr("От края")} title={tr("От края контура до центра отверстия, мм")} value={es.edgeOffset} onChange={(v) => set({ edgeOffset: v })} />}
-            {es.holeMode === "count"
-              ? <Field small={small} label={tr("Кол-во")} title={tr("Отверстий на каждый контур, поровну, шт")} value={es.holeCount ?? 8} onChange={(v) => set({ holeCount: v })} />
-              : <Field small={small} label={tr("Шаг")} title={tr("Расстояние между центрами отверстий, мм")} value={es.step} onChange={(v) => set({ step: v })} />}
-            <Field small={small} label={sizeShort(es.holeShape)} title={sizeTitle(es.holeShape) + ", " + tr("мм")} value={es.diameter} onChange={(v) => set({ diameter: v })} />
-            <Field small={small} signed label={tr("Сдвиг")} extra={<UnitToggle value={es.holeShiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => set({ holeShiftUnit: v })} />} title={es.holeShiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход; у круга — точный угол (можно с минусом)") : tr("Все отверстия ряда сдвигаются вдоль контура, мм (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => set({ holeShift: v })} />
-          </div>
+          {tab === 0 ? (
+            <>
+              <div className="grid grid-cols-4 gap-1.5">
+                <Pick small={small} label={tr("Тип")} title={tr("Форма отверстия")} value={es.holeShape || "circle"} onChange={(v) => set({ holeShape: v })} options={SHAPE_PICK} />
+                <Pick small={small} label={tr("Контур")} title={tr("Вдоль какого контура: внешнего, внутренних (вырезов) или обоих")} value={es.holeSide || "both"} onChange={(v) => set({ holeSide: v })} options={SIDES} />
+                <Pick small={small} label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={es.holeMode || "step"} onChange={(v) => set({ holeMode: v })} options={MODES} />
+                <Pick small={small} label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(es.holeFrom)} onChange={(v) => set({ holeFrom: v })} options={FROM} />
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <div className="flex items-center gap-1.5" title={tr("Отверстие в каждом углу, между углами — поровну на каждой стороне")}>
+                  <Checkbox id={`${idPrefix}-corners`} checked={!!es.holeCorners} onCheckedChange={(v) => set({ holeCorners: v === true })} />
+                  <Label htmlFor={`${idPrefix}-corners`} className="cursor-pointer text-xs">{tr("В углах (симметрично)")}</Label>
+                </div>
+                <div className="flex items-center gap-1.5" title={tr("Пунктиром показать линию, на которой сидят отверстия (у каждого ряда)")}>
+                  <Checkbox id={`${idPrefix}-guide`} checked={es.holeGuide !== false} onCheckedChange={(v) => set({ holeGuide: v === true })} />
+                  <Label htmlFor={`${idPrefix}-guide`} className="cursor-pointer text-xs">{tr("Показывать линию ряда (пунктир)")}</Label>
+                </div>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {offsetField(es.holeFrom, es.edgeOffset, (v) => set({ edgeOffset: v }))}
+                {es.holeMode === "count"
+                  ? <Field small={small} label={tr("Кол-во")} title={tr("Отверстий на каждый контур, поровну, шт")} value={es.holeCount ?? 8} onChange={(v) => set({ holeCount: v })} />
+                  : <Field small={small} label={tr("Шаг")} title={tr("Расстояние между центрами отверстий, мм")} value={es.step} onChange={(v) => set({ step: v })} />}
+                <Field small={small} label={sizeShort(es.holeShape)} title={sizeTitle(es.holeShape) + ", " + tr("мм")} value={es.diameter} onChange={(v) => set({ diameter: v })} />
+                <Field small={small} signed label={tr("Сдвиг")} extra={<UnitToggle value={es.holeShiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => set({ holeShiftUnit: v })} />} title={es.holeShiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход; у круга — точный угол (можно с минусом)") : tr("Все отверстия ряда сдвигаются вдоль контура, мм (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => set({ holeShift: v })} />
+              </div>
+            </>
+          ) : (() => {
+            const i = tab - 1;
+            const r = rows[i];
+            return (
+              <>
+                <div className="grid grid-cols-4 gap-1.5">
+                  <Pick small label={tr("Тип")} title={tr("Форма отверстия")} value={r.shape || es.holeShape || "circle"} onChange={(v) => setRow(i, { shape: v })} options={SHAPE_PICK} />
+                  <Pick small label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
+                  <Pick small label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(r.from)} onChange={(v) => setRow(i, { from: v })} options={FROM} />
+                </div>
+                {rowCounts && rowCounts[i] === 0 && (
+                  <p className="text-[11px] leading-snug text-amber-700">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
+                )}
+                <div className="grid grid-cols-4 gap-1.5">
+                  {offsetField(r.from, r.edgeOffset, (v) => setRow(i, { edgeOffset: v }))}
+                  {r.mode === "count"
+                    ? <Field small label={tr("Кол-во")} title={tr("Отверстий в ряду, поровну, шт")} value={r.count ?? 8} onChange={(v) => setRow(i, { count: v })} />
+                    : <Field small label={tr("Шаг")} title={tr("Расстояние между центрами отверстий, мм")} value={r.step} onChange={(v) => setRow(i, { step: v })} />}
+                  <Field small label={sizeShort(r.shape || es.holeShape)} title={sizeTitle(r.shape || es.holeShape) + ", " + tr("мм")} value={r.diameter} onChange={(v) => setRow(i, { diameter: v })} />
+                  <Field small signed label={tr("Сдвиг")} extra={<UnitToggle value={r.shiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => setRow(i, { shiftUnit: v })} />} title={r.shiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход") : tr("Сдвиг ряда вдоль контура, мм")} value={r.shift ?? 0} onChange={(v) => setRow(i, { shift: v })} />
+                </div>
+              </>
+            );
+          })()}
           {movedCount > 0 && (
             <button type="button" onClick={() => set({ holeEdits: null })} className="text-left text-[11px] text-blue-700 hover:underline">
               {tr("Вернуть на места ({0})", movedCount)}
@@ -193,42 +268,17 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
           {/* Отверстия сгруппированы с фигурой (по умолчанию): двигаются только вместе с ней. */}
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-medium">{es.holesFree ? tr("Отверстия разгруппированы") : tr("Отверстия сгруппированы с фигурой")}</span>
-            <button type="button" onClick={() => set({ holesFree: !es.holesFree })} className="rounded border border-zinc-300 px-1.5 py-0.5 text-[11px] hover:bg-zinc-100">
+            <button
+              type="button"
+              onClick={() => set({ holesFree: !es.holesFree })}
+              className="rounded border border-zinc-300 px-1.5 py-0.5 text-[11px] hover:bg-zinc-100"
+              title={es.holesFree
+                ? tr("Отверстие выделяется щелчком на чертеже (вид сверху, «2D модель») и перетаскивается мышью; квадрат и шестигранник поворачиваются за синюю точку (Shift — шаг 15°). При смене параметров отверстия встают на места заново.")
+                : tr("Отверстия двигаются только вместе с фигурой. Чтобы сдвинуть или повернуть отдельное отверстие — «Разгруппировать» (Ctrl+Shift+G) или правьте в «Рисование».")}
+            >
               {es.holesFree ? tr("Группировать") : tr("Разгруппировать")}
             </button>
           </div>
-          <p className="text-[11px] leading-snug text-muted-foreground">{es.holesFree
-            ? tr("Отверстие выделяется щелчком на чертеже (вид сверху, «2D модель») и перетаскивается мышью; квадрат и шестигранник поворачиваются за синюю точку (Shift — шаг 15°). При смене параметров отверстия встают на места заново.")
-            : tr("Отверстия двигаются только вместе с фигурой. Чтобы сдвинуть или повернуть отдельное отверстие — «Разгруппировать» (Ctrl+Shift+G) или правьте в «Рисование».")}</p>
-          {rows.map((r, i) => (
-            <div key={i} className="space-y-1.5 rounded-md border border-zinc-200 p-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium">{r.from === "center" ? tr("Ряд {0} — от центра", i + 2) : tr("Ряд {0} — от внешнего края", i + 2)}</span>
-                <button type="button" onClick={() => setRows(rows.filter((_, j) => j !== i))} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Удалить ряд")} title={tr("Удалить ряд")}><X className="h-3.5 w-3.5" /></button>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                <Pick small label={tr("Тип")} title={tr("Форма отверстия")} value={r.shape || es.holeShape || "circle"} onChange={(v) => setRow(i, { shape: v })} options={SHAPE_PICK} />
-                <Pick small label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
-                <Pick small label={tr("Отсчёт")} title={tr("Ряд отсчитывается от внешнего края или от центра фигуры")} value={r.from === "center" ? "center" : "edge"} onChange={(v) => setRow(i, { from: v })} options={FROM} />
-              </div>
-              {rowCounts && rowCounts[i] === 0 && (
-                <p className="text-[11px] leading-snug text-amber-700">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
-              )}
-              <div className="grid grid-cols-4 gap-1.5">
-                {r.from === "center"
-                  ? <Field small label={tr("От центра")} title={tr("От центра фигуры до ряда отверстий, мм")} value={r.edgeOffset} onChange={(v) => setRow(i, { edgeOffset: v })} />
-                  : <Field small label={tr("От края")} title={tr("От внешнего края до центра отверстия, мм")} value={r.edgeOffset} onChange={(v) => setRow(i, { edgeOffset: v })} />}
-                {r.mode === "count"
-                  ? <Field small label={tr("Кол-во")} title={tr("Отверстий в ряду, поровну, шт")} value={r.count ?? 8} onChange={(v) => setRow(i, { count: v })} />
-                  : <Field small label={tr("Шаг")} title={tr("Расстояние между центрами отверстий, мм")} value={r.step} onChange={(v) => setRow(i, { step: v })} />}
-                <Field small label={sizeShort(r.shape || es.holeShape)} title={sizeTitle(r.shape || es.holeShape) + ", " + tr("мм")} value={r.diameter} onChange={(v) => setRow(i, { diameter: v })} />
-                <Field small signed label={tr("Сдвиг")} extra={<UnitToggle value={r.shiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => setRow(i, { shiftUnit: v })} />} title={r.shiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход") : tr("Сдвиг ряда вдоль контура, мм")} value={r.shift ?? 0} onChange={(v) => setRow(i, { shift: v })} />
-              </div>
-            </div>
-          ))}
-          <button type="button" onClick={addRow} className="flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline">
-            <Plus className="h-3.5 w-3.5" /> {tr("Добавить ряд")}
-          </button>
         </div>
       )}
 

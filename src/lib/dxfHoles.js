@@ -312,11 +312,11 @@ export function holeParams(es) {
     side: es.holeSide || "both", count: cnt(es.holeMode, es.holeCount),
     // Сдвиг по контуру: мм или градусы (es.holeShiftUnit = "deg").
     shift: es.holeShiftUnit === "deg" ? 0 : n(es.holeShift), shiftDeg: es.holeShiftUnit === "deg" ? n(es.holeShift) : 0,
-    corners: !!es.holeCorners, fromCenter: es.holeFrom === "center",
+    corners: !!es.holeCorners, fromCenter: es.holeFrom === "center", fromMid: es.holeFrom === "mid",
     shape: holeShapeOf(es.holeShape),
     rows: (Array.isArray(es.holeRows) ? es.holeRows : []).map((r) => ({
       edgeOffset: n(r.edgeOffset), step: n(r.step), diameter: n(r.diameter) || n(es.diameter),
-      side: "outer", count: cnt(r.mode, r.count), shift: r.shiftUnit === "deg" ? 0 : n(r.shift), shiftDeg: r.shiftUnit === "deg" ? n(r.shift) : 0, fromCenter: r.from === "center",
+      side: "outer", count: cnt(r.mode, r.count), shift: r.shiftUnit === "deg" ? 0 : n(r.shift), shiftDeg: r.shiftUnit === "deg" ? n(r.shift) : 0, fromCenter: r.from === "center", fromMid: r.from === "mid",
       shape: holeShapeOf(r.shape || es.holeShape),
     })),
     edits: es.holeEdits || null,
@@ -393,7 +393,13 @@ export function generateHoles(data, params) {
   // row — номер ряда (0 — основной): по нему фаска ряда.
   // Квадрат и шестигранник ставятся по описанной окружности, потом r — половина
   // размера (сторона / «под ключ»).
-  const shaped = (p, row) => {
+  const shaped = (p0, row) => {
+    // «Равноудалённо» — посередине материала между внешним и внутренним краем.
+    let p = p0;
+    if (p0.fromMid) {
+      const half = bandHalfWidth(data);
+      p = half ? { ...p0, edgeOffset: half, side: "outer", fromCenter: false } : { ...p0, fromCenter: false };
+    }
     const shape = holeShapeOf(p.shape), k = holeReach(shape);
     const list = generateRow(data, k === 1 ? p : { ...p, diameter: (Number(p.diameter) || 0) * k });
     return list.map((h) => (k === 1 ? { ...h, row } : { ...h, r: h.r / k, shape, reach: h.r, row }));
@@ -440,6 +446,50 @@ function contourRings(data) {
     rings.push((c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points);
   }
   return { rings, circles };
+}
+
+// «Равноудалённо»: половина ширины материала между внешним контуром и
+// ближайшим внутренним (рамка, кольцо) — ряд идёт посередине полосы, на равном
+// расстоянии от обоих краёв. Нет внутреннего контура — null.
+export function bandHalfWidth(data) {
+  let rc;
+  try { rc = contourRings(data); } catch { return null; }
+  const { rings, circles } = rc;
+  if (circles.length >= 2) {
+    const rs = circles.map((c) => c.r).sort((a, b) => b - a);
+    const c0 = circles.find((c) => c.r === rs[0]);
+    const inner = circles.filter((c) => c !== c0 && Math.hypot(c.cx - c0.cx, c.cy - c0.cy) < 1e-3);
+    if (inner.length) return (c0.r - Math.max(...inner.map((c) => c.r))) / 2;
+  }
+  const area = (p) => Math.abs(p.reduce((a, q, i) => { const n = p[(i + 1) % p.length]; return a + q.x * n.y - n.x * q.y; }, 0) / 2);
+  const list = rings.filter((p) => p && p.length >= 3).map((p) => ({ p, a: area(p) })).sort((x, y) => y.a - x.a);
+  if (list.length < 2) return null;
+  const outer = list[0].p;
+  const inside = (pt, poly) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < ((b.x - a.x) * (pt.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+    }
+    return c;
+  };
+  const segDist = (pt, poly) => {
+    let best = Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+      const t = L2 ? Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / L2)) : 0;
+      best = Math.min(best, Math.hypot(pt.x - (a.x + t * dx), pt.y - (a.y + t * dy)));
+    }
+    return best;
+  };
+  let best = Infinity;
+  for (const { p } of list.slice(1)) {
+    if (!inside(p[0], outer)) continue;
+    const stepI = Math.max(1, Math.floor(p.length / 400));
+    for (let i = 0; i < p.length; i += stepI) best = Math.min(best, segDist(p[i], outer));
+  }
+  return Number.isFinite(best) && best > 0 ? best / 2 : null;
 }
 
 export function orientHoles(data, holes) {

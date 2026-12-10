@@ -25,7 +25,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
-      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
@@ -2133,4 +2133,19 @@ test('simplifyPoints: artıq düyünlər silinir, forma qalır — üç qövslü
   assert.equal(sq.length, 4);
   // Künc qalır.
   assert.equal(simplifyPoints([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], false).length, 3);
+});
+
+test('deşiklər «Равноудалённо»: sıra çərçivə/halqa materialının ortasında', () => {
+  const frame = { construction_type: 'square', side_lengths: [400, 400, 400, 400], angles: [90, 90, 90, 90], filled: false, width_mm: 100 };
+  const ring = g.buildShape(g.START_SHAPES.find((s) => s.id === 'circle'), { d: 1000 }, { fill: false, w: 200 }).data;
+  const rect = g.buildShape(g.START_SHAPES.find((s) => s.id === 'rect'), { length: 600, height: 300 }, { fill: true }).data;
+  assert.ok(Math.abs(g.bandHalfWidth(frame) - 50) < 0.5, `çərçivə: ${g.bandHalfWidth(frame)}`);
+  assert.ok(Math.abs(g.bandHalfWidth(ring) - 100) < 0.5, `halqa: ${g.bandHalfWidth(ring)}`);
+  assert.equal(g.bandHalfWidth(rect), null);
+  const mid = g.generateHoles(frame, g.holeParams({ addHoles: true, holeFrom: 'mid', edgeOffset: 5, step: 50, diameter: 4 }));
+  const ref = g.generateHoles(frame, g.holeParams({ addHoles: true, holeSide: 'outer', edgeOffset: 50, step: 50, diameter: 4 }));
+  assert.ok(mid.length > 0);
+  assert.equal(mid.length, ref.length);
+  // Ortada: xarici kənardan (±200) 50 mm.
+  for (const h of mid) assert.ok(Math.abs(Math.max(Math.abs(h.cx), Math.abs(h.cy)) - 150) < 1, `${h.cx},${h.cy}`);
 });
