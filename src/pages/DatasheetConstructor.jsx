@@ -4208,8 +4208,8 @@ export default function DatasheetConstructor() {
         })() : null}
         onRound={(R, r) => {
           // Круг / кольцо: внешний и внутренний радиус (0 — сплошной круг).
-          if (!(R > 0)) return;
-          if (r >= R) { notify(tr("Внутренний радиус должен быть меньше внешнего."), "error"); return; }
+          if (!(R > 0)) return false;
+          if (r >= R) { notify(tr("Внутренний радиус должен быть меньше внешнего."), "error"); return false; }
           const W = r > 0 ? R - r : 0;
           if (oneShape && applyShapePatch({ d: 2 * R, fill: !(W > 0), w: W })) return;
           setFigures((prev) => prev.map((f) => (f.id === one.id ? { ...f, data: { ...f.data, ring_radius_mm: R, width_mm: W, filled: !(W > 0) } } : f)));

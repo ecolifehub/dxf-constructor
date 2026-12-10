@@ -16,7 +16,8 @@ function NumField({ label, value, unit = "мм", onCommit, signed = false, disab
   const commit = () => {
     const v = evalNumber(text);
     if (!Number.isFinite(v) || (!signed && !(v > 0) && !(allowZero && v === 0))) { setText(String(value ?? "")); return; }
-    if (Math.abs(v - Number(value)) > 1e-9) onCommit(v);
+    // onCommit вернул false — значение не принято: поле возвращается к прежнему.
+    if (Math.abs(v - Number(value)) > 1e-9 && onCommit(v) === false) { setText(String(value ?? "")); return; }
     if (reset) setText(String(value ?? ""));
   };
   // stack — подпись над полем (две колонки в группе).
