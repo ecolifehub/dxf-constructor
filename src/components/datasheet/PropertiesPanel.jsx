@@ -65,7 +65,7 @@ const Row = ({ label, children }) => (
 // «Свойства»: всё о выделенном (фигура или объекты рисунка) и правка
 // положения, размера, поворота; у фигуры — название и отверстия вдоль контура.
 // rotation === null — у объектов рисунка нет своего угла: поле «Повернуть на».
-export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, onFillet, fill, onFill, shape, onShape, holes, onHoles, thickness, onThickness, group = null, onClose }) {
+export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, onFillet, fill, onFill, shape, onShape, holes, onHoles, thickness, onThickness, group = null, onClose }) {
   const [nameText, setNameText] = useState(name || "");
   useEffect(() => { setNameText(name || ""); }, [name]);
   // Панель перетаскивается за заголовок; место запоминается (null — справа сверху).
@@ -141,8 +141,18 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
             <Grid>
               <NumField stack label={tr("Центр X")} value={info.cx} signed onCommit={(v) => onMove(v - info.cx, 0)} />
               <NumField stack label={tr("Центр Y")} value={info.cy} signed onCommit={(v) => onMove(0, v - info.cy)} />
-              <NumField stack label={tr("Ширина")} value={info.width} disabled={!(info.width > 0)} onCommit={(v) => onScale(v / info.width)} />
-              <NumField stack label={tr("Высота")} value={info.height} disabled={!(info.height > 0)} onCommit={(v) => onScale(v / info.height)} />
+              {round && onRound ? (
+                // Круг / кольцо: радиусы вместо ширины и высоты (внутренний 0 — сплошной круг).
+                <>
+                  <NumField stack label={tr("R внешний")} value={round.R} onCommit={(v) => onRound(v, round.r)} />
+                  <NumField stack label={tr("R внутренний")} value={round.r} allowZero onCommit={(v) => onRound(round.R, v)} />
+                </>
+              ) : (
+                <>
+                  <NumField stack label={tr("Ширина")} value={info.width} disabled={!(info.width > 0)} onCommit={(v) => onScale(v / info.width)} />
+                  <NumField stack label={tr("Высота")} value={info.height} disabled={!(info.height > 0)} onCommit={(v) => onScale(v / info.height)} />
+                </>
+              )}
               {onRotate && (rotation == null
                 ? <NumField stack label={tr("Повернуть на")} value={0} unit="°" signed reset onCommit={(v) => onRotate(v)} />
                 : <NumField stack label={tr("Поворот")} value={Math.round(rotation * 100) / 100} unit="°" signed onCommit={(v) => onRotate(v)} />)}
