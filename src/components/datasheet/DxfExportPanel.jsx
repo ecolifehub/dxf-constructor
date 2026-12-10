@@ -1539,7 +1539,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       )}
       {slots.holes && createPortal(
         <div className="text-sm">
-          <HoleSettings es={es} set={set} data={data} split={!!(split && splittable)} idPrefix="dxf-holes" />
+          <HoleSettings es={es} set={set} data={data} split={!!(split && splittable)} idPrefix="dxf-holes" noTitle />
         </div>,
         slots.holes,
       )}

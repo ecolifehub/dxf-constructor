@@ -117,9 +117,13 @@ export function HoleChamfer({ es, set, data, small = false }) {
   );
 }
 
-export default function HoleSettings({ es, set, data, split, idPrefix = "holes", small = false }) {
+export default function HoleSettings({ es, set, data, split, idPrefix = "holes", small = false, noTitle = false }) {
   const contour = !!es.addHoles;
   const atCuts = !!es.optimizeHoles;
+  // Настройки «Вдоль контура» видны сразу (без лишнего шага с галочкой), пока
+  // пользователь сам не снял галочку (holesOff). Любая правка включает отверстия.
+  const showContour = contour || (!atCuts && !es.holesOff);
+  const setC = (p) => set(contour ? p : { addHoles: true, holesOff: false, ...p });
   const text = small ? "text-xs" : "text-sm";
   // Сдвинутые мышью отверстия (действуют, пока параметры те же).
   // Сдвинутые и повёрнутые мышью отверстия (действуют, пока параметры те же).
@@ -143,18 +147,63 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       return counts;
     } catch { return null; }
   }, [data, es]);
-  const setRows = (next) => set({ holeRows: next });
+  return (
+    <div className="space-y-2">
+      <p className="text-[11px] leading-snug text-muted-foreground">{tr("Фаска (зенковка) круглых отверстий: радиус на поверхности листа и глубина; 0 — без фаски.")}</p>
+      {list.map((x, i) => (
+        <div key={i} className="space-y-1">
+          {list.length > 1 && <div className="text-[11px] font-medium">{x.title}</div>}
+          {x.shape === "circle"
+            ? <ChamferFields small={small} R={x.R} d={x.d} issues={x.issues} onChange={x.onChange} />
+            : <p className="text-[11px] text-muted-foreground">{tr("Фаска — только у круглых отверстий.")}</p>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function HoleSettings({ es, set, data, split, idPrefix = "holes", small = false, noTitle = false }) {
+  const contour = !!es.addHoles;
+  const atCuts = !!es.optimizeHoles;
+  // Настройки «Вдоль контура» видны сразу (без лишнего шага с галочкой), пока
+  // пользователь сам не снял галочку (holesOff). Любая правка включает отверстия.
+  const showContour = contour || (!atCuts && !es.holesOff);
+  const setC = (p) => set(contour ? p : { addHoles: true, holesOff: false, ...p });
+  const text = small ? "text-xs" : "text-sm";
+  // Сдвинутые мышью отверстия (действуют, пока параметры те же).
+  // Сдвинутые и повёрнутые мышью отверстия (действуют, пока параметры те же).
+  const movedCount = es.holeEdits && es.holeEdits.key === holeEditsKey(holeParams(es))
+    ? new Set([...Object.keys(es.holeEdits.moves || {}), ...Object.keys(es.holeEdits.rots || {})]).size : 0;
+  // Дополнительные ряды отверстий: отступ от внешнего края.
+  const rows = Array.isArray(es.holeRows) ? es.holeRows : [];
+  // Сколько отверстий реально встало в каждом ряду (0 — ряд не помещается).
+  const rowCounts = useMemo(() => {
+    if (!data || !es.addHoles) return null;
+    try {
+      const p = holeParams(es);
+      if (!p) return null;
+      const counts = [];
+      let prev = generateHoles(data, { ...p, rows: [], edits: null }).length;
+      for (let i = 0; i < p.rows.length; i++) {
+        const n = generateHoles(data, { ...p, rows: p.rows.slice(0, i + 1), edits: null }).length;
+        counts.push(n - prev);
+        prev = n;
+      }
+      return counts;
+    } catch { return null; }
+  }, [data, es]);
+  const setRows = (next) => setC({ holeRows: next });
   const setRow = (i, patch) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   // Новый ряд открывается пустым: все значения 0, отсчёт от края.
   const addRow = () => {
-    set({ holeTab: rows.length + 1, holeRows: [...rows, { edgeOffset: 0, step: 0, diameter: 0, mode: "step", count: 0, shift: 0, from: "edge" }] });
+    setC({ holeTab: rows.length + 1, holeRows: [...rows, { edgeOffset: 0, step: 0, diameter: 0, mode: "step", count: 0, shift: 0, from: "edge" }] });
   };
   // Активная вкладка ряда: 0 — основной ряд, i — дополнительный ряд i-1.
   const tab = Math.max(0, Math.min(rows.length, Number(es.holeTab) || 0));
   const setTab = (i) => { if (i !== (Number(es.holeTab) || 0)) set({ holeTab: i }); };
   const removeRow = (i) => {
     const next = rows.filter((_, j) => j !== i);
-    set({ holeRows: next, holeTab: Math.max(0, Math.min(next.length, tab > i + 1 ? tab - 1 : tab === i + 1 ? i : tab)) });
+    setC({ holeRows: next, holeTab: Math.max(0, Math.min(next.length, tab > i + 1 ? tab - 1 : tab === i + 1 ? i : tab)) });
   };
   // «Равноудалённо» — ряд посередине материала (рамка, кольцо): половина ширины полосы.
   const midHalf = useMemo(() => {
@@ -178,13 +227,13 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
   };
   return (
     <div className="space-y-2">
-      <div className={`${text} font-medium`}>{tr("Отверстия")}</div>
+      {!noTitle && <div className={`${text} font-medium`}>{tr("Отверстия")}</div>}
 
       <div className="flex items-center gap-2">
-        <Checkbox id={`${idPrefix}-contour`} checked={contour} onCheckedChange={(v) => set({ addHoles: v === true })} />
+        <Checkbox id={`${idPrefix}-contour`} checked={contour} onCheckedChange={(v) => set({ addHoles: v === true, holesOff: v !== true })} />
         <Label htmlFor={`${idPrefix}-contour`} className={`${text} cursor-pointer`}>{tr("Вдоль контура")}</Label>
       </div>
-      {contour && (
+      {showContour && (
         <div className="space-y-2 pl-6">
           {/* Вкладки рядов (как листы книги): «Ряд 1» — основной, «+» — новый ряд.
               Выбранная вкладка подсвечивает свои отверстия на макете. */}
@@ -208,28 +257,28 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
           {tab === 0 ? (
             <>
               <div className="grid grid-cols-4 gap-1.5">
-                <Pick small={small} label={tr("Тип")} title={tr("Форма отверстия")} value={es.holeShape || "circle"} onChange={(v) => set({ holeShape: v })} options={SHAPE_PICK} />
-                <Pick small={small} label={tr("Контур")} title={tr("Вдоль какого контура: внешнего, внутренних (вырезов) или обоих")} value={es.holeSide || "both"} onChange={(v) => set({ holeSide: v })} options={SIDES} />
-                <Pick small={small} label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={es.holeMode || "step"} onChange={(v) => set({ holeMode: v })} options={MODES} />
-                <Pick small={small} label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(es.holeFrom)} onChange={(v) => set({ holeFrom: v })} options={FROM} />
+                <Pick small={small} label={tr("Тип")} title={tr("Форма отверстия")} value={es.holeShape || "circle"} onChange={(v) => setC({ holeShape: v })} options={SHAPE_PICK} />
+                <Pick small={small} label={tr("Контур")} title={tr("Вдоль какого контура: внешнего, внутренних (вырезов) или обоих")} value={es.holeSide || "both"} onChange={(v) => setC({ holeSide: v })} options={SIDES} />
+                <Pick small={small} label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={es.holeMode || "step"} onChange={(v) => setC({ holeMode: v })} options={MODES} />
+                <Pick small={small} label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(es.holeFrom)} onChange={(v) => setC({ holeFrom: v })} options={FROM} />
               </div>
               <div className="flex items-center gap-4">
                 <div className="flex items-center gap-1.5" title={tr("В углах (симметрично)") + ": " + tr("Отверстие в каждом углу, между углами — поровну на каждой стороне")}>
-                  <Checkbox id={`${idPrefix}-corners`} checked={!!es.holeCorners} onCheckedChange={(v) => set({ holeCorners: v === true })} />
+                  <Checkbox id={`${idPrefix}-corners`} checked={!!es.holeCorners} onCheckedChange={(v) => setC({ holeCorners: v === true })} />
                   <Label htmlFor={`${idPrefix}-corners`} className="cursor-pointer whitespace-nowrap text-xs">{tr("В углах")}</Label>
                 </div>
                 <div className="flex items-center gap-1.5" title={tr("Пунктиром показать линию, на которой сидят отверстия (у каждого ряда)")}>
-                  <Checkbox id={`${idPrefix}-guide`} checked={es.holeGuide !== false} onCheckedChange={(v) => set({ holeGuide: v === true })} />
+                  <Checkbox id={`${idPrefix}-guide`} checked={es.holeGuide !== false} onCheckedChange={(v) => setC({ holeGuide: v === true })} />
                   <Label htmlFor={`${idPrefix}-guide`} className="cursor-pointer whitespace-nowrap text-xs">{tr("Линия ряда")}</Label>
                 </div>
               </div>
               <div className="grid grid-cols-4 gap-1.5">
-                {offsetField(es.holeFrom, es.edgeOffset, (v) => set({ edgeOffset: v }))}
+                {offsetField(es.holeFrom, es.edgeOffset, (v) => setC({ edgeOffset: v }))}
                 {es.holeMode === "count"
-                  ? <Field small={small} label={tr("Кол-во")} title={tr("Отверстий на каждый контур, поровну, шт")} value={es.holeCount ?? 0} onChange={(v) => set({ holeCount: v })} />
-                  : <Field small={small} label={tr("Шаг")} title={tr("Расстояние между центрами отверстий, мм")} value={es.step} onChange={(v) => set({ step: v })} />}
-                <Field small={small} label={sizeShort(es.holeShape)} title={sizeTitle(es.holeShape) + ", " + tr("мм")} value={es.diameter} onChange={(v) => set({ diameter: v })} />
-                <Field small={small} signed label={tr("Сдвиг")} extra={<UnitToggle value={es.holeShiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => set({ holeShiftUnit: v })} />} title={es.holeShiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход; у круга — точный угол (можно с минусом)") : tr("Все отверстия ряда сдвигаются вдоль контура, мм (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => set({ holeShift: v })} />
+                  ? <Field small={small} label={tr("Кол-во")} title={tr("Отверстий на каждый контур, поровну, шт")} value={es.holeCount ?? 0} onChange={(v) => setC({ holeCount: v })} />
+                  : <Field small={small} label={tr("Шаг")} title={tr("Расстояние между центрами отверстий, мм")} value={es.step} onChange={(v) => setC({ step: v })} />}
+                <Field small={small} label={sizeShort(es.holeShape)} title={sizeTitle(es.holeShape) + ", " + tr("мм")} value={es.diameter} onChange={(v) => setC({ diameter: v })} />
+                <Field small={small} signed label={tr("Сдвиг")} extra={<UnitToggle value={es.holeShiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => setC({ holeShiftUnit: v })} />} title={es.holeShiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход; у круга — точный угол (можно с минусом)") : tr("Все отверстия ряда сдвигаются вдоль контура, мм (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => setC({ holeShift: v })} />
               </div>
             </>
           ) : (() => {
@@ -257,7 +306,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
             );
           })()}
           {movedCount > 0 && (
-            <button type="button" onClick={() => set({ holeEdits: null })} className="text-left text-[11px] text-blue-700 hover:underline">
+            <button type="button" onClick={() => setC({ holeEdits: null })} className="text-left text-[11px] text-blue-700 hover:underline">
               {tr("Вернуть на места ({0})", movedCount)}
             </button>
           )}
@@ -266,7 +315,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
             <span className="text-[11px] font-medium">{es.holesFree ? tr("Отверстия разгруппированы") : tr("Отверстия сгруппированы с фигурой")}</span>
             <button
               type="button"
-              onClick={() => set({ holesFree: !es.holesFree })}
+              onClick={() => setC({ holesFree: !es.holesFree })}
               className="rounded border border-zinc-300 px-1.5 py-0.5 text-[11px] hover:bg-zinc-100"
               title={es.holesFree
                 ? tr("Отверстие выделяется щелчком на чертеже (вид сверху, «2D модель») и перетаскивается мышью; квадрат и шестигранник поворачиваются за синюю точку (Shift — шаг 15°). При смене параметров отверстия встают на места заново.")
