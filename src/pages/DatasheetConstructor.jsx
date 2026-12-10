@@ -68,7 +68,7 @@ import PropertiesPanel from '@/components/datasheet/PropertiesPanel';
 import { scaleObjects as scaleDrawObjects } from '@/lib/drawAlign';
 import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
-import { closeAndSmoothPaths, openEnds } from '@/lib/drawCloseSmooth';
+import { closeAndSmoothPaths, openEnds, gapObjects } from '@/lib/drawCloseSmooth';
 import { removeOverlaps } from '@/lib/drawDedupe';
 import { CUT_TOOLS, paintObject, setToolPrefs, validOrder } from '@/lib/cutTools';
 
@@ -469,7 +469,7 @@ export default function DatasheetConstructor() {
   const linked = linkObjects !== null;
   const drawObjects = linked ? linkObjects : rawDrawObjects;
   // Незамкнутые линии рисунка листа видны и вне «Рисования» (импорт: профили, надписи).
-  const underlayObjects = useMemo(() => (linked ? null : rawDrawObjects.filter((o) => !o.closed && !o.ellipse)), [linked, rawDrawObjects]);
+  const underlayObjects = useMemo(() => (linked ? null : gapObjects(rawDrawObjects.filter((o) => !o.closed && !o.ellipse))), [linked, rawDrawObjects]);
   const linkedRef = useRef(false);
   linkedRef.current = linked;
   const setDrawObjects = useCallback((v) => (linkedRef.current ? setLinkObjects : setRawDrawObjects)(v), []);
@@ -1188,8 +1188,9 @@ export default function DatasheetConstructor() {
   };
   // Готовый шаблон из DXF-текста (контуры в мм) → нормализованная запись.
   const templateRecord = (dxfText, name, tTexts = []) => {
-    const result = readTemplateDxf(dxfText);
-    const dxf = buildDxf(templateFigureData(result, name));
+    const result = readTemplateDxf(dxfText, "auto", { allowOpen: true });
+    // Несколько фигур / незамкнутые линии — DXF сохраняется как есть.
+    const dxf = result.open ? dxfText : buildDxf(templateFigureData(result, name));
     if (dxf.length > DXF_TEMPLATE_LIMIT) throw new Error(tr("Контур слишком подробный для шаблона. Упростите его («Замкнуть и сгладить»)."));
     return { name, dxf, width: Math.round(result.width * 10) / 10, height: Math.round(result.height * 10) / 10, ...(tTexts.length ? { texts: tTexts } : {}) };
   };
@@ -1230,8 +1231,11 @@ export default function DatasheetConstructor() {
       try {
         const text = await file.text();
         const result = importDxf(text, "auto");
-        if (result.open) throw new Error(tr("{0} Откройте файл через «Импорт», исправьте в «Рисовании» и нажмите «Из рисунка».", result.reason || tr("Есть незамкнутые линии.")));
-        await base44.entities.DxfTemplate.create(templateRecord(buildDxf(templateFigureData(result, name)), name));
+        // Незамкнутые линии / несколько фигур — шаблон сохраняется как рисунок.
+        const dxfText = result.open
+          ? buildDrawDxf(result.drawPaths.map((p) => makeDrawObject(p.points, { closed: p.closed })))
+          : buildDxf(templateFigureData(result, name));
+        await base44.entities.DxfTemplate.create(templateRecord(dxfText, name));
         ok++;
       } catch (e) {
         errors.push(`«${file.name}»: ${e.message || e}`);
@@ -1243,9 +1247,9 @@ export default function DatasheetConstructor() {
   };
   // Замкнутые контуры рисунка → DXF для шаблона.
   const drawingTemplateDxf = () => {
-    const closed = drawObjects.filter((o) => !o.hidden && (o.closed || o.ellipse));
-    if (!closed.length) throw new Error(tr("В рисунке нет замкнутых контуров. Замкните их («Замкнуть и сгладить»)."));
-    return buildDrawDxf(closed);
+    const all = drawObjects.filter((o) => !o.hidden && (o.points || []).length >= 2);
+    if (!all.length) throw new Error(tr("Нет объектов для шаблона."));
+    return buildDrawDxf(all);
   };
   // «Из рисунка»: новый шаблон из замкнутых контуров текущего рисунка.
   const templateFromDrawing = async () => {
@@ -1267,15 +1271,22 @@ export default function DatasheetConstructor() {
   const selectionTemplate = () => {
     if (drawMode) {
       const pool = drawSelectedIds.length ? drawObjects.filter((o) => drawSelectedIds.includes(o.id)) : drawObjects;
-      const closed = pool.filter((o) => !o.hidden && (o.closed || o.ellipse));
-      if (!closed.length) throw new Error(tr("Нет замкнутых контуров для шаблона. Замкните их («Замкнуть и сгладить»)."));
+      // В шаблон идёт всё выделенное, и незамкнутые линии тоже.
+      const closed = pool.filter((o) => !o.hidden && (o.points || []).length >= 2);
+      if (!closed.length) throw new Error(tr("Нет объектов для шаблона."));
       return { dxf: buildDrawDxf(closed), name: closed.length === 1 && closed[0].name ? closed[0].name : sheets.find((x) => x.id === currentSheetId)?.name };
     }
     const figs = isEmptyProject ? [] : selectedFigureIndices.map((i) => figures[i]).filter(Boolean);
     if (!figs.length) throw new Error(tr("Выделите фигуры, которые нужно сохранить в шаблон."));
     // Контуры фигур в координатах листа (с поворотом и сдвигом), дуги — дугами.
-    const closed = figureLinkObjects(figs).filter((o) => !o.hidden && (o.closed || o.ellipse));
-    if (!closed.length) throw new Error(tr("У выделенных фигур нет замкнутых контуров."));
+    const own = figureLinkObjects(figs).filter((o) => !o.hidden && (o.points || []).length >= 2);
+    if (!own.length) throw new Error(tr("У выделенных фигур нет замкнутых контуров."));
+    // Незамкнутые линии листа (профили, надписи импорта), задевающие габарит выделенных фигур, — тоже в шаблон.
+    const fb = unionBounds(figs.map((f) => figureBounds(f)));
+    const inFb = (o) => { const b = objectBounds(o); return b.maxX >= fb.minX - 0.5 && b.minX <= fb.maxX + 0.5 && b.maxY >= fb.minY - 0.5 && b.minY <= fb.maxY + 0.5; };
+    const sheetLines = linked ? (linkObjects || []).filter((o) => o.figId == null && !o.closed && !o.ellipse) : (underlayObjects || []);
+    const loose = sheetLines.filter((o) => !o.hidden && (o.points || []).length >= 2 && inFb(o));
+    const closed = [...own, ...loose];
     const one = figs.length === 1 ? (figs[0].data.model || figs[0].data.name) : "";
     // В шаблон идут только надписи, закреплённые на выделенных фигурах; свободные
     // надписи — примечания листа, остаются только в книге.
@@ -1302,8 +1313,10 @@ export default function DatasheetConstructor() {
   const editTemplate = (template, name, user) => {
     let objs;
     try {
-      const result = readTemplateDxf(template.dxf);
-      objs = figuresToObjects([makeFigure({ ...DEFAULT_DATA, ...templateFigureData(result, name) })]);
+      const result = readTemplateDxf(template.dxf, "auto", { allowOpen: true });
+      objs = result.open
+        ? result.drawPaths.map((p) => makeDrawObject(p.points, { closed: p.closed }))
+        : figuresToObjects([makeFigure({ ...DEFAULT_DATA, ...templateFigureData(result, name) })]);
     } catch (e) {
       notify(tr("Не удалось прочитать шаблон: ") + (e.message || e), "error");
       return;
@@ -2194,15 +2207,49 @@ export default function DatasheetConstructor() {
 
   // Готовый шаблон (DXF) ложится на текущий лист отдельным объектом рядом с
   // тем, что уже есть, и выделяется — его можно сразу перетащить.
+  // Шаблон из нескольких фигур / с незамкнутыми линиями. В «Рисовании» — объектами;
+  // в модели замкнутые области становятся фигурами, остальные линии — рисунком листа.
+  const placeOpenTemplate = (template, result, name) => {
+    let objs = result.drawPaths.map((p) => makeDrawObject(p.points, { closed: p.closed }));
+    const nb = objs.map(objectBounds).reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), maxX: Math.max(a.maxX, b.maxX), minY: Math.min(a.minY, b.minY), maxY: Math.max(a.maxY, b.maxY) }));
+    const own = drawMode ? drawObjects.filter((o) => !o.hidden).map(objectBounds) : [
+      ...(isEmptyProject ? [] : figures.map((f) => figureBounds(f))),
+      ...rawDrawObjects.filter((o) => !o.hidden).map(objectBounds),
+    ];
+    const spot = own.length ? placeBox(own, nb, workPlane) : { offsetX: 0, offsetY: 0 };
+    objs = moveObjects(objs, objs.map((o) => o.id), spot.offsetX, spot.offsetY);
+    if (drawMode) {
+      setDrawObjects((prev) => [...prev, ...objs]);
+      setDrawSelectedIds(objs.map((o) => o.id));
+      setDrawSelectedVertex(null);
+      placeTemplateTexts(template, null, spot.offsetX, spot.offsetY);
+      notify(tr("«{0}» добавлен на лист и выделен — его можно перетащить.", name), "success");
+      return;
+    }
+    const { figures: made } = drawingToFigures(objs, { baseData: { ...DEFAULT_DATA, name, model: name }, baseColor: null, makeFigure });
+    const lines = gapObjects(objs);
+    if (isEmptyProject) nameCurrentSheet(name);
+    if (made.length) {
+      setFigures((prev) => {
+        const keep = isEmptyProject ? prev.filter((f) => f.loose) : prev;
+        setActiveIndex(keep.length);
+        return [...keep, ...made];
+      });
+    }
+    if (lines.length) setRawDrawObjects((prev) => [...prev, ...lines]);
+    placeTemplateTexts(template, null, spot.offsetX, spot.offsetY);
+    notify(tr("«{0}» добавлен на лист: фигур — {1}, линий — {2}.", name, made.length, lines.length), "success");
+  };
   const handleLoadBuiltin = (template) => {
     const name = template.name || tr(template.label || "") || tr("Шаблон");
     let result;
     try {
-      result = readTemplateDxf(template.dxf);
+      result = readTemplateDxf(template.dxf, "auto", { allowOpen: true });
     } catch (e) {
       notify(tr("Не удалось прочитать шаблон: ") + (e.message || e), "error");
       return;
     }
+    if (result.open) { placeOpenTemplate(template, result, name); return; }
     const data = { ...DEFAULT_DATA, ...templateFigureData(result, name) };
     if (drawMode) {
       const fig = makeFigure(data);
@@ -2881,7 +2928,8 @@ export default function DatasheetConstructor() {
             (holeShapeOf(h.shape) === "circle" ? holeCircleContour(h.cx, h.cy, h.r) : holeOutline(h)).map(tp),
             { closed: true, color: f.color || null }));
         });
-        const objects = [...figuresToObjects(figures), ...holeObjs];
+        // Незамкнутые линии листа (импорт, шаблоны) не теряются при перестройке.
+        const objects = [...figuresToObjects(figures), ...holeObjs, ...gapObjects(rawDrawObjects.filter((o) => !o.closed && !o.ellipse))];
         drawSourceRef.current = { figures, objects };
         setDrawObjects(objects);
         setMeasurements([]);
@@ -2894,7 +2942,7 @@ export default function DatasheetConstructor() {
       setViewResetVersion((v) => v + 1);
     }
     setViewMode(mode);
-  }, [figures, drawObjects, viewMode, drawChangedSinceSync, applyDrawingToModel, drawRegionCount]);
+  }, [figures, drawObjects, rawDrawObjects, viewMode, drawChangedSinceSync, applyDrawingToModel, drawRegionCount]);
 
   // Rəsmdə geri al / irəli al: hər dəyişiklik (trim, union, bölmə, təpə, silmə) bir addımdır.
   const drawHistoryRef = useRef({ past: [], future: [], last: null, skip: false });

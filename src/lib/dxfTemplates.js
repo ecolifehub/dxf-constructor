@@ -15,10 +15,11 @@ export function builtinDxfTemplates() {
   return builtinCache;
 }
 
-// DXF шаблона → контур. В шаблоне — ровно один объект: один внешний контур
-// (вырезы внутри него допускаются).
-export function readTemplateDxf(text, units = "auto") {
+// DXF шаблона → контур. allowOpen — шаблон из нескольких фигур и незамкнутых
+// линий: тогда возвращается { open: true, drawPaths } (как импорт в «Рисование»).
+export function readTemplateDxf(text, units = "auto", { allowOpen = false } = {}) {
   const result = importDxf(text, units);
+  if (result.open && allowOpen) return result;
   if (result.open) throw new Error(tr("Для шаблона нужен замкнутый контур. Откройте файл в «Рисовании», замкните его («Замкнуть и сгладить») и экспортируйте DXF."));
   if (!result.custom_contour.polygons.length) throw new Error(tr("В файле нет замкнутых контуров."));
   return result;

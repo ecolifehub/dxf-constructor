@@ -175,6 +175,12 @@ export function closeAndSmoothPaths(paths, { tol = 1, close = true, precision = 
 // Точки разрыва: концы незамкнутых линий, которые ни с чем не соединены — ни с
 // концом другой линии, ни с самой линией (T-стык) в пределах допуска. Для
 // подсветки «где контур не замкнут». Не больше limit точек.
+// Объекты с незамкнутыми концами (не входят в замкнутые области рисунка).
+export function gapObjects(objects = [], tol = 0.05) {
+  const set = new Set(openEnds(objects, tol, Infinity).map((g) => g.obj));
+  return (objects || []).filter((o) => set.has(o));
+}
+
 export function openEnds(objects = [], tol = 0.05, limit = 3000) {
   const ends = [];
   const segs = [];
@@ -221,7 +227,7 @@ export function openEnds(objects = [], tol = 0.05, limit = 3000) {
       if (Math.min(s.a.y, s.b.y) - tol > e.p.y || Math.max(s.a.y, s.b.y) + tol < e.p.y) continue;
       if (distSeg(e.p, s.a, s.b) <= tol) { touch = true; break; }
     }
-    if (!touch) out.push({ x: e.p.x, y: e.p.y });
+    if (!touch) out.push({ x: e.p.x, y: e.p.y, obj: e.o });
   }
   return out;
 }
