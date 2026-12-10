@@ -581,6 +581,18 @@ export default function ContourDrawToolbar({
   const showNames = compact ? false : storedNames;
   // Пользовательские группы инструментов — в учётной записи (и копия в браузере).
   const [toolGroups, setToolGroups] = useAccountState("dxf.toolGroups", DEFAULT_TOOL_GROUPS, (v) => Array.isArray(v));
+  // Новый инструмент «Фаска» один раз кладётся в папку «Разделение» (если она есть
+  // и инструмент ещё ни в какой папке); дальше папки — как настроит пользователь.
+  const [chamferPlaced, setChamferPlaced] = useAccountState("dxf.toolPlaced.chamfer", false, (v) => typeof v === "boolean");
+  React.useEffect(() => {
+    if (chamferPlaced || !Array.isArray(toolGroups)) return;
+    const g = toolGroups.find((x) => /раздел/i.test(String(x.name || "")));
+    if (!g) return;
+    if (!toolGroups.some((x) => (x.tools || []).includes("chamfer"))) {
+      setToolGroups(toolGroups.map((x) => (x === g ? { ...x, tools: [...(x.tools || []), "chamfer"] } : x)));
+    }
+    setChamferPlaced(true);
+  }, [chamferPlaced, toolGroups]); // eslint-disable-line react-hooks/exhaustive-deps
   const [openGroup, setOpenGroup] = useState(null);
   const [groupsOpen, setGroupsOpen] = useState(false);
   const closeGroup = React.useCallback(() => setOpenGroup(null), []);
@@ -742,6 +754,15 @@ export default function ContourDrawToolbar({
             onClick={() => onFigurePanel("holes")}
           />
       </React.Fragment>) },
+    { id: "chamfer", name: tr("Фаска"), on: !!onFigurePanel, el: (
+          <ToolButton
+            key="chamfer"
+            icon={Disc}
+            name={tr("Фаска")}
+            label={tr("Фаска (зенковка) отверстий: радиус и глубина по рядам")}
+            active={figurePanel === "chamfer"}
+            onClick={() => onFigurePanel("chamfer")}
+          />) },
     { id: "cutTools", name: tr("Резка"), on: !!onFigurePanel, el: (<React.Fragment key="cutTools">
           <ToolButton
             icon={Flame}
@@ -951,7 +972,7 @@ export default function ContourDrawToolbar({
 
   const activeOf = {
     props: propsOpen, vertex: drawTool === "vertex", edge: drawTool === "edge", cut: drawTool === "cut", paint: drawTool === "paint",
-    split: drawTool === "split" || figurePanel === "split", joint: figurePanel === "joint", holes: figurePanel === "holes", cutTools: figurePanel === "cut",
+    split: drawTool === "split" || figurePanel === "split", joint: figurePanel === "joint", holes: figurePanel === "holes", chamfer: figurePanel === "chamfer", cutTools: figurePanel === "cut",
     color: colorOpen, copy: copyActive, measure: drawTool === "measure", text: textActive, dims: showDims, addShape: shapesOpen, rect: drawTool === "rect", circle: drawTool === "circle", ellipse: drawTool === "ellipse", polygon: drawTool === "polygon", arc: drawTool === "arc", fillet: drawTool === "fillet",
     align: alignOpen, scale: scaleOpen, union: unionOpen, close: closeOpen,
   };

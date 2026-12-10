@@ -75,6 +75,33 @@ const FROM = [["edge", "От края"], ["center", "От центра"]];
 // Сдвиг по контуру: в мм или в градусах (360° — полный обход контура).
 const SHIFT_UNITS = [["mm", "мм"], ["deg", "°"]];
 
+// «Фаска» — отдельный инструмент: фаска (зенковка) круглых отверстий каждого ряда.
+export function HoleChamfer({ es, set, data, small = false }) {
+  const rows = Array.isArray(es.holeRows) ? es.holeRows : [];
+  const chIssues = useMemo(() => {
+    try { return chamferIssues(data, es, figureThickness(data)); } catch { return []; }
+  }, [data, es]);
+  if (!es.addHoles) return <p className="text-[11px] leading-snug text-muted-foreground">{tr("Фаска делается на отверстиях вдоль контура. Сначала включите их: «Отверстия» → «Вдоль контура».")}</p>;
+  const setRow = (i, patch) => set({ holeRows: rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
+  const list = [
+    { title: tr("Основной ряд"), shape: es.holeShape || "circle", R: es.holeChamferR, d: es.holeChamferD, issues: chIssues[0], onChange: (c) => set("R" in c ? { holeChamferR: c.R } : { holeChamferD: c.d }) },
+    ...rows.map((r, i) => ({ title: tr("Ряд {0}", i + 2), shape: r.shape || es.holeShape || "circle", R: r.chamferR, d: r.chamferD, issues: chIssues[i + 1], onChange: (c) => setRow(i, "R" in c ? { chamferR: c.R } : { chamferD: c.d }) })),
+  ];
+  return (
+    <div className="space-y-2">
+      <p className="text-[11px] leading-snug text-muted-foreground">{tr("Фаска (зенковка) круглых отверстий: радиус на поверхности листа и глубина; 0 — без фаски.")}</p>
+      {list.map((x, i) => (
+        <div key={i} className="space-y-1">
+          {list.length > 1 && <div className="text-[11px] font-medium">{x.title}</div>}
+          {x.shape === "circle"
+            ? <ChamferFields small={small} R={x.R} d={x.d} issues={x.issues} onChange={x.onChange} />
+            : <p className="text-[11px] text-muted-foreground">{tr("Фаска — только у круглых отверстий.")}</p>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function HoleSettings({ es, set, data, split, idPrefix = "holes", small = false }) {
   const contour = !!es.addHoles;
   const atCuts = !!es.optimizeHoles;
@@ -100,10 +127,6 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       }
       return counts;
     } catch { return null; }
-  }, [data, es]);
-  // Замечания по фаскам (по рядам: 0 — основной).
-  const chIssues = useMemo(() => {
-    try { return chamferIssues(data, es, figureThickness(data)); } catch { return []; }
   }, [data, es]);
   const setRows = (next) => set({ holeRows: next });
   const setRow = (i, patch) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -164,7 +187,6 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
               </button>
             )}
           </div>
-          {(es.holeShape || "circle") === "circle" && <ChamferFields small={small} R={es.holeChamferR} d={es.holeChamferD} issues={chIssues[0]} onChange={(c) => set("R" in c ? { holeChamferR: c.R } : { holeChamferD: c.d })} />}
           {/* Отверстия сгруппированы с фигурой (по умолчанию): двигаются только вместе с ней. */}
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-medium">{es.holesFree ? tr("Отверстия разгруппированы") : tr("Отверстия сгруппированы с фигурой")}</span>
@@ -202,7 +224,6 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                   : <Field small label={tr("Шаг, мм")} title={tr("Расстояние между центрами отверстий")} value={r.step} onChange={(v) => setRow(i, { step: v })} />}
                 <Field small label={sizeLabel(r.shape || es.holeShape)} title={sizeTitle(r.shape || es.holeShape)} value={r.diameter} onChange={(v) => setRow(i, { diameter: v })} />
               </div>
-              {(r.shape || es.holeShape || "circle") === "circle" && <ChamferFields small R={r.chamferR} d={r.chamferD} issues={chIssues[i + 1]} onChange={(c) => setRow(i, "R" in c ? { chamferR: c.R } : { chamferD: c.d })} />}
             </div>
           ))}
           <button type="button" onClick={addRow} className="flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline">

@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X } from "lucide-react";
+import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -1750,6 +1750,7 @@ export default function DatasheetConstructor() {
   const [slotSplit, setSlotSplit] = useState(null);
   const [slotJoint, setSlotJoint] = useState(null);
   const [slotHoles, setSlotHoles] = useState(null);
+  const [slotChamfer, setSlotChamfer] = useState(null);
   useEffect(() => { setFigPanel((p) => (p === "copy" ? p : null)); }, [drawMode]);
   // Окно открывается рядом с нажатой кнопкой (справа от панели инструментов,
   // под кнопкой в шапке) и перетаскивается за заголовок.
@@ -1786,7 +1787,7 @@ export default function DatasheetConstructor() {
     window.addEventListener("pointerup", up);
     e.preventDefault();
   };
-  const toolsSlots = drawMode ? null : { split: slotSplit, joint: slotJoint, holes: slotHoles };
+  const toolsSlots = drawMode ? null : { split: slotSplit, joint: slotJoint, holes: slotHoles, chamfer: slotChamfer };
   const cutToolsProps = (inline) => ({
     inline,
     selected: figures.filter((f) => selectedFigureIdList.includes(f.id)),
@@ -1802,17 +1803,18 @@ export default function DatasheetConstructor() {
       {kinds.includes("split") && <div ref={setSlotSplit} className="border-b border-zinc-200 pb-3 last:border-0 last:pb-0" />}
       {kinds.includes("joint") && <div ref={setSlotJoint} className="border-b border-zinc-200 pb-3 last:border-0 last:pb-0" />}
       {kinds.includes("holes") && <div ref={setSlotHoles} className="border-b border-zinc-200 pb-3 last:border-0 last:pb-0" />}
+      {kinds.includes("chamfer") && <div ref={setSlotChamfer} className="border-b border-zinc-200 pb-3 last:border-0 last:pb-0" />}
     </>
   );
   // Телефон — плавающая панель со всем сразу.
   const cutPanel = isMobile && cutPanelOpen && !drawMode ? (
-    <CutToolsPanel {...cutToolsProps(false)}>{slotDivs(["split", "joint", "holes"])}</CutToolsPanel>
+    <CutToolsPanel {...cutToolsProps(false)}>{slotDivs(["split", "joint", "holes", "chamfer"])}</CutToolsPanel>
   ) : null;
-  const FIG_PANEL_TITLES = { split: "Разделить на части", joint: "Шип-паз", holes: "Отверстия", cut: "Инструменты и порядок резки", all: "Инструменты", copy: "Копировать" };
-  const FIG_PANEL_ICONS = { split: Scissors, joint: Puzzle, holes: CircleDot, cut: Flame, all: Paintbrush, copy: Copy };
+  const FIG_PANEL_TITLES = { split: "Разделить на части", joint: "Шип-паз", holes: "Отверстия", chamfer: "Фаска отверстий", cut: "Инструменты и порядок резки", all: "Инструменты", copy: "Копировать" };
+  const FIG_PANEL_ICONS = { split: Scissors, joint: Puzzle, holes: CircleDot, chamfer: Disc, cut: Flame, all: Paintbrush, copy: Copy };
   const figPanelEl = !isMobile && figPanel && (!drawMode || figPanel === "copy") ? (() => {
     const Icon = FIG_PANEL_ICONS[figPanel];
-    const kinds = figPanel === "all" ? ["split", "joint", "holes"] : [figPanel];
+    const kinds = figPanel === "all" ? ["split", "joint", "holes", "chamfer"] : [figPanel];
     const pos = figPanelPos;
     return createPortal(
       <div
