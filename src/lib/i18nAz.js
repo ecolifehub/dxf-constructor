@@ -822,6 +822,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Единицы сдвига: мм или градусы (щёлкните, чтобы переключить)": "Sürüşmə vahidi: mm və ya dərəcə (dəyişmək üçün klikləyin)",
   "Сдвиг": "Sürüşmə",
   "Под ключ": "Açar ölçüsü",
   "От центра фигуры до ближайшего ряда отверстий, мм (только внешний контур)": "Fiqurun mərkəzindən ən yaxın deşik sırasına qədər, mm (yalnız xarici kontur)",

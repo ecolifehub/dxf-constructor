@@ -62,11 +62,12 @@ const sizeShort = (shape) => (shape === "square" ? tr("Сторона") : shape 
 // Мини-переключатель мм / ° в строке подписи поля «Сдвиг».
 function UnitToggle({ value, onChange }) {
   return (
-    <span className="inline-flex overflow-hidden rounded border border-zinc-300 text-[10px] leading-none">
-      {SHIFT_UNITS.map(([v, l]) => (
-        <button key={v} type="button" onClick={() => onChange(v)} className={`px-1 py-0.5 ${value === v ? "bg-zinc-900 text-white" : "bg-white text-zinc-600 hover:bg-zinc-50"}`}>{tr(l)}</button>
-      ))}
-    </span>
+    <button
+      type="button"
+      onClick={() => onChange(value === "deg" ? "mm" : "deg")}
+      title={tr("Единицы сдвига: мм или градусы (щёлкните, чтобы переключить)")}
+      className="shrink-0 rounded border border-zinc-300 bg-white px-1 text-[10px] leading-4 text-zinc-700 hover:bg-zinc-100"
+    >{value === "deg" ? "°" : tr("мм")}</button>
   );
 }
 const sizeTitle = (shape) => (shape === "square" ? tr("Сторона квадратного отверстия") : shape === "hex" ? tr("Размер шестигранника между параллельными гранями (под ключ)") : tr("Диаметр отверстий"));
