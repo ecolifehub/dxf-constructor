@@ -3,6 +3,7 @@ import { ChevronDown, GripHorizontal, Info, X } from "lucide-react";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { evalNumber } from "@/lib/calc";
 import { summarizeAngles } from "@/lib/objectInfo";
+import HoleSettings from "./HoleSettings";
 import { tr } from "@/lib/i18n";
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? (Math.round(v * 10 ** d) / 10 ** d).toLocaleString("ru-RU") : "—");
@@ -15,7 +16,8 @@ function NumField({ label, value, unit = "мм", onCommit, signed = false, disab
   const commit = () => {
     const v = evalNumber(text);
     if (!Number.isFinite(v) || (!signed && !(v > 0) && !(allowZero && v === 0))) { setText(String(value ?? "")); return; }
-    if (Math.abs(v - Number(value)) > 1e-9) onCommit(v);
+    // onCommit вернул false — значение не принято: поле возвращается к прежнему.
+    if (Math.abs(v - Number(value)) > 1e-9 && onCommit(v) === false) { setText(String(value ?? "")); return; }
     if (reset) setText(String(value ?? ""));
   };
   // stack — подпись над полем (две колонки в группе).
@@ -64,7 +66,7 @@ const Row = ({ label, children }) => (
 // «Свойства»: всё о выделенном (фигура или объекты рисунка) и правка
 // положения, размера, поворота; у фигуры — название и отверстия вдоль контура.
 // rotation === null — у объектов рисунка нет своего угла: поле «Повернуть на».
-export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, onFillet, fill, onFill, shape, onShape, holes, onHoles, thickness, onThickness, group = null, onClose }) {
+export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, onFillet, fill, onFill, shape, onShape, holes, onHoles, thickness, onThickness, group = null, onClose }) {
   const [nameText, setNameText] = useState(name || "");
   useEffect(() => { setNameText(name || ""); }, [name]);
   // Панель перетаскивается за заголовок; место запоминается (null — справа сверху).
@@ -140,8 +142,18 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
             <Grid>
               <NumField stack label={tr("Центр X")} value={info.cx} signed onCommit={(v) => onMove(v - info.cx, 0)} />
               <NumField stack label={tr("Центр Y")} value={info.cy} signed onCommit={(v) => onMove(0, v - info.cy)} />
-              <NumField stack label={tr("Ширина")} value={info.width} disabled={!(info.width > 0)} onCommit={(v) => onScale(v / info.width)} />
-              <NumField stack label={tr("Высота")} value={info.height} disabled={!(info.height > 0)} onCommit={(v) => onScale(v / info.height)} />
+              {round && onRound ? (
+                // Круг / кольцо: радиусы вместо ширины и высоты (внутренний 0 — сплошной круг).
+                <>
+                  <NumField stack label={tr("R внешний")} value={round.R} onCommit={(v) => onRound(v, round.r)} />
+                  <NumField stack label={tr("R внутренний")} value={round.r} allowZero onCommit={(v) => onRound(round.R, v)} />
+                </>
+              ) : (
+                <>
+                  <NumField stack label={tr("Ширина")} value={info.width} disabled={!(info.width > 0)} onCommit={(v) => onScale(v / info.width)} />
+                  <NumField stack label={tr("Высота")} value={info.height} disabled={!(info.height > 0)} onCommit={(v) => onScale(v / info.height)} />
+                </>
+              )}
               {onRotate && (rotation == null
                 ? <NumField stack label={tr("Повернуть на")} value={0} unit="°" signed reset onCommit={(v) => onRotate(v)} />
                 : <NumField stack label={tr("Поворот")} value={Math.round(rotation * 100) / 100} unit="°" signed onCommit={(v) => onRotate(v)} />)}
@@ -188,48 +200,14 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
           </Group>}
           {holes && !group && (
             <Group id="holes" title={`${tr("Отверстия вдоль контура")}${holes.enabled ? ` · ${holes.count}` : ""}`} open={!closed.holes} onToggle={toggle}>
-              <label className="flex items-center justify-between gap-2 text-zinc-600">
-                <span className="text-zinc-500">{tr("Включить")}</span>
-                <input type="checkbox" checked={!!holes.enabled} onChange={(e) => onHoles({ addHoles: e.target.checked })} />
-              </label>
-              {holes.enabled && (
-                <>
-                  <Grid>
-                    <label className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">{tr("Контур")}</span>
-                      <select value={holes.side} onChange={(e) => onHoles({ holeSide: e.target.value })} className="w-full rounded border border-zinc-300 px-1 py-0.5 text-xs">
-                        <option value="both">{tr("Оба")}</option>
-                        <option value="outer">{tr("Внешний")}</option>
-                        <option value="inner">{tr("Внутренний")}</option>
-                      </select>
-                    </label>
-                    <label className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">{tr("Расстановка")}</span>
-                      <select value={holes.mode} onChange={(e) => onHoles({ holeMode: e.target.value })} className="w-full rounded border border-zinc-300 px-1 py-0.5 text-xs">
-                        <option value="step">{tr("Шаг")}</option>
-                        <option value="count">{tr("Количество")}</option>
-                      </select>
-                    </label>
-                    <label className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">{tr("Отсчёт")}</span>
-                      <select value={holes.from || "edge"} onChange={(e) => onHoles({ holeFrom: e.target.value })} className="w-full rounded border border-zinc-300 px-1 py-0.5 text-xs">
-                        <option value="edge">{tr("От края")}</option>
-                        <option value="center">{tr("От центра")}</option>
-                      </select>
-                    </label>
-                    <NumField stack label={tr(holes.from === "center" ? "От центра" : "От края")} value={holes.edgeOffset} onCommit={(v) => onHoles({ edgeOffset: v })} />
-                    {holes.mode === "count"
-                      ? <NumField stack label={tr("Кол-во на контур")} value={holes.holeCount} unit="шт" onCommit={(v) => onHoles({ holeCount: Math.round(v) })} />
-                      : <NumField stack label={tr("Шаг")} value={holes.step} onCommit={(v) => onHoles({ step: v })} />}
-                    <NumField stack label="Ø" value={holes.diameter} onCommit={(v) => onHoles({ diameter: v })} />
-                  </Grid>
-                  <label className="flex items-center justify-between gap-2 text-zinc-600">
-                    <span className="text-zinc-500">{tr("В углах (симметрично)")}</span>
-                    <input type="checkbox" checked={!!holes.corners} onChange={(e) => onHoles({ holeCorners: e.target.checked })} />
-                  </label>
-                  {holes.rows > 0 && <Row label={tr("Доп. рядов")}>{holes.rows}</Row>}
-                </>
-              )}
+              {/* Те же настройки, что в окне «Отверстия»: вкладки рядов, отсчёт
+                  (у круга — «Радиус от центра»), «Равноудалённо». */}
+              {holes.es
+                ? <HoleSettings es={holes.es} set={onHoles} data={holes.data} small noTitle contourOnly idPrefix="props-holes" />
+                : <label className="flex items-center justify-between gap-2 text-zinc-600">
+                    <span className="text-zinc-500">{tr("Включить")}</span>
+                    <input type="checkbox" checked={!!holes.enabled} onChange={(e) => onHoles({ addHoles: e.target.checked })} />
+                  </label>}
             </Group>
           )}
         </div>

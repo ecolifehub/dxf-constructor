@@ -25,7 +25,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
-      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
@@ -2118,4 +2118,75 @@ test('openEnds: açıq konturun qırılma nöqtələri, birləşən uclar və T-
   assert.equal(openEnds(closed).length, 0);
   // Tək açıq profil — iki ucu.
   assert.equal(openEnds([L([[0, 0], [0, 20], [30, 20], [30, 0]])]).length, 2);
+});
+
+test('simplifyPoints: artıq düyünlər silinir, forma qalır — üç qövslü dairə bütöv olur, düz xəttin ortası silinir', () => {
+  const { simplifyPoints } = g.closeSmooth;
+  // R=50 dairə üç qövsdən (120° hər biri, bulge = tan(30°)); mərkəz bir az sürüşüb (0,01 mm).
+  const b = Math.tan(Math.PI / 6);
+  const at = (deg, dx = 0) => ({ x: 50 * Math.cos(deg * Math.PI / 180) + dx, y: 50 * Math.sin(deg * Math.PI / 180), bulge: b });
+  const circle = simplifyPoints([at(0), at(120, 0.01), at(240)], true);
+  assert.equal(circle.length, 2);
+  assert.ok(circle.every((p) => Math.abs(Math.abs(p.bulge) - 1) < 1e-6));
+  // Kvadratın tərəfinin ortasında artıq nöqtə.
+  const sq = simplifyPoints([{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }], true);
+  assert.equal(sq.length, 4);
+  // Künc qalır.
+  assert.equal(simplifyPoints([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], false).length, 3);
+});
+
+test('deşiklər «Равноудалённо»: sıra çərçivə/halqa materialının ortasında', () => {
+  const frame = { construction_type: 'square', side_lengths: [400, 400, 400, 400], angles: [90, 90, 90, 90], filled: false, width_mm: 100 };
+  const ring = g.buildShape(g.START_SHAPES.find((s) => s.id === 'circle'), { d: 1000 }, { fill: false, w: 200 }).data;
+  const rect = g.buildShape(g.START_SHAPES.find((s) => s.id === 'rect'), { length: 600, height: 300 }, { fill: true }).data;
+  assert.ok(Math.abs(g.bandHalfWidth(frame) - 50) < 0.5, `çərçivə: ${g.bandHalfWidth(frame)}`);
+  assert.ok(Math.abs(g.bandHalfWidth(ring) - 100) < 0.5, `halqa: ${g.bandHalfWidth(ring)}`);
+  assert.equal(g.bandHalfWidth(rect), null);
+  const mid = g.generateHoles(frame, g.holeParams({ addHoles: true, holeFrom: 'mid', edgeOffset: 5, step: 50, diameter: 4 }));
+  const ref = g.generateHoles(frame, g.holeParams({ addHoles: true, holeSide: 'outer', edgeOffset: 50, step: 50, diameter: 4 }));
+  assert.ok(mid.length > 0);
+  assert.equal(mid.length, ref.length);
+  // Ortada: xarici kənardan (±200) 50 mm.
+  for (const h of mid) assert.ok(Math.abs(Math.max(Math.abs(h.cx), Math.abs(h.cy)) - 150) < 1, `${h.cx},${h.cy}`);
+});
+
+test('deşiklər: susmaya görə hər şey 0 — deşik yoxdur, donmur', () => {
+  const rect = g.buildShape(g.START_SHAPES.find((s) => s.id === 'rect'), { length: 600, height: 300 }, { fill: true }).data;
+  const es = { addHoles: true, edgeOffset: 0, step: 0, diameter: 0, holeRows: [{ edgeOffset: 0, step: 0, diameter: 0, mode: 'step', count: 0, shift: 0, from: 'edge' }] };
+  for (const from of ['edge', 'center', 'mid']) {
+    const h = g.generateHoles(rect, g.holeParams({ ...es, holeFrom: from }));
+    assert.deepEqual(h, []);
+  }
+});
+
+test('deşiklər: dairədə «Радиус от центра» — sıra verilmiş radiusda', () => {
+  const disc = g.buildShape(g.START_SHAPES.find((s) => s.id === 'circle'), { d: 600 }, { fill: true }).data;
+  const rect = g.buildShape(g.START_SHAPES.find((s) => s.id === 'rect'), { length: 600, height: 300 }, { fill: true }).data;
+  assert.equal(g.isRoundFigure(disc), true);
+  assert.equal(g.isRoundFigure(rect), false);
+  const holes = g.generateHoles(disc, g.holeParams({ addHoles: true, holeFrom: 'center', edgeOffset: 200, holeMode: 'count', holeCount: 6, diameter: 10 }));
+  assert.equal(holes.length, 6);
+  const c = holes.reduce((a, h) => ({ x: a.x + h.cx / 6, y: a.y + h.cy / 6 }), { x: 0, y: 0 });
+  for (const h of holes) assert.ok(Math.abs(Math.hypot(h.cx - c.x, h.cy - c.y) - 200) < 0.5);
+});
+
+test('deşiklər: üst-üstə düşən deşik qoyulmur, boş sıranın xətti yoxdur', () => {
+  const rect = g.buildShape(g.START_SHAPES.find((s) => s.id === 'rect'), { length: 1000, height: 500 }, { fill: true }).data;
+  for (const step of [9.7, 13.3]) {
+    for (const holeShape of ['circle', 'square', 'hex']) {
+      const p = g.holeParams({ addHoles: true, edgeOffset: 15, step, diameter: 8, holeShape });
+      const holes = g.generateHoles(rect, p);
+      assert.ok(holes.length > 50);
+      assert.deepEqual(g.overlappingHoles(holes), [], `${step} ${holeShape}`);
+      assert.ok(g.generateHoles(rect, { ...p, keepOverlaps: true }).length >= holes.length);
+    }
+  }
+  // Ряд 2 eyni yerdə — hamısı atılır (ikiqat halqa yoxdur).
+  const p2 = g.holeParams({ addHoles: true, edgeOffset: 20, step: 50, diameter: 8, holeRows: [{ edgeOffset: 20, step: 50, diameter: 8 }] });
+  const one = g.generateHoles(rect, g.holeParams({ addHoles: true, edgeOffset: 20, step: 50, diameter: 8 }));
+  assert.equal(g.generateHoles(rect, p2).length, one.length);
+  // Boş sıra (hamısı 0) — xətt çəkilmir.
+  const pe = g.holeParams({ addHoles: true, edgeOffset: 20, step: 50, diameter: 8, holeRows: [{ edgeOffset: 60, step: 0, diameter: 0 }] });
+  assert.equal(g.holeGuides(rect, pe).length, 1);
+  assert.equal(g.rowFilled({ diameter: 0, step: 10 }), false);
 });

@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X } from "lucide-react";
+import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -68,7 +68,7 @@ import PropertiesPanel from '@/components/datasheet/PropertiesPanel';
 import { scaleObjects as scaleDrawObjects } from '@/lib/drawAlign';
 import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
-import { closeAndSmoothPaths, openEnds, gapObjects } from '@/lib/drawCloseSmooth';
+import { closeAndSmoothPaths, openEnds, gapObjects, simplifyPoints } from '@/lib/drawCloseSmooth';
 import { removeOverlaps } from '@/lib/drawDedupe';
 import { CUT_TOOLS, paintObject, setToolPrefs, validOrder } from '@/lib/cutTools';
 
@@ -1750,6 +1750,7 @@ export default function DatasheetConstructor() {
   const [slotSplit, setSlotSplit] = useState(null);
   const [slotJoint, setSlotJoint] = useState(null);
   const [slotHoles, setSlotHoles] = useState(null);
+  const [slotChamfer, setSlotChamfer] = useState(null);
   useEffect(() => { setFigPanel((p) => (p === "copy" ? p : null)); }, [drawMode]);
   // Окно открывается рядом с нажатой кнопкой (справа от панели инструментов,
   // под кнопкой в шапке) и перетаскивается за заголовок.
@@ -1786,7 +1787,7 @@ export default function DatasheetConstructor() {
     window.addEventListener("pointerup", up);
     e.preventDefault();
   };
-  const toolsSlots = drawMode ? null : { split: slotSplit, joint: slotJoint, holes: slotHoles };
+  const toolsSlots = drawMode ? null : { split: slotSplit, joint: slotJoint, holes: slotHoles, chamfer: slotChamfer };
   const cutToolsProps = (inline) => ({
     inline,
     selected: figures.filter((f) => selectedFigureIdList.includes(f.id)),
@@ -1802,17 +1803,18 @@ export default function DatasheetConstructor() {
       {kinds.includes("split") && <div ref={setSlotSplit} className="border-b border-zinc-200 pb-3 last:border-0 last:pb-0" />}
       {kinds.includes("joint") && <div ref={setSlotJoint} className="border-b border-zinc-200 pb-3 last:border-0 last:pb-0" />}
       {kinds.includes("holes") && <div ref={setSlotHoles} className="border-b border-zinc-200 pb-3 last:border-0 last:pb-0" />}
+      {kinds.includes("chamfer") && <div ref={setSlotChamfer} className="border-b border-zinc-200 pb-3 last:border-0 last:pb-0" />}
     </>
   );
   // Телефон — плавающая панель со всем сразу.
   const cutPanel = isMobile && cutPanelOpen && !drawMode ? (
-    <CutToolsPanel {...cutToolsProps(false)}>{slotDivs(["split", "joint", "holes"])}</CutToolsPanel>
+    <CutToolsPanel {...cutToolsProps(false)}>{slotDivs(["split", "joint", "holes", "chamfer"])}</CutToolsPanel>
   ) : null;
-  const FIG_PANEL_TITLES = { split: "Разделить на части", joint: "Шип-паз", holes: "Отверстия", cut: "Инструменты и порядок резки", all: "Инструменты", copy: "Копировать" };
-  const FIG_PANEL_ICONS = { split: Scissors, joint: Puzzle, holes: CircleDot, cut: Flame, all: Paintbrush, copy: Copy };
+  const FIG_PANEL_TITLES = { split: "Разделить на части", joint: "Шип-паз", holes: "Отверстия", chamfer: "Фаска отверстий", cut: "Инструменты и порядок резки", all: "Инструменты", copy: "Копировать" };
+  const FIG_PANEL_ICONS = { split: Scissors, joint: Puzzle, holes: CircleDot, chamfer: Disc, cut: Flame, all: Paintbrush, copy: Copy };
   const figPanelEl = !isMobile && figPanel && (!drawMode || figPanel === "copy") ? (() => {
     const Icon = FIG_PANEL_ICONS[figPanel];
-    const kinds = figPanel === "all" ? ["split", "joint", "holes"] : [figPanel];
+    const kinds = figPanel === "all" ? ["split", "joint", "holes", "chamfer"] : [figPanel];
     const pos = figPanelPos;
     return createPortal(
       <div
@@ -3962,6 +3964,23 @@ export default function DatasheetConstructor() {
     }
   }, [drawObjects, drawSelectedIds]);
 
+  // «Убрать лишние узлы»: выделенные объекты (без выделения — все), форма та же.
+  const handleSimplify = useCallback(() => {
+    const ids = drawSelectedIds.length ? new Set(drawSelectedIds) : null;
+    let before = 0, after = 0;
+    const next = drawObjects.map((o) => {
+      if ((ids && !ids.has(o.id)) || o.ellipse || o.hidden || (o.points || []).length < 3) return o;
+      const pts = simplifyPoints(o.points, o.closed);
+      if (!pts || pts.length >= o.points.length) return o;
+      before += o.points.length; after += pts.length;
+      return { ...o, points: pts };
+    });
+    if (!before) { notify(tr("Лишних узлов нет."), "info"); return; }
+    setDrawObjects(next);
+    setDrawSelectedVertex(null);
+    notify(tr("Убрано узлов: {0} (было {1}, стало {2}).", before - after, before, after), "success");
+  }, [drawObjects, drawSelectedIds]);
+
   const handleDeleteVertex = () => {
     if (drawSelectedVertex == null || !drawSelectedId) return;
     const obj = drawObjects.find((o) => o.id === drawSelectedId);
@@ -4137,7 +4156,7 @@ export default function DatasheetConstructor() {
           group={figIds.length > 1
             ? groupOf(figIds.map((id) => figures.find((f) => f.id === id)).filter(Boolean).map(figName))
             : !linked ? groupOf(sel.map((o) => (isCircleObject(o) ? tr("Окружность") : o.ellipse ? tr("Эллипс") : o.closed ? tr("Замкнутый контур") : tr("Линия")))) : null}
-          holes={fig ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", corners: !!es.holeCorners, from: es.holeFrom === "center" ? "center" : "edge", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(fig.data, es).holes || []).length : 0 } : null}
+          holes={fig ? { es, data: fig.data, enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", corners: !!es.holeCorners, from: es.holeFrom === "center" ? "center" : "edge", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(fig.data, es).holes || []).length : 0 } : null}
           onHoles={(patch) => fi >= 0 && updateFigureExportState(fi, patch)}
           onClose={close}
         />
@@ -4183,6 +4202,18 @@ export default function DatasheetConstructor() {
         onRotate={one ? (deg) => updateTransform(oneIdx, { angle: deg }) : null}
         onMove={(dx, dy) => { const ids = new Set(figs.map((f) => f.id)); setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } } : f))); }}
         onScale={scaleFigures}
+        round={one && one.data?.construction_type === "circle" ? (() => {
+          const R = Number(one.data.ring_radius_mm) || 0, W = Number(one.data.width_mm) || 0;
+          return { R, r: W > 0 && W < R ? R - W : 0 };
+        })() : null}
+        onRound={(R, r) => {
+          // Круг / кольцо: внешний и внутренний радиус (0 — сплошной круг).
+          if (!(R > 0)) return false;
+          if (r >= R) { notify(tr("Внутренний радиус должен быть меньше внешнего."), "error"); return false; }
+          const W = r > 0 ? R - r : 0;
+          if (oneShape && applyShapePatch({ d: 2 * R, fill: !(W > 0), w: W })) return;
+          setFigures((prev) => prev.map((f) => (f.id === one.id ? { ...f, data: { ...f.data, ring_radius_mm: R, width_mm: W, filled: !(W > 0) } } : f)));
+        }}
         thickness={figs.length ? figureThickness(figs[0].data) : 0}
         onThickness={figs.length ? (v) => { rememberThickness(v); const ids = new Set(figs.map((f) => f.id)); setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, data: { ...f.data, thickness_mm: v } } : f))); } : null}
         shape={oneShape}
@@ -4210,7 +4241,7 @@ export default function DatasheetConstructor() {
             return { ...g, data: { ...g.data, custom_contour: { ...g.data.custom_contour, polygons: polys } } };
           }));
         }}
-        holes={one ? { enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", corners: !!es.holeCorners, from: es.holeFrom === "center" ? "center" : "edge", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(one.data, es).holes || []).length : 0 } : null}
+        holes={one ? { es, data: one.data, enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", corners: !!es.holeCorners, from: es.holeFrom === "center" ? "center" : "edge", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(one.data, es).holes || []).length : 0 } : null}
         onHoles={(patch) => oneIdx >= 0 && updateFigureExportState(oneIdx, patch)}
         onClose={close}
       />
@@ -4264,6 +4295,7 @@ export default function DatasheetConstructor() {
                 onToolLayers={setToolLayers}
                 onPaintSelected={handlePaintSelected}
                 onCloseSmooth={handleCloseSmooth}
+                onSimplify={handleSimplify}
                 closeCount={drawSelectedIds.length}
                 openCount={drawObjects.filter((o) => !o.closed).length}
                 onUndo={undoDraw}
@@ -4387,6 +4419,7 @@ export default function DatasheetConstructor() {
               selectedPieces={vizData.selectedPieces || []}
               selectedLineIndex={vizData.selectedLineIndex}
               selectedHole={vizData.selectedHole}
+              holeRowHighlight={figPanel === "holes" || figPanel === "all" ? (Number(activeFigure?.exportState?.holeTab) || 0) : null}
               selectedLineAngle={vizData.selectedLineAngle}
               selectedLineLength={vizData.selectedLineLength}
               selectedPieceIndex={vizData.selectedPieceIndex}
@@ -5031,6 +5064,7 @@ export default function DatasheetConstructor() {
               selectedPieces={vizData.selectedPieces || []}
               selectedLineIndex={vizData.selectedLineIndex}
               selectedHole={vizData.selectedHole}
+              holeRowHighlight={figPanel === "holes" || figPanel === "all" ? (Number(activeFigure?.exportState?.holeTab) || 0) : null}
               selectedLineAngle={vizData.selectedLineAngle}
               selectedLineLength={vizData.selectedLineLength}
               selectedPieceIndex={vizData.selectedPieceIndex}

@@ -385,6 +385,8 @@ export default function ModelViewer3D({
   holes: vizHoles = [], holeGuides: vizGuides = null, cutLines: vizCutLines = [], pieces: vizPieces = [], selectedPieces: vizSelectedPieces = [],
   selectedLineIndex = null,
   selectedHole = null,
+  // Вкладка ряда в окне «Отверстия»: отверстия этого ряда активной фигуры подсвечены.
+  holeRowHighlight = null,
   selectedLineAngle = null,
   selectedLineLength = null,
   selectedPieceIndex = null,
@@ -3558,9 +3560,13 @@ export default function ModelViewer3D({
             overlayGroup.add(line);
           }
         }
+        // Подсветка ряда выбранной вкладки (если у фигуры больше одного ряда).
+        const rowHi = isActive && holeRowHighlight != null && (es.holeRows || []).length > 0 ? holeRowHighlight : null;
         holes.forEach((h, hi) => {
           const sel = isActive && hi === selectedHole;
-          overlayGroup.add(holeRing(h, toScene, topY + 0.6, sel ? 0x2563eb : color));
+          const inRow = rowHi != null && (h.row || 0) === rowHi;
+          const ringColor = sel ? 0x2563eb : rowHi == null ? color : inRow ? 0x2563eb : 0xfca5a5;
+          overlayGroup.add(holeRing(h, toScene, topY + 0.6, ringColor));
           if (sel) {
             // Выделенное: синий контур, у квадрата/шестигранника — ручка поворота.
             overlayGroup.add(holeRing({ ...h, r: h.r * (h.shape ? 1.15 : 1.25) }, toScene, topY + 0.6, 0x2563eb, true));
@@ -3577,6 +3583,32 @@ export default function ModelViewer3D({
           const ch = holeChamfer(h, chSpecs);
           if (ch) overlayGroup.add(holeRing({ ...h, r: ch.R }, toScene, topY + 0.5, color, true));
         });
+      }
+    }
+
+    // Центр изделия (галочка «Центр изделия» в окне отверстий): крестик и кружок
+    // в центре габарита фигуры.
+    if (activeParent && !drawMode) {
+      for (let fi = 0; fi < figures.length; fi++) {
+        const fig = figures[fi];
+        if (!fig.exportState?.showCenter) continue;
+        const b = getMmBounds(fig.data);
+        if (!b || !Number.isFinite(b.minX)) continue;
+        const toScene = makeMmToScene(fig, layoutOffsets[fi]);
+        const cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
+        const arm = Math.max(5, Math.min(60, Math.max(b.maxX - b.minX, b.maxY - b.minY) * 0.06));
+        const mat = new THREE.LineBasicMaterial({ color: 0x16a34a, depthTest: false });
+        const seg = (x1, y1, x2, y2) => {
+          const a = toScene(x1, y1), c = toScene(x2, y2);
+          const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(a.x, topY + 0.8, a.z), new THREE.Vector3(c.x, topY + 0.8, c.z)]), mat);
+          ln.renderOrder = 30;
+          overlayGroup.add(ln);
+        };
+        seg(cx - arm, cy, cx + arm, cy);
+        seg(cx, cy - arm, cx, cy + arm);
+        const ring = holeRing({ cx, cy, r: arm * 0.35 }, toScene, topY + 0.8, 0x16a34a);
+        ring.renderOrder = 30;
+        overlayGroup.add(ring);
       }
     }
 
@@ -4077,7 +4109,7 @@ export default function ModelViewer3D({
     stateRef.current.lastBox = overallBox.clone();
     if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox, !!stateRef.current.userView);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, showUnderlay, JSON.stringify(hasUnderlay ? underlayObjects : null), holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), figureHoles, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, holeRowHighlight, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.showCenter, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, showUnderlay, JSON.stringify(hasUnderlay ? underlayObjects : null), holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), figureHoles, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;

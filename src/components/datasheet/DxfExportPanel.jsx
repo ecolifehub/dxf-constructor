@@ -7,7 +7,7 @@ import { symmetryRays } from "@/lib/symSplit";
 import { createPortal } from "react-dom";
 import { notify } from "@/lib/dialogs";
 import { Wrench, Trash2, Scissors, Undo2, Redo2, Copy, Group, Ungroup } from "lucide-react";
-import HoleSettings from "./HoleSettings";
+import HoleSettings, { HoleChamfer } from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
 import { collectFiles } from "@/lib/fileOut";
 import { getPreviewData, generateHoles, holeGuides, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts } from "@/lib/dxfHoles";
@@ -22,9 +22,10 @@ let lineSeq = 0;
 
 export const DEFAULT_EXPORT_STATE = {
   addHoles: false,
-  edgeOffset: 4,
-  step: 50,
-  diameter: 2,
+  // Отверстия: по умолчанию всё 0 — пользователь задаёт сам.
+  edgeOffset: 0,
+  step: 0,
+  diameter: 0,
   split: false,
   cutLines: [],
   cutLinesPast: [],
@@ -1538,9 +1539,15 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       )}
       {slots.holes && createPortal(
         <div className="text-sm">
-          <HoleSettings es={es} set={set} data={data} split={!!(split && splittable)} idPrefix="dxf-holes" />
+          <HoleSettings es={es} set={set} data={data} split={!!(split && splittable)} idPrefix="dxf-holes" noTitle />
         </div>,
         slots.holes,
+      )}
+      {slots.chamfer && createPortal(
+        <div className="text-sm">
+          <HoleChamfer es={es} set={set} data={data} />
+        </div>,
+        slots.chamfer,
       )}
       {!slots.split && !slots.joint && !slots.holes && onOpenTools ? (
         <button type="button" onClick={onOpenTools} className="flex w-full items-center gap-1.5 rounded-md border border-dashed border-zinc-300 px-2.5 py-1.5 text-left text-xs text-zinc-600 hover:bg-zinc-50">

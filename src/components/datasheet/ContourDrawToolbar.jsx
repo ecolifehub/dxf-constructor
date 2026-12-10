@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderClosed, FolderPlus, Shapes, X, Type } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderClosed, FolderPlus, Shapes, X, Type, Waypoints } from "lucide-react";
 import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { useAccountState } from "@/hooks/use-account-state";
@@ -515,6 +515,7 @@ export default function ContourDrawToolbar({
   onToolLayers,
   onPaintSelected,
   onCloseSmooth,
+  onSimplify,
   closeCount = 0,
   openCount = 0,
   showDims = false,
@@ -580,6 +581,18 @@ export default function ContourDrawToolbar({
   const showNames = compact ? false : storedNames;
   // Пользовательские группы инструментов — в учётной записи (и копия в браузере).
   const [toolGroups, setToolGroups] = useAccountState("dxf.toolGroups", DEFAULT_TOOL_GROUPS, (v) => Array.isArray(v));
+  // Новый инструмент «Фаска» один раз кладётся в папку «Разделение» (если она есть
+  // и инструмент ещё ни в какой папке); дальше папки — как настроит пользователь.
+  const [chamferPlaced, setChamferPlaced] = useAccountState("dxf.toolPlaced.chamfer", false, (v) => typeof v === "boolean");
+  React.useEffect(() => {
+    if (chamferPlaced || !Array.isArray(toolGroups)) return;
+    const g = toolGroups.find((x) => /раздел/i.test(String(x.name || "")));
+    if (!g) return;
+    if (!toolGroups.some((x) => (x.tools || []).includes("chamfer"))) {
+      setToolGroups(toolGroups.map((x) => (x === g ? { ...x, tools: [...(x.tools || []), "chamfer"] } : x)));
+    }
+    setChamferPlaced(true);
+  }, [chamferPlaced, toolGroups]); // eslint-disable-line react-hooks/exhaustive-deps
   const [openGroup, setOpenGroup] = useState(null);
   const [groupsOpen, setGroupsOpen] = useState(false);
   const closeGroup = React.useCallback(() => setOpenGroup(null), []);
@@ -741,6 +754,15 @@ export default function ContourDrawToolbar({
             onClick={() => onFigurePanel("holes")}
           />
       </React.Fragment>) },
+    { id: "chamfer", name: tr("Фаска"), on: !!onFigurePanel, el: (
+          <ToolButton
+            key="chamfer"
+            icon={Disc}
+            name={tr("Фаска")}
+            label={tr("Фаска (зенковка) отверстий: радиус и глубина по рядам")}
+            active={figurePanel === "chamfer"}
+            onClick={() => onFigurePanel("chamfer")}
+          />) },
     { id: "cutTools", name: tr("Резка"), on: !!onFigurePanel, el: (<React.Fragment key="cutTools">
           <ToolButton
             icon={Flame}
@@ -938,11 +960,19 @@ export default function ContourDrawToolbar({
       )}
       {closeOpen && <ClosePanel count={closeCount} openCount={openCount} onApply={onCloseSmooth} onClose={() => setCloseOpen(false)} />}
       </React.Fragment>) },
+    { id: "simplify", name: tr("Лишние узлы"), on: !!onSimplify, el: (
+      <ToolButton
+        key="simplify"
+        icon={Waypoints}
+        name={tr("Лишние узлы")}
+        label={tr("Убрать лишние узлы: форма не меняется — точки посреди прямой и между дугами одной окружности удаляются, окружность становится цельной. Выделенные объекты, без выделения — все.")}
+        onClick={() => { onPanel?.(); onSimplify(); }}
+      />) },
   ].filter((t) => t.on);
 
   const activeOf = {
     props: propsOpen, vertex: drawTool === "vertex", edge: drawTool === "edge", cut: drawTool === "cut", paint: drawTool === "paint",
-    split: drawTool === "split" || figurePanel === "split", joint: figurePanel === "joint", holes: figurePanel === "holes", cutTools: figurePanel === "cut",
+    split: drawTool === "split" || figurePanel === "split", joint: figurePanel === "joint", holes: figurePanel === "holes", chamfer: figurePanel === "chamfer", cutTools: figurePanel === "cut",
     color: colorOpen, copy: copyActive, measure: drawTool === "measure", text: textActive, dims: showDims, addShape: shapesOpen, rect: drawTool === "rect", circle: drawTool === "circle", ellipse: drawTool === "ellipse", polygon: drawTool === "polygon", arc: drawTool === "arc", fillet: drawTool === "fillet",
     align: alignOpen, scale: scaleOpen, union: unionOpen, close: closeOpen,
   };

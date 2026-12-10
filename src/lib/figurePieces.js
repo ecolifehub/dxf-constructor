@@ -26,9 +26,10 @@ export function computeFigurePieces(data, exportState) {
     cutLines: [],
     gap: 20,
     addHoles: false,
-    edgeOffset: 4,
-    step: 50,
-    diameter: 2,
+    // Отверстия: по умолчанию всё 0 — пользователь задаёт сам.
+    edgeOffset: 0,
+    step: 0,
+    diameter: 0,
     jointEnabled: false,
     jointShape: "circle",
     jointSize: 10,

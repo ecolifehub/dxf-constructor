@@ -312,11 +312,11 @@ export function holeParams(es) {
     side: es.holeSide || "both", count: cnt(es.holeMode, es.holeCount),
     // Сдвиг по контуру: мм или градусы (es.holeShiftUnit = "deg").
     shift: es.holeShiftUnit === "deg" ? 0 : n(es.holeShift), shiftDeg: es.holeShiftUnit === "deg" ? n(es.holeShift) : 0,
-    corners: !!es.holeCorners, fromCenter: es.holeFrom === "center",
+    corners: !!es.holeCorners, fromCenter: es.holeFrom === "center", fromMid: es.holeFrom === "mid",
     shape: holeShapeOf(es.holeShape),
     rows: (Array.isArray(es.holeRows) ? es.holeRows : []).map((r) => ({
-      edgeOffset: n(r.edgeOffset), step: n(r.step), diameter: n(r.diameter) || n(es.diameter),
-      side: "outer", count: cnt(r.mode, r.count), shift: r.shiftUnit === "deg" ? 0 : n(r.shift), shiftDeg: r.shiftUnit === "deg" ? n(r.shift) : 0, fromCenter: r.from === "center",
+      edgeOffset: n(r.edgeOffset), step: n(r.step), diameter: r.diameter == null || r.diameter === "" ? n(es.diameter) : n(r.diameter),
+      side: "outer", count: cnt(r.mode, r.count), shift: r.shiftUnit === "deg" ? 0 : n(r.shift), shiftDeg: r.shiftUnit === "deg" ? n(r.shift) : 0, fromCenter: r.from === "center", fromMid: r.from === "mid",
       shape: holeShapeOf(r.shape || es.holeShape),
     })),
     edits: es.holeEdits || null,
@@ -393,18 +393,37 @@ export function generateHoles(data, params) {
   // row — номер ряда (0 — основной): по нему фаска ряда.
   // Квадрат и шестигранник ставятся по описанной окружности, потом r — половина
   // размера (сторона / «под ключ»).
-  const shaped = (p, row) => {
+  const shaped = (p0, row) => {
+    // «Равноудалённо» — посередине материала между внешним и внутренним краем.
+    const p = resolveMid(data, p0);
     const shape = holeShapeOf(p.shape), k = holeReach(shape);
     const list = generateRow(data, k === 1 ? p : { ...p, diameter: (Number(p.diameter) || 0) * k });
     return list.map((h) => (k === 1 ? { ...h, row } : { ...h, r: h.r / k, shape, reach: h.r, row }));
   };
   const reach = (h) => h.reach || h.r;
-  const holes = shaped(params, 0);
-  (params.rows || []).forEach((row, ri) => {
-    for (const h of shaped(row, ri + 1)) {
-      if (!holes.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < reach(o) + reach(h) - 1e-6)) holes.push(h);
+  // Отверстия, которые наложились бы на уже поставленные (в углах, на стыке
+  // контура, между рядами), не ставятся. keepOverlaps — без этой чистки (для
+  // подсчёта, сколько убрано).
+  const raw = [...shaped(params, 0)];
+  (params.rows || []).forEach((row, ri) => raw.push(...shaped(row, ri + 1)));
+  let holes = raw;
+  if (!params.keepOverlaps && raw.length > 1) {
+    if (raw.some((h) => h.shape)) orientHoles(data, raw);
+    const drop = new Set();
+    const bad = overlappingHoles(raw);
+    if (bad.length) {
+      // Жадно: идём по порядку, отверстие остаётся, если не задевает оставленные.
+      const badSet = new Set(bad);
+      const kept = [];
+      raw.forEach((h, i) => {
+        if (!badSet.has(i)) { kept.push(h); return; }
+        const clash = kept.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < reach(o) + reach(h) - 1e-3
+          && overlappingHoles([o, h]).length);
+        if (clash) drop.add(i); else kept.push(h);
+      });
+      holes = raw.filter((_, i) => !drop.has(i));
     }
-  });
+  }
   // Ручные сдвиги отдельных отверстий: { key, count, moves: { номер: { dx, dy } } }.
   // Квадрат и шестигранник смотрят вдоль контура: сторона параллельна
   // ближайшему ребру (на дуге — касательной, радиус идёт через середину стороны).
@@ -440,6 +459,58 @@ function contourRings(data) {
     rings.push((c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points);
   }
   return { rings, circles };
+}
+
+// «Равноудалённо»: половина ширины материала между внешним контуром и
+// ближайшим внутренним (рамка, кольцо) — ряд идёт посередине полосы, на равном
+// расстоянии от обоих краёв. Нет внутреннего контура — null.
+// Круглая фигура (круг, кольцо): «От центра» — это радиус ряда.
+export function isRoundFigure(data) {
+  try {
+    const { rings, circles } = contourRings(data);
+    return circles.length > 0 && !rings.some((p) => p && p.length >= 3);
+  } catch { return false; }
+}
+
+export function bandHalfWidth(data) {
+  let rc;
+  try { rc = contourRings(data); } catch { return null; }
+  const { rings, circles } = rc;
+  if (circles.length >= 2) {
+    const rs = circles.map((c) => c.r).sort((a, b) => b - a);
+    const c0 = circles.find((c) => c.r === rs[0]);
+    const inner = circles.filter((c) => c !== c0 && Math.hypot(c.cx - c0.cx, c.cy - c0.cy) < 1e-3);
+    if (inner.length) return (c0.r - Math.max(...inner.map((c) => c.r))) / 2;
+  }
+  const area = (p) => Math.abs(p.reduce((a, q, i) => { const n = p[(i + 1) % p.length]; return a + q.x * n.y - n.x * q.y; }, 0) / 2);
+  const list = rings.filter((p) => p && p.length >= 3).map((p) => ({ p, a: area(p) })).sort((x, y) => y.a - x.a);
+  if (list.length < 2) return null;
+  const outer = list[0].p;
+  const inside = (pt, poly) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < ((b.x - a.x) * (pt.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+    }
+    return c;
+  };
+  const segDist = (pt, poly) => {
+    let best = Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+      const t = L2 ? Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / L2)) : 0;
+      best = Math.min(best, Math.hypot(pt.x - (a.x + t * dx), pt.y - (a.y + t * dy)));
+    }
+    return best;
+  };
+  let best = Infinity;
+  for (const { p } of list.slice(1)) {
+    if (!inside(p[0], outer)) continue;
+    const stepI = Math.max(1, Math.floor(p.length / 400));
+    for (let i = 0; i < p.length; i += stepI) best = Math.min(best, segDist(p[i], outer));
+  }
+  return Number.isFinite(best) && best > 0 ? best / 2 : null;
 }
 
 export function orientHoles(data, holes) {
@@ -507,10 +578,23 @@ function figureCenter(data) {
 // Линии, на которых сидят ряды отверстий (основной + доп. ряды): контур,
 // смещённый внутрь на отступ (или окружность «от центра»). Для показа пунктиром.
 // → [{ pts: [{x,y}], closed }]
+// Ряд задан: есть размер и шаг или количество (пустой ряд — все 0 — не рисуется).
+export const rowFilled = (p) => !!p && Number(p.diameter) > 0 && (Number(p.step) > 0 || Number(p.count) > 0);
+
+// «Равноудалённо» → отступ = половина ширины материала (рамка, кольцо).
+function resolveMid(data, p) {
+  if (!p.fromMid) return p;
+  const half = bandHalfWidth(data);
+  return half ? { ...p, edgeOffset: half, side: "outer", fromCenter: false } : { ...p, fromCenter: false };
+}
+
 export function holeGuides(data, params) {
   if (!params) return [];
   const out = [];
-  [params, ...(params.rows || [])].forEach((p) => { try { out.push(...rowGuides(data, p)); } catch { /* пропуск */ } });
+  [params, ...(params.rows || [])].forEach((p) => {
+    if (!rowFilled(p)) return;
+    try { out.push(...rowGuides(data, resolveMid(data, p))); } catch { /* пропуск */ }
+  });
   return out.filter((g) => g.pts.length > 1);
 }
 
@@ -849,4 +933,40 @@ function filletRing(points, radius) {
     out.push({ x: p1.x + (bx / l2) * t, y: p1.y + (by / l2) * t, bulge: 0 });
   }
   return out;
+}
+
+// Отверстия, которые накладываются (касаются или пересекаются) друг на друга:
+// возвращает индексы таких отверстий. Сортировка по X + проход окном.
+export function overlappingHoles(holes, tol = 1e-3) {
+  const list = (holes || []).map((h, i) => ({ i, x: h.cx, y: h.cy, R: Number(h.reach) || Number(h.r) || 0 }))
+    .filter((q) => q.R > 0).sort((a, b) => a.x - b.x);
+  const maxR = list.reduce((m, q) => Math.max(m, q.R), 0);
+  const bad = new Set();
+  for (let a = 0; a < list.length; a++) {
+    const p = list[a];
+    for (let b = a + 1; b < list.length; b++) {
+      const q = list[b];
+      if (q.x - p.x > p.R + maxR) break;
+      if (Math.hypot(q.x - p.x, q.y - p.y) >= p.R + q.R - tol) continue;
+      const hp = holes[p.i], hq = holes[q.i];
+      // Квадрат/шестигранник: описанные окружности пересекаются — проверяем сами многоугольники.
+      if ((hp.shape || hq.shape) && !convexOverlap(holeOutline(hp, 32), holeOutline(hq, 32), tol)) continue;
+      bad.add(p.i); bad.add(q.i);
+    }
+  }
+  return [...bad];
+}
+
+// Пересечение двух выпуклых многоугольников (теорема о разделяющей оси).
+function convexOverlap(A, B, tol) {
+  for (const P of [A, B]) {
+    for (let i = 0; i < P.length; i++) {
+      const a = P[i], b = P[(i + 1) % P.length];
+      const nx = -(b.y - a.y), ny = b.x - a.x, L = Math.hypot(nx, ny) || 1;
+      const proj = (Q) => { let lo = Infinity, hi = -Infinity; for (const q of Q) { const d = (q.x * nx + q.y * ny) / L; lo = Math.min(lo, d); hi = Math.max(hi, d); } return [lo, hi]; };
+      const [a0, a1] = proj(A), [b0, b1] = proj(B);
+      if (a1 - tol <= b0 || b1 - tol <= a0) return false;
+    }
+  }
+  return true;
 }
