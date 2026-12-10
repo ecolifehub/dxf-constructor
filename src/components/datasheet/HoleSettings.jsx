@@ -4,7 +4,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
-import { bandHalfWidth, isRoundFigure, generateHoles, holeEditsKey, holeParams } from "@/lib/dxfHoles";
+import { bandHalfWidth, isRoundFigure, overlappingHoles, generateHoles, holeEditsKey, holeParams } from "@/lib/dxfHoles";
 import { chamferIssues } from "@/lib/holeChamfer";
 import { figureThickness } from "@/lib/thickness";
 
@@ -153,6 +153,20 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
   const addRow = () => {
     setC({ holeTab: rows.length + 1, holeRows: [...rows, { edgeOffset: 0, step: 0, diameter: 0, mode: "step", count: 0, shift: 0, from: "edge" }] });
   };
+  // Ряд задан: есть размер и шаг/количество (пустой новый ряд — без предупреждений).
+  const filled = (r) => Number(r?.diameter) > 0 && (r?.mode === "count" ? Number(r?.count) > 0 : Number(r?.step) > 0);
+  // Наложения: сколько отверстий не поставлено (задевали соседние) и сколько
+  // накладываются после ручного сдвига.
+  const overlap = useMemo(() => {
+    if (!data || !es.addHoles) return null;
+    try {
+      const p = holeParams(es);
+      if (!p) return null;
+      const clean = generateHoles(data, p);
+      const raw = generateHoles(data, { ...p, keepOverlaps: true, edits: null });
+      return { skipped: Math.max(0, raw.length - generateHoles(data, { ...p, edits: null }).length), clash: overlappingHoles(clean).length };
+    } catch { return null; }
+  }, [data, es]);
   // Активная вкладка ряда: 0 — основной ряд, i — дополнительный ряд i-1.
   const tab = Math.max(0, Math.min(rows.length, Number(es.holeTab) || 0));
   const setTab = (i) => { if (i !== (Number(es.holeTab) || 0)) set({ holeTab: i }); };
@@ -206,7 +220,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 title={tr("Показать отверстия этого ряда на макете")}
               >
                 <span>{tr("Ряд {0}", i + 1)}</span>
-                {rowCounts && i > 0 && rowCounts[i - 1] === 0 && <span className="text-amber-600" title={tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}>!</span>}
+                {rowCounts && i > 0 && rowCounts[i - 1] === 0 && filled(rows[i - 1]) && <span className="text-amber-600" title={tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}>!</span>}
                 {i > 0 && (
                   <button type="button" onClick={(e) => { e.stopPropagation(); removeRow(i - 1); }} className="rounded p-px text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700" aria-label={tr("Удалить ряд")} title={tr("Удалить ряд")}><X className="h-3 w-3" /></button>
                 )}
@@ -222,7 +236,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 <Pick small={small} label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={es.holeMode || "step"} onChange={(v) => setC({ holeMode: v })} options={MODES} />
                 <Pick small={small} label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(es.holeFrom)} onChange={(v) => setC({ holeFrom: v })} options={fromOpts} />
               </div>
-              <div className="flex items-center gap-4">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 <div className="flex items-center gap-1.5" title={tr("В углах (симметрично)") + ": " + tr("Отверстие в каждом углу, между углами — поровну на каждой стороне")}>
                   <Checkbox id={`${idPrefix}-corners`} checked={!!es.holeCorners} onCheckedChange={(v) => setC({ holeCorners: v === true })} />
                   <Label htmlFor={`${idPrefix}-corners`} className="cursor-pointer whitespace-nowrap text-xs">{tr("В углах")}</Label>
@@ -230,6 +244,10 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 <div className="flex items-center gap-1.5" title={tr("Пунктиром показать линию, на которой сидят отверстия (у каждого ряда)")}>
                   <Checkbox id={`${idPrefix}-guide`} checked={es.holeGuide !== false} onCheckedChange={(v) => setC({ holeGuide: v === true })} />
                   <Label htmlFor={`${idPrefix}-guide`} className="cursor-pointer whitespace-nowrap text-xs">{tr("Линия ряда")}</Label>
+                </div>
+                <div className="flex items-center gap-1.5" title={tr("Показать центр изделия (центр габарита) — зелёный крестик")}>
+                  <Checkbox id={`${idPrefix}-center`} checked={!!es.showCenter} onCheckedChange={(v) => set({ showCenter: v === true })} />
+                  <Label htmlFor={`${idPrefix}-center`} className="cursor-pointer whitespace-nowrap text-xs">{tr("Центр")}</Label>
                 </div>
               </div>
               <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-4"} gap-1.5`}>
@@ -251,7 +269,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                   <Pick small label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
                   <Pick small label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(r.from)} onChange={(v) => setRow(i, { from: v })} options={fromOpts} />
                 </div>
-                {rowCounts && rowCounts[i] === 0 && (
+                {rowCounts && rowCounts[i] === 0 && filled(r) && (
                   <p className="text-[11px] leading-snug text-amber-700">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
                 )}
                 <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-4"} gap-1.5`}>
@@ -265,6 +283,12 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
               </>
             );
           })()}
+          {overlap && overlap.skipped > 0 && (
+            <p className="text-[11px] leading-snug text-amber-700">{tr("Накладывались {0} отв. — не поставлены. Увеличьте шаг или уменьшите размер.", overlap.skipped)}</p>
+          )}
+          {overlap && overlap.clash > 0 && (
+            <p className="text-[11px] leading-snug text-amber-700">{tr("Отверстия накладываются друг на друга: {0} шт. (после ручного сдвига)", overlap.clash)}</p>
+          )}
           {movedCount > 0 && (
             <button type="button" onClick={() => setC({ holeEdits: null })} className="text-left text-[11px] text-blue-700 hover:underline">
               {tr("Вернуть на места ({0})", movedCount)}

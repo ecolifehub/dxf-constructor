@@ -395,22 +395,35 @@ export function generateHoles(data, params) {
   // размера (сторона / «под ключ»).
   const shaped = (p0, row) => {
     // «Равноудалённо» — посередине материала между внешним и внутренним краем.
-    let p = p0;
-    if (p0.fromMid) {
-      const half = bandHalfWidth(data);
-      p = half ? { ...p0, edgeOffset: half, side: "outer", fromCenter: false } : { ...p0, fromCenter: false };
-    }
+    const p = resolveMid(data, p0);
     const shape = holeShapeOf(p.shape), k = holeReach(shape);
     const list = generateRow(data, k === 1 ? p : { ...p, diameter: (Number(p.diameter) || 0) * k });
     return list.map((h) => (k === 1 ? { ...h, row } : { ...h, r: h.r / k, shape, reach: h.r, row }));
   };
   const reach = (h) => h.reach || h.r;
-  const holes = shaped(params, 0);
-  (params.rows || []).forEach((row, ri) => {
-    for (const h of shaped(row, ri + 1)) {
-      if (!holes.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < reach(o) + reach(h) - 1e-6)) holes.push(h);
+  // Отверстия, которые наложились бы на уже поставленные (в углах, на стыке
+  // контура, между рядами), не ставятся. keepOverlaps — без этой чистки (для
+  // подсчёта, сколько убрано).
+  const raw = [...shaped(params, 0)];
+  (params.rows || []).forEach((row, ri) => raw.push(...shaped(row, ri + 1)));
+  let holes = raw;
+  if (!params.keepOverlaps && raw.length > 1) {
+    if (raw.some((h) => h.shape)) orientHoles(data, raw);
+    const drop = new Set();
+    const bad = overlappingHoles(raw);
+    if (bad.length) {
+      // Жадно: идём по порядку, отверстие остаётся, если не задевает оставленные.
+      const badSet = new Set(bad);
+      const kept = [];
+      raw.forEach((h, i) => {
+        if (!badSet.has(i)) { kept.push(h); return; }
+        const clash = kept.some((o) => Math.hypot(o.cx - h.cx, o.cy - h.cy) < reach(o) + reach(h) - 1e-3
+          && overlappingHoles([o, h]).length);
+        if (clash) drop.add(i); else kept.push(h);
+      });
+      holes = raw.filter((_, i) => !drop.has(i));
     }
-  });
+  }
   // Ручные сдвиги отдельных отверстий: { key, count, moves: { номер: { dx, dy } } }.
   // Квадрат и шестигранник смотрят вдоль контура: сторона параллельна
   // ближайшему ребру (на дуге — касательной, радиус идёт через середину стороны).
@@ -565,10 +578,23 @@ function figureCenter(data) {
 // Линии, на которых сидят ряды отверстий (основной + доп. ряды): контур,
 // смещённый внутрь на отступ (или окружность «от центра»). Для показа пунктиром.
 // → [{ pts: [{x,y}], closed }]
+// Ряд задан: есть размер и шаг или количество (пустой ряд — все 0 — не рисуется).
+export const rowFilled = (p) => !!p && Number(p.diameter) > 0 && (Number(p.step) > 0 || Number(p.count) > 0);
+
+// «Равноудалённо» → отступ = половина ширины материала (рамка, кольцо).
+function resolveMid(data, p) {
+  if (!p.fromMid) return p;
+  const half = bandHalfWidth(data);
+  return half ? { ...p, edgeOffset: half, side: "outer", fromCenter: false } : { ...p, fromCenter: false };
+}
+
 export function holeGuides(data, params) {
   if (!params) return [];
   const out = [];
-  [params, ...(params.rows || [])].forEach((p) => { try { out.push(...rowGuides(data, p)); } catch { /* пропуск */ } });
+  [params, ...(params.rows || [])].forEach((p) => {
+    if (!rowFilled(p)) return;
+    try { out.push(...rowGuides(data, resolveMid(data, p))); } catch { /* пропуск */ }
+  });
   return out.filter((g) => g.pts.length > 1);
 }
 
@@ -907,4 +933,40 @@ function filletRing(points, radius) {
     out.push({ x: p1.x + (bx / l2) * t, y: p1.y + (by / l2) * t, bulge: 0 });
   }
   return out;
+}
+
+// Отверстия, которые накладываются (касаются или пересекаются) друг на друга:
+// возвращает индексы таких отверстий. Сортировка по X + проход окном.
+export function overlappingHoles(holes, tol = 1e-3) {
+  const list = (holes || []).map((h, i) => ({ i, x: h.cx, y: h.cy, R: Number(h.reach) || Number(h.r) || 0 }))
+    .filter((q) => q.R > 0).sort((a, b) => a.x - b.x);
+  const maxR = list.reduce((m, q) => Math.max(m, q.R), 0);
+  const bad = new Set();
+  for (let a = 0; a < list.length; a++) {
+    const p = list[a];
+    for (let b = a + 1; b < list.length; b++) {
+      const q = list[b];
+      if (q.x - p.x > p.R + maxR) break;
+      if (Math.hypot(q.x - p.x, q.y - p.y) >= p.R + q.R - tol) continue;
+      const hp = holes[p.i], hq = holes[q.i];
+      // Квадрат/шестигранник: описанные окружности пересекаются — проверяем сами многоугольники.
+      if ((hp.shape || hq.shape) && !convexOverlap(holeOutline(hp, 32), holeOutline(hq, 32), tol)) continue;
+      bad.add(p.i); bad.add(q.i);
+    }
+  }
+  return [...bad];
+}
+
+// Пересечение двух выпуклых многоугольников (теорема о разделяющей оси).
+function convexOverlap(A, B, tol) {
+  for (const P of [A, B]) {
+    for (let i = 0; i < P.length; i++) {
+      const a = P[i], b = P[(i + 1) % P.length];
+      const nx = -(b.y - a.y), ny = b.x - a.x, L = Math.hypot(nx, ny) || 1;
+      const proj = (Q) => { let lo = Infinity, hi = -Infinity; for (const q of Q) { const d = (q.x * nx + q.y * ny) / L; lo = Math.min(lo, d); hi = Math.max(hi, d); } return [lo, hi]; };
+      const [a0, a1] = proj(A), [b0, b1] = proj(B);
+      if (a1 - tol <= b0 || b1 - tol <= a0) return false;
+    }
+  }
+  return true;
 }

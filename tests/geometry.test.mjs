@@ -25,7 +25,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
-      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
@@ -2168,4 +2168,25 @@ test('deşiklər: dairədə «Радиус от центра» — sıra verilmi
   assert.equal(holes.length, 6);
   const c = holes.reduce((a, h) => ({ x: a.x + h.cx / 6, y: a.y + h.cy / 6 }), { x: 0, y: 0 });
   for (const h of holes) assert.ok(Math.abs(Math.hypot(h.cx - c.x, h.cy - c.y) - 200) < 0.5);
+});
+
+test('deşiklər: üst-üstə düşən deşik qoyulmur, boş sıranın xətti yoxdur', () => {
+  const rect = g.buildShape(g.START_SHAPES.find((s) => s.id === 'rect'), { length: 1000, height: 500 }, { fill: true }).data;
+  for (const step of [9.7, 13.3]) {
+    for (const holeShape of ['circle', 'square', 'hex']) {
+      const p = g.holeParams({ addHoles: true, edgeOffset: 15, step, diameter: 8, holeShape });
+      const holes = g.generateHoles(rect, p);
+      assert.ok(holes.length > 50);
+      assert.deepEqual(g.overlappingHoles(holes), [], `${step} ${holeShape}`);
+      assert.ok(g.generateHoles(rect, { ...p, keepOverlaps: true }).length >= holes.length);
+    }
+  }
+  // Ряд 2 eyni yerdə — hamısı atılır (ikiqat halqa yoxdur).
+  const p2 = g.holeParams({ addHoles: true, edgeOffset: 20, step: 50, diameter: 8, holeRows: [{ edgeOffset: 20, step: 50, diameter: 8 }] });
+  const one = g.generateHoles(rect, g.holeParams({ addHoles: true, edgeOffset: 20, step: 50, diameter: 8 }));
+  assert.equal(g.generateHoles(rect, p2).length, one.length);
+  // Boş sıra (hamısı 0) — xətt çəkilmir.
+  const pe = g.holeParams({ addHoles: true, edgeOffset: 20, step: 50, diameter: 8, holeRows: [{ edgeOffset: 60, step: 0, diameter: 0 }] });
+  assert.equal(g.holeGuides(rect, pe).length, 1);
+  assert.equal(g.rowFilled({ diameter: 0, step: 10 }), false);
 });
