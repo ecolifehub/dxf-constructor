@@ -616,3 +616,22 @@ function buildShapeRaw(spec, values, options = {}) {
   }
   return { data, name };
 }
+
+// Усечённый круг (сектор / дуга-кольцо) из меню фигур: параметры дуги для
+// «Свойств» — радиус, угол, длина дуги, хорда, высота и площадь сегмента,
+// у кольца — то же для внутренней дуги, радиус скругления углов. Иначе null.
+export function truncArcInfo(data) {
+  const src = shapeSource(data);
+  if (!src || src.spec.id !== "circle" || !src.opts.trunc) return null;
+  const sweep = parseCirclePart(src.opts.part);
+  const R = (Number(src.values.d) || 0) / 2;
+  if (sweep == null || !(R > 0)) return null;
+  const t = (sweep * Math.PI) / 180;
+  const w = src.opts.fill === false ? Math.max(0, Math.min(Number(src.opts.w) || 0, R)) : 0;
+  const arc = (r) => ({
+    r, len: r * t, chord: 2 * r * Math.sin(t / 2), height: r * (1 - Math.cos(t / 2)),
+    segArea: (r * r * (t - Math.sin(t))) / 2, sectorArea: (r * r * t) / 2,
+  });
+  const round = w > 0 && src.opts.cap ? w / 2 : src.opts.round ? Number(src.opts.radius) || 0 : 0;
+  return { sweep, outer: arc(R), inner: w > 0 && R - w > 0 ? arc(R - w) : null, w, round };
+}
