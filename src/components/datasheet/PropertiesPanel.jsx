@@ -66,7 +66,7 @@ const Row = ({ label, children }) => (
 // «Свойства»: всё о выделенном (фигура или объекты рисунка) и правка
 // положения, размера, поворота; у фигуры — название и отверстия вдоль контура.
 // rotation === null — у объектов рисунка нет своего угла: поле «Повернуть на».
-export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, onFillet, fill, onFill, shape, onShape, holes, onHoles, thickness, onThickness, group = null, onClose }) {
+export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, arc = null, onFillet, fill, onFill, shape, onShape, holes, onHoles, thickness, onThickness, group = null, onClose }) {
   const [nameText, setNameText] = useState(name || "");
   useEffect(() => { setNameText(name || ""); }, [name]);
   // Панель перетаскивается за заголовок; место запоминается (null — справа сверху).
@@ -185,6 +185,26 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
               <p className="text-[10px] leading-snug text-zinc-400">{shape && onShape
                 ? tr("Внутренние углы рамки предлагаются сами — можно изменить. Скос и радиус — одно из двух (0 — выключить). Контур изменён другим инструментом — параметры фигуры скрываются.")
                 : tr("Скругление: 0 — острые углы. Ширина и высота меняются пропорционально. Можно считать: 600*2, 1000/3.")}</p>
+            </Group>
+          )}
+          {!group && arc && (
+            // Усечённый круг: параметры дуги (у кольца — внешняя и внутренняя).
+            <Group id="arc" title={`${tr("Дуга")} · ${fmt(arc.sweep, 2)}°`} open={!closed.arc} onToggle={toggle}>
+              <div className="space-y-1">
+                {[[tr("Внешняя дуга"), arc.outer], ...(arc.inner ? [[tr("Внутренняя дуга"), arc.inner]] : [])].map(([t, a]) => (
+                  <div key={t} className="space-y-1">
+                    {arc.inner && <div className="pt-0.5 text-[11px] font-medium text-zinc-600">{t}</div>}
+                    <Row label={tr("Радиус дуги")}>R{fmt(a.r, 2)} {tr("мм")}</Row>
+                    <Row label={tr("Длина дуги")}>{fmt(a.len, 2)} {tr("мм")}</Row>
+                    <Row label={tr("Хорда")}>{fmt(a.chord, 2)} {tr("мм")}</Row>
+                    <Row label={tr("Высота сегмента")}>{fmt(a.height, 2)} {tr("мм")}</Row>
+                    <Row label={tr("Площадь сегмента")}>{fmt(a.segArea / 100, 2)} {tr("см²")}</Row>
+                    <Row label={tr("Площадь сектора")}>{fmt(a.sectorArea / 100, 2)} {tr("см²")}</Row>
+                  </div>
+                ))}
+                {arc.w > 0 && <Row label={tr("Ширина кольца")}>{fmt(arc.w, 2)} {tr("мм")}</Row>}
+                {arc.round > 0 && <Row label={tr("Радиус скругления")}>R{fmt(arc.round, 2)} {tr("мм")}</Row>}
+              </div>
             </Group>
           )}
           {!group && <Group id="info" title={tr("Сведения")} open={!closed.info} onToggle={toggle}>

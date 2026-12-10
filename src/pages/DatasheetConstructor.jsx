@@ -62,7 +62,7 @@ import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { figureLinkObjects, syncLinkedFigures, figureAsCustom, PARAM_ROUNDING } from '@/lib/dxfLink';
 import { objectsInfo } from '@/lib/objectInfo';
 import { figureFillState, setFigureFill } from '@/lib/figureFill';
-import { shapeEditFields, rebuildShape } from '@/lib/startShapes';
+import { shapeEditFields, rebuildShape, truncArcInfo } from '@/lib/startShapes';
 import { computeFigureExport } from '@/lib/figureExport';
 import PropertiesPanel from '@/components/datasheet/PropertiesPanel';
 import { scaleObjects as scaleDrawObjects } from '@/lib/drawAlign';
@@ -4206,6 +4206,7 @@ export default function DatasheetConstructor() {
           const R = Number(one.data.ring_radius_mm) || 0, W = Number(one.data.width_mm) || 0;
           return { R, r: W > 0 && W < R ? R - W : 0 };
         })() : null}
+        arc={one ? truncArcInfo(one.data) : null}
         onRound={(R, r) => {
           // Круг / кольцо: внешний и внутренний радиус (0 — сплошной круг).
           if (!(R > 0)) return false;

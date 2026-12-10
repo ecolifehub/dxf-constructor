@@ -34,7 +34,7 @@ await build({
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
       export * as dxft from '@/lib/dxfTemplates';
-      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide, cornerCutContour, shapeEditFields, rebuildShape } from '@/lib/startShapes';
+      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide, cornerCutContour, shapeEditFields, rebuildShape, truncArcInfo } from '@/lib/startShapes';
       export { gearOutline, rackOutline } from '@/lib/gears';
       export { solveTriangle } from '@/lib/triangle';
       export * as bend from '@/lib/bend';
@@ -2189,4 +2189,22 @@ test('deşiklər: üst-üstə düşən deşik qoyulmur, boş sıranın xətti yo
   const pe = g.holeParams({ addHoles: true, edgeOffset: 20, step: 50, diameter: 8, holeRows: [{ edgeOffset: 60, step: 0, diameter: 0 }] });
   assert.equal(g.holeGuides(rect, pe).length, 1);
   assert.equal(g.rowFilled({ diameter: 0, step: 10 }), false);
+});
+
+test('«Свойства»: kəsik dairənin qövs parametrləri', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'circle');
+  const half = g.buildShape(spec, { d: 1000 }, { fill: true, trunc: true, part: '1/2' }).data;
+  const a = g.truncArcInfo(half);
+  assert.equal(a.sweep, 180);
+  assert.ok(Math.abs(a.outer.len - Math.PI * 500) < 1e-6);
+  assert.ok(Math.abs(a.outer.chord - 1000) < 1e-6);
+  assert.ok(Math.abs(a.outer.height - 500) < 1e-6);
+  assert.ok(Math.abs(a.outer.segArea - Math.PI * 500 * 500 / 2) < 1e-3);
+  assert.equal(a.inner, null);
+  const ring = g.buildShape(spec, { d: 1000 }, { fill: false, w: 100, trunc: true, part: '120', round: true, radius: 20 }).data;
+  const b = g.truncArcInfo(ring);
+  assert.ok(Math.abs(b.outer.chord - 1000 * Math.sin(Math.PI / 3)) < 1e-6);
+  assert.equal(b.inner.r, 400);
+  assert.equal(b.round, 20);
+  assert.equal(g.truncArcInfo(g.buildShape(spec, { d: 1000 }, { fill: true }).data), null);
 });
