@@ -171,3 +171,63 @@ export function closeAndSmoothPaths(paths, { tol = 1, close = true, precision = 
     }),
   ];
 }
+
+// Точки разрыва: концы незамкнутых линий, которые ни с чем не соединены — ни с
+// концом другой линии, ни с самой линией (T-стык) в пределах допуска. Для
+// подсветки «где контур не замкнут». Не больше limit точек.
+// Объекты с незамкнутыми концами (не входят в замкнутые области рисунка).
+export function gapObjects(objects = [], tol = 0.05) {
+  const set = new Set(openEnds(objects, tol, Infinity).map((g) => g.obj));
+  return (objects || []).filter((o) => set.has(o));
+}
+
+export function openEnds(objects = [], tol = 0.05, limit = 3000) {
+  const ends = [];
+  const segs = [];
+  for (const o of objects || []) {
+    const pts = o && o.points;
+    if (!pts || pts.length < 2 || o.ellipse) continue;
+    for (let i = 0; i + 1 < pts.length; i++) segs.push({ o, a: pts[i], b: pts[i + 1] });
+    if (o.closed) { segs.push({ o, a: pts[pts.length - 1], b: pts[0] }); continue; }
+    const a = pts[0], b = pts[pts.length - 1];
+    if (Math.hypot(a.x - b.x, a.y - b.y) <= tol) continue;
+    ends.push({ o, p: a, first: true }, { o, p: b, first: false });
+  }
+  if (!ends.length) return [];
+  const cell = Math.max(tol * 4, 1e-6);
+  const key = (x, y) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
+  const grid = new Map();
+  ends.forEach((e, i) => { const k = key(e.p.x, e.p.y); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); });
+  const near = (e, i) => {
+    const cx = Math.floor(e.p.x / cell), cy = Math.floor(e.p.y / cell);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      for (const j of grid.get(`${cx + dx},${cy + dy}`) || []) {
+        if (j === i) continue;
+        const q = ends[j].p;
+        if (Math.hypot(q.x - e.p.x, q.y - e.p.y) <= tol) return true;
+      }
+    }
+    return false;
+  };
+  const distSeg = (p, a, b) => {
+    const vx = b.x - a.x, vy = b.y - a.y, l2 = vx * vx + vy * vy;
+    const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / l2)) : 0;
+    return Math.hypot(p.x - (a.x + t * vx), p.y - (a.y + t * vy));
+  };
+  const out = [];
+  for (let i = 0; i < ends.length && out.length < limit; i++) {
+    const e = ends[i];
+    if (near(e, i)) continue;
+    const own = e.o.points, n = own.length;
+    let touch = false;
+    for (const s of segs) {
+      // Свой первый/последний отрезок касается конца всегда — его пропускаем.
+      if (s.o === e.o && ((e.first && s.a === own[0]) || (!e.first && s.b === own[n - 1]))) continue;
+      if (Math.min(s.a.x, s.b.x) - tol > e.p.x || Math.max(s.a.x, s.b.x) + tol < e.p.x) continue;
+      if (Math.min(s.a.y, s.b.y) - tol > e.p.y || Math.max(s.a.y, s.b.y) + tol < e.p.y) continue;
+      if (distSeg(e.p, s.a, s.b) <= tol) { touch = true; break; }
+    }
+    if (!touch) out.push({ x: e.p.x, y: e.p.y, obj: e.o });
+  }
+  return out;
+}

@@ -34,3 +34,21 @@ test("mətn: koordinat çevirmələri qarşılıqlıdır, ölçü hədləri", ()
   assert.equal(v.length, 1);
   assert.deepEqual(v[0], { id: "a", text: "x", x: 5, y: 2, size: 3, figId: "f", lx: 1, ly: 2 });
 });
+
+test("mətn: saxlananda bağlantı fiqurun nömrəsi ilə yazılır, oxunanda yeni id-yə bağlanır", async () => {
+  const { textsToSaved, textsFromSaved, validTexts } = await import("../src/lib/sheetTexts.js");
+  const figs = [{ id: 7, transform: { offsetX: 0, offsetY: 0, angle: 0 } }, { id: 9, transform: { offsetX: 100, offsetY: 0, angle: 0 } }];
+  const list = [{ id: "a", text: "P", x: 0, y: 0, size: 5, figId: 9, lx: 1, ly: 2 }, { id: "b", text: "F", x: 3, y: 4, size: 5 }];
+  const saved = validTexts(JSON.parse(JSON.stringify(textsToSaved(list, figs))));
+  assert.equal(saved[0].figIdx, 1);
+  assert.equal(saved[0].figId, undefined);
+  near(saved[0].x, 101); near(saved[0].y, 2);
+  const fresh = [{ id: 1 }, { id: 2 }];
+  const back = textsFromSaved(saved, fresh);
+  assert.equal(back[0].figId, 2);
+  near(back[0].lx, 1);
+  assert.equal(back[1].figId, undefined);
+  // köhnə yazı (figId ilə, figIdx-siz) — sərbəst olur, başqa fiqura bağlanmır
+  const old = textsFromSaved(validTexts([{ id: "c", text: "O", x: 1, y: 1, size: 5, figId: 2, lx: 0, ly: 0 }]), fresh);
+  assert.equal(old[0].figId, undefined);
+});
