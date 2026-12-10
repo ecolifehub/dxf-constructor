@@ -10,10 +10,13 @@ import { figureThickness } from "@/lib/thickness";
 
 // Один блок «Отверстия»: вдоль контура и у линий реза (бывшая «оптимизация»).
 // Диаметр общий для обоих видов.
-function Field({ label, title, value, onChange, small, signed = false }) {
+function Field({ label, title, value, onChange, small, signed = false, extra = null }) {
   return (
     <div className="min-w-0 space-y-0.5" title={title}>
-      <Label className="block truncate text-[11px] text-muted-foreground">{label}</Label>
+      <div className="flex items-center justify-between gap-1">
+        <Label className="block truncate text-[11px] text-muted-foreground">{label}</Label>
+        {extra}
+      </div>
       <CalcInput min={signed ? undefined : 0} className={small ? "h-7 px-2 text-xs" : "h-8 px-2"} value={value} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
@@ -55,6 +58,17 @@ const SIDES = [["both", "Оба"], ["outer", "Внешний"], ["inner", "Вн�
 // Тип отверстия: круг (по умолчанию), квадрат, шестигранник.
 const SHAPES = [["circle", "○ Круг"], ["square", "□ Квадрат"], ["hex", "⬡ Шестигранник"]];
 const sizeLabel = (shape) => (shape === "square" ? tr("Сторона, мм") : shape === "hex" ? tr("Под ключ, мм") : tr("Ø, мм"));
+const sizeShort = (shape) => (shape === "square" ? tr("Сторона") : shape === "hex" ? tr("Под ключ") : "Ø");
+// Мини-переключатель мм / ° в строке подписи поля «Сдвиг».
+function UnitToggle({ value, onChange }) {
+  return (
+    <span className="inline-flex overflow-hidden rounded border border-zinc-300 text-[10px] leading-none">
+      {SHIFT_UNITS.map(([v, l]) => (
+        <button key={v} type="button" onClick={() => onChange(v)} className={`px-1 py-0.5 ${value === v ? "bg-zinc-900 text-white" : "bg-white text-zinc-600 hover:bg-zinc-50"}`}>{tr(l)}</button>
+      ))}
+    </span>
+  );
+}
 const sizeTitle = (shape) => (shape === "square" ? tr("Сторона квадратного отверстия") : shape === "hex" ? tr("Размер шестигранника между параллельными гранями (под ключ)") : tr("Диаметр отверстий"));
 
 // Фаска ряда: радиус на поверхности листа и глубина; под полями — замечания.
@@ -138,9 +152,6 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
     const off = from === "center" ? Math.max(0, (Number(prev.edgeOffset) || 0) - gap) : (Number(prev.edgeOffset) || 0) + gap;
     setRows([...rows, { edgeOffset: Math.round(off * 100) / 100, step: prev.step ?? 50, diameter: prev.diameter ?? es.diameter, mode: prev.mode || "step", count: prev.count ?? 8, from }]);
   };
-  const diameter = (
-    <Field small={small} label={contour ? sizeLabel(es.holeShape) : tr("Ø, мм")} title={contour ? sizeTitle(es.holeShape) : tr("Диаметр отверстий")} value={es.diameter} onChange={(v) => set({ diameter: v })} />
-  );
   return (
     <div className="space-y-2">
       <div className={`${text} font-medium`}>{tr("Отверстия")}</div>
@@ -165,28 +176,21 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
             <Checkbox id={`${idPrefix}-guide`} checked={es.holeGuide !== false} onCheckedChange={(v) => set({ holeGuide: v === true })} />
             <Label htmlFor={`${idPrefix}-guide`} className="cursor-pointer text-xs">{tr("Показывать линию ряда (пунктир)")}</Label>
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-4 gap-1.5">
             {es.holeFrom === "center"
-              ? <Field small={small} label={tr("От центра, мм")} title={tr("От центра фигуры до ближайшего ряда отверстий (только внешний контур)")} value={es.edgeOffset} onChange={(v) => set({ edgeOffset: v })} />
-              : <Field small={small} label={tr("От края, мм")} title={tr("От края контура до центра отверстия")} value={es.edgeOffset} onChange={(v) => set({ edgeOffset: v })} />}
+              ? <Field small={small} label={tr("От центра")} title={tr("От центра фигуры до ближайшего ряда отверстий, мм (только внешний контур)")} value={es.edgeOffset} onChange={(v) => set({ edgeOffset: v })} />
+              : <Field small={small} label={tr("От края")} title={tr("От края контура до центра отверстия, мм")} value={es.edgeOffset} onChange={(v) => set({ edgeOffset: v })} />}
             {es.holeMode === "count"
-              ? <Field small={small} label={tr("Кол-во, шт")} title={tr("Отверстий на каждый контур, поровну")} value={es.holeCount ?? 8} onChange={(v) => set({ holeCount: v })} />
-              : <Field small={small} label={tr("Шаг, мм")} title={tr("Расстояние между центрами отверстий")} value={es.step} onChange={(v) => set({ step: v })} />}
-            {diameter}
+              ? <Field small={small} label={tr("Кол-во")} title={tr("Отверстий на каждый контур, поровну, шт")} value={es.holeCount ?? 8} onChange={(v) => set({ holeCount: v })} />
+              : <Field small={small} label={tr("Шаг")} title={tr("Расстояние между центрами отверстий, мм")} value={es.step} onChange={(v) => set({ step: v })} />}
+            <Field small={small} label={sizeShort(es.holeShape)} title={sizeTitle(es.holeShape) + ", " + tr("мм")} value={es.diameter} onChange={(v) => set({ diameter: v })} />
+            <Field small={small} signed label={tr("Сдвиг")} extra={<UnitToggle value={es.holeShiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => set({ holeShiftUnit: v })} />} title={es.holeShiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход; у круга — точный угол (можно с минусом)") : tr("Все отверстия ряда сдвигаются вдоль контура, мм (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => set({ holeShift: v })} />
           </div>
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="flex items-end gap-1">
-              <div className="w-36">
-                <Field small={small} signed label={es.holeShiftUnit === "deg" ? tr("Сдвиг по контуру, °") : tr("Сдвиг по контуру, мм")} title={es.holeShiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход; у круга — точный угол (можно с минусом)") : tr("Все отверстия ряда сдвигаются вдоль контура (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => set({ holeShift: v })} />
-              </div>
-              <span className="pb-1"><Seg small value={es.holeShiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => set({ holeShiftUnit: v })} options={SHIFT_UNITS} /></span>
-            </div>
-            {movedCount > 0 && (
-              <button type="button" onClick={() => set({ holeEdits: null })} className="pb-1.5 text-left text-[11px] text-blue-700 hover:underline">
-                {tr("Вернуть на места ({0})", movedCount)}
-              </button>
-            )}
-          </div>
+          {movedCount > 0 && (
+            <button type="button" onClick={() => set({ holeEdits: null })} className="text-left text-[11px] text-blue-700 hover:underline">
+              {tr("Вернуть на места ({0})", movedCount)}
+            </button>
+          )}
           {/* Отверстия сгруппированы с фигурой (по умолчанию): двигаются только вместе с ней. */}
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-medium">{es.holesFree ? tr("Отверстия разгруппированы") : tr("Отверстия сгруппированы с фигурой")}</span>
@@ -208,21 +212,18 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 <Pick small label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
                 <Pick small label={tr("Отсчёт")} title={tr("Ряд отсчитывается от внешнего края или от центра фигуры")} value={r.from === "center" ? "center" : "edge"} onChange={(v) => setRow(i, { from: v })} options={FROM} />
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="w-20"><Field small signed label={r.shiftUnit === "deg" ? tr("Сдвиг, °") : tr("Сдвиг, мм")} title={r.shiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход") : tr("Сдвиг ряда вдоль контура")} value={r.shift ?? 0} onChange={(v) => setRow(i, { shift: v })} /></span>
-                <span className="self-end pb-0.5"><Seg small value={r.shiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => setRow(i, { shiftUnit: v })} options={SHIFT_UNITS} /></span>
-              </div>
               {rowCounts && rowCounts[i] === 0 && (
                 <p className="text-[11px] leading-snug text-amber-700">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
               )}
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-4 gap-1.5">
                 {r.from === "center"
-                  ? <Field small label={tr("От центра, мм")} title={tr("От центра фигуры до ряда отверстий")} value={r.edgeOffset} onChange={(v) => setRow(i, { edgeOffset: v })} />
-                  : <Field small label={tr("От края, мм")} title={tr("От внешнего края до центра отверстия")} value={r.edgeOffset} onChange={(v) => setRow(i, { edgeOffset: v })} />}
+                  ? <Field small label={tr("От центра")} title={tr("От центра фигуры до ряда отверстий, мм")} value={r.edgeOffset} onChange={(v) => setRow(i, { edgeOffset: v })} />
+                  : <Field small label={tr("От края")} title={tr("От внешнего края до центра отверстия, мм")} value={r.edgeOffset} onChange={(v) => setRow(i, { edgeOffset: v })} />}
                 {r.mode === "count"
-                  ? <Field small label={tr("Кол-во, шт")} title={tr("Отверстий в ряду, поровну")} value={r.count ?? 8} onChange={(v) => setRow(i, { count: v })} />
-                  : <Field small label={tr("Шаг, мм")} title={tr("Расстояние между центрами отверстий")} value={r.step} onChange={(v) => setRow(i, { step: v })} />}
-                <Field small label={sizeLabel(r.shape || es.holeShape)} title={sizeTitle(r.shape || es.holeShape)} value={r.diameter} onChange={(v) => setRow(i, { diameter: v })} />
+                  ? <Field small label={tr("Кол-во")} title={tr("Отверстий в ряду, поровну, шт")} value={r.count ?? 8} onChange={(v) => setRow(i, { count: v })} />
+                  : <Field small label={tr("Шаг")} title={tr("Расстояние между центрами отверстий, мм")} value={r.step} onChange={(v) => setRow(i, { step: v })} />}
+                <Field small label={sizeShort(r.shape || es.holeShape)} title={sizeTitle(r.shape || es.holeShape) + ", " + tr("мм")} value={r.diameter} onChange={(v) => setRow(i, { diameter: v })} />
+                <Field small signed label={tr("Сдвиг")} extra={<UnitToggle value={r.shiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => setRow(i, { shiftUnit: v })} />} title={r.shiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход") : tr("Сдвиг ряда вдоль контура, мм")} value={r.shift ?? 0} onChange={(v) => setRow(i, { shift: v })} />
               </div>
             </div>
           ))}
