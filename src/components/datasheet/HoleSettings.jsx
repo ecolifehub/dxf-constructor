@@ -33,7 +33,25 @@ function Seg({ value, options, onChange, small }) {
   );
 }
 
+// Компактный выпадающий список с подписью сверху (как у полей).
+function Pick({ label, title, value, options, onChange, small }) {
+  return (
+    <div className="min-w-0 space-y-0.5" title={title}>
+      <Label className="block truncate text-[11px] text-muted-foreground">{label}</Label>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`w-full min-w-0 rounded-md border border-zinc-300 bg-white ${small ? "h-7 px-1 text-xs" : "h-8 px-1.5 text-xs"}`}
+      >
+        {options.map(([v, l]) => <option key={v} value={v}>{tr(l)}</option>)}
+      </select>
+    </div>
+  );
+}
+
 const MODES = [["step", "Шаг"], ["count", "Количество"]];
+const SHAPE_PICK = [["circle", "Круг"], ["square", "Квадрат"], ["hex", "Шестигранник"]];
+const SIDES = [["both", "Оба"], ["outer", "Внешний"], ["inner", "Внутренний"]];
 // Тип отверстия: круг (по умолчанию), квадрат, шестигранник.
 const SHAPES = [["circle", "○ Круг"], ["square", "□ Квадрат"], ["hex", "⬡ Шестигранник"]];
 const sizeLabel = (shape) => (shape === "square" ? tr("Сторона, мм") : shape === "hex" ? tr("Под ключ, мм") : tr("Ø, мм"));
@@ -110,17 +128,11 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       </div>
       {contour && (
         <div className="space-y-2 pl-6">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-muted-foreground">{tr("Тип")}</span>
-            <Seg small={small} value={es.holeShape || "circle"} onChange={(v) => set({ holeShape: v })} options={SHAPES} />
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-muted-foreground">{tr("Контур")}</span>
-            <Seg small={small} value={es.holeSide || "both"} onChange={(v) => set({ holeSide: v })} options={[["both", "Оба"], ["outer", "Внешний"], ["inner", "Внутренний"]]} />
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Seg small={small} value={es.holeMode || "step"} onChange={(v) => set({ holeMode: v })} options={MODES} />
-            <Seg small={small} value={es.holeFrom === "center" ? "center" : "edge"} onChange={(v) => set({ holeFrom: v })} options={FROM} />
+          <div className="grid grid-cols-4 gap-1.5">
+            <Pick small={small} label={tr("Тип")} title={tr("Форма отверстия")} value={es.holeShape || "circle"} onChange={(v) => set({ holeShape: v })} options={SHAPE_PICK} />
+            <Pick small={small} label={tr("Контур")} title={tr("Вдоль какого контура: внешнего, внутренних (вырезов) или обоих")} value={es.holeSide || "both"} onChange={(v) => set({ holeSide: v })} options={SIDES} />
+            <Pick small={small} label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={es.holeMode || "step"} onChange={(v) => set({ holeMode: v })} options={MODES} />
+            <Pick small={small} label={tr("Отсчёт")} title={tr("Ряд отсчитывается от края контура или от центра фигуры")} value={es.holeFrom === "center" ? "center" : "edge"} onChange={(v) => set({ holeFrom: v })} options={FROM} />
           </div>
           <div className="flex items-center gap-2" title={tr("Отверстие в каждом углу, между углами — поровну на каждой стороне")}>
             <Checkbox id={`${idPrefix}-corners`} checked={!!es.holeCorners} onCheckedChange={(v) => set({ holeCorners: v === true })} />
@@ -169,15 +181,14 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 <span className="text-[11px] font-medium">{r.from === "center" ? tr("Ряд {0} — от центра", i + 2) : tr("Ряд {0} — от внешнего края", i + 2)}</span>
                 <button type="button" onClick={() => setRows(rows.filter((_, j) => j !== i))} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Удалить ряд")} title={tr("Удалить ряд")}><X className="h-3.5 w-3.5" /></button>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Seg small value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
-                <Seg small value={r.from === "center" ? "center" : "edge"} onChange={(v) => setRow(i, { from: v })} options={FROM} />
-                <span className="w-20"><Field small signed label={r.shiftUnit === "deg" ? tr("Сдвиг, °") : tr("Сдвиг, мм")} title={r.shiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход") : tr("Сдвиг ряда вдоль контура")} value={r.shift ?? 0} onChange={(v) => setRow(i, { shift: v })} /></span>
-                <span className="self-end pb-0.5"><Seg small value={r.shiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => setRow(i, { shiftUnit: v })} options={SHIFT_UNITS} /></span>
+              <div className="grid grid-cols-3 gap-1.5">
+                <Pick small label={tr("Тип")} title={tr("Форма отверстия")} value={r.shape || es.holeShape || "circle"} onChange={(v) => setRow(i, { shape: v })} options={SHAPE_PICK} />
+                <Pick small label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
+                <Pick small label={tr("Отсчёт")} title={tr("Ряд отсчитывается от внешнего края или от центра фигуры")} value={r.from === "center" ? "center" : "edge"} onChange={(v) => setRow(i, { from: v })} options={FROM} />
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] text-muted-foreground">{tr("Тип")}</span>
-                <Seg small value={r.shape || es.holeShape || "circle"} onChange={(v) => setRow(i, { shape: v })} options={SHAPES} />
+                <span className="w-20"><Field small signed label={r.shiftUnit === "deg" ? tr("Сдвиг, °") : tr("Сдвиг, мм")} title={r.shiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход") : tr("Сдвиг ряда вдоль контура")} value={r.shift ?? 0} onChange={(v) => setRow(i, { shift: v })} /></span>
+                <span className="self-end pb-0.5"><Seg small value={r.shiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => setRow(i, { shiftUnit: v })} options={SHIFT_UNITS} /></span>
               </div>
               {rowCounts && rowCounts[i] === 0 && (
                 <p className="text-[11px] leading-snug text-amber-700">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
