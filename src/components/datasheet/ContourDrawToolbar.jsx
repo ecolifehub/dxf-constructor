@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderClosed, FolderPlus, Shapes, X, Type } from "lucide-react";
+import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderClosed, FolderPlus, Shapes, X, Type, Waypoints } from "lucide-react";
 import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { useAccountState } from "@/hooks/use-account-state";
@@ -515,6 +515,7 @@ export default function ContourDrawToolbar({
   onToolLayers,
   onPaintSelected,
   onCloseSmooth,
+  onSimplify,
   closeCount = 0,
   openCount = 0,
   showDims = false,
@@ -938,6 +939,14 @@ export default function ContourDrawToolbar({
       )}
       {closeOpen && <ClosePanel count={closeCount} openCount={openCount} onApply={onCloseSmooth} onClose={() => setCloseOpen(false)} />}
       </React.Fragment>) },
+    { id: "simplify", name: tr("Лишние узлы"), on: !!onSimplify, el: (
+      <ToolButton
+        key="simplify"
+        icon={Waypoints}
+        name={tr("Лишние узлы")}
+        label={tr("Убрать лишние узлы: форма не меняется — точки посреди прямой и между дугами одной окружности удаляются, окружность становится цельной. Выделенные объекты, без выделения — все.")}
+        onClick={() => { onPanel?.(); onSimplify(); }}
+      />) },
   ].filter((t) => t.on);
 
   const activeOf = {

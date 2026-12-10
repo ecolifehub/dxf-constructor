@@ -2119,3 +2119,18 @@ test('openEnds: açıq konturun qırılma nöqtələri, birləşən uclar və T-
   // Tək açıq profil — iki ucu.
   assert.equal(openEnds([L([[0, 0], [0, 20], [30, 20], [30, 0]])]).length, 2);
 });
+
+test('simplifyPoints: artıq düyünlər silinir, forma qalır — üç qövslü dairə bütöv olur, düz xəttin ortası silinir', () => {
+  const { simplifyPoints } = g.closeSmooth;
+  // R=50 dairə üç qövsdən (120° hər biri, bulge = tan(30°)); mərkəz bir az sürüşüb (0,01 mm).
+  const b = Math.tan(Math.PI / 6);
+  const at = (deg, dx = 0) => ({ x: 50 * Math.cos(deg * Math.PI / 180) + dx, y: 50 * Math.sin(deg * Math.PI / 180), bulge: b });
+  const circle = simplifyPoints([at(0), at(120, 0.01), at(240)], true);
+  assert.equal(circle.length, 2);
+  assert.ok(circle.every((p) => Math.abs(Math.abs(p.bulge) - 1) < 1e-6));
+  // Kvadratın tərəfinin ortasında artıq nöqtə.
+  const sq = simplifyPoints([{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }], true);
+  assert.equal(sq.length, 4);
+  // Künc qalır.
+  assert.equal(simplifyPoints([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], false).length, 3);
+});

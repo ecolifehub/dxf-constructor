@@ -68,7 +68,7 @@ import PropertiesPanel from '@/components/datasheet/PropertiesPanel';
 import { scaleObjects as scaleDrawObjects } from '@/lib/drawAlign';
 import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
-import { closeAndSmoothPaths, openEnds, gapObjects } from '@/lib/drawCloseSmooth';
+import { closeAndSmoothPaths, openEnds, gapObjects, simplifyPoints } from '@/lib/drawCloseSmooth';
 import { removeOverlaps } from '@/lib/drawDedupe';
 import { CUT_TOOLS, paintObject, setToolPrefs, validOrder } from '@/lib/cutTools';
 
@@ -3962,6 +3962,23 @@ export default function DatasheetConstructor() {
     }
   }, [drawObjects, drawSelectedIds]);
 
+  // «Убрать лишние узлы»: выделенные объекты (без выделения — все), форма та же.
+  const handleSimplify = useCallback(() => {
+    const ids = drawSelectedIds.length ? new Set(drawSelectedIds) : null;
+    let before = 0, after = 0;
+    const next = drawObjects.map((o) => {
+      if ((ids && !ids.has(o.id)) || o.ellipse || o.hidden || (o.points || []).length < 3) return o;
+      const pts = simplifyPoints(o.points, o.closed);
+      if (!pts || pts.length >= o.points.length) return o;
+      before += o.points.length; after += pts.length;
+      return { ...o, points: pts };
+    });
+    if (!before) { notify(tr("Лишних узлов нет."), "info"); return; }
+    setDrawObjects(next);
+    setDrawSelectedVertex(null);
+    notify(tr("Убрано узлов: {0} (было {1}, стало {2}).", before - after, before, after), "success");
+  }, [drawObjects, drawSelectedIds]);
+
   const handleDeleteVertex = () => {
     if (drawSelectedVertex == null || !drawSelectedId) return;
     const obj = drawObjects.find((o) => o.id === drawSelectedId);
@@ -4264,6 +4281,7 @@ export default function DatasheetConstructor() {
                 onToolLayers={setToolLayers}
                 onPaintSelected={handlePaintSelected}
                 onCloseSmooth={handleCloseSmooth}
+                onSimplify={handleSimplify}
                 closeCount={drawSelectedIds.length}
                 openCount={drawObjects.filter((o) => !o.closed).length}
                 onUndo={undoDraw}

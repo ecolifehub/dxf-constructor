@@ -99,13 +99,13 @@ function cleanPoints(points, closed) {
 
 // Соседние дуги одной окружности сливаются в одну дугу; замкнутый контур из
 // дуг одной окружности становится цельной окружностью (без лишних узлов).
-export function mergeSameArcs(points, closed) {
+export function mergeSameArcs(points, closed, tol = 0.02) {
   const n = points.length;
   if (n < 2) return points;
   const count = closed ? n : n - 1;
   const arcAt = (i) => (points[i].bulge ? arcFromBulge(points[i], points[(i + 1) % n], points[i].bulge) : null);
   const arcs = Array.from({ length: count }, (_, i) => arcAt(i));
-  const same = (a, b) => a && b && Math.hypot(a.cx - b.cx, a.cy - b.cy) < 0.02 && Math.abs(a.r - b.r) < 0.02 && Math.sign(a.sweep) === Math.sign(b.sweep);
+  const same = (a, b) => a && b && Math.hypot(a.cx - b.cx, a.cy - b.cy) < tol && Math.abs(a.r - b.r) < tol && Math.sign(a.sweep) === Math.sign(b.sweep);
   if (closed && arcs.every((a) => same(a, arcs[0]))) {
     const total = arcs.reduce((t, a) => t + a.sweep, 0);
     if (Math.abs(Math.abs(total) - 2 * Math.PI) < 1e-3) return circleContour(arcs[0].cx, arcs[0].cy, arcs[0].r);
@@ -123,6 +123,16 @@ export function mergeSameArcs(points, closed) {
   }
   if (!closed) out.push(points[n - 1]);
   return out;
+}
+
+// «Убрать лишние узлы»: форма не меняется — совпадающие точки и вершины посреди
+// прямой убираются, соседние дуги одной окружности сливаются (замкнутый контур
+// из таких дуг — цельная окружность без узлов). tol — допуск совпадения центра и
+// радиуса, мм.
+export function simplifyPoints(points, closed, tol = 0.05) {
+  if (!points || points.length < 2) return points;
+  const pts = cleanPoints(points, closed);
+  return mergeSameArcs(pts, closed, tol);
 }
 
 // Сглаживание: прямые прогоны из многих точек → несколько дуг (точность tol,
