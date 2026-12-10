@@ -194,7 +194,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
         <Label htmlFor={`${idPrefix}-contour`} className={`${text} cursor-pointer`}>{tr("Вдоль контура")}</Label>
       </div>
       {showContour && (
-        <div className="space-y-2 pl-6">
+        <div className={`space-y-2 ${contourOnly ? "" : "pl-6"}`}>
           {/* Вкладки рядов (как листы книги): «Ряд 1» — основной, «+» — новый ряд.
               Выбранная вкладка подсвечивает свои отверстия на макете. */}
           <div className="flex flex-wrap items-end gap-0.5 border-b border-zinc-200">
@@ -216,7 +216,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
           </div>
           {tab === 0 ? (
             <>
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-4"} gap-1.5`}>
                 <Pick small={small} label={tr("Тип")} title={tr("Форма отверстия")} value={es.holeShape || "circle"} onChange={(v) => setC({ holeShape: v })} options={SHAPE_PICK} />
                 <Pick small={small} label={tr("Контур")} title={tr("Вдоль какого контура: внешнего, внутренних (вырезов) или обоих")} value={es.holeSide || "both"} onChange={(v) => setC({ holeSide: v })} options={SIDES} />
                 <Pick small={small} label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={es.holeMode || "step"} onChange={(v) => setC({ holeMode: v })} options={MODES} />
@@ -232,7 +232,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                   <Label htmlFor={`${idPrefix}-guide`} className="cursor-pointer whitespace-nowrap text-xs">{tr("Линия ряда")}</Label>
                 </div>
               </div>
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-4"} gap-1.5`}>
                 {offsetField(es.holeFrom, es.edgeOffset, (v) => setC({ edgeOffset: v }))}
                 {es.holeMode === "count"
                   ? <Field small={small} label={tr("Кол-во")} title={tr("Отверстий на каждый контур, поровну, шт")} value={es.holeCount ?? 0} onChange={(v) => setC({ holeCount: v })} />
@@ -246,7 +246,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
             const r = rows[i];
             return (
               <>
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-4"} gap-1.5`}>
                   <Pick small label={tr("Тип")} title={tr("Форма отверстия")} value={r.shape || es.holeShape || "circle"} onChange={(v) => setRow(i, { shape: v })} options={SHAPE_PICK} />
                   <Pick small label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
                   <Pick small label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(r.from)} onChange={(v) => setRow(i, { from: v })} options={fromOpts} />
@@ -254,7 +254,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 {rowCounts && rowCounts[i] === 0 && (
                   <p className="text-[11px] leading-snug text-amber-700">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
                 )}
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-4"} gap-1.5`}>
                   {offsetField(r.from, r.edgeOffset, (v) => setRow(i, { edgeOffset: v }))}
                   {r.mode === "count"
                     ? <Field small label={tr("Кол-во")} title={tr("Отверстий в ряду, поровну, шт")} value={r.count ?? 0} onChange={(v) => setRow(i, { count: v })} />
