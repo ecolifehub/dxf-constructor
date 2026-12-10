@@ -87,8 +87,6 @@ function ChamferFields({ R, d, onChange, issues, small }) {
   );
 }
 const FROM = [["edge", "От края"], ["center", "От центра"]];
-// Сдвиг по контуру: в мм или в градусах (360° — полный обход контура).
-const SHIFT_UNITS = [["mm", "мм"], ["deg", "°"]];
 
 // «Фаска» — отдельный инструмент: фаска (зенковка) круглых отверстий каждого ряда.
 export function HoleChamfer({ es, set, data, small = false }) {
