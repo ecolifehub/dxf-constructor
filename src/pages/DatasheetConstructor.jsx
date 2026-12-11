@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X } from "lucide-react";
+import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -36,6 +36,7 @@ import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
 import { useIsMobile } from '@/hooks/use-mobile';
 import MobileBottomSheet from '@/components/datasheet/MobileBottomSheet';
 import MobileTopBar from '@/components/datasheet/MobileTopBar';
+import ScreenPen from '@/components/datasheet/ScreenPen';
 import AddFigureMenu from '@/components/datasheet/AddFigureMenu';
 import MobileTabBar from '@/components/datasheet/MobileTabBar';
 import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
@@ -577,6 +578,7 @@ export default function DatasheetConstructor() {
   // Надписи на листе (инструмент «Текст»).
   const [texts, setTexts] = useState(() => carry?.texts || []);
   const [textTool, setTextTool] = useState(false);
+  const [penOpen, setPenOpen] = useState(false);
   // Листы, где «С чего начать» закрыли (щелчок мимо меню) — показываем пустой лист.
   const [startHidden, setStartHidden] = useState({});
   const [bgCalibrating, setBgCalibrating] = useState(false);
@@ -2662,19 +2664,46 @@ export default function DatasheetConstructor() {
     setDrawObjects((prev) => prev.map((o) => (o.id === id ? { ...o, color } : o)));
   }, []);
 
-  const clearDrawObjects = useCallback(async () => {
-    if (!drawObjects.length) return;
+  // «Очистить всё»: в «Рисовании» — весь рисунок; в модели — весь лист: фигуры,
+  // рисунок листа, размеры и надписи. Размер рабочей плоскости, примечания и
+  // картинки остаются; общие фигуры (вне листов) не трогаются. Ctrl+Z вернёт
+  // фигуры и рисунок.
+  const clearDrawObjects = async () => {
+    const own = figures.filter((f) => !f.loose && !(f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length));
+    const lines = drawMode ? drawObjects.length : rawDrawObjects.length + (linked ? (linkObjects || []).filter((o) => o.figId == null).length : 0);
+    const figs = drawMode ? 0 : own.length;
+    if (!figs && !lines && !measurements.length && !texts.length) return;
+    const parts = [
+      figs && tr("фигуры: {0}", figs),
+      lines && tr("линии рисунка: {0}", lines),
+      measurements.length && tr("размеры: {0}", measurements.length),
+      texts.length && tr("надписи: {0}", texts.length),
+    ].filter(Boolean).join(", ");
     const ok = await confirmDialog({
-      title: tr("Очистить весь рисунок?"),
-      description: tr("Будут удалены все контуры и отрезки ({0}). Вернуть можно кнопкой «Отменить» (Ctrl+Z).", drawObjects.length),
+      title: drawMode ? tr("Очистить весь рисунок?") : tr("Очистить всю рабочую плоскость?"),
+      description: tr("Будет удалено: {0}. Размер плоскости, примечания и картинки останутся. Фигуры и линии вернёт «Отменить» (Ctrl+Z).", parts),
       confirmText: tr("Очистить"),
       destructive: true,
     });
     if (!ok) return;
-    setDrawObjects([]);
-    setDrawSelectedId(null);
+    if (drawMode) {
+      setDrawObjects([]);
+    } else {
+      linkedRef.current = false;
+      setLinkObjects(null);
+      setFigures(withLoose([makeFigure(EMPTY_DATA)]));
+      setActiveIndex(0);
+      setFigSelIds([]);
+      setRawDrawObjects([]);
+      setNestOpen(false);
+      setPropsOpen(false);
+      setFigPanel(null);
+    }
+    setDrawSelectedIds([]);
     setDrawSelectedVertex(null);
-  }, [drawObjects.length]);
+    setMeasurements([]);
+    setTexts([]);
+  };
 
   const layoutDraft = buildLayoutDraft(drawObjects, drawSelectedIds);
 
@@ -4310,6 +4339,8 @@ export default function DatasheetConstructor() {
                 onToggleDims={() => { if (!showDims) setHiddenDims([]); setShowDims((v) => !v); }}
                 textActive={textTool}
                 onTextTool={() => setTextTool((v) => !v)}
+                penActive={penOpen}
+                onPenTool={() => setPenOpen((v) => !v)}
               />
               {splitPanelOpen && (
                 <DrawSplitPanel
@@ -4381,6 +4412,7 @@ export default function DatasheetConstructor() {
             canUndo={canUndoAny}
             canRedo={canRedoAny}
             onAi={() => aiOpenRef.current?.()}
+            onPen={() => setPenOpen(true)}
             autoState={autoState}
           />
         )}
@@ -4777,6 +4809,7 @@ export default function DatasheetConstructor() {
           {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); setFigPanel(null); if (nestOpen) setNestOpen(false); else openNest(); }} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
           {!drawMode && <Button variant={figPanel === "all" ? "default" : "outline"} className="gap-1.5" onClick={() => toggleFigPanel("all")} title={tr("Отверстия, деление, шип-паз, инструменты станка и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
           {!drawMode && <Button variant="outline" className="gap-1.5" disabled={!figures[activeIndex]} onClick={() => setBendOpen(true)} title={tr("Гибка (3D): линии гиба и согнутая деталь")}><FoldVertical className="w-4 h-4" />{tr("Гибка")}</Button>}
+          <Button variant={penOpen ? "default" : "outline"} size="icon" onClick={() => setPenOpen((v) => !v)} title={tr("Перо: обвести место на экране для скриншота (Esc — закрыть)")}><Highlighter className="w-4 h-4" /></Button>
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
           {!drawMode && (
             <AddFigureMenu
@@ -5292,6 +5325,7 @@ export default function DatasheetConstructor() {
       />
     </div>
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} isAdmin={user?.role === "admin"} />
+    <ScreenPen open={penOpen} onClose={() => setPenOpen(false)} />
     <BendDialog open={bendOpen && !!figures[activeIndex]} onOpenChange={setBendOpen} figure={figures[activeIndex] || null} onChange={(patch) => updateActiveData((prev) => ({ ...prev, ...patch }))} />
     <RibFormDialog workPlane={workPlane} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
     {isMobile && <AiAssistant openRef={aiOpenRef} getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
