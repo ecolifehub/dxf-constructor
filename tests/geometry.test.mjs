@@ -25,7 +25,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
-      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
@@ -2207,4 +2207,96 @@ test('«Свойства»: kəsik dairənin qövs parametrləri', () => {
   assert.equal(b.inner.r, 400);
   assert.equal(b.round, 20);
   assert.equal(g.truncArcInfo(g.buildShape(spec, { d: 1000 }, { fill: true }).data), null);
+});
+
+test('deşiklər: «Двигать по контуру» — sürüşmə sıranın xəttinə proyeksiya olunur', () => {
+  const ring = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 0, filled: true };
+  const p = g.holeParams({ addHoles: true, edgeOffset: 0, step: 100, diameter: 20, holeFrom: 'center', holeShape: 'square' });
+  p.edgeOffset = 200;
+  const base = g.baseHoles(ring, p);
+  assert.ok(base.length > 3);
+  const h = base[0];
+  // Цель далеко от линии ряда — точка оказывается на окружности R200.
+  const q = g.projectOnHoleRow(ring, p, h, { x: h.cx * 2 + 50, y: h.cy * 2 - 30 });
+  assert.ok(q && Math.abs(Math.hypot(q.x, q.y) - 200) < 0.5);
+  // Сдвинутый квадрат снова смотрит вдоль контура (касательная окружности).
+  const key = g.holeEditsKey(p);
+  const moved = g.generateHoles(ring, { ...p, edits: { key, count: base.length, moves: { 0: { dx: q.x - h.cx, dy: q.y - h.cy } }, along: true } });
+  const ang = (Math.atan2(q.y, q.x) * 180) / Math.PI + 90;
+  const norm = (a) => ((a % 90) + 90) % 90;
+  assert.ok(Math.abs(norm(moved[0].angle) - norm(ang)) < 1 || Math.abs(Math.abs(norm(moved[0].angle) - norm(ang)) - 90) < 1);
+});
+
+test('deşiklər: Delete ilə silinən deşik qoyulmur, keepDeleted nömrələri saxlayır', () => {
+  const ring = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 0, filled: true };
+  const p = g.holeParams({ addHoles: true, edgeOffset: 0, step: 100, diameter: 20, holeFrom: 'center' });
+  p.edgeOffset = 200;
+  const base = g.baseHoles(ring, p);
+  const edits = { key: g.holeEditsKey(p), count: base.length, dels: { 2: 1 } };
+  const shown = g.generateHoles(ring, { ...p, edits });
+  assert.equal(shown.length, base.length - 1);
+  const full = g.generateHoles(ring, { ...p, edits, keepDeleted: true });
+  assert.equal(full.length, base.length);
+  assert.ok(full[2].deleted && !full[1].deleted);
+});
+
+test('deşiklər: düzbucaqlı (uzunluq × en) və asqı (açar deşiyi)', () => {
+  const sq = g.buildShape(g.START_SHAPES.find((s) => s.id === 'rect'), { length: 600, height: 400 }).data;
+  const base = { addHoles: true, edgeOffset: 40, step: 100, diameter: 30 };
+  // Прямоугольник 30×10: длинная сторона вдоль ребра (угол 0 или 90).
+  const rh = g.generateHoles(sq, g.holeParams({ ...base, holeShape: 'rect', holeSize2: 10 }));
+  assert.ok(rh.length > 4);
+  for (const h of rh) {
+    assert.equal(h.shape, 'rect');
+    const P = g.holeOutline(h);
+    assert.equal(P.length, 4);
+    const e1 = Math.hypot(P[1].x - P[0].x, P[1].y - P[0].y), e2 = Math.hypot(P[2].x - P[1].x, P[2].y - P[1].y);
+    assert.ok(Math.abs(e1 - 30) < 1e-6 && Math.abs(e2 - 10) < 1e-6);
+    assert.ok([0, 90].some((a) => Math.abs(h.angle - a) < 1e-6));
+  }
+  // Ширина пусто — половина длины.
+  const rh2 = g.generateHoles(sq, g.holeParams({ ...base, holeShape: 'rect' }));
+  const Q = g.holeOutline(rh2[0]);
+  assert.ok(Math.abs(Math.hypot(Q[2].x - Q[1].x, Q[2].y - Q[1].y) - 15) < 1e-6);
+  // Подвес Ø30, паз 40: паз вверх, верхняя точка на 40 + 7,5 выше центра головки.
+  const kh = g.generateHoles(sq, g.holeParams({ ...base, holeShape: 'keyhole', holeSize2: 40 }));
+  assert.ok(kh.length > 4);
+  for (const h of kh) {
+    assert.equal(h.angle, 90);
+    const P = g.holeOutline(h, 96);
+    const top = Math.max(...P.map((p) => p.y)) - h.cy, bot = h.cy - Math.min(...P.map((p) => p.y));
+    assert.ok(Math.abs(top - 47.5) < 0.05, `top ${top}`);
+    assert.ok(Math.abs(bot - 15) < 0.05);
+    const wMax = Math.max(...P.map((p) => Math.abs(p.x - h.cx)));
+    assert.ok(Math.abs(wMax - 15) < 0.05);
+  }
+  // Подвесы не накладываются друг на друга и не выходят за фигуру.
+  assert.equal(g.overlappingHoles(kh).length, 0);
+  const m = g.holeMetrics(kh[0]);
+  assert.ok(m.area > Math.PI * 15 * 15 && m.len > 2 * Math.PI * 15);
+});
+
+test('asqı DXF-də: 4 təpə, qövslər bulge ilə', () => {
+  const h = { cx: 10, cy: 20, r: 15, r2: 40, shape: 'keyhole', angle: 90 };
+  const A = g.keyholeArcs(h);
+  assert.equal(A.length, 4);
+  assert.equal(A[1].bulge, -1);
+  assert.ok(A[3].bulge < -1);
+  // Конец паза: от (L, s) до (L, -s) — точки на высоте cy + 40.
+  assert.ok(Math.abs(A[1].y - 60) < 1e-9 && Math.abs(A[2].y - 60) < 1e-9);
+});
+
+test('deşiklər: ayrı deşiyin tipi (edits.shapes) dəyişir, ölçü eyni qalır', () => {
+  const ring = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 0, filled: true };
+  const p = g.holeParams({ addHoles: true, edgeOffset: 0, step: 100, diameter: 20, holeFrom: 'center' });
+  p.edgeOffset = 200;
+  const base = g.baseHoles(ring, p);
+  const key = g.holeEditsKey(p);
+  const out = g.generateHoles(ring, { ...p, edits: { key, count: base.length, shapes: { 1: 'square', 2: 'keyhole', 3: 'rect' } } });
+  assert.equal(out.length, base.length);
+  assert.equal(out[0].shape, undefined);
+  assert.equal(out[1].shape, 'square'); assert.equal(out[1].r, 10);
+  assert.equal(out[2].shape, 'keyhole'); assert.equal(out[2].angle, 90); assert.equal(out[2].r2, 20);
+  assert.equal(out[3].shape, 'rect'); assert.equal(out[3].r2, 5);
+  assert.ok(Math.abs(out[1].cx - base[1].cx) < 1e-9);
 });

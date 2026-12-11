@@ -313,23 +313,69 @@ export function holeParams(es) {
     // Сдвиг по контуру: мм или градусы (es.holeShiftUnit = "deg").
     shift: es.holeShiftUnit === "deg" ? 0 : n(es.holeShift), shiftDeg: es.holeShiftUnit === "deg" ? n(es.holeShift) : 0,
     corners: !!es.holeCorners, fromCenter: es.holeFrom === "center", fromMid: es.holeFrom === "mid",
-    shape: holeShapeOf(es.holeShape),
+    shape: holeShapeOf(es.holeShape), size2: n(es.holeSize2),
     rows: (Array.isArray(es.holeRows) ? es.holeRows : []).map((r) => ({
       edgeOffset: n(r.edgeOffset), step: n(r.step), diameter: r.diameter == null || r.diameter === "" ? n(es.diameter) : n(r.diameter),
       side: "outer", count: cnt(r.mode, r.count), shift: r.shiftUnit === "deg" ? 0 : n(r.shift), shiftDeg: r.shiftUnit === "deg" ? n(r.shift) : 0, fromCenter: r.from === "center", fromMid: r.from === "mid",
       shape: holeShapeOf(r.shape || es.holeShape),
+      size2: r.size2 == null || r.size2 === "" ? n(es.holeSize2) : n(r.size2),
     })),
-    edits: es.holeEdits || null,
+    // «Двигать по контуру» (по умолчанию): отверстие скользит по линии своего ряда.
+    edits: es.holeEdits ? { ...es.holeEdits, along: es.holeAlong !== false } : null,
   };
 }
 
 // Тип отверстия: круг (по умолчанию), квадрат (сторона = Ø) или шестигранник
 // (размер «под ключ» = Ø, вершины слева и справа). Стороны — по осям фигуры.
-export const HOLE_SHAPES = ["circle", "square", "hex"];
+// Прямоугольник: длина (вдоль контура) = Ø, ширина — второй размер (пусто — половина длины).
+// «Подвес» (замочная скважина для вешания рамки): круглая головка Ø и паз шириной Ø/2
+// вверх; второй размер — длина паза от центра головки до центра его конца (пусто — Ø).
+export const HOLE_SHAPES = ["circle", "square", "hex", "rect", "keyhole"];
 export function holeShapeOf(v) { return HOLE_SHAPES.includes(v) ? v : "circle"; }
+// Второй размер отверстия (половина ширины прямоугольника / длина паза подвеса), мм.
+export function holeSecond(shape, diameter, size2) {
+  const D = Number(diameter) || 0, s = Number(size2) || 0;
+  if (shape === "rect") return (s > 0 ? s : D / 2) / 2;
+  if (shape === "keyhole") return s > 0 ? s : D;
+  return 0;
+}
+// Во сколько раз описанная окружность больше половины основного размера.
+function shapeReach(shape, r, r2) {
+  if (shape === "rect") return r > 0 ? Math.hypot(r, r2) / r : 1;
+  if (shape === "keyhole") return r > 0 ? Math.max(1, (r2 + r / 2) / r) : 1;
+  return holeReach(shape);
+}
 // Радиус описанной окружности к половине размера: по нему отверстие ставится
 // (не задевает край, вырез и соседей).
 export function holeReach(shape) { return shape === "square" ? Math.SQRT2 : shape === "hex" ? 2 / Math.sqrt(3) : 1; }
+
+// Подвес для DXF: 4 вершины с дугами (bulge) — головка и конец паза ровными дугами.
+export function keyholeArcs(h) {
+  const R = Number(h.r) || 0, L = Number(h.r2) || 2 * R, s = R / 2;
+  const x0 = Math.sqrt(Math.max(R * R - s * s, 0)), a0 = Math.asin(s / R);
+  const t = ((Number(h.angle) || 0) * Math.PI) / 180, c = Math.cos(t), sn = Math.sin(t);
+  const at = (x, y, bulge = 0) => ({ x: h.cx + x * c - y * sn, y: h.cy + x * sn + y * c, bulge });
+  const big = -Math.tan((2 * Math.PI - 2 * a0) / 4);
+  if (!(L > x0)) return null;
+  return [at(x0, s), at(L, s, -1), at(L, -s), at(x0, -s, big)];
+}
+
+// Контур «подвеса» в собственных координатах: головка R в (0,0), паз полушириной R/2
+// вдоль +x до L (конец — полукруг).
+function keyholeLocal(R, L, n = 48) {
+  const s = R / 2, x0 = Math.sqrt(Math.max(R * R - s * s, 0)), a0 = Math.asin(s / R);
+  const out = [{ x: x0, y: s }];
+  if (L > x0) {
+    out.push({ x: L, y: s });
+    const m = Math.max(8, Math.round(n / 4));
+    for (let i = 1; i < m; i++) { const a = Math.PI / 2 - (Math.PI * i) / m; out.push({ x: L + s * Math.cos(a), y: s * Math.sin(a) }); }
+    out.push({ x: L, y: -s });
+  }
+  out.push({ x: x0, y: -s });
+  const k = Math.max(12, Math.round(n * 0.85));
+  for (let i = 1; i < k; i++) { const a = -a0 - ((2 * Math.PI - 2 * a0) * i) / k; out.push({ x: R * Math.cos(a), y: R * Math.sin(a) }); }
+  return out;
+}
 
 // Контур отверстия в координатах фигуры: квадрат/шестигранник — вершины,
 // круг — ломаная из n точек.
@@ -340,6 +386,8 @@ export function holeOutline(h, n = 48, r = h.r) {
   const c = Math.cos(t), s = Math.sin(t);
   const at = (x, y) => ({ x: h.cx + x * c - y * s, y: h.cy + x * s + y * c });
   if (shape === "square") return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => at(x * r, y * r));
+  if (shape === "rect") { const b = Number(h.r2) || r / 2; return [[-r, -b], [r, -b], [r, b], [-r, b]].map(([x, y]) => at(x, y)); }
+  if (shape === "keyhole") return keyholeLocal(r, Number(h.r2) || 2 * r, n).map((q) => at(q.x, q.y));
   const R = shape === "hex" ? r * holeReach("hex") : r;
   const k = shape === "hex" ? 6 : n;
   return Array.from({ length: k }, (_, i) => {
@@ -357,7 +405,8 @@ export function cutHoleOpts(es) {
   return {
     enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset,
     holeDiameter: own ? n(es.optDiameter) : n(es.diameter),
-    holeShape: holeShapeOf(es.optHoleShape || es.holeShape),
+    // У линий реза — только круг, квадрат, шестигранник.
+    holeShape: ["square", "hex"].includes(holeShapeOf(es.optHoleShape || es.holeShape)) ? holeShapeOf(es.optHoleShape || es.holeShape) : "circle",
   };
 }
 
@@ -365,7 +414,7 @@ export function cutHoleOpts(es) {
 // чуть дальше описанной окружности.
 export function holeHandlePos(h) {
   const t = ((Number(h.angle) || 0) * Math.PI) / 180;
-  const L = (Number(h.r) || 0) * holeReach(holeShapeOf(h.shape)) + Math.max(Number(h.r) || 0, 1.5);
+  const L = (Number(h.reach) || (Number(h.r) || 0) * holeReach(holeShapeOf(h.shape))) + Math.max(Number(h.r) || 0, 1.5);
   return { x: h.cx + L * Math.cos(t), y: h.cy + L * Math.sin(t) };
 }
 
@@ -374,12 +423,18 @@ export function holeMetrics(h) {
   const r = Number(h.r) || 0, shape = holeShapeOf(h.shape);
   if (shape === "square") return { len: 8 * r, area: 4 * r * r };
   if (shape === "hex") return { len: 6 * r * holeReach("hex"), area: 2 * Math.sqrt(3) * r * r };
+  if (shape === "rect" || shape === "keyhole") {
+    const P = holeOutline(h, 96);
+    let len = 0, a = 0;
+    P.forEach((p, i) => { const q = P[(i + 1) % P.length]; len += Math.hypot(q.x - p.x, q.y - p.y); a += p.x * q.y - q.x * p.y; });
+    return { len, area: Math.abs(a) / 2 };
+  }
   return { len: 2 * Math.PI * r, area: Math.PI * r * r };
 }
 
 // Ручные сдвиги отверстий действуют, пока параметры те же (иначе номера
 // отверстий другие). Ключ — параметры без самих правок.
-export const holeEditsKey = (params) => JSON.stringify({ ...(params || {}), edits: undefined });
+export const holeEditsKey = (params) => JSON.stringify({ ...(params || {}), edits: undefined, keepDeleted: undefined });
 
 // Отверстия без ручных сдвигов (для перетаскивания: от них считается сдвиг).
 export function baseHoles(data, params) {
@@ -396,9 +451,16 @@ export function generateHoles(data, params) {
   const shaped = (p0, row) => {
     // «Равноудалённо» — посередине материала между внешним и внутренним краем.
     const p = resolveMid(data, p0);
-    const shape = holeShapeOf(p.shape), k = holeReach(shape);
-    const list = generateRow(data, k === 1 ? p : { ...p, diameter: (Number(p.diameter) || 0) * k });
-    return list.map((h) => (k === 1 ? { ...h, row } : { ...h, r: h.r / k, shape, reach: h.r, row }));
+    const shape = holeShapeOf(p.shape);
+    const r0 = (Number(p.diameter) || 0) / 2, r2 = holeSecond(shape, p.diameter, p.size2);
+    const k = shapeReach(shape, r0, r2);
+    const list = generateRow(data, shape === "circle" ? p : { ...p, diameter: (Number(p.diameter) || 0) * k });
+    return list.map((h) => (shape === "circle" ? { ...h, row } : {
+      ...h, r: h.r / k, shape, reach: h.r, row,
+      ...(r2 ? { r2 } : {}),
+      // Подвес смотрит пазом вверх (по оси Y листа), повернуть — за синюю точку.
+      ...(shape === "keyhole" ? { angle: 90 } : {}),
+    }));
   };
   const reach = (h) => h.reach || h.r;
   // Отверстия, которые наложились бы на уже поставленные (в углах, на стыке
@@ -430,12 +492,37 @@ export function generateHoles(data, params) {
   if (holes.some((h) => h.shape)) orientHoles(data, holes);
   // Ручные сдвиги ({ dx, dy }) и повороты (градусы к автоматическому углу).
   const ed = params.edits;
-  if (ed && (ed.moves || ed.rots) && ed.count === holes.length && ed.key === holeEditsKey(params)) {
-    return holes.map((h, i) => {
-      const m = ed.moves?.[i], r = Number(ed.rots?.[i]) || 0;
-      if (!m && !r) return h;
-      return { ...h, ...(m ? { cx: h.cx + m.dx, cy: h.cy + m.dy } : {}), ...(r && h.shape ? { angle: (h.angle || 0) + r } : {}) };
+  if (ed && (ed.moves || ed.rots || ed.dels || ed.shapes) && ed.count === holes.length && ed.key === holeEditsKey(params)) {
+    // Тип отдельного отверстия (правый щелчок): размер — тот же основной размер.
+    if (ed.shapes) {
+      const changed = [];
+      holes = holes.map((h, i) => {
+        const shape = ed.shapes[i] ? holeShapeOf(ed.shapes[i]) : null;
+        if (!shape || shape === holeShapeOf(h.shape)) return h;
+        const r0 = Number(h.r) || 0;
+        const base = { cx: h.cx, cy: h.cy, r: r0, ...(h.row != null ? { row: h.row } : {}) };
+        if (shape === "circle") return base;
+        const r2 = holeSecond(shape, 2 * r0, 0);
+        const nh = { ...base, shape, reach: r0 * shapeReach(shape, r0, r2), ...(r2 ? { r2 } : {}), angle: shape === "keyhole" ? 90 : 0 };
+        changed.push(nh);
+        return nh;
+      });
+      orientHoles(data, changed);
+    }
+    const out = holes.map((h, i) => {
+      const m = ed.moves?.[i];
+      return m ? { ...h, cx: h.cx + m.dx, cy: h.cy + m.dy } : h;
     });
+    // Сдвинутый по контуру квадрат/шестигранник снова смотрит вдоль контура.
+    if (ed.along) orientHoles(data, out.filter((h, i) => h.shape && ed.moves?.[i]));
+    const res = out.map((h, i) => {
+      const r = Number(ed.rots?.[i]) || 0;
+      const t = r && h.shape ? { ...h, angle: (h.angle || 0) + r } : h;
+      return ed.dels?.[i] ? { ...t, deleted: true } : t;
+    });
+    // Удалённые вручную (Delete): не ставятся; keepDeleted — с пометкой, чтобы
+    // номера отверстий совпадали с автоматическими (для перетаскивания).
+    return params.keepDeleted ? res : res.filter((h) => !h.deleted);
   }
   return holes;
 }
@@ -517,7 +604,7 @@ export function orientHoles(data, holes) {
   const { rings, circles } = contourRings(data);
   const norm = (deg) => { let a = deg % 90; if (a < 0) a += 90; return Math.round(a * 1e6) / 1e6; };
   for (const h of holes) {
-    if (!h.shape) continue;
+    if (!h.shape || h.shape === "keyhole") continue;
     let best = Infinity, ang = 0;
     for (const c of circles) {
       const d = Math.abs(Math.hypot(h.cx - c.cx, h.cy - c.cy) - c.r);
@@ -534,7 +621,7 @@ export function orientHoles(data, holes) {
       }
     }
     // Квадрат симметричен через 90°, шестигранник — через 60°.
-    h.angle = h.shape === "hex" ? ((ang % 60) + 60) % 60 : norm(ang);
+    h.angle = h.shape === "hex" ? ((ang % 60) + 60) % 60 : h.shape === "rect" ? ((ang % 180) + 180) % 180 : norm(ang);
   }
   return holes;
 }
@@ -586,6 +673,30 @@ function resolveMid(data, p) {
   if (!p.fromMid) return p;
   const half = bandHalfWidth(data);
   return half ? { ...p, edgeOffset: half, side: "outer", fromCenter: false } : { ...p, fromCenter: false };
+}
+
+// Линия ряда, по которой идёт отверстие h (ближайшая из линий его ряда), и
+// ближайшая к p точка на ней — для «Двигать по контуру». Линии нет — null.
+export function projectOnHoleRow(data, params, h, p) {
+  if (!params || !h) return null;
+  const rp = (h.row || 0) === 0 ? params : (params.rows || [])[h.row - 1];
+  if (!rp) return null;
+  let guides = [];
+  try { guides = rowGuides(data, resolveMid(data, rp)).filter((g) => g.pts.length > 1); } catch { guides = []; }
+  if (!guides.length) return null;
+  const near = (g, q) => {
+    let best = null, bd = Infinity;
+    const n = g.pts.length, m = g.closed ? n : n - 1;
+    for (let i = 0; i < m; i++) {
+      const a = g.pts[i], b = g.pts[(i + 1) % n], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+      const t = L2 > 1e-12 ? Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / L2)) : 0;
+      const x = a.x + t * dx, y = a.y + t * dy, d = Math.hypot(q.x - x, q.y - y);
+      if (d < bd) { bd = d; best = { x, y }; }
+    }
+    return { pt: best, d: bd };
+  };
+  const own = guides.reduce((acc, g) => { const r = near(g, { x: h.cx, y: h.cy }); return !acc || r.d < acc.d ? { g, d: r.d } : acc; }, null);
+  return near(own.g, p).pt;
 }
 
 export function holeGuides(data, params) {

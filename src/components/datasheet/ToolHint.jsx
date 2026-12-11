@@ -103,7 +103,7 @@ export default function ToolHint({ tool }) {
         </button>
       )}
       {big && hint.video && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setBig(false)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/40 backdrop-blur-[3px]" onClick={() => setBig(false)}>
           <div className="relative rounded-xl bg-white p-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <video key={`big-${hint.video}`} src={appUrl(`/hints/${hint.video}.webm`)} autoPlay muted loop playsInline className="h-[368px] w-[480px] rounded-md" />
             <div className="mt-1 flex items-center justify-between px-1 text-sm font-medium text-zinc-800">

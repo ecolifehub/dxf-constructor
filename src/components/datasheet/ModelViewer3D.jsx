@@ -2559,7 +2559,16 @@ export default function ModelViewer3D({
             const mm = screenToMm(e);
             const o = mm ? pickObjectAtMm(mm, pickTolMm(e, mm)) : null;
             if (o) hit = { kind: "object", id: o.id };
-          } else {
+          }
+          // Разгруппированное отверстие под курсором — своё меню (тип, удалить).
+          if (!hit && (!st.drawMode || st.figureHoles) && interactionRef?.current?.holeAt) {
+            const hm = holeMm(e);
+            const b8 = hm ? holeMm({ clientX: e.clientX + 8, clientY: e.clientY }) : null;
+            const tol8 = hm && b8 ? Math.hypot(b8.x - hm.x, b8.y - hm.y) : 0;
+            const hh = hm ? interactionRef.current.holeAt(hm.x, hm.y, tol8) : null;
+            if (hh) hit = { kind: "hole", ...hh };
+          }
+          if (!hit && !st.drawMode) {
             const fi = figureIndexAt(pm);
             if (fi >= 0) hit = { kind: "figure", index: fi };
           }
@@ -3568,8 +3577,7 @@ export default function ModelViewer3D({
           const ringColor = sel ? 0x2563eb : rowHi == null ? color : inRow ? 0x2563eb : 0xfca5a5;
           overlayGroup.add(holeRing(h, toScene, topY + 0.6, ringColor));
           if (sel) {
-            // Выделенное: синий контур, у квадрата/шестигранника — ручка поворота.
-            overlayGroup.add(holeRing({ ...h, r: h.r * (h.shape ? 1.15 : 1.25) }, toScene, topY + 0.6, 0x2563eb, true));
+            // Выделенное — синий контур (без второго кольца), у квадрата/шестигранника — ручка поворота.
             if (h.shape) {
               const hp = holeHandlePos(h);
               const a = toScene(h.cx, h.cy), b = toScene(hp.x, hp.y);

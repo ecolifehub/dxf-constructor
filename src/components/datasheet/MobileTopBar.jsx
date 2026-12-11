@@ -1,12 +1,12 @@
 import React from "react";
-import { Undo2, Redo2, Sparkles, ChevronDown, Plus, Check, Loader2, AlertCircle } from "lucide-react";
+import { Undo2, Redo2, Highlighter, Sparkles, ChevronDown, Plus, Check, Loader2, AlertCircle } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { SITE, SITE_COLOR } from "@/lib/siteStage";
 import { tr } from "@/lib/i18n";
 
 // Верхняя панель телефона: лист книги (переключение и новый лист), состояние
 // автосохранения, отмена / повтор и AI-помощник. Всё в одну строку высотой 44 px.
-export default function MobileTopBar({ sheets = [], activeId, onActivate, onAddSheet, onUndo, onRedo, canUndo, canRedo, onAi, autoState }) {
+export default function MobileTopBar({ sheets = [], activeId, onActivate, onAddSheet, onUndo, onRedo, canUndo, canRedo, onAi, onPen, autoState }) {
   const current = sheets.find((x) => x.id === activeId);
   const status = autoState?.status;
   const iconBtn = "flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-zinc-700 active:bg-zinc-100 disabled:opacity-30";
@@ -44,6 +44,7 @@ export default function MobileTopBar({ sheets = [], activeId, onActivate, onAddS
       </span>
       <button type="button" className={iconBtn} onClick={onUndo} disabled={!canUndo} aria-label={tr("Отменить (Ctrl+Z)")}><Undo2 className="h-5 w-5" /></button>
       <button type="button" className={iconBtn} onClick={onRedo} disabled={!canRedo} aria-label={tr("Вернуть (Ctrl+Shift+Z)")}><Redo2 className="h-5 w-5" /></button>
+      {onPen && <button type="button" className={iconBtn} onClick={onPen} aria-label={tr("Перо")}><Highlighter className="h-5 w-5" /></button>}
       <button type="button" className="flex h-9 shrink-0 items-center gap-1 rounded-full bg-zinc-900 px-3 text-xs font-semibold text-white active:bg-zinc-700" onClick={onAi} aria-label={tr("AI помощник")}>
         <Sparkles className="h-4 w-4 text-[#FCD757]" /> AI
       </button>

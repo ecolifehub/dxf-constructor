@@ -2,7 +2,7 @@
 import { buildSnakePath, computeTruncationAngle, ellipsePolygon, ovoidPolygon } from "./construction";
 import { buildSplitPieces } from "./dxfSplit";
 import { transformPiece } from "./pieceTransform";
-import { getContours, roundedContourPoints, holeOutline, holeShapeOf } from "./dxfHoles";
+import { getContours, roundedContourPoints, holeOutline, holeShapeOf, keyholeArcs } from "./dxfHoles";
 import { getFullCircle } from "./contourArcs";
 import { ellipseAxes, ellipseAxisPoints, ellipsePolyline } from "./drawEllipse";
 import { fitCurve } from "./fitCurve";
@@ -275,6 +275,9 @@ function holeEntity(h, layer = 0, color = null, map = null) {
     const c = map ? map({ x: h.cx, y: h.cy }) : { x: h.cx, y: h.cy };
     return circle(c.x, c.y, h.r, layer, color);
   }
+  // Подвес — дугами (bulge), чтобы станок резал ровные окружности.
+  const arcs = h.shape === "keyhole" ? keyholeArcs(h) : null;
+  if (arcs) return polylineR12Raw(arcs.map((p) => ({ ...(map ? map(p) : p), bulge: p.bulge })), true, layer, color);
   const pts = holeOutline(h);
   return lwpolyline(map ? pts.map(map) : pts, true, layer, color);
 }
