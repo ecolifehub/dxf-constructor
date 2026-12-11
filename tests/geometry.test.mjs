@@ -2285,3 +2285,18 @@ test('asqı DXF-də: 4 təpə, qövslər bulge ilə', () => {
   // Конец паза: от (L, s) до (L, -s) — точки на высоте cy + 40.
   assert.ok(Math.abs(A[1].y - 60) < 1e-9 && Math.abs(A[2].y - 60) < 1e-9);
 });
+
+test('deşiklər: ayrı deşiyin tipi (edits.shapes) dəyişir, ölçü eyni qalır', () => {
+  const ring = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 0, filled: true };
+  const p = g.holeParams({ addHoles: true, edgeOffset: 0, step: 100, diameter: 20, holeFrom: 'center' });
+  p.edgeOffset = 200;
+  const base = g.baseHoles(ring, p);
+  const key = g.holeEditsKey(p);
+  const out = g.generateHoles(ring, { ...p, edits: { key, count: base.length, shapes: { 1: 'square', 2: 'keyhole', 3: 'rect' } } });
+  assert.equal(out.length, base.length);
+  assert.equal(out[0].shape, undefined);
+  assert.equal(out[1].shape, 'square'); assert.equal(out[1].r, 10);
+  assert.equal(out[2].shape, 'keyhole'); assert.equal(out[2].angle, 90); assert.equal(out[2].r2, 20);
+  assert.equal(out[3].shape, 'rect'); assert.equal(out[3].r2, 5);
+  assert.ok(Math.abs(out[1].cx - base[1].cx) < 1e-9);
+});

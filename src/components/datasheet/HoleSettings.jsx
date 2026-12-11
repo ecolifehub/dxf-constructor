@@ -134,7 +134,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
   // Сдвинутые мышью отверстия (действуют, пока параметры те же).
   // Сдвинутые и повёрнутые мышью отверстия (действуют, пока параметры те же).
   const movedCount = es.holeEdits && es.holeEdits.key === holeEditsKey(holeParams(es))
-    ? new Set([...Object.keys(es.holeEdits.moves || {}), ...Object.keys(es.holeEdits.rots || {}), ...Object.keys(es.holeEdits.dels || {})]).size : 0;
+    ? new Set([...Object.keys(es.holeEdits.moves || {}), ...Object.keys(es.holeEdits.rots || {}), ...Object.keys(es.holeEdits.dels || {}), ...Object.keys(es.holeEdits.shapes || {})]).size : 0;
   // Дополнительные ряды отверстий: отступ от внешнего края.
   const rows = Array.isArray(es.holeRows) ? es.holeRows : [];
   // Сколько отверстий реально встало в каждом ряду (0 — ряд не помещается).

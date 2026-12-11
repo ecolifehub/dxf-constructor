@@ -10,7 +10,7 @@ import { Wrench, Trash2, Scissors, Undo2, Redo2, Copy, Group, Ungroup } from "lu
 import HoleSettings, { HoleChamfer } from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
 import { collectFiles } from "@/lib/fileOut";
-import { getPreviewData, generateHoles, holeGuides, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts, projectOnHoleRow } from "@/lib/dxfHoles";
+import { getPreviewData, generateHoles, holeGuides, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts, projectOnHoleRow, holeShapeOf } from "@/lib/dxfHoles";
 import SplitLineButtons from "./SplitLineButtons";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap, cutLinesKey } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
@@ -810,6 +810,37 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       interactionRef.current.holeDrag = { index: best, base, grab: { x: mmX - h.cx, y: mmY - h.cy }, key };
       return "drag-hole";
     };
+    // Правый щелчок на отверстии: номер и тип (только разгруппированные).
+    interactionRef.current.holeAt = (mmX, mmY, pickMm = 0) => {
+      if (!params || holesLocked) return null;
+      const shown = generateHoles(data, { ...params, keepDeleted: true });
+      let best = -1, bd = Infinity;
+      shown.forEach((h, i) => { if (h.deleted) return; const d = Math.hypot(h.cx - mmX, h.cy - mmY); if (d < bd) { bd = d; best = i; } });
+      if (best < 0) return null;
+      const h = shown[best];
+      if (bd > Math.max((Number(h.reach) || Number(h.r) || 0) * 1.1, pickMm)) return null;
+      setSelHole(best);
+      return { index: best, shape: holeShapeOf(h.shape) };
+    };
+    // Правка одного отверстия: { shape } — тип, { del } — удалить, { reset } — вернуть.
+    interactionRef.current.holeEdit = (index, patch) => {
+      if (!params || holesLocked) return;
+      const base = baseHoles(data, params);
+      if (index == null || index >= base.length) return;
+      const key = holeEditsKey(params);
+      const cur = es.holeEdits;
+      const same = cur && cur.key === key && cur.count === base.length;
+      const pick = (k) => ({ ...(same ? cur[k] || {} : {}) });
+      const moves = pick("moves"), rots = pick("rots"), dels = pick("dels"), shapes = pick("shapes");
+      if (patch.reset) { delete moves[index]; delete rots[index]; delete dels[index]; delete shapes[index]; }
+      if (patch.del) dels[index] = 1;
+      if (patch.shape) {
+        if (patch.shape === holeShapeOf(base[index].shape)) delete shapes[index]; else shapes[index] = patch.shape;
+        delete rots[index];
+      }
+      set({ holeEdits: { key, count: base.length, moves, rots, dels, shapes } });
+      if (patch.del) setSelHole(null);
+    };
     delHoleRef.current = (index) => {
       if (!params || holesLocked) return false;
       const base = baseHoles(data, params);
@@ -817,7 +848,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       const key = holeEditsKey(params);
       const cur = es.holeEdits;
       const same = cur && cur.key === key && cur.count === base.length;
-      set({ holeEdits: { key, count: base.length, moves: same ? { ...(cur.moves || {}) } : {}, rots: same ? { ...(cur.rots || {}) } : {}, dels: { ...(same ? cur.dels || {} : {}), [index]: 1 } } });
+      set({ holeEdits: { key, count: base.length, moves: same ? { ...(cur.moves || {}) } : {}, rots: same ? { ...(cur.rots || {}) } : {}, dels: { ...(same ? cur.dels || {} : {}), [index]: 1 }, shapes: same ? { ...(cur.shapes || {}) } : {} } });
       return true;
     };
     interactionRef.current.onHoleDrag = (mmX, mmY, shiftKey = false) => {
@@ -829,6 +860,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       const moves = same ? { ...(cur.moves || {}) } : {};
       const rots = same ? { ...(cur.rots || {}) } : {};
       const dels = same ? { ...(cur.dels || {}) } : {};
+      const shapes = same ? { ...(cur.shapes || {}) } : {};
       const r2 = (v) => Math.round(v * 100) / 100;
       if (hd.rotate) {
         const m = moves[hd.index] || { dx: 0, dy: 0 };
@@ -848,7 +880,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         }
         moves[hd.index] = { dx: r2(tx - b.cx), dy: r2(ty - b.cy) };
       }
-      set({ holeEdits: { key: hd.key, count: hd.base.length, moves, rots, dels } });
+      set({ holeEdits: { key: hd.key, count: hd.base.length, moves, rots, dels, shapes } });
     };
     interactionRef.current.onModelDown = (mmX, mmY, ctrlKey) => {
       interactionRef.current.draggingLineId = null;

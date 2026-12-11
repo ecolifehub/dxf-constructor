@@ -103,7 +103,7 @@ import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
 import { packRibs } from "@/lib/ribForm";
-import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 import { getPreviewData, holeOutline, holeShapeOf } from "@/lib/dxfHoles";
 import { circleContour as holeCircleContour } from "@/lib/contourArcs";
@@ -2054,6 +2054,7 @@ export default function DatasheetConstructor() {
   };
   // Правый щелчок на чертеже: объект/фигура под курсором выделяется, меню у курсора.
   const handleCanvasMenu = ({ x, y, mm, hit }) => {
+    if (hit?.kind === "hole") { setCtxMenu({ x, y, mm, hole: hit }); return; }
     let hasSel;
     if (drawMode) {
       if (hit?.kind === "object" && !drawSelectedIds.includes(hit.id)) setDrawSelectedIds([hit.id]);
@@ -5167,7 +5168,15 @@ export default function DatasheetConstructor() {
           <CanvasContextMenu
             menu={ctxMenu}
             onClose={() => setCtxMenu(null)}
-            items={[
+            items={ctxMenu?.hole ? [
+              ...[["circle", "Круг"], ["square", "Квадрат"], ["hex", "Шестигранник"], ["rect", "Прямоугольник"], ["keyhole", "Подвес"]].map(([v, l]) => ({
+                label: `${ctxMenu.hole.shape === v ? "✓ " : ""}${tr("Отверстие: {0}", tr(l))}`,
+                disabled: ctxMenu.hole.shape === v,
+                onClick: () => interactionRef.current?.holeEdit?.(ctxMenu.hole.index, { shape: v }),
+              })),
+              { label: tr("Вернуть на место"), icon: Undo2, onClick: () => interactionRef.current?.holeEdit?.(ctxMenu.hole.index, { reset: true }) },
+              { label: tr("Удалить отверстие"), icon: Trash2, hint: "Delete", onClick: () => interactionRef.current?.holeEdit?.(ctxMenu.hole.index, { del: true }) },
+            ] : [
               { label: tr("Копировать"), icon: Copy, hint: "Ctrl+C", disabled: !ctxMenu?.hasSel, onClick: () => copyRef.current?.(false) },
               { label: tr("Вырезать"), icon: Scissors, hint: "Ctrl+X", disabled: !ctxMenu?.hasSel, onClick: () => copyRef.current?.(true) },
               {

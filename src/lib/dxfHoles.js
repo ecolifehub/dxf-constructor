@@ -492,7 +492,23 @@ export function generateHoles(data, params) {
   if (holes.some((h) => h.shape)) orientHoles(data, holes);
   // Ручные сдвиги ({ dx, dy }) и повороты (градусы к автоматическому углу).
   const ed = params.edits;
-  if (ed && (ed.moves || ed.rots || ed.dels) && ed.count === holes.length && ed.key === holeEditsKey(params)) {
+  if (ed && (ed.moves || ed.rots || ed.dels || ed.shapes) && ed.count === holes.length && ed.key === holeEditsKey(params)) {
+    // Тип отдельного отверстия (правый щелчок): размер — тот же основной размер.
+    if (ed.shapes) {
+      const changed = [];
+      holes = holes.map((h, i) => {
+        const shape = ed.shapes[i] ? holeShapeOf(ed.shapes[i]) : null;
+        if (!shape || shape === holeShapeOf(h.shape)) return h;
+        const r0 = Number(h.r) || 0;
+        const base = { cx: h.cx, cy: h.cy, r: r0, ...(h.row != null ? { row: h.row } : {}) };
+        if (shape === "circle") return base;
+        const r2 = holeSecond(shape, 2 * r0, 0);
+        const nh = { ...base, shape, reach: r0 * shapeReach(shape, r0, r2), ...(r2 ? { r2 } : {}), angle: shape === "keyhole" ? 90 : 0 };
+        changed.push(nh);
+        return nh;
+      });
+      orientHoles(data, changed);
+    }
     const out = holes.map((h, i) => {
       const m = ed.moves?.[i];
       return m ? { ...h, cx: h.cx + m.dx, cy: h.cy + m.dy } : h;
