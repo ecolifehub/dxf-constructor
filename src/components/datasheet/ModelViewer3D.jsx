@@ -3568,8 +3568,7 @@ export default function ModelViewer3D({
           const ringColor = sel ? 0x2563eb : rowHi == null ? color : inRow ? 0x2563eb : 0xfca5a5;
           overlayGroup.add(holeRing(h, toScene, topY + 0.6, ringColor));
           if (sel) {
-            // Выделенное: синий контур, у квадрата/шестигранника — ручка поворота.
-            overlayGroup.add(holeRing({ ...h, r: h.r * (h.shape ? 1.15 : 1.25) }, toScene, topY + 0.6, 0x2563eb, true));
+            // Выделенное — синий контур (без второго кольца), у квадрата/шестигранника — ручка поворота.
             if (h.shape) {
               const hp = holeHandlePos(h);
               const a = toScene(h.cx, h.cy), b = toScene(hp.x, hp.y);
