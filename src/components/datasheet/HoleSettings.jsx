@@ -307,6 +307,13 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
             >
               {es.holesFree ? tr("Группировать") : tr("Разгруппировать")}
             </button>
+            {es.holesFree && (
+              <label className="flex items-center gap-1.5 text-[11px]" htmlFor={`${idPrefix}-along`}
+                title={tr("Отверстие при перетаскивании скользит только по линии своего ряда; квадрат и шестигранник поворачиваются вдоль контура. Повернуть вручную — за синюю точку (Shift — шаг 15°)")}>
+                <Checkbox id={`${idPrefix}-along`} checked={es.holeAlong !== false} onCheckedChange={(v) => set({ holeAlong: v === true })} />
+                {tr("Двигать по контуру")}
+              </label>
+            )}
           </div>
         </div>
       )}

@@ -25,7 +25,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
-      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
@@ -2207,4 +2207,22 @@ test('«Свойства»: kəsik dairənin qövs parametrləri', () => {
   assert.equal(b.inner.r, 400);
   assert.equal(b.round, 20);
   assert.equal(g.truncArcInfo(g.buildShape(spec, { d: 1000 }, { fill: true }).data), null);
+});
+
+test('deşiklər: «Двигать по контуру» — sürüşmə sıranın xəttinə proyeksiya olunur', () => {
+  const ring = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 0, filled: true };
+  const p = g.holeParams({ addHoles: true, edgeOffset: 0, step: 100, diameter: 20, holeFrom: 'center', holeShape: 'square' });
+  p.edgeOffset = 200;
+  const base = g.baseHoles(ring, p);
+  assert.ok(base.length > 3);
+  const h = base[0];
+  // Цель далеко от линии ряда — точка оказывается на окружности R200.
+  const q = g.projectOnHoleRow(ring, p, h, { x: h.cx * 2 + 50, y: h.cy * 2 - 30 });
+  assert.ok(q && Math.abs(Math.hypot(q.x, q.y) - 200) < 0.5);
+  // Сдвинутый квадрат снова смотрит вдоль контура (касательная окружности).
+  const key = g.holeEditsKey(p);
+  const moved = g.generateHoles(ring, { ...p, edits: { key, count: base.length, moves: { 0: { dx: q.x - h.cx, dy: q.y - h.cy } }, along: true } });
+  const ang = (Math.atan2(q.y, q.x) * 180) / Math.PI + 90;
+  const norm = (a) => ((a % 90) + 90) % 90;
+  assert.ok(Math.abs(norm(moved[0].angle) - norm(ang)) < 1 || Math.abs(Math.abs(norm(moved[0].angle) - norm(ang)) - 90) < 1);
 });

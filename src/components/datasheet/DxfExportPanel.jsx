@@ -10,7 +10,7 @@ import { Wrench, Trash2, Scissors, Undo2, Redo2, Copy, Group, Ungroup } from "lu
 import HoleSettings, { HoleChamfer } from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
 import { collectFiles } from "@/lib/fileOut";
-import { getPreviewData, generateHoles, holeGuides, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts } from "@/lib/dxfHoles";
+import { getPreviewData, generateHoles, holeGuides, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts, projectOnHoleRow } from "@/lib/dxfHoles";
 import SplitLineButtons from "./SplitLineButtons";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap, cutLinesKey } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
@@ -815,7 +815,13 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         rots[hd.index] = Math.round((((rel % 360) + 540) % 360 - 180) * 100) / 100;
         if (!rots[hd.index]) delete rots[hd.index];
       } else {
-        moves[hd.index] = { dx: r2(mmX - hd.grab.x - b.cx), dy: r2(mmY - hd.grab.y - b.cy) };
+        let tx = mmX - hd.grab.x, ty = mmY - hd.grab.y;
+        // «Двигать по контуру»: только вдоль линии своего ряда.
+        if (es.holeAlong !== false) {
+          const q = projectOnHoleRow(data, params, b, { x: tx, y: ty });
+          if (q) { tx = q.x; ty = q.y; }
+        }
+        moves[hd.index] = { dx: r2(tx - b.cx), dy: r2(ty - b.cy) };
       }
       set({ holeEdits: { key: hd.key, count: hd.base.length, moves, rots } });
     };

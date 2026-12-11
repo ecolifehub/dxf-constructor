@@ -319,7 +319,8 @@ export function holeParams(es) {
       side: "outer", count: cnt(r.mode, r.count), shift: r.shiftUnit === "deg" ? 0 : n(r.shift), shiftDeg: r.shiftUnit === "deg" ? n(r.shift) : 0, fromCenter: r.from === "center", fromMid: r.from === "mid",
       shape: holeShapeOf(r.shape || es.holeShape),
     })),
-    edits: es.holeEdits || null,
+    // «Двигать по контуру» (по умолчанию): отверстие скользит по линии своего ряда.
+    edits: es.holeEdits ? { ...es.holeEdits, along: es.holeAlong !== false } : null,
   };
 }
 
@@ -431,10 +432,15 @@ export function generateHoles(data, params) {
   // Ручные сдвиги ({ dx, dy }) и повороты (градусы к автоматическому углу).
   const ed = params.edits;
   if (ed && (ed.moves || ed.rots) && ed.count === holes.length && ed.key === holeEditsKey(params)) {
-    return holes.map((h, i) => {
-      const m = ed.moves?.[i], r = Number(ed.rots?.[i]) || 0;
-      if (!m && !r) return h;
-      return { ...h, ...(m ? { cx: h.cx + m.dx, cy: h.cy + m.dy } : {}), ...(r && h.shape ? { angle: (h.angle || 0) + r } : {}) };
+    const out = holes.map((h, i) => {
+      const m = ed.moves?.[i];
+      return m ? { ...h, cx: h.cx + m.dx, cy: h.cy + m.dy } : h;
+    });
+    // Сдвинутый по контуру квадрат/шестигранник снова смотрит вдоль контура.
+    if (ed.along) orientHoles(data, out.filter((h, i) => h.shape && ed.moves?.[i]));
+    return out.map((h, i) => {
+      const r = Number(ed.rots?.[i]) || 0;
+      return r && h.shape ? { ...h, angle: (h.angle || 0) + r } : h;
     });
   }
   return holes;
@@ -586,6 +592,30 @@ function resolveMid(data, p) {
   if (!p.fromMid) return p;
   const half = bandHalfWidth(data);
   return half ? { ...p, edgeOffset: half, side: "outer", fromCenter: false } : { ...p, fromCenter: false };
+}
+
+// Линия ряда, по которой идёт отверстие h (ближайшая из линий его ряда), и
+// ближайшая к p точка на ней — для «Двигать по контуру». Линии нет — null.
+export function projectOnHoleRow(data, params, h, p) {
+  if (!params || !h) return null;
+  const rp = (h.row || 0) === 0 ? params : (params.rows || [])[h.row - 1];
+  if (!rp) return null;
+  let guides = [];
+  try { guides = rowGuides(data, resolveMid(data, rp)).filter((g) => g.pts.length > 1); } catch { guides = []; }
+  if (!guides.length) return null;
+  const near = (g, q) => {
+    let best = null, bd = Infinity;
+    const n = g.pts.length, m = g.closed ? n : n - 1;
+    for (let i = 0; i < m; i++) {
+      const a = g.pts[i], b = g.pts[(i + 1) % n], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+      const t = L2 > 1e-12 ? Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / L2)) : 0;
+      const x = a.x + t * dx, y = a.y + t * dy, d = Math.hypot(q.x - x, q.y - y);
+      if (d < bd) { bd = d; best = { x, y }; }
+    }
+    return { pt: best, d: bd };
+  };
+  const own = guides.reduce((acc, g) => { const r = near(g, { x: h.cx, y: h.cy }); return !acc || r.d < acc.d ? { g, d: r.d } : acc; }, null);
+  return near(own.g, p).pt;
 }
 
 export function holeGuides(data, params) {

@@ -822,6 +822,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Двигать по контуру": "Kontur boyu hərəkət etdir",
+  "Отверстие при перетаскивании скользит только по линии своего ряда; квадрат и шестигранник поворачиваются вдоль контура. Повернуть вручную — за синюю точку (Shift — шаг 15°)": "Deşik dartılanda yalnız öz sırasının xətti boyu sürüşür; kvadrat və altıbucaqlı kontur boyu dönür. Əl ilə fırlatmaq — göy nöqtədən (Shift — 15° addım)",
   "Толщина линии": "Xəttin qalınlığı",
   "Убрать последнюю линию (Ctrl+Z)": "Son xətti sil (Ctrl+Z)",
   "Стереть всё": "Hamısını sil",
