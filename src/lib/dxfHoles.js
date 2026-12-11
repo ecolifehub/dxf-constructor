@@ -380,7 +380,7 @@ export function holeMetrics(h) {
 
 // Ручные сдвиги отверстий действуют, пока параметры те же (иначе номера
 // отверстий другие). Ключ — параметры без самих правок.
-export const holeEditsKey = (params) => JSON.stringify({ ...(params || {}), edits: undefined });
+export const holeEditsKey = (params) => JSON.stringify({ ...(params || {}), edits: undefined, keepDeleted: undefined });
 
 // Отверстия без ручных сдвигов (для перетаскивания: от них считается сдвиг).
 export function baseHoles(data, params) {
@@ -431,17 +431,21 @@ export function generateHoles(data, params) {
   if (holes.some((h) => h.shape)) orientHoles(data, holes);
   // Ручные сдвиги ({ dx, dy }) и повороты (градусы к автоматическому углу).
   const ed = params.edits;
-  if (ed && (ed.moves || ed.rots) && ed.count === holes.length && ed.key === holeEditsKey(params)) {
+  if (ed && (ed.moves || ed.rots || ed.dels) && ed.count === holes.length && ed.key === holeEditsKey(params)) {
     const out = holes.map((h, i) => {
       const m = ed.moves?.[i];
       return m ? { ...h, cx: h.cx + m.dx, cy: h.cy + m.dy } : h;
     });
     // Сдвинутый по контуру квадрат/шестигранник снова смотрит вдоль контура.
     if (ed.along) orientHoles(data, out.filter((h, i) => h.shape && ed.moves?.[i]));
-    return out.map((h, i) => {
+    const res = out.map((h, i) => {
       const r = Number(ed.rots?.[i]) || 0;
-      return r && h.shape ? { ...h, angle: (h.angle || 0) + r } : h;
+      const t = r && h.shape ? { ...h, angle: (h.angle || 0) + r } : h;
+      return ed.dels?.[i] ? { ...t, deleted: true } : t;
     });
+    // Удалённые вручную (Delete): не ставятся; keepDeleted — с пометкой, чтобы
+    // номера отверстий совпадали с автоматическими (для перетаскивания).
+    return params.keepDeleted ? res : res.filter((h) => !h.deleted);
   }
   return holes;
 }

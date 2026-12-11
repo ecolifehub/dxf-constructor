@@ -2226,3 +2226,16 @@ test('deşiklər: «Двигать по контуру» — sürüşmə sıran�
   const norm = (a) => ((a % 90) + 90) % 90;
   assert.ok(Math.abs(norm(moved[0].angle) - norm(ang)) < 1 || Math.abs(Math.abs(norm(moved[0].angle) - norm(ang)) - 90) < 1);
 });
+
+test('deşiklər: Delete ilə silinən deşik qoyulmur, keepDeleted nömrələri saxlayır', () => {
+  const ring = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 0, filled: true };
+  const p = g.holeParams({ addHoles: true, edgeOffset: 0, step: 100, diameter: 20, holeFrom: 'center' });
+  p.edgeOffset = 200;
+  const base = g.baseHoles(ring, p);
+  const edits = { key: g.holeEditsKey(p), count: base.length, dels: { 2: 1 } };
+  const shown = g.generateHoles(ring, { ...p, edits });
+  assert.equal(shown.length, base.length - 1);
+  const full = g.generateHoles(ring, { ...p, edits, keepDeleted: true });
+  assert.equal(full.length, base.length);
+  assert.ok(full[2].deleted && !full[1].deleted);
+});

@@ -99,11 +99,22 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   // Выделенное отверстие (номер): подсветка, перетаскивание и поворот мышью.
   const [selHole, setSelHole] = useState(null);
   useEffect(() => { setSelHole(null); }, [figureId]);
+  // Delete — удалить выделенное (разгруппированное) отверстие, а не фигуру.
+  const delHoleRef = useRef(null);
   useEffect(() => {
     if (selHole == null) return undefined;
-    const onKey = (e) => { if (e.key === "Escape") setSelHole(null); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const onKey = (e) => {
+      if (e.key === "Escape") { setSelHole(null); return; }
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+      if (!delHoleRef.current?.(selHole)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setSelHole(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [selHole]);
   const [selectedLineId, setSelectedLineId] = useState(null);
   const [pieceTransforms, setPieceTransforms] = useState(() => es.pieceTransforms || []);
@@ -532,8 +543,11 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       : null;
 
   useEffect(() => {
-    const holesArr = generateHoles(data, params);
-    const selH = selHole != null && selHole < holesArr.length ? selHole : null;
+    const fullHoles = params ? generateHoles(data, { ...params, keepDeleted: true }) : [];
+    const holesArr = fullHoles.filter((h) => !h.deleted);
+    // Номер выделенного среди оставшихся (удалённые выпадают из списка).
+    const selH = selHole != null && selHole < fullHoles.length && !fullHoles[selHole].deleted
+      ? fullHoles.slice(0, selHole).filter((h) => !h.deleted).length : null;
     const linesArr = (split && splittable && cutLines.length) ? cutLines.map(cutLineForSplit) : [];
     const piecesArr = (split && splittable && cutLines.length) ? transformedPieces : [];
     const selLine = cutLines.find((l) => l.id === selectedLineId);
@@ -762,7 +776,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     // pickMm — допуск попадания (≈ 8 пикселей экрана в мм).
     interactionRef.current.onHoleDown = (mmX, mmY, pickMm = 0) => {
       if (!params || interactionMode !== "select") return null;
-      const shown = generateHoles(data, params);
+      const shown = generateHoles(data, { ...params, keepDeleted: true });
       const base = baseHoles(data, params);
       if (!shown.length || shown.length !== base.length) return null;
       const key = holeEditsKey(params);
@@ -776,7 +790,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         }
       }
       let best = -1, bd = Infinity;
-      shown.forEach((h, i) => { const d = Math.hypot(h.cx - mmX, h.cy - mmY); if (d < bd) { bd = d; best = i; } });
+      shown.forEach((h, i) => { if (h.deleted) return; const d = Math.hypot(h.cx - mmX, h.cy - mmY); if (d < bd) { bd = d; best = i; } });
       const tolMm = Math.max((shown[best]?.r || 0) * ((shown[best]?.shape ? 1.3 : 1) * 1.2), pickMm || Math.max(geomW, geomH) * 0.006);
       if (best < 0 || bd > tolMm) { if (selHole != null) setSelHole(null); return null; }
       // Отверстия сгруппированы с фигурой (по умолчанию) или фигура в группе:
@@ -796,6 +810,16 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       interactionRef.current.holeDrag = { index: best, base, grab: { x: mmX - h.cx, y: mmY - h.cy }, key };
       return "drag-hole";
     };
+    delHoleRef.current = (index) => {
+      if (!params || holesLocked) return false;
+      const base = baseHoles(data, params);
+      if (index == null || index >= base.length) return false;
+      const key = holeEditsKey(params);
+      const cur = es.holeEdits;
+      const same = cur && cur.key === key && cur.count === base.length;
+      set({ holeEdits: { key, count: base.length, moves: same ? { ...(cur.moves || {}) } : {}, rots: same ? { ...(cur.rots || {}) } : {}, dels: { ...(same ? cur.dels || {} : {}), [index]: 1 } } });
+      return true;
+    };
     interactionRef.current.onHoleDrag = (mmX, mmY, shiftKey = false) => {
       const hd = interactionRef.current.holeDrag;
       if (!hd) return;
@@ -804,6 +828,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       const same = cur && cur.key === hd.key && cur.count === hd.base.length;
       const moves = same ? { ...(cur.moves || {}) } : {};
       const rots = same ? { ...(cur.rots || {}) } : {};
+      const dels = same ? { ...(cur.dels || {}) } : {};
       const r2 = (v) => Math.round(v * 100) / 100;
       if (hd.rotate) {
         const m = moves[hd.index] || { dx: 0, dy: 0 };
@@ -823,7 +848,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         }
         moves[hd.index] = { dx: r2(tx - b.cx), dy: r2(ty - b.cy) };
       }
-      set({ holeEdits: { key: hd.key, count: hd.base.length, moves, rots } });
+      set({ holeEdits: { key: hd.key, count: hd.base.length, moves, rots, dels } });
     };
     interactionRef.current.onModelDown = (mmX, mmY, ctrlKey) => {
       interactionRef.current.draggingLineId = null;
