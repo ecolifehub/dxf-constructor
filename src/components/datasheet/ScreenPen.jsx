@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Undo2, Eraser, X } from "lucide-react";
+import { Undo2, Eraser, X, GripVertical } from "lucide-react";
 import { tr } from "@/lib/i18n";
 
 // «Перо» — пометки поверх всего экрана (для скриншота): обвести нужное место
@@ -7,6 +7,8 @@ import { tr } from "@/lib/i18n";
 // В модель и в файлы ничего не попадает; закрытие (✕ или Esc) стирает пометки.
 const COLORS = ["#ef4444", "#f59e0b", "#22c55e", "#2563eb", "#111827"];
 const WIDTHS = [3, 6, 12];
+const POS_KEY = "dxf.screenPenPos";
+const readPos = () => { try { const p = JSON.parse(localStorage.getItem(POS_KEY) || "null"); return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? p : null; } catch { return null; } };
 
 export default function ScreenPen({ open, onClose }) {
   const canvasRef = useRef(null);
@@ -15,6 +17,26 @@ export default function ScreenPen({ open, onClose }) {
   const [color, setColor] = useState(COLORS[0]);
   const [width, setWidth] = useState(WIDTHS[1]);
   const [count, setCount] = useState(0);
+  // Панель пера перетаскивается за ручку; по умолчанию — слева внизу. Место запоминается.
+  const [pos, setPos] = useState(readPos);
+  const barRef = useRef(null);
+  const dragRef = useRef(null);
+  const clampPos = (p) => {
+    const el = barRef.current, w = el?.offsetWidth || 360, h = el?.offsetHeight || 44;
+    return { x: Math.max(4, Math.min(window.innerWidth - w - 4, p.x)), y: Math.max(4, Math.min(window.innerHeight - h - 4, p.y)) };
+  };
+  const barDown = (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const r = barRef.current.getBoundingClientRect();
+    dragRef.current = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const barMove = (e) => { if (dragRef.current) setPos(clampPos({ x: e.clientX - dragRef.current.dx, y: e.clientY - dragRef.current.dy })); };
+  const barUp = () => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setPos((p) => { try { if (p) localStorage.setItem(POS_KEY, JSON.stringify(p)); } catch { /* нет хранилища */ } return p; });
+  };
 
   const redraw = () => {
     const cv = canvasRef.current;
@@ -50,6 +72,8 @@ export default function ScreenPen({ open, onClose }) {
   useEffect(() => {
     if (!open) { strokesRef.current = []; curRef.current = null; setCount(0); return undefined; }
     resize();
+    // Сохранённое место панели не должно уйти за край окна.
+    requestAnimationFrame(() => setPos((p) => (p ? clampPos(p) : p)));
     window.addEventListener("resize", resize);
     // Esc и Ctrl+Z, пока перо открыто, относятся к пометкам, а не к чертежу.
     const onKey = (e) => {
@@ -96,8 +120,17 @@ export default function ScreenPen({ open, onClose }) {
         onPointerCancel={up}
         onContextMenu={(e) => e.preventDefault()}
       />
-      <div className="absolute left-1/2 top-2 flex -translate-x-1/2 items-center gap-1 rounded-lg border border-zinc-300 bg-white/95 px-2 py-1 shadow-lg">
-        <span className="mr-1 text-xs font-semibold text-zinc-700">{tr("Перо")}</span>
+      <div
+        ref={barRef}
+        className="absolute flex select-none items-center gap-1 rounded-lg border border-zinc-300 bg-white/95 px-1 py-1 shadow-lg"
+        style={pos ? { left: pos.x, top: pos.y } : { left: 12, bottom: 12 }}
+      >
+        <span
+          className="flex cursor-move items-center gap-0.5 rounded px-1 py-1 text-xs font-semibold text-zinc-700 hover:bg-zinc-100"
+          style={{ touchAction: "none" }}
+          title={tr("Перетащить панель")}
+          onPointerDown={barDown} onPointerMove={barMove} onPointerUp={barUp} onPointerCancel={barUp}
+        ><GripVertical className="h-4 w-4 text-zinc-400" />{tr("Перо")}</span>
         {COLORS.map((c) => (
           <button key={c} type="button" title={tr("Цвет")} onClick={() => setColor(c)}
             className={`h-6 w-6 rounded-full border-2 ${color === c ? "border-zinc-900" : "border-white"}`} style={{ background: c }} />
