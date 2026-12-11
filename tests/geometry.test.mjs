@@ -25,7 +25,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
-      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
@@ -2238,4 +2238,50 @@ test('deşiklər: Delete ilə silinən deşik qoyulmur, keepDeleted nömrələri
   const full = g.generateHoles(ring, { ...p, edits, keepDeleted: true });
   assert.equal(full.length, base.length);
   assert.ok(full[2].deleted && !full[1].deleted);
+});
+
+test('deşiklər: düzbucaqlı (uzunluq × en) və asqı (açar deşiyi)', () => {
+  const sq = g.buildShape(g.START_SHAPES.find((s) => s.id === 'rect'), { length: 600, height: 400 }).data;
+  const base = { addHoles: true, edgeOffset: 40, step: 100, diameter: 30 };
+  // Прямоугольник 30×10: длинная сторона вдоль ребра (угол 0 или 90).
+  const rh = g.generateHoles(sq, g.holeParams({ ...base, holeShape: 'rect', holeSize2: 10 }));
+  assert.ok(rh.length > 4);
+  for (const h of rh) {
+    assert.equal(h.shape, 'rect');
+    const P = g.holeOutline(h);
+    assert.equal(P.length, 4);
+    const e1 = Math.hypot(P[1].x - P[0].x, P[1].y - P[0].y), e2 = Math.hypot(P[2].x - P[1].x, P[2].y - P[1].y);
+    assert.ok(Math.abs(e1 - 30) < 1e-6 && Math.abs(e2 - 10) < 1e-6);
+    assert.ok([0, 90].some((a) => Math.abs(h.angle - a) < 1e-6));
+  }
+  // Ширина пусто — половина длины.
+  const rh2 = g.generateHoles(sq, g.holeParams({ ...base, holeShape: 'rect' }));
+  const Q = g.holeOutline(rh2[0]);
+  assert.ok(Math.abs(Math.hypot(Q[2].x - Q[1].x, Q[2].y - Q[1].y) - 15) < 1e-6);
+  // Подвес Ø30, паз 40: паз вверх, верхняя точка на 40 + 7,5 выше центра головки.
+  const kh = g.generateHoles(sq, g.holeParams({ ...base, holeShape: 'keyhole', holeSize2: 40 }));
+  assert.ok(kh.length > 4);
+  for (const h of kh) {
+    assert.equal(h.angle, 90);
+    const P = g.holeOutline(h, 96);
+    const top = Math.max(...P.map((p) => p.y)) - h.cy, bot = h.cy - Math.min(...P.map((p) => p.y));
+    assert.ok(Math.abs(top - 47.5) < 0.05, `top ${top}`);
+    assert.ok(Math.abs(bot - 15) < 0.05);
+    const wMax = Math.max(...P.map((p) => Math.abs(p.x - h.cx)));
+    assert.ok(Math.abs(wMax - 15) < 0.05);
+  }
+  // Подвесы не накладываются друг на друга и не выходят за фигуру.
+  assert.equal(g.overlappingHoles(kh).length, 0);
+  const m = g.holeMetrics(kh[0]);
+  assert.ok(m.area > Math.PI * 15 * 15 && m.len > 2 * Math.PI * 15);
+});
+
+test('asqı DXF-də: 4 təpə, qövslər bulge ilə', () => {
+  const h = { cx: 10, cy: 20, r: 15, r2: 40, shape: 'keyhole', angle: 90 };
+  const A = g.keyholeArcs(h);
+  assert.equal(A.length, 4);
+  assert.equal(A[1].bulge, -1);
+  assert.ok(A[3].bulge < -1);
+  // Конец паза: от (L, s) до (L, -s) — точки на высоте cy + 40.
+  assert.ok(Math.abs(A[1].y - 60) < 1e-9 && Math.abs(A[2].y - 60) < 1e-9);
 });
