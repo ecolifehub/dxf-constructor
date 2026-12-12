@@ -1,5 +1,9 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Своя толщина…": "Öz qalınlığınız…",
+  "Убрать эту толщину из списка": "Bu qalınlığı siyahıdan silin",
+  "Заменить ранее созданные детали ({0})": "Əvvəl yaradılmış detalları əvəz et ({0})",
+  "Вернуться к «Форме из панелей»: параметры сохранены, детали можно пересоздать": "«Panellərdən forma»ya qayıt: parametrlər saxlanıb, detalları yenidən yaratmaq olar",
   "2D виды": "2D görünüşlər",
   "Клик по детали — выбрать, изолировать, править": "Detala klik — seç, təcrid et, düzəlt",
   "Клик — выбрать деталь · Вращать · ПКМ/Shift — сдвиг · колесо — масштаб · 2×клик — сброс": "Klik — detalı seç · Fırlat · sağ düymə/Shift — sürüşdür · çarx — miqyas · 2×klik — sıfırla",

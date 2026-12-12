@@ -24,7 +24,7 @@ export const RIB_FORMS = [
 ];
 // Группы для выбора в окне и значения по умолчанию, при которых форма работает сразу.
 const FORM_META = {
-  crate: { group: "Базовые конструкции", defaults: { t: 18 } },
+  crate: { group: "Базовые конструкции", defaults: { t: 9, tw: 9 } },
   rings: { group: "Светильники" }, drop: { group: "Светильники" }, bowl: { group: "Светильники" }, barrel: { group: "Светильники" },
   sphere: { group: "Светильники", defaults: { nCross: 5, gap: 40, t: 6 } },
   ceiling: { group: "Потолки", defaults: { t: 12 } },
@@ -32,11 +32,11 @@ const FORM_META = {
 };
 for (const f of RIB_FORMS) Object.assign(f, FORM_META[f.id]);
 export const RIB_GROUPS = ["Базовые конструкции", "Светильники", "Потолки", "Мебель и декор"];
-export const MATERIAL_THICKNESS = [3, 6, 12, 18];
+export const MATERIAL_THICKNESS = [3, 4, 5, 6, 8, 9, 10, 12, 15, 16, 18, 20, 21, 24, 25, 30];
 
 function RING_SHAPE_FIELDS() { return [["e", "Овальность (1 — круг)", 1, { min: 0.2, max: 1 }], ["tw", "Закрутка, ° (всего)", 0, { min: -720, max: 720, allowNegative: true }]]; }
 export const RING_COMMON_FIELDS = [["t", "Толщина кольца", 6], ["gap", "Зазор между кольцами", 14], ["band", "Ширина кольца", 40], ["holes", "Отверстий под стяжки (шт)", 3, { min: 0, max: 12, integer: true }], ["holeD", "Диаметр отверстия", 6]];
-export const CRATE_COMMON_FIELDS = [["cx", "Размер ячейки вдоль", 100], ["cz", "Размер ячейки поперёк", 100], ["t", "Толщина перегородок", 18], ["tw", "Толщина внешних стенок", 18, { min: 0 }], ["outer", "Внешние стенки (1 — да, 0 — нет)", 1, { min: 0, max: 1, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
+export const CRATE_COMMON_FIELDS = [["cx", "Размер ячейки вдоль", 100], ["cz", "Размер ячейки поперёк", 100], ["t", "Толщина перегородок", 9], ["tw", "Толщина внешних стенок", 9, { min: 0 }], ["outer", "Внешние стенки (1 — да, 0 — нет)", 1, { min: 0, max: 1, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
 export const ribFields = (spec) => [...spec.fields, ...(spec.family === "rings" ? RING_COMMON_FIELDS : spec.family === "crate" ? CRATE_COMMON_FIELDS : RIB_COMMON_FIELDS)];
 export const RIB_COMMON_FIELDS = [["t", "Толщина панели", 18], ["gap", "Зазор между панелями", 12], ["band", "Ширина полосы (0 — сплошное)", 0, { min: 0 }], ["nCross", "Поперечных панелей (0 — нет)", 0, { min: 0, max: 30, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
 

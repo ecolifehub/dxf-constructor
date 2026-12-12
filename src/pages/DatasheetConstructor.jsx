@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter } from "lucide-react";
+import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter, Layers } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -989,15 +989,29 @@ export default function DatasheetConstructor() {
 
   const [ribDialog, setRibDialog] = useState({ open: false, initial: null });
   // «Форма из панелей»: каждая панель — отдельная фигура, рядом с остальными.
+  // Детали «Формы из панелей» помечены номером набора (`ribSet`): по ним кнопка «Форма» в шапке возвращает к параметрам,
+  // а повторное «Создать» может заменить прежний набор.
+  const ribSetSeq = useRef(0);
+  const latestRibSet = figures.reduce((m, f) => (f.ribSet > m ? f.ribSet : m), 0);
+  const previousRibCount = latestRibSet ? figures.filter((f) => f.ribSet === latestRibSet).length : 0;
   const addRibFigures = useCallback((items, sheetName, packOpts = {}) => {
+    const keep = (f) => !(packOpts.replace && latestRibSet && f.ribSet === latestRibSet);
+    const base = figures.filter(keep);
     const active = figures[activeIndex];
-    const emptyActive = active && active.data.construction_type === "custom" && !(active.data.custom_contour?.polygons || []).length;
-    let acc = emptyActive ? figures.filter((_, i) => i !== activeIndex) : figures.slice();
+    const isEmptyFig = (f) => f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length;
+    const emptyActive = active && keep(active) && isEmptyFig(active);
+    let acc = emptyActive ? base.filter((f) => f !== active) : base.slice();
     const first = acc.length;
     const { offsets, sheets } = packRibs(items.map((it) => it.contour), workPlane, 10, packOpts);
+    // Остальные фигуры листа остаются на месте: новый набор ставим правее них, чтобы не наложиться.
+    const bounds = acc.filter((f) => !isEmptyFig(f)).map(figureBounds).filter(Boolean);
+    const shiftX = bounds.length ? Math.max(...bounds.map((b) => b.maxX)) + 200 + (Number(workPlane.width) || 1222) / 2 : 0;
+    ribSetSeq.current = Math.max(ribSetSeq.current, latestRibSet) + 1;
+    const setId = ribSetSeq.current;
     const made = items.map((it, i) => {
       const f = makeFigure({ ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [{ outer: it.contour.outer, holes: it.contour.holes }] }, model: it.name, name: it.name, side_lengths: [], angles: [], filled: true, ...(Number(it.t) > 0 ? { thickness_mm: Number(it.t) } : {}) });
-      f.transform = { ...offsets[i], angle: 0 };
+      f.transform = { ...offsets[i], offsetX: offsets[i].offsetX + shiftX, angle: 0 };
+      f.ribSet = setId;
       return f;
     });
     acc = [...acc, ...made];
@@ -1008,7 +1022,7 @@ export default function DatasheetConstructor() {
     setFigSelIds(made.length > 1 ? made.map((f) => f.id) : []);
     if (emptyActive && figures.length === 1 && sheetName) nameCurrentSheet(sheetName);
    
-  }, [figures, activeIndex, workPlane]);
+  }, [figures, activeIndex, workPlane, latestRibSet]);
 
   const deleteFigure = useCallback((idx) => {
     setFigures((prev) => {
@@ -4812,6 +4826,11 @@ export default function DatasheetConstructor() {
           {!drawMode && <Button variant="outline" className="gap-1.5" disabled={!figures[activeIndex]} onClick={() => setBendOpen(true)} title={tr("Гибка (3D): линии гиба и согнутая деталь")}><FoldVertical className="w-4 h-4" />{tr("Гибка")}</Button>}
           <Button variant={penOpen ? "default" : "outline"} size="icon" onClick={() => setPenOpen((v) => !v)} title={tr("Перо: обвести место на экране для скриншота (Esc — закрыть)")}><Highlighter className="w-4 h-4" /></Button>
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
+          {!drawMode && previousRibCount > 0 && (
+            <Button variant="outline" className="gap-1.5" onClick={() => setRibDialog({ open: true, initial: null })} title={tr("Вернуться к «Форме из панелей»: параметры сохранены, детали можно пересоздать")}>
+              <Layers className="w-4 h-4" />{tr("Форма")}
+            </Button>
+          )}
           {!drawMode && (
             <AddFigureMenu
               onAddShape={addShapeFigure}
@@ -5336,7 +5355,7 @@ export default function DatasheetConstructor() {
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} isAdmin={user?.role === "admin"} />
     <ScreenPen open={penOpen} onClose={() => setPenOpen(false)} />
     <BendDialog open={bendOpen && !!figures[activeIndex]} onOpenChange={setBendOpen} figure={figures[activeIndex] || null} onChange={(patch) => updateActiveData((prev) => ({ ...prev, ...patch }))} />
-    <RibFormDialog workPlane={workPlane} onPen={() => setPenOpen((v) => !v)} penActive={penOpen} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
+    <RibFormDialog workPlane={workPlane} previousCount={previousRibCount} onPen={() => setPenOpen((v) => !v)} penActive={penOpen} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
     {isMobile && <AiAssistant openRef={aiOpenRef} getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
   );
