@@ -97,7 +97,7 @@ test('допуск паза расширяет паз, спецификация 
   const xs = ribs.find((r) => r.kind === 'A').outline.filter((p) => p.y === 150).map((p) => p.x);
   assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 18.4) < 0.02);
   const sum = ribSummary([{ outer: [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 1000, y: 1000 }, { x: 0, y: 1000 }] }], { width: 1222, height: 2444 });
-  assert.deepEqual(sum, { count: 1, areaM2: 1, sheets: 1, nested: 0, tooBig: 0 });
+  assert.deepEqual(sum, { count: 1, areaM2: 1, sheets: 1, nested: 0, tooBig: 0, groups: [] });
 });
 
 test('люстра-шар: линзовидные рёбра, пазы сцепляются на середине высоты', () => {
@@ -266,4 +266,58 @@ test('клетка: проверка параметров', () => {
   assert.ok(validateRibs('crate', { ...crate, cx: 0 }));
   assert.ok(validateRibs('crate', { ...crate, fit: 9 }));
   assert.ok(validateRibs('crate', { ...crate, nx: 21 }));
+});
+
+test('клетка: внешний контур отдельно — своя толщина, общий размер = 2·стенка + n·ячейка + (n−1)·перегородка', () => {
+  const v = { ...crate, tw: 12, nx: 4, nz: 3 };
+  const { ribs } = buildRibs('crate', v);
+  const w = (r) => Math.max(...r.outline.map((p) => p.x)) - Math.min(...r.outline.map((p) => p.x));
+  const A = ribs.filter((r) => r.kind === 'A'), B = ribs.filter((r) => r.kind === 'B');
+  assert.equal(A.length, 4);                                       // 2 стенки + 2 перегородки
+  assert.equal(B.length, 5);                                       // 2 стенки + 3 перегородки
+  assert.equal(w(A[0]), 2 * 12 + 4 * 100 + 3 * 18);                // 478
+  assert.equal(w(B[0]), 2 * 12 + 3 * 100 + 2 * 18);                // 360
+  assert.deepEqual(A.map((r) => r.t), [12, 18, 18, 12]);
+  assert.deepEqual(A.map((r) => r.group), ['Внешний контур', 'Внутренние перегородки', 'Внутренние перегородки', 'Внешний контур']);
+});
+
+test('клетка: паз в перегородке под стенку шире на толщину стенки', () => {
+  const { ribs } = buildRibs('crate', { ...crate, tw: 12 });
+  const inner = ribs.find((r) => r.kind === 'A' && r.group === 'Внутренние перегородки');
+  const xs = inner.outline.filter((p) => p.y === 150).map((p) => p.x).sort((p, q) => p - q);
+  assert.ok(Math.abs(xs[1] - 12.15) < 0.02);                       // первый паз от торца 0 до tw + fit/2
+});
+
+test('клетка без внешних стенок: только внутренние перегородки, размер считается без стенок', () => {
+  const v = { ...crate, outer: 0, nx: 3, nz: 2 };
+  assert.equal(validateRibs('crate', v), '');
+  const { ribs } = buildRibs('crate', v);
+  assert.equal(ribs.filter((r) => r.kind === 'A').length, 1);
+  assert.equal(ribs.filter((r) => r.kind === 'B').length, 2);
+  assert.ok(ribs.every((r) => r.group === 'Внутренние перегородки'));
+  assert.equal(validateRibs('crate', { ...crate, outer: 0, nx: 1, nz: 1 }) !== '', true);
+});
+
+test('клетка: общий размер задаётся одним числом, ячейка считается', () => {
+  const v = { nx: 4, nz: 3, L: 800, W: 600, H: 300, t: 18, fit: 0.3 };
+  assert.equal(validateRibs('crate', v), '');
+  const { ribs } = buildRibs('crate', v);
+  const w = (r) => Math.max(...r.outline.map((p) => p.x)) - Math.min(...r.outline.map((p) => p.x));
+  assert.equal(w(ribs.find((r) => r.kind === 'A')), 800);
+  assert.equal(w(ribs.find((r) => r.kind === 'B')), 600);
+  assert.ok(validateRibs('crate', { ...v, L: 60 }));               // слишком мал для 4 ячеек
+});
+
+test('раскрой: внешний контур и внутренние перегородки — на разных листах', () => {
+  const { ribs } = buildRibs('crate', { ...crate });
+  const contours = ribs.map(ribContour);
+  const { offsets, sheets } = packRibs(contours, sheetPlane, 10, { nest: false });
+  const sheetOf = (i) => Math.floor((offsets[i].offsetX + 611) / 1422);
+  const outerSheets = new Set(contours.map((c, i) => (c.group === 'Внешний контур' ? sheetOf(i) : null)).filter((x) => x !== null));
+  const innerSheets = new Set(contours.map((c, i) => (c.group === 'Внутренние перегородки' ? sheetOf(i) : null)).filter((x) => x !== null));
+  assert.equal([...outerSheets].filter((s) => innerSheets.has(s)).length, 0);
+  assert.ok(sheets >= 2);
+  const sum = ribSummary(contours, sheetPlane, { nest: false });
+  assert.equal(sum.groups.length, 2);
+  assert.equal(sum.sheets, sum.groups.reduce((a, g) => a + g.sheets, 0));
 });

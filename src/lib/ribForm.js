@@ -10,7 +10,7 @@ const smooth = (v) => { const t = Math.min(1, Math.max(0, v)); return t * t * (3
 export const RIB_FORMS = [
   // Клетка, как перегородки в ящике для вина: две группы плоских деталей с пазами вполовину высоты,
   // детали входят друг в друга. Размеры считаются от ячеек: сколько ячеек и какого размера.
-  { id: "crate", family: "crate", label: "Клетка (шип-паз)", fields: [["nx", "Ячеек вдоль", 4, { min: 1, max: 20, integer: true }], ["nz", "Ячеек поперёк", 3, { min: 1, max: 20, integer: true }], ["cx", "Размер ячейки вдоль", 100], ["cz", "Размер ячейки поперёк", 100], ["H", "Высота", 300]] },
+  { id: "crate", family: "crate", label: "Клетка (шип-паз)", fields: [["nx", "Ячеек вдоль", 4, { min: 1, max: 20, integer: true }], ["nz", "Ячеек поперёк", 3, { min: 1, max: 20, integer: true }], ["L", "Общая длина", 800], ["W", "Общая ширина", 600], ["H", "Высота", 300]] },
   { id: "bench", label: "Скамья-волна", fields: [["W", "Длина набора", 1800], ["L", "Глубина ребра", 700], ["h0", "Высота сиденья", 420], ["B", "Высота спинки", 480]] },
   { id: "wave", label: "Волна", fields: [["W", "Длина набора", 1800], ["L", "Глубина ребра", 500], ["h0", "Мин. высота", 120], ["A", "Размах волны", 300], ["k", "Число волн", 2, { min: 0.5, max: 12 }]] },
   { id: "sphere", label: "Люстра-шар", fields: [["W", "Диаметр (длина набора)", 600], ["L", "Диаметр ребра", 600], ["H", "Высота", 600], ["p", "Форма (2 — шар, 1 — ромб, 4 — куб)", 2, { min: 0.5, max: 8 }]] },
@@ -36,7 +36,7 @@ export const MATERIAL_THICKNESS = [3, 6, 12, 18];
 
 function RING_SHAPE_FIELDS() { return [["e", "Овальность (1 — круг)", 1, { min: 0.2, max: 1 }], ["tw", "Закрутка, ° (всего)", 0, { min: -720, max: 720, allowNegative: true }]]; }
 export const RING_COMMON_FIELDS = [["t", "Толщина кольца", 6], ["gap", "Зазор между кольцами", 14], ["band", "Ширина кольца", 40], ["holes", "Отверстий под стяжки (шт)", 3, { min: 0, max: 12, integer: true }], ["holeD", "Диаметр отверстия", 6]];
-export const CRATE_COMMON_FIELDS = [["t", "Толщина панели", 18], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
+export const CRATE_COMMON_FIELDS = [["cx", "Размер ячейки вдоль", 100], ["cz", "Размер ячейки поперёк", 100], ["t", "Толщина перегородок", 18], ["tw", "Толщина внешних стенок", 18, { min: 0 }], ["outer", "Внешние стенки (1 — да, 0 — нет)", 1, { min: 0, max: 1, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
 export const ribFields = (spec) => [...spec.fields, ...(spec.family === "rings" ? RING_COMMON_FIELDS : spec.family === "crate" ? CRATE_COMMON_FIELDS : RIB_COMMON_FIELDS)];
 export const RIB_COMMON_FIELDS = [["t", "Толщина панели", 18], ["gap", "Зазор между панелями", 12], ["band", "Ширина полосы (0 — сплошное)", 0, { min: 0 }], ["nCross", "Поперечных панелей (0 — нет)", 0, { min: 0, max: 30, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
 
@@ -82,8 +82,12 @@ export const ribCount = (v) => Math.floor((v.W + v.gap) / (v.t + v.gap));
 export function validateRibs(form, v) {
   const spec = RIB_FORMS.find((f) => f.id === form);
   if (spec?.family === "crate") {
-    if (![v.cx, v.cz, v.H, v.t].every((n) => n > 0) || !(v.fit >= 0 && v.fit <= 5)) return tr("Введите положительное число");
+    if (![v.H, v.t].every((n) => n > 0) || !(v.fit >= 0 && v.fit <= 5)) return tr("Введите положительное число");
     if (![v.nx, v.nz].every((n) => Number.isInteger(n) && n >= 1 && n <= 20)) return tr("Целое число от {0} до {1}", 1, 20);
+    if (Number.isFinite(v.tw) && v.tw < 0) return tr("Введите положительное число");
+    if (v.outer === 0 && v.nx === 1 && v.nz === 1) return tr("Нужны внешние стенки или хотя бы две ячейки");
+    const c = crateCells(v);
+    if (!(c.cx > 0) || !(c.cz > 0)) return Number.isFinite(c.cx) && Number.isFinite(c.cz) ? tr("Общий размер слишком мал для такого числа ячеек и толщины") : tr("Введите положительное число");
     if (v.H < 4 * v.fit + 2) return tr("Высота слишком мала для пазов");
     return "";
   }
@@ -267,30 +271,68 @@ function addPanelNumbers(ribs) {
   }
 }
 
-// Габарит клетки: внешние стенки — крайние перегородки, поэтому в каждом ряду на одну перегородку больше, чем ячеек.
-export const crateDims = (v) => ({ L: v.nx * v.cx + (v.nx + 1) * v.t, W: v.nz * v.cz + (v.nz + 1) * v.t });
+// Клетка — как перегородки в ящике для вина. Внешний контур (4 стенки) считается отдельно от внутренних
+// перегородок: у стенок своя толщина (tw, пусто — как t) и свой раскрой — на листе они лежат отдельно.
+// Размер ячейки в свету c, число ячеек n: общий размер = 2·стенка + n·c + (n−1)·перегородка.
+export const CRATE_OUTER = "Внешний контур";
+export const CRATE_INNER = "Внутренние перегородки";
+// Толщина внешней стенки; 0 — стенок нет (outer = 0).
+export const crateWall = (v) => (v.outer === 0 ? 0 : v.tw > 0 ? v.tw : v.t);
+export const crateSpan = (n, c, v) => 2 * crateWall(v) + n * c + (n - 1) * v.t;
+export const crateCellOf = (total, n, v) => (total - 2 * crateWall(v) - (n - 1) * v.t) / n;
+// Размер ячейки в свету: задан cx/cz — берём его, иначе считаем из общей длины L / ширины W.
+export function crateCells(v) {
+  const cell = (c, total, n) => (c > 0 ? c : total > 0 && n > 0 ? crateCellOf(total, n, v) : NaN);
+  return { cx: cell(v.cx, v.L, v.nx), cz: cell(v.cz, v.W, v.nz) };
+}
+export const crateDims = (v) => {
+  const { cx, cz } = crateCells(v);
+  return { L: crateSpan(v.nx, cx, v), W: crateSpan(v.nz, cz, v) };
+};
 
-// Клетка: nz+1 продольных перегородок (вдоль x) и nx+1 поперечных (вдоль z). В каждом пересечении
-// у продольной паз сверху до половины высоты, у поперечной — снизу до половины: детали входят друг в друга.
-function buildCrate(v, opts = {}) {
+// Детали одной оси по порядку: стенка, перегородки, стенка (pos — начало, thick — толщина).
+function crateAxis(n, c, v) {
+  const tw = crateWall(v), t = v.t;
+  const parts = [];
+  if (tw > 0) parts.push({ pos: 0, thick: tw, wall: true });
+  for (let j = 1; j < n; j++) parts.push({ pos: tw + j * c + (j - 1) * t, thick: t, wall: false });
+  if (tw > 0) parts.push({ pos: tw + n * c + (n - 1) * t, thick: tw, wall: true });
+  return parts;
+}
+
+// Продольные детали (вдоль x, по оси z) и поперечные (вдоль z, по оси x). В каждом пересечении у продольной
+// паз сверху до половины высоты, у поперечной — снизу до половины: детали входят друг в друга. Ширина паза =
+// толщина пересекающей детали + допуск.
+function buildCrate(rawV, opts = {}) {
+  const { cx, cz } = crateCells(rawV);
+  const v = { ...rawV, cx, cz };
   const { L, W } = crateDims(v);
   const fit = Math.max(0, v.fit || 0);
   const mid = v.H / 2;
   const top = () => v.H, bottom = () => 0;
-  const slotsFor = (positions, span) => positions.map((p) => ({ s0: Math.max(0, p - fit / 2), s1: Math.min(span, p + v.t + fit / 2), y: mid }));
-  const aZ = Array.from({ length: v.nz + 1 }, (_, i) => i * (v.cz + v.t));
-  const bX = Array.from({ length: v.nx + 1 }, (_, j) => j * (v.cx + v.t));
+  const slotsFor = (others, span) => others.map((q) => ({ s0: Math.max(0, q.pos - fit / 2), s1: Math.min(span, q.pos + q.thick + fit / 2), y: mid }));
+  const xs = crateAxis(v.nx, cx, v), zs = crateAxis(v.nz, cz, v);
+  const walls = (list) => list.filter((q) => q.wall).length;
   const ribs = [];
-  aZ.forEach((z, i) => {
-    const outline = ribOutline(top, bottom, L, slotsFor(bX, L), "top");
-    if (outline) ribs.push({ kind: "A", title: "Перегородка вдоль", index: i + 1, z, outline: dropCollinear(outline), holes: [], height: v.H });
-  });
-  bX.forEach((x, j) => {
-    const outline = ribOutline(top, bottom, W, slotsFor(aZ, W), "bottom");
-    if (outline) ribs.push({ kind: "B", title: "Перегородка поперёк", index: j + 1, x, outline: dropCollinear(outline), holes: [], height: v.H });
-  });
+  const add = (kind, list, others, span, from, titleWall, titleInner) => {
+    const count = { wall: walls(list), inner: list.length - walls(list) };
+    const seen = { wall: 0, inner: 0 };
+    list.forEach((q, i) => {
+      const outline = ribOutline(top, bottom, span, slotsFor(others, span), from);
+      if (!outline) return;
+      const key = q.wall ? "wall" : "inner";
+      seen[key] += 1;
+      const title = q.wall ? titleWall : titleInner;
+      ribs.push({
+        kind, index: i + 1, [kind === "A" ? "z" : "x"]: q.pos, t: q.thick, title, group: q.wall ? CRATE_OUTER : CRATE_INNER,
+        name: `${tr(title)} ${seen[key]}/${count[key]}`, outline: dropCollinear(outline), holes: [], height: v.H,
+      });
+    });
+  };
+  add("A", zs, xs, L, "top", "Стенка внешняя вдоль", "Перегородка вдоль");
+  add("B", xs, zs, W, "bottom", "Стенка внешняя поперёк", "Перегородка поперёк");
   if (opts.numbers) addPanelNumbers(ribs);
-  return { ribs, total: v.nz + 1, totalCross: v.nx + 1 };
+  return { ribs, total: zs.length, totalCross: xs.length };
 }
 
 export function buildRibs(form, v, opts = {}) {
@@ -328,9 +370,10 @@ export function ribContour(rib) {
   const xs = rib.outline.map((p) => p.x), ys = rib.outline.map((p) => p.y);
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
   const sh = (p) => ({ x: r2(p.x - cx), y: r2(p.y - cy) });
-  return { outer: rib.outline.map(sh), holes: (rib.holes || []).map((h) => h.map(sh)), ellipse: rib.ellipse || null };
+  return { outer: rib.outline.map(sh), holes: (rib.holes || []).map((h) => h.map(sh)), ellipse: rib.ellipse || null, group: rib.group || null };
 }
 export const ribName = (rib, total, totalCross = 0) => {
+  if (rib.name) return rib.name;
   if (rib.kind === "R") return `${tr("Кольцо")} ${rib.index}/${total}`;
   if (rib.title) return `${tr(rib.title)} ${rib.index}/${rib.kind === "B" ? totalCross : total}`;
   return rib.kind === "B" ? `${tr("Поперечная")} ${rib.index}/${totalCross}` : `${tr("Панель")} ${rib.index}/${total}`;
@@ -364,16 +407,22 @@ export function packRibs(contours, plane = { width: 1222, height: 2444 }, gap = 
   }
   const root = (i) => { let r = i; while (parent[r] >= 0) r = parent[r]; return r; };
   const offsets = new Array(contours.length);
-  let sheet = 0, x = 0, y = 0, rowH = 0;
-  contours.forEach((c, i) => {
-    if (parent[i] >= 0) return;
-    const box = bbox(c);
-    if (x > 0 && x + box.w > W) { x = 0; y += rowH + gap; rowH = 0; }
-    if (y > 0 && y + box.h > H) { sheet += 1; x = 0; y = 0; rowH = 0; }
-    offsets[i] = { offsetX: Math.round(sheet * (W + 200) - W / 2 + x + box.w / 2), offsetY: Math.round(H / 2 - y - box.h / 2) };
-    x += box.w + gap;
-    rowH = Math.max(rowH, box.h);
-  });
+  let sheet = 0, x = 0, y = 0, rowH = 0, placed = false;
+  // Группы (внешний контур / внутренние перегородки) — отдельный раскрой: каждая с нового листа.
+  const groupOrder = [...new Set(contours.map((c) => c.group ?? ""))];
+  for (const g of groupOrder) {
+    if (placed) { sheet += 1; x = 0; y = 0; rowH = 0; placed = false; }
+    contours.forEach((c, i) => {
+      if ((c.group ?? "") !== g || parent[i] >= 0) return;
+      const box = bbox(c);
+      if (x > 0 && x + box.w > W) { x = 0; y += rowH + gap; rowH = 0; }
+      if (y > 0 && y + box.h > H) { sheet += 1; x = 0; y = 0; rowH = 0; }
+      offsets[i] = { offsetX: Math.round(sheet * (W + 200) - W / 2 + x + box.w / 2), offsetY: Math.round(H / 2 - y - box.h / 2) };
+      x += box.w + gap;
+      rowH = Math.max(rowH, box.h);
+      placed = true;
+    });
+  }
   contours.forEach((_, i) => { if (parent[i] >= 0) offsets[i] = offsets[root(i)]; });
   return { offsets, sheets: sheet + 1, nested: parent.filter((p) => p >= 0).length };
 }
@@ -385,12 +434,18 @@ export function ribSummary(contours, plane, opts = {}) {
     for (let i = 0; i < o.length; i++) { const p = o[i], q = o[(i + 1) % o.length]; a += p.x * q.y - q.x * p.y; }
     return Math.abs(a) / 2;
   };
-  const area = contours.reduce((sum, c) => sum + ringArea(c.outer) - (c.holes || []).reduce((h, r) => h + ringArea(r), 0), 0);
+  const areaOf = (list) => list.reduce((sum, c) => sum + ringArea(c.outer) - (c.holes || []).reduce((h, r) => h + ringArea(r), 0), 0);
   const packed = packRibs(contours, plane, 10, opts);
   const tooBig = contours.filter((c) => {
     const xs = c.outer.map((p) => p.x), ys = c.outer.map((p) => p.y);
     const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
     return w > plane.width || h > plane.height;
   }).length;
-  return { count: contours.length, areaM2: Math.round(area / 1e4) / 100, sheets: packed.sheets, nested: packed.nested, tooBig };
+  // Раскрой по группам (внешний контур отдельно): у каждой свои детали, площадь и листы.
+  const names = [...new Set(contours.map((c) => c.group).filter(Boolean))];
+  const groups = names.length > 1 ? names.map((g) => {
+    const sub = contours.filter((c) => c.group === g);
+    return { group: g, count: sub.length, areaM2: Math.round(areaOf(sub) / 1e4) / 100, sheets: packRibs(sub, plane, 10, opts).sheets };
+  }) : [];
+  return { count: contours.length, areaM2: Math.round(areaOf(contours) / 1e4) / 100, sheets: packed.sheets, nested: packed.nested, tooBig, groups };
 }

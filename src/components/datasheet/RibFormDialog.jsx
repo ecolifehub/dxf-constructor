@@ -5,8 +5,48 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
 import { evalNumber } from "@/lib/calc";
-import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary, crateDims } from "@/lib/ribForm";
+import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary, crateDims, crateSpan, crateCellOf } from "@/lib/ribForm";
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
+import { useAccountState } from "@/hooks/use-account-state";
+
+// Чипы толщины материала: 3/6/12/18 + свои (кнопка «+»), свои запоминаются в учётной записи и удаляются крестиком.
+function ThicknessChips({ value, onPick, custom, onCustom, disabled = false }) {
+  const [adding, setAdding] = useState(false);
+  const [text, setText] = useState("");
+  const list = [...new Set([...MATERIAL_THICKNESS, ...custom])].sort((a, b) => a - b);
+  const add = () => {
+    const n = evalNumber(text);
+    if (!Number.isFinite(n) || n < 0.5 || n > 100) return;
+    const r = Math.round(n * 100) / 100;
+    if (!list.includes(r)) onCustom([...custom, r]);
+    onPick(r);
+    setAdding(false);
+    setText("");
+  };
+  return (
+    <span className={`flex flex-wrap items-center justify-end gap-1 ${disabled ? "pointer-events-none opacity-40" : ""}`}>
+      {list.map((m) => {
+        const mine = custom.includes(m) && !MATERIAL_THICKNESS.includes(m);
+        return (
+          <span key={m} className={`inline-flex items-center rounded border text-xs ${value === m ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 hover:border-zinc-300"}`}>
+            <button type="button" onClick={() => onPick(m)} className="px-2 py-0.5">{m}</button>
+            {mine && <button type="button" title={tr("Убрать эту толщину")} onClick={() => onCustom(custom.filter((c) => c !== m))} className="pr-1.5 text-[10px] opacity-60 hover:opacity-100">×</button>}
+          </span>
+        );
+      })}
+      {adding ? (
+        <span className="inline-flex items-center gap-1">
+          <input autoFocus value={text} inputMode="decimal" placeholder="мм" onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } if (e.key === "Escape") { e.stopPropagation(); setAdding(false); } }}
+            className="w-14 rounded border border-zinc-300 px-1.5 py-0.5 text-right font-mono text-xs focus:border-blue-600 focus:outline-none" />
+          <button type="button" onClick={add} className="rounded border border-zinc-300 px-1.5 py-0.5 text-xs hover:border-zinc-400">✓</button>
+        </span>
+      ) : (
+        <button type="button" title={tr("Добавить свою толщину")} onClick={() => setAdding(true)} className="rounded border border-dashed border-zinc-300 px-2 py-0.5 text-xs text-zinc-500 hover:border-zinc-400">+</button>
+      )}
+    </span>
+  );
+}
 
 // 3D-сборка: рёбра по очереди вдоль оси Z, тянется мышью (поворот), колесо — масштаб.
 // Esc выходит из полного экрана и не должен заодно закрывать окно.
@@ -153,6 +193,10 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const [form, setForm] = useState("drop");
   const [vals, setVals] = useState({});
   const [more, setMore] = useState(false);
+  // Свои толщины материала — общие для всех форм и строк, хранятся в учётной записи.
+  const [customT, setCustomT] = useAccountState("dxf.customThickness", [], (v) => Array.isArray(v) && v.every((n) => typeof n === "number" && n > 0));
+  // Клетка: что задано рукой по каждой оси — общий размер или размер ячейки (второе считается).
+  const [crateSrc, setCrateSrc] = useState({ x: "total", z: "total" });
   // Оптимизация раскладки: вложение малых деталей в большие и номера на деталях.
   const [nest, setNest] = useState(true);
   const [numbers, setNumbers] = useState(true);
@@ -160,14 +204,18 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   useEffect(() => {
     if (!open || !initial) return;
     setForm(initial.form);
+    const p = initial.params || {};
+    setCrateSrc({ x: p.cx > 0 && !(p.L > 0) ? "cell" : "total", z: p.cz > 0 && !(p.W > 0) ? "cell" : "total" });
     setVals(Object.fromEntries(Object.entries(initial.params || {}).map(([k, v]) => [`${initial.form}.${k}`, String(v)])));
   }, [open, initial]);
   const spec = RIB_FORMS.find((f) => f.id === form);
   const all = ribFields(spec);
   const main = spec.fields;
-  const extra = all.filter(([k]) => !main.some(([m]) => m === k));
+  // У клетки толщина решётки и внешнего контура выбираются отдельно (могут быть разные материалы) — они на виду.
+  const extra = all.filter(([k]) => !main.some(([m]) => m === k) && !(spec.family === "crate" && (k === "tw" || k === "outer")));
   const get = (k, def) => vals[`${form}.${k}`] ?? String(spec.defaults?.[k] ?? def);
   const set = (k, value) => setVals((v) => ({ ...v, [`${form}.${k}`]: value }));
+  const isCrate = spec.family === "crate";
   const parsed = useMemo(() => {
     const v = {};
     for (const [k, , def, o] of all) {
@@ -175,17 +223,23 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
       v[k] = Number.isFinite(n) ? n : NaN;
       if (o?.integer && !Number.isInteger(v[k])) v[k] = NaN;
     }
+    if (isCrate) {
+      // Общий размер = n·ячейка + (n+1)·толщина: что не задано рукой, то считается.
+      for (const [n, total, cell, src] of [["nx", "L", "cx", crateSrc.x], ["nz", "W", "cz", crateSrc.z]]) {
+        if (src === "total") v[cell] = crateCellOf(v[total], v[n], v);
+        else v[total] = crateSpan(v[n], v[cell], v);
+      }
+    }
     return v;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vals, form]);
+  }, [vals, form, crateSrc]);
   const error = validateRibs(form, parsed);
-  const isCrate = spec.family === "crate";
   // Габарит для превью и названия: у клетки считается от ячеек, у остальных берётся из полей.
   const dims = isCrate && !error ? crateDims(parsed) : { W: parsed.W ?? parsed.D, L: parsed.L ?? parsed.D };
   const built = useMemo(() => {
     if (error) return null;
     const b = buildRibs(form, parsed, { numbers });
-    return { ...b, ribs: b.ribs.map((r) => ({ ...r, t: parsed.t })) };
+    return { ...b, ribs: b.ribs.map((r) => ({ ...r, t: r.t ?? parsed.t })) };
   }, [error, form, parsed, numbers]);
   const summary = useMemo(() => {
     if (!built) return null;
@@ -201,13 +255,22 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     onCreate(built.ribs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t })), name, { nest });
     onOpenChange(false);
   };
-  const unit = (k) => (["k", "p", "e", "nCross", "holes", "nx", "nz"].includes(k) ? "" : k === "tw" ? "°" : tr("мм"));
+  const unit = (k) => (["k", "p", "e", "nCross", "holes", "nx", "nz", "outer"].includes(k) ? "" : k === "tw" ? "°" : tr("мм"));
+  // У клетки одно из пары «общий размер / ячейка» по оси считается: показываем результат, ввод в поле делает его заданным.
+  const CRATE_AXIS = { L: ["x", "total"], cx: ["x", "cell"], W: ["z", "total"], cz: ["z", "cell"] };
+  const derivedKey = (k) => isCrate && CRATE_AXIS[k] && crateSrc[CRATE_AXIS[k][0]] !== CRATE_AXIS[k][1];
+  const fmt = (x) => (Number.isFinite(x) ? String(Math.round(x * 100) / 100) : "");
   const Field = ({ f }) => (
     <label className="flex items-center justify-between gap-3 text-xs text-zinc-600">
       {tr(f[1])}
       <span className="flex items-center gap-1">
-        <input value={get(f[0], f[2])} inputMode="decimal" onChange={(e) => set(f[0], e.target.value)}
-          className="w-20 rounded-md border border-zinc-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600" />
+        <input value={derivedKey(f[0]) ? fmt(parsed[f[0]]) : get(f[0], f[2])} inputMode="decimal"
+          title={derivedKey(f[0]) ? tr("Считается из остальных размеров; введите своё значение, чтобы задать вручную") : undefined}
+          onChange={(e) => {
+            set(f[0], e.target.value);
+            if (isCrate && CRATE_AXIS[f[0]]) setCrateSrc((s) => ({ ...s, [CRATE_AXIS[f[0]][0]]: CRATE_AXIS[f[0]][1] }));
+          }}
+          className={`w-20 rounded-md border border-zinc-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600 ${derivedKey(f[0]) ? "bg-zinc-50 text-zinc-500" : ""}`} />
         <span className="w-5 text-zinc-400">{unit(f[0])}</span>
       </span>
     </label>
@@ -235,16 +298,33 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
             </div>
             {thickness && (
               <div className="flex items-center justify-between gap-2 text-xs text-zinc-600">
-                {tr("Материал, мм")}
-                <span className="flex gap-1">
-                  {MATERIAL_THICKNESS.map((m) => (
-                    <button key={m} type="button" onClick={() => set("t", String(m))} className={`rounded border px-2 py-0.5 ${parsed.t === m ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 hover:border-zinc-300"}`}>{m}</button>
-                  ))}
-                </span>
+                {isCrate ? tr("Решётка, мм") : tr("Материал, мм")}
+                <ThicknessChips value={parsed.t} onPick={(m) => set("t", String(m))} custom={customT} onCustom={setCustomT} />
+              </div>
+            )}
+            {isCrate && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2 text-xs text-zinc-600">
+                  <label className="flex items-center gap-1.5">
+                    <input type="checkbox" checked={get("outer", 1) !== "0"} onChange={(e) => set("outer", e.target.checked ? "1" : "0")} />
+                    {tr("Внешний контур, мм")}
+                  </label>
+                  <ThicknessChips value={parsed.tw} onPick={(m) => set("tw", String(m))} custom={customT} onCustom={setCustomT} disabled={get("outer", 1) === "0"} />
+                </div>
+                <p className="text-[11px] text-zinc-400">{tr("Толщина решётки и внешнего контура выбирается отдельно: они могут быть из разных материалов и раскраиваются на разных листах.")}</p>
               </div>
             )}
             <button type="button" onClick={() => setMore(!more)} className="text-xs text-blue-700 hover:underline">{more ? tr("Скрыть дополнительные") : tr("Дополнительно")}</button>
-            {more && <div className="space-y-1.5">{extra.map((f) => <Field key={f[0]} f={f} />)}</div>}
+            {more && (
+              <div className="space-y-1.5">
+                {extra.map((f) => (f[0] === "outer" ? (
+                  <label key="outer" className="flex items-center justify-between gap-3 text-xs text-zinc-600">
+                    {tr("Внешние стенки")}
+                    <input type="checkbox" checked={get("outer", 1) !== "0"} onChange={(e) => set("outer", e.target.checked ? "1" : "0")} />
+                  </label>
+                ) : <Field key={f[0]} f={f} />))}
+              </div>
+            )}
           </div>
           <div className="min-w-0 space-y-2">
             {built ? <RibPreview ribs={built.ribs} W={dims.W} L={dims.L} /> : <div className="flex h-[300px] items-center justify-center rounded-md border border-dashed border-zinc-300 px-4 text-center text-xs text-destructive">{error}</div>}
@@ -257,10 +337,13 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
             {summary && (
               <div className="space-y-1 rounded-md bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-600">
                 <div>{tr("Деталей: {0} · материал {1} м² · листов: {2}", summary.count, summary.areaM2, summary.sheets)}</div>
+                {summary.groups?.length > 1 && summary.groups.map((g) => (
+                  <div key={g.group} className="text-zinc-500">{tr(g.group)} · {built.ribs.find((r) => r.group === g.group)?.t} {tr("мм")}: {tr("Деталей: {0} · материал {1} м² · листов: {2}", g.count, g.areaM2, g.sheets)}</div>
+                ))}
                 {summary.nested > 0 && <div className="text-emerald-700">{tr("Вложено деталей: {0} — листов {1} вместо {2}", summary.nested, summary.sheets, summary.sheetsFlat)}</div>}
                 {summary.tooBig > 0 && <div className="text-amber-700">{tr("Деталей больше листа: {0}. После создания они выделены — разделите их инструментом «Деление» (шип-паз рядом): он применится ко всем сразу.", summary.tooBig)}</div>}
                 {isRings && nest && summary.nested > 0 && <div className="text-zinc-500">{tr("Вложенные кольца не делятся: чтобы разделить детали, снимите «Вкладывать».")}</div>}
-                {isCrate && <div className="text-zinc-500">{tr("Габарит клетки: {0}×{1}×{2} мм. Детали вставляются друг в друга пазами: у продольных паз сверху, у поперечных снизу.", dims.L, dims.W, parsed.H)}</div>}
+                {isCrate && <div className="text-zinc-500">{tr("Габарит клетки: {0}×{1}×{2} мм, ячейка {3}×{4} мм в свету. Детали вставляются друг в друга пазами: у продольных паз сверху, у поперечных снизу.", dims.L, dims.W, parsed.H, fmt(parsed.cx), fmt(parsed.cz))}</div>}
                 <div className="text-zinc-400">{tr("Нумерация: 1 — самая нижняя деталь, дальше вверх.")}</div>
               </div>
             )}
