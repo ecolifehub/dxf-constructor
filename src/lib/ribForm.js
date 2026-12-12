@@ -12,6 +12,8 @@ export const RIB_FORMS = [
   // Клетка, как перегородки в ящике для вина: две группы плоских деталей с пазами вполовину высоты,
   // детали входят друг в друга. Размеры считаются от ячеек: сколько ячеек и какого размера.
   { id: "crate", family: "crate", label: "Клетка (шип-паз)", fields: [["nx", "Ячеек вдоль", 4, { min: 1, max: 20, integer: true }], ["nz", "Ячеек поперёк", 3, { min: 1, max: 20, integer: true }], ["L", "Общая длина", 800], ["W", "Общая ширина", 600], ["H", "Высота", 300]] },
+  // Шип-паз в перпендикулярных плоскостях: плита («мама», сквозные пазы) и рёбра («папа», шипы входят в пазы).
+  { id: "tenon", family: "tenon", label: "Шип-паз: плита и рёбра", fields: [["n", "Рёбер (папа)", 3, { min: 1, max: 30, integer: true }], ["L", "Длина плиты (мама)", 600], ["W", "Ширина плиты", 300], ["H", "Высота рёбер над плитой", 200], ["k", "Шипов на ребре", 3, { min: 1, max: 8, integer: true }], ["wt", "Ширина шипа", 40]] },
   { id: "bench", label: "Скамья-волна", fields: [["W", "Длина набора", 1800], ["L", "Глубина ребра", 700], ["h0", "Высота сиденья", 420], ["B", "Высота спинки", 480]] },
   { id: "wave", label: "Волна", fields: [["W", "Длина набора", 1800], ["L", "Глубина ребра", 500], ["h0", "Мин. высота", 120], ["A", "Размах волны", 300], ["k", "Число волн", 2, { min: 0.5, max: 12 }]] },
   { id: "sphere", label: "Люстра-шар", fields: [["W", "Диаметр (длина набора)", 600], ["L", "Диаметр ребра", 600], ["H", "Высота", 600], ["p", "Форма (2 — шар, 1 — ромб, 4 — куб)", 2, { min: 0.5, max: 8 }]] },
@@ -26,6 +28,7 @@ export const RIB_FORMS = [
 // Группы для выбора в окне и значения по умолчанию, при которых форма работает сразу.
 const FORM_META = {
   crate: { group: "Базовые конструкции", defaults: { t: 9, tw: 9 } },
+  tenon: { group: "Базовые конструкции", defaults: { t: 9, tb: 9 } },
   rings: { group: "Светильники" }, drop: { group: "Светильники" }, bowl: { group: "Светильники" }, barrel: { group: "Светильники" },
   sphere: { group: "Светильники", defaults: { nCross: 5, gap: 40, t: 6 } },
   ceiling: { group: "Потолки", defaults: { t: 12 } },
@@ -38,7 +41,8 @@ export const MATERIAL_THICKNESS = [3, 4, 5, 6, 8, 9, 10, 12, 15, 16, 18, 20, 21,
 function RING_SHAPE_FIELDS() { return [["e", "Овальность (1 — круг)", 1, { min: 0.2, max: 1 }], ["tw", "Закрутка, ° (всего)", 0, { min: -720, max: 720, allowNegative: true }]]; }
 export const RING_COMMON_FIELDS = [["t", "Толщина кольца", 6], ["gap", "Зазор между кольцами", 14], ["band", "Ширина кольца", 40], ["holes", "Отверстий под стяжки (шт)", 3, { min: 0, max: 12, integer: true }], ["holeD", "Диаметр отверстия", 6]];
 export const CRATE_COMMON_FIELDS = [["cx", "Размер ячейки вдоль", 100], ["cz", "Размер ячейки поперёк", 100], ["t", "Толщина перегородок", 9], ["tw", "Толщина внешних стенок", 9, { min: 0 }], ["outer", "Внешние стенки (1 — да, 0 — нет)", 1, { min: 0, max: 1, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
-export const ribFields = (spec) => [...spec.fields, ...(spec.family === "rings" ? RING_COMMON_FIELDS : spec.family === "crate" ? CRATE_COMMON_FIELDS : RIB_COMMON_FIELDS)];
+export const TENON_COMMON_FIELDS = [["t", "Толщина рёбер (папа)", 9], ["tb", "Толщина плиты (мама)", 9], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
+export const ribFields = (spec) => [...spec.fields, ...(spec.family === "rings" ? RING_COMMON_FIELDS : spec.family === "crate" ? CRATE_COMMON_FIELDS : spec.family === "tenon" ? TENON_COMMON_FIELDS : RIB_COMMON_FIELDS)];
 export const RIB_COMMON_FIELDS = [["t", "Толщина панели", 18], ["gap", "Зазор между панелями", 12], ["band", "Ширина полосы (0 — сплошное)", 0, { min: 0 }], ["nCross", "Поперечных панелей (0 — нет)", 0, { min: 0, max: 30, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
 
 // Поверхность: top(x, u) и bottom(x, u). Без своей нижней кривой — сплошное ребро
@@ -82,6 +86,14 @@ export const ribCount = (v) => Math.floor((v.W + v.gap) / (v.t + v.gap));
 
 export function validateRibs(form, v) {
   const spec = RIB_FORMS.find((f) => f.id === form);
+  if (spec?.family === "tenon") {
+    if (![v.L, v.W, v.H, v.wt, v.t, v.tb].every((x) => x > 0) || !(v.fit >= 0 && v.fit <= 5)) return tr("Введите положительное число");
+    if (!Number.isInteger(v.n) || v.n < 1 || v.n > 30) return tr("Целое число от {0} до {1}", 1, 30);
+    if (!Number.isInteger(v.k) || v.k < 1 || v.k > 8) return tr("Целое число от {0} до {1}", 1, 8);
+    if ((v.L - v.n * v.t) / (v.n + 1) < 2) return tr("Рёбра не помещаются на плите: уменьшите число или толщину");
+    if ((v.W - v.k * v.wt) / (v.k + 1) < 2) return tr("Шипы не помещаются на ребре: уменьшите число или ширину шипа");
+    return "";
+  }
   if (spec?.family === "crate") {
     if (![v.H, v.t].every((n) => n > 0) || !(v.fit >= 0 && v.fit <= 5)) return tr("Введите положительное число");
     if (![v.nx, v.nz].every((n) => Number.isInteger(n) && n >= 1 && n <= 20)) return tr("Целое число от {0} до {1}", 1, 20);
@@ -268,7 +280,7 @@ function addPanelNumbers(ribs) {
     const xs = rib.outline.map((p) => p.x), ys = rib.outline.map((p) => p.y);
     const hh = Math.min(10, Math.max(5, (Math.max(...ys) - Math.min(...ys)) * 0.12));
     const anchor = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
-    rib.holes = numberHoles(rib.outline, rib.holes, (rib.kind === "B" ? "b" : "") + rib.index, hh, anchor);
+    rib.holes = [...rib.holes, ...numberHoles(rib.outline, rib.holes, (rib.kind === "B" ? "b" : "") + rib.index, hh, anchor)];
   }
 }
 
@@ -336,8 +348,42 @@ function buildCrate(rawV, opts = {}) {
   return { ribs, total: zs.length, totalCross: xs.length };
 }
 
+// ---------- Шип-паз: плита («мама») и рёбра («папа») ----------
+export const TENON_PLATE = "Плита (мама)";
+export const TENON_RIBS = "Рёбра (папа)";
+// Плита L×W со сквозными пазами и n одинаковых рёбер W×H с k шипами на нижней кромке; шип длиной в толщину плиты
+// проходит сквозь паз заподлицо. Рёбра стоят поперёк плиты (по оси x равномерно), шипы — по её ширине.
+// Паз шире шипа на допуск fit. У плиты и рёбер своя толщина (tb, t) — могут быть из разных материалов, раскрой раздельный.
+export const tenonLayout = (v) => {
+  const g = (v.L - v.n * v.t) / (v.n + 1);
+  const m = (v.W - v.k * v.wt) / (v.k + 1);
+  return {
+    xs: Array.from({ length: v.n }, (_, i) => g * (i + 1) + v.t * i),   // начало ребра по длине плиты
+    us: Array.from({ length: v.k }, (_, j) => m * (j + 1) + v.wt * j),  // начало шипа вдоль ребра
+  };
+};
+function buildTenon(v, opts = {}) {
+  const fit = Math.max(0, v.fit || 0);
+  const { xs, us } = tenonLayout(v);
+  // Ребро (папа): прямоугольник W×H, шипы вниз на толщину плиты.
+  const rib = [{ x: 0, y: 0 }];
+  for (const u of us) rib.push({ x: r2(u), y: 0 }, { x: r2(u), y: -v.tb }, { x: r2(u + v.wt), y: -v.tb }, { x: r2(u + v.wt), y: 0 });
+  rib.push({ x: v.W, y: 0 }, { x: v.W, y: v.H }, { x: 0, y: v.H });
+  // Плита (мама): прямоугольник L×W, паз под каждый шип каждого ребра (ось y плиты — зеркало оси вдоль ребра).
+  const holes = [];
+  for (const x0 of xs) for (const u of us) {
+    const xa = r2(x0 - fit / 2), xb = r2(x0 + v.t + fit / 2), ya = r2(v.W - u - v.wt - fit / 2), yb = r2(v.W - u + fit / 2);
+    holes.push([{ x: xa, y: ya }, { x: xb, y: ya }, { x: xb, y: yb }, { x: xa, y: yb }]);
+  }
+  const ribs = [{ kind: "P", index: 1, t: v.tb, title: TENON_PLATE, group: TENON_PLATE, name: tr(TENON_PLATE), outline: [{ x: 0, y: 0 }, { x: v.L, y: 0 }, { x: v.L, y: v.W }, { x: 0, y: v.W }], holes, height: v.tb }];
+  xs.forEach((x, i) => ribs.push({ kind: "B", index: i + 1, x: r2(x), y0: v.tb, t: v.t, title: TENON_RIBS, group: TENON_RIBS, name: `${tr("Ребро (папа)")} ${i + 1}/${v.n}`, outline: rib.map((p) => ({ ...p })), holes: [], height: v.tb + v.H }));
+  if (opts.numbers) addPanelNumbers(ribs);
+  return { ribs, total: 1, totalCross: v.n };
+}
+
 export function buildRibs(form, v, opts = {}) {
   if (RIB_FORMS.find((f) => f.id === form)?.family === "crate") return buildCrate(v, opts);
+  if (RIB_FORMS.find((f) => f.id === form)?.family === "tenon") return buildTenon(v, opts);
   if (RIB_FORMS.find((f) => f.id === form)?.family === "rings") return buildRingStack(form, v, opts);
   const { top, bottom } = SURFACES[form](v);
   const n = ribCount(v);

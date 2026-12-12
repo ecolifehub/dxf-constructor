@@ -731,3 +731,12 @@ test('rib_form: kafes (crate) parametrləri yoxlanır', () => {
   assert.equal(validateActions([{ type: 'rib_form', form: 'crate', params: { nx: 0 } }]).rejected, 1);
   assert.equal(validateActions([{ type: 'rib_form', form: 'crate', params: { nx: 25 } }]).rejected, 1);
 });
+
+test('rib_form: tenon (gic-yuva) parametrləri yoxlanır', () => {
+  const ok = validateActions([{ type: 'rib_form', form: 'tenon', params: { n: 4, L: 800, W: 300, H: 200, k: 3, wt: 40, t: 9, tb: 12, fit: 0.3 } }]);
+  assert.equal(ok.rejected, 0);
+  assert.deepEqual(ok.actions[0].params, { n: 4, L: 800, W: 300, H: 200, k: 3, wt: 40, t: 9, tb: 12, fit: 0.3 });
+  assert.equal(validateActions([{ type: 'rib_form', form: 'tenon', params: { n: 2.5 } }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'rib_form', form: 'tenon', params: { k: 9 } }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'rib_form', form: 'tenon', params: { n: 0 } }]).rejected, 1);
+});

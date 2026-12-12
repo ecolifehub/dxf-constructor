@@ -422,3 +422,71 @@ test('синхронизация без меток: число удалённы�
   assert.equal(sync.edited, 0);
   assert.equal(applyRibOverrides(ribs, sync.overrides).ribs.length, ribs.length - 2);
 });
+
+const tenon = { n: 3, L: 600, W: 300, H: 200, k: 3, wt: 40, t: 9, tb: 12, fit: 0.3 };
+
+test('шип-паз: плита-мама со сквозными пазами и рёбра-папы с шипами', () => {
+  assert.equal(validateRibs('tenon', tenon), '');
+  const { ribs } = buildRibs('tenon', tenon);
+  const plate = ribs.filter((r) => r.kind === 'P'), caps = ribs.filter((r) => r.kind === 'B');
+  assert.equal(plate.length, 1);
+  assert.equal(caps.length, 3);
+  assert.equal(plate[0].holes.length, 3 * 3);                      // пазов: рёбер × шипов
+  assert.equal(plate[0].t, 12);
+  assert.ok(caps.every((r) => r.t === 9));
+  // ребро: основание W×H, шипы вниз на толщину плиты
+  const b = ribBounds(caps[0]);
+  assert.equal(b.minY, -12);
+  assert.equal(b.maxY, 200);
+  assert.equal(b.maxX - b.minX, 300);
+  assert.equal(caps[0].outline.length, 1 + 3 * 4 + 3);            // 4 точки на шип + угол + 2 верхних + правый нижний
+});
+
+test('шип-паз: шип входит в паз с допуском со всех сторон (позиции совпадают)', () => {
+  const { ribs } = buildRibs('tenon', tenon);
+  const plate = ribs.find((r) => r.kind === 'P'), caps = ribs.filter((r) => r.kind === 'B');
+  const fit = tenon.fit;
+  caps.forEach((cap) => {
+    // ширина шипа по контуру ребра (отрезки на глубине -tb)
+    const bottoms = cap.outline.filter((p) => p.y === -12).map((p) => p.x).sort((a, b) => a - b);
+    for (let j = 0; j < 3; j++) {
+      const u0 = bottoms[2 * j], u1 = bottoms[2 * j + 1];
+      assert.equal(Math.round((u1 - u0) * 100) / 100, 40);
+      // паз с тем же номером: по x вокруг ребра, по y — зеркало (y = W − u)
+      const slot = plate.holes.find((h) => Math.abs(h[0].x - (cap.x - fit / 2)) < 0.011 && Math.abs(h[0].y - (300 - u1 - fit / 2)) < 0.011);
+      assert.ok(slot, `паз для шипа ${j} ребра ${cap.index}`);
+      const sw = slot[1].x - slot[0].x, sh = slot[2].y - slot[0].y;
+      assert.ok(Math.abs(sw - (9 + fit)) < 0.011 && Math.abs(sh - (40 + fit)) < 0.011);
+    }
+  });
+});
+
+test('шип-паз: плита и рёбра — разные группы, раскрой на разных листах', () => {
+  const { ribs } = buildRibs('tenon', tenon);
+  const contours = ribs.map(ribContour);
+  const sum = ribSummary(contours, sheetPlane, { nest: false });
+  assert.equal(sum.groups.length, 2);
+  assert.deepEqual(sum.groups.map((g) => g.group).sort(), ['Плита (мама)', 'Рёбра (папа)']);
+  assert.equal(sum.sheets, sum.groups.reduce((a, g) => a + g.sheets, 0));
+  // отверстия плиты переходят в контур листа
+  assert.equal(contours[0].holes.length, 9);
+});
+
+test('шип-паз: номера на деталях и проверка параметров', () => {
+  const { ribs } = buildRibs('tenon', tenon, { numbers: true });
+  assert.ok(ribs.find((r) => r.kind === 'P').holes.length > 9);        // 9 пазов сохранились + цифры
+  // цифры не задевают пазы: каждый паз остаётся прямоугольником из 4 точек
+  assert.equal(ribs.find((r) => r.kind === 'P').holes.filter((h) => h.length === 4).length, ribs.find((r) => r.kind === 'P').holes.length);
+  assert.ok(validateRibs('tenon', { ...tenon, n: 0 }));
+  assert.ok(validateRibs('tenon', { ...tenon, k: 2.5 }));
+  assert.ok(validateRibs('tenon', { ...tenon, wt: 120 }));             // шипы не помещаются на ребре
+  assert.ok(validateRibs('tenon', { ...tenon, n: 30, t: 30 }));        // рёбра не помещаются на плите
+  assert.ok(validateRibs('tenon', { ...tenon, tb: 0 }));
+});
+
+test('шип-паз: синхронизация с листом — удалённое ребро убирается', () => {
+  const { ribs } = buildRibs('tenon', tenon);
+  const regions = ribs.map((r, i) => asRegion(r.outline, 1000 + i * 700, 0, 0, i + 1, ribKey(r))).filter((_, i) => i !== 2);
+  const sync = syncRibsWithSheet(ribs, regions);
+  assert.equal(sync.deleted, 1);
+});

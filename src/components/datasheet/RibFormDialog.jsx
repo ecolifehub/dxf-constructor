@@ -312,10 +312,17 @@ function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = fa
         st.group.add(holder);
         continue;
       }
+      if (rib.kind === "P") {
+        // Плита: контур в плоскости XZ (ось y контура — к −z), толщина вверх от пола.
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.set(-L / 2, 0, W / 2);
+        st.group.add(mesh);
+        continue;
+      }
       if (rib.kind === "B") {
-        // Поперечное ребро: контур в плоскости (u, y), толщина вдоль x.
+        // Поперечное ребро: контур в плоскости (u, y), толщина вдоль x; y0 — высота нулевой линии контура (шипы под ней).
         mesh.rotation.y = -Math.PI / 2;
-        mesh.position.set(rib.x + rib.t - L / 2, 0, -W / 2);
+        mesh.position.set(rib.x + rib.t - L / 2, rib.y0 || 0, -W / 2);
       } else mesh.position.set(-L / 2, 0, rib.z - W / 2);
       st.group.add(mesh);
     }
@@ -398,10 +405,11 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const all = ribFields(spec);
   const main = spec.fields;
   // У клетки толщина решётки и внешнего контура выбираются отдельно (могут быть разные материалы) — они на виду.
-  const extra = all.filter(([k]) => !main.some(([m]) => m === k) && !(spec.family === "crate" && (k === "tw" || k === "outer")));
+  const extra = all.filter(([k]) => !main.some(([m]) => m === k) && !(spec.family === "crate" && (k === "tw" || k === "outer")) && !(spec.family === "tenon" && k === "tb"));
   const get = (k, def) => vals[`${form}.${k}`] ?? String(spec.defaults?.[k] ?? def);
   const set = (k, value) => setVals((v) => ({ ...v, [`${form}.${k}`]: value }));
   const isCrate = spec.family === "crate";
+  const isTenon = spec.family === "tenon";
   const parsed = useMemo(() => {
     const v = {};
     for (const [k, , def, o] of all) {
@@ -475,12 +483,12 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const prevCount = Math.max(previousCount, syncInfo?.figIds?.length || 0);
   const create = () => {
     if (!built || !finalRibs?.length) return;
-    const name = isCrate ? `${tr(spec.label)} ${parsed.nx}×${parsed.nz} · ${dims.L}×${dims.W}×${parsed.H}` : `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
+    const name = isTenon ? `${tr(spec.label)} ${parsed.L}×${parsed.W}×${parsed.H} · ${parsed.n}` : isCrate ? `${tr(spec.label)} ${parsed.nx}×${parsed.nz} · ${dims.L}×${dims.W}×${parsed.H}` : `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
     onCreate(finalRibs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t, key: ribKey(r) })), name, { nest, replace: replace && prevCount > 0, removeFigIds: syncInfo?.figIds || [] });
     setLastForm(form);
     onOpenChange(false);
   };
-  const unit = (k) => (["k", "p", "e", "nCross", "holes", "nx", "nz", "outer"].includes(k) ? "" : k === "tw" ? "°" : tr("мм"));
+  const unit = (k) => (["k", "p", "e", "nCross", "holes", "nx", "nz", "outer", "n"].includes(k) ? "" : k === "tw" ? "°" : tr("мм"));
   // У клетки одно из пары «общий размер / ячейка» по оси считается: показываем результат, ввод в поле делает его заданным.
   const CRATE_AXIS = { L: ["x", "total"], cx: ["x", "cell"], W: ["z", "total"], cz: ["z", "cell"] };
   const derivedKey = (k) => isCrate && CRATE_AXIS[k] && crateSrc[CRATE_AXIS[k][0]] !== CRATE_AXIS[k][1];
@@ -537,8 +545,17 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
             </div>
             {thickness && (
               <div className="flex items-center justify-between gap-2 text-xs text-zinc-600">
-                {isCrate ? tr("Решётка, мм") : tr("Материал, мм")}
+                {isCrate ? tr("Решётка, мм") : isTenon ? tr("Рёбра (папа), мм") : tr("Материал, мм")}
                 <ThicknessSelect value={parsed.t} onPick={(m) => set("t", String(m))} custom={customT} onCustom={setCustomT} />
+              </div>
+            )}
+            {isTenon && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2 text-xs text-zinc-600">
+                  {tr("Плита (мама), мм")}
+                  <ThicknessSelect value={parsed.tb} onPick={(m) => set("tb", String(m))} custom={customT} onCustom={setCustomT} />
+                </div>
+                <p className="text-[11px] text-zinc-400">{tr("Шип длиной в толщину плиты проходит сквозь паз заподлицо. Плита и рёбра — разные детали (раскрой раздельный), толщины выбираются отдельно.")}</p>
               </div>
             )}
             {isCrate && (
@@ -636,6 +653,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
                 {summary.nested > 0 && <div className="text-emerald-700">{tr("Вложено деталей: {0} — листов {1} вместо {2}", summary.nested, summary.sheets, summary.sheetsFlat)}</div>}
                 {summary.tooBig > 0 && <div className="text-amber-700">{tr("Деталей больше листа: {0}. После создания они выделены — разделите их инструментом «Деление» (шип-паз рядом): он применится ко всем сразу.", summary.tooBig)}</div>}
                 {isRings && nest && summary.nested > 0 && <div className="text-zinc-500">{tr("Вложенные кольца не делятся: чтобы разделить детали, снимите «Вкладывать».")}</div>}
+                {isTenon && <div className="text-zinc-500">{tr("Плита {0}×{1} мм со сквозными пазами ({2} шт.), рёбер {3}: шипов на ребре {4}, длина шипа {5} мм.", parsed.L, parsed.W, parsed.n * parsed.k, parsed.n, parsed.k, parsed.tb)}</div>}
                 {isCrate && <div className="text-zinc-500">{tr("Габарит клетки: {0}×{1}×{2} мм, ячейка {3}×{4} мм в свету. Детали вставляются друг в друга пазами: у продольных паз сверху, у поперечных снизу.", dims.L, dims.W, parsed.H, fmt(parsed.cx), fmt(parsed.cz))}</div>}
                 <div className="text-zinc-400">{tr("Нумерация: 1 — самая нижняя деталь, дальше вверх.")}</div>
               </div>
