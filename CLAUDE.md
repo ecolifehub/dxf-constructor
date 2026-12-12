@@ -33,7 +33,7 @@
 ## Layihə
 - Cloudflare Worker `ecolife-dxf`: `ecolife.az/dxf*`, `www.ecolife.az/dxf*`, `dxf.ecolife.az/*` (`wrangler.jsonc`, `worker/`).
 - Sınaq Worker-i: `ecolife-dxf-test` (`env.test`, workers.dev). Cloudflare hesabı: `2c70a60bc085fbfd87c84fb96be613da`.
-- Secret-lər: `DXF_USERS`, `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
+- Secret-lər: `DXF_USERS` (çox sətir `ad:şifrə:rol`) və ya hər hesab ayrıca `DXF_USER_<AD>` = `şifrə:rol` (`usersFromEnv`, birləşir), `SESSION_SECRET`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`; e-poçt üçün `RESEND_API_KEY`, `EMAIL_FROM`. Həmişə **Secret** tipində olmalıdır: "Text" dəyişənlərini hər `wrangler deploy` silir. Dashboard-da dəyişəndən sonra "Deploy" basılmalıdır.
 - GitHub repo secret-i: `CLOUDFLARE_API_TOKEN` (workflow deploy üçün).
 - Claude cloud mühitindən birbaşa `wrangler deploy` işləmir: proksi statik faylların yüklənmə açarını əvəz edir və 401 alınır. Deploy yalnız GitHub Actions ilə edilir.
 - Testlər `tests/` qovluğundadır: `npm test` (231 test). Sınaq saytının brauzerlə yoxlanması: `scripts/sinaq-yoxlama.cjs`. Həmçinin `npm run lint`, `npm run build`. `npm run typecheck` əvvəldən çoxlu xəta verir, CI-da yoxlanılmır.

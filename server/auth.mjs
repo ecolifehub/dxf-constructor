@@ -38,6 +38,15 @@ export function appPath(rawUrl) {
 const sha256 = (value) => createHash('sha256').update(value).digest();
 const safeEqual = (a, b) => timingSafeEqual(sha256(a), sha256(b));
 
+// Worker hesabları: DXF_USERS (çox sətir) + hər hesab üçün ayrıca DXF_USER_<AD> = şifrə:rol.
+export function usersFromEnv(env) {
+  const lines = [env.DXF_USERS || ''];
+  for (const [key, value] of Object.entries(env)) {
+    if (key.startsWith('DXF_USER_') && typeof value === 'string' && key.length > 9) lines.push(`${key.slice(9)}:${value.trim()}`);
+  }
+  return parseUsers(lines.join('\n'));
+}
+
 export function parseUsers(text) {
   const users = new Map();
   for (const rawLine of text.replace(/^﻿/, '').split(/\r?\n/)) {
