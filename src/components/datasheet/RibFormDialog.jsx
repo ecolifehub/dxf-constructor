@@ -4,10 +4,42 @@ import { Layers, Maximize2, Minimize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
-import { evalNumber } from "@/lib/calc";
+import { evalNumber, formatCalc, hasExpr } from "@/lib/calc";
 import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary, crateDims, crateSpan, crateCellOf } from "@/lib/ribForm";
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
 import { useAccountState } from "@/hooks/use-account-state";
+
+// Поле размера с черновиком: пока вы печатаете, расчёт не идёт; значение принимается по Enter или при выходе
+// из поля (тогда и запускается моделирование). Esc — отмена правки. Можно вводить выражение: 2450+2450.
+function DraftInput({ value, onCommit, className, title }) {
+  const [text, setText] = useState(null); // null — поле не правится, показываем value
+  const cancelled = useRef(false); // Esc: уход с поля после отмены не должен принимать черновик
+  const finish = (accept) => {
+    if (text == null) return;
+    const t = text.trim();
+    setText(null);
+    if (!accept || t === String(value)) return;
+    const v = hasExpr(t) ? evalNumber(t) : NaN;
+    onCommit(Number.isFinite(v) ? formatCalc(v) : t);
+  };
+  return (
+    <input
+      value={text ?? value}
+      inputMode="decimal"
+      autoComplete="off"
+      title={title}
+      className={className}
+      data-draft={text != null ? "1" : undefined}
+      onFocus={(e) => { setText(String(value)); e.target.select(); }}
+      onChange={(e) => setText(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") { e.preventDefault(); finish(true); e.currentTarget.blur(); }
+        else if (e.key === "Escape" && text != null) { e.preventDefault(); e.stopPropagation(); cancelled.current = true; finish(false); e.currentTarget.blur(); }
+      }}
+      onBlur={() => { if (cancelled.current) { cancelled.current = false; return; } finish(true); }}
+    />
+  );
+}
 
 // Чипы толщины материала: 3/6/12/18 + свои (кнопка «+»), свои запоминаются в учётной записи и удаляются крестиком.
 function ThicknessChips({ value, onPick, custom, onCustom, disabled = false }) {
@@ -260,17 +292,20 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const CRATE_AXIS = { L: ["x", "total"], cx: ["x", "cell"], W: ["z", "total"], cz: ["z", "cell"] };
   const derivedKey = (k) => isCrate && CRATE_AXIS[k] && crateSrc[CRATE_AXIS[k][0]] !== CRATE_AXIS[k][1];
   const fmt = (x) => (Number.isFinite(x) ? String(Math.round(x * 100) / 100) : "");
-  const Field = ({ f }) => (
-    <label className="flex items-center justify-between gap-3 text-xs text-zinc-600">
+  // Не компонент, а функция: компонент, объявленный внутри окна, пересоздаётся при каждой перерисовке и теряет фокус.
+  const field = (f) => (
+    <label key={f[0]} className="flex items-center justify-between gap-3 text-xs text-zinc-600">
       {tr(f[1])}
       <span className="flex items-center gap-1">
-        <input value={derivedKey(f[0]) ? fmt(parsed[f[0]]) : get(f[0], f[2])} inputMode="decimal"
+        <DraftInput
+          value={derivedKey(f[0]) ? fmt(parsed[f[0]]) : get(f[0], f[2])}
           title={derivedKey(f[0]) ? tr("Считается из остальных размеров; введите своё значение, чтобы задать вручную") : undefined}
-          onChange={(e) => {
-            set(f[0], e.target.value);
+          onCommit={(value) => {
+            set(f[0], value);
             if (isCrate && CRATE_AXIS[f[0]]) setCrateSrc((s) => ({ ...s, [CRATE_AXIS[f[0]][0]]: CRATE_AXIS[f[0]][1] }));
           }}
-          className={`w-20 rounded-md border border-zinc-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600 ${derivedKey(f[0]) ? "bg-zinc-50 text-zinc-500" : ""}`} />
+          className={`w-20 rounded-md border border-zinc-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600 ${derivedKey(f[0]) ? "bg-zinc-50 text-zinc-500" : ""}`}
+        />
         <span className="w-5 text-zinc-400">{unit(f[0])}</span>
       </span>
     </label>
@@ -279,7 +314,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const isRings = spec.family === "rings";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl" onEscapeKeyDown={(e) => { if (escapeIsForFullscreen()) e.preventDefault(); }}>
+      <DialogContent className="max-w-3xl" onEscapeKeyDown={(e) => { if (escapeIsForFullscreen() || e.target?.dataset?.draft) e.preventDefault(); }}>
         <DialogHeader><DialogTitle>{tr("Форма из панелей")}</DialogTitle></DialogHeader>
         <div className="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)]">
           <div className="space-y-3">
@@ -294,7 +329,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
               </div>
             ))}
             <div className="space-y-1.5 border-t border-zinc-100 pt-3">
-              {main.map((f) => <Field key={f[0]} f={f} />)}
+              {main.map((f) => field(f))}
             </div>
             {thickness && (
               <div className="flex items-center justify-between gap-2 text-xs text-zinc-600">
@@ -322,7 +357,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
                     {tr("Внешние стенки")}
                     <input type="checkbox" checked={get("outer", 1) !== "0"} onChange={(e) => set("outer", e.target.checked ? "1" : "0")} />
                   </label>
-                ) : <Field key={f[0]} f={f} />))}
+                ) : field(f)))}
               </div>
             )}
           </div>
