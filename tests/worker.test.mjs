@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createAi } from '../server/ai.mjs';
-import { createAuth, parseUsers } from '../server/auth.mjs';
+import { createAuth, parseUsers, usersFromEnv } from '../server/auth.mjs';
 import { createGuard } from '../server/guard.mjs';
 import { handleRequest } from '../worker/app.mjs';
 
@@ -174,4 +174,17 @@ test('giriş səhifəsi dili: susmaya görə az, ?lang=ru və cookie ilə rus di
   assert.match(again, /Имя пользователя/);
   const bad = await (await app('/dxf/login?lang=xx')).text();
   assert.match(bad, /<html lang="az">/);
+});
+
+test('usersFromEnv: DXF_USERS və ayrıca DXF_USER_<AD> secret-ləri birləşir', () => {
+  const users = usersFromEnv({
+    DXF_USERS: 'aqil:parol-1:admin\n',
+    DXF_USER_VALI: 'pa:rol-2:admin',
+    DXF_USER_Operator: 'parol-3',
+    DXF_USER_: 'boş',
+    SESSION_SECRET: 'x',
+  });
+  assert.deepEqual([...users.keys()].sort(), ['aqil', 'operator', 'vali']);
+  assert.deepEqual(users.get('vali'), { username: 'vali', password: 'pa:rol-2', role: 'admin' });
+  assert.equal(users.get('operator').role, 'user');
 });
