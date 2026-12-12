@@ -822,6 +822,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Ширина кольца W больше допустимой: не более {0} мм (радиус − 1).": "Halqanın eni W həddən böyükdür: ən çox {0} mm (radius − 1).",
+  "Ширина рамки W больше допустимой: не более {0} мм.": "Çərçivənin eni W həddən böyükdür: ən çox {0} mm.",
   "Отверстие: {0}": "Deşik: {0}",
   "Вернуть на место": "Yerinə qaytar",
   "Удалить отверстие": "Deşiyi sil",
