@@ -3,6 +3,7 @@
 // Каждое ребро — сечение этой поверхности: сплошное (до пола) или полоса
 // шириной band вдоль верхней кривой. Чистая математика, без three.
 import { tr } from "@/lib/i18n";
+import { tessellateContour } from "@/lib/contourArcs";
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const smooth = (v) => { const t = Math.min(1, Math.max(0, v)); return t * t * (3 - 2 * t); };
@@ -498,12 +499,99 @@ export function applyRibOverrides(ribs, overrides = {}) {
     const ov = overrides[ribKey(rib)];
     if (!ov) { out.push(rib); continue; }
     if (ov.deleted) { deleted += 1; continue; }
-    let r = rib;
+    let r = ov.outline ? { ...rib, outline: ov.outline, holes: ov.holes || [], edited: true } : rib;
     if (ov.trimL > 0 || ov.trimR > 0) {
-      r = trimRib(rib, ov.trimL, ov.trimR);
+      r = trimRib(r, ov.trimL, ov.trimR);
       if (!r) { errors.push(ribKey(rib)); r = rib; }
     }
     out.push(ov.hidden ? { ...r, hidden: true } : r);
   }
   return { ribs: out, deleted, errors };
+}
+
+// ---------- Синхронизация с листом ----------
+// Детали на листе можно править в «Рисовании» и «2D модель» (удалить, обрезать, подвинуть, повернуть); при возврате
+// в конструктор сопоставляем формы контуров на листе с деталями модели и переносим различия в правки.
+// regions: [{ outer, holes, figId? }] — замкнутые области листа в координатах листа (могут быть повёрнуты на 90°·k).
+// Возвращает { overrides, deleted, edited, extras, figIds }: figIds — фигуры листа, которые соответствуют деталям модели.
+const SYNC_TOL = 0.35;
+const gridKey = (x, y) => `${Math.round(x / SYNC_TOL)},${Math.round(y / SYNC_TOL)}`;
+const flat = (pts) => tessellateContour(pts || [], 5).map((p) => ({ x: p.x, y: p.y }));
+const rot90 = (p, k) => { let { x, y } = p; for (let i = 0; i < k; i++) [x, y] = [-y, x]; return { x, y }; };
+const bboxOf = (pts) => {
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+};
+
+// Лучшее совмещение контура листа с деталью: поворот на k·90° и сдвиг по краям/центру габарита.
+function alignRegion(outline, region) {
+  const rb = bboxOf(outline);
+  const rset = new Set();
+  for (const p of outline) for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) rset.add(gridKey(p.x + dx * SYNC_TOL, p.y + dy * SYNC_TOL));
+  let best = null;
+  for (let k = 0; k < 4; k++) {
+    const pts = region.map((p) => rot90(p, k));
+    const b = bboxOf(pts);
+    const xs = [[b.minX, rb.minX], [b.maxX, rb.maxX], [(b.minX + b.maxX) / 2, (rb.minX + rb.maxX) / 2]];
+    const ys = [[b.minY, rb.minY], [b.maxY, rb.maxY], [(b.minY + b.maxY) / 2, (rb.minY + rb.maxY) / 2]];
+    for (const [ax, tx] of xs) for (const [ay, ty] of ys) {
+      const dx = tx - ax, dy = ty - ay;
+      let hit = 0;
+      for (const p of pts) if (rset.has(gridKey(p.x + dx, p.y + dy))) hit++;
+      const score = hit / Math.max(outline.length, pts.length);
+      if (!best || score > best.score) best = { score, k, dx, dy };
+    }
+  }
+  return best;
+}
+
+export function syncRibsWithSheet(ribs, regions = []) {
+  const prepped = regions.map((r) => ({ ...r, ring: flat(r.outer), holeRings: (r.holes || []).map(flat) })).filter((r) => r.ring.length >= 3);
+  const area = (pts) => Math.abs(pts.reduce((sum, p, i) => { const q = pts[(i + 1) % pts.length]; return sum + p.x * q.y - q.x * p.y; }, 0)) / 2;
+  const usedRib = new Set(), usedReg = new Set();
+  const overrides = {};
+  const figIds = new Set();
+  let edited = 0;
+  const assign = (i, j, al) => {
+    usedRib.add(i); usedReg.add(j);
+    const rib = ribs[i], reg = prepped[j];
+    if (reg.figId != null) figIds.add(reg.figId);
+    if (!al) return;
+    const same = al.score >= 0.98 && reg.ring.length === rib.outline.length;
+    if (same) return;
+    const map = (p) => { const q = rot90(p, al.k); return { x: r2(q.x + al.dx), y: r2(q.y + al.dy) }; };
+    overrides[ribKey(rib)] = { outline: reg.ring.map(map), holes: reg.holeRings.map((h) => h.map(map)) };
+    edited += 1;
+  };
+  // 1) Фигуры, помеченные ключом детали (ribKey): соответствие точное, даже у одинаковых деталей.
+  prepped.forEach((reg, j) => {
+    if (!reg.ribKey) return;
+    const i = ribs.findIndex((r) => ribKey(r) === reg.ribKey);
+    if (i < 0 || usedRib.has(i)) return;
+    assign(i, j, alignRegion(ribs[i].outline, reg.ring));
+  });
+  // 2) Остальные — по форме (после «Применить к модели» метки теряются; одинаковые детали взаимозаменяемы).
+  const pairs = [];
+  ribs.forEach((rib, i) => {
+    if (usedRib.has(i)) return;
+    const rb = bboxOf(rib.outline);
+    const rMax = Math.max(rb.maxX - rb.minX, rb.maxY - rb.minY), rA = area(rib.outline);
+    prepped.forEach((reg, j) => {
+      if (usedReg.has(j)) return;
+      const gb = bboxOf(reg.ring);
+      const gMax = Math.max(gb.maxX - gb.minX, gb.maxY - gb.minY);
+      // Правка только уменьшает деталь: контур листа не крупнее детали и не мельче трети.
+      if (gMax > rMax * 1.02 + 1 || gMax < rMax * 0.3 || area(reg.ring) > rA * 1.02 + 1) return;
+      const al = alignRegion(rib.outline, reg.ring);
+      if (al && al.score >= 0.34) pairs.push({ i, j, al });
+    });
+  });
+  pairs.sort((a, b) => b.al.score - a.al.score);
+  for (const pr of pairs) {
+    if (usedRib.has(pr.i) || usedReg.has(pr.j)) continue;
+    assign(pr.i, pr.j, pr.al);
+  }
+  let deleted = 0;
+  ribs.forEach((rib, i) => { if (!usedRib.has(i)) { overrides[ribKey(rib)] = { deleted: true }; deleted += 1; } });
+  return { overrides, deleted, edited, extras: prepped.length - usedReg.size, figIds: [...figIds] };
 }

@@ -1,5 +1,12 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Идёт «Рисование»: здесь можно только смотреть модель. Чтобы пересоздать детали, перейдите в «2D модель» или «3D модель».": "«Rəsm» gedir: burada yalnız modelə baxmaq olar. Detalları yenidən yaratmaq üçün «2D model» və ya «3D model»ə keçin.",
+  "В рисунке есть правки, не применённые к модели: нажмите «Применить к модели» — тогда они попадут в конструктор.": "Rəsmdə modelə tətbiq olunmamış düzəlişlər var: «Modelə tətbiq et» düyməsini basın — onda konstruktora düşəcək.",
+  "С листом синхронизировано: удалено деталей {0}, изменено {1}.": "Vərəqlə sinxronlaşdırıldı: silinmiş detal {0}, dəyişdirilmiş {1}.",
+  "На листе контуров, не относящихся к модели: {0} — они остаются на листе.": "Vərəqdə modelə aid olmayan kontur: {0} — vərəqdə qalır.",
+  "Вернуть исходную модель": "İlkin modeli qaytar",
+  "изменена на листе": "vərəqdə dəyişdirilib",
+  "Вернуться к «Форме из панелей»: параметры сохранены, правки деталей на листе учитываются": "«Panellərdən forma»ya qayıt: parametrlər saxlanıb, vərəqdəki detal düzəlişləri nəzərə alınır",
   "Выберите тип конструкции — затем откроются размеры, материал и 3D-превью.": "Konstruksiya növünü seçin — sonra ölçülər, material və 3D önbaxış açılacaq.",
   "Своя толщина…": "Öz qalınlığınız…",
   "Убрать эту толщину из списка": "Bu qalınlığı siyahıdan silin",

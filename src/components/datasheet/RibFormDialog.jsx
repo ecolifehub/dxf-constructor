@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
 import { evalNumber, formatCalc, hasExpr } from "@/lib/calc";
-import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary, crateDims, crateSpan, crateCellOf, ribKey, ribBounds, applyRibOverrides } from "@/lib/ribForm";
+import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary, crateDims, crateSpan, crateCellOf, ribKey, ribBounds, applyRibOverrides, syncRibsWithSheet } from "@/lib/ribForm";
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
 import { useAccountState } from "@/hooks/use-account-state";
 
@@ -359,7 +359,7 @@ function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = fa
 // Окно «Форма из панелей»: выбрали форму — задали размеры — «Создать».
 // Толщина, зазор, отверстия и допуск — в «Дополнительно» с готовыми значениями.
 // Каждая панель ляжет на лист отдельной фигурой (дальше — раскладка и экспорт).
-export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane, onPen, penActive = false, previousCount = 0, resume = false }) {
+export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane, onPen, penActive = false, previousCount = 0, resume = false, sheetRegions = null, readOnly = false, drawPending = false }) {
   const [form, setForm] = useState("drop");
   // Сначала — только список типов; выбрали тип — раскрываются параметры и превью. null — тип ещё не выбран.
   const [chosen, setChosen] = useState(null);
@@ -379,6 +379,8 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const [viewMode, setViewMode] = useState("3d");
   const [selKey, setSelKey] = useState(null);
   const [isolated, setIsolated] = useState(false);
+  const [syncInfo, setSyncInfo] = useState(null);   // итог синхронизации с листом: удалено/изменено/посторонние
+  const syncedRef = useRef(false);
   const [overrides, setOverrides] = useState({});   // { [ключ детали]: { deleted, hidden, trimL, trimR } }
   // Параметры от AI: форма и размеры подставляются при открытии.
   useEffect(() => {
@@ -426,7 +428,18 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   }, [error, form, parsed, numbers]);
   // Правки деталей сбрасываются при любой смене формы/размеров: номера и геометрия деталей уже другие.
   const sig = JSON.stringify([form, parsed, numbers]);
-  useEffect(() => { setOverrides({}); setSelKey(null); setIsolated(false); }, [sig]);
+  useEffect(() => { setOverrides({}); setSelKey(null); setIsolated(false); setSyncInfo(null); }, [sig]);
+  // Возврат к конструктору («Форма»): сравниваем детали на листе с моделью. Что удалили или изменили в «Рисовании» /
+  // «2D модель» — переносим в модель (один раз за открытие; после смены размеров правки сбрасываются).
+  useEffect(() => { if (!open) { syncedRef.current = false; setSyncInfo(null); } }, [open]);
+  useEffect(() => {
+    if (!open || !resume || syncedRef.current || !built || !sheetRegions) return;
+    syncedRef.current = true;
+    const tagged = sheetRegions.filter((r) => r.ribKey);
+    const res = syncRibsWithSheet(built.ribs, tagged.length ? tagged : sheetRegions);
+    setOverrides(res.overrides);
+    setSyncInfo(res);
+  }, [open, resume, built, sheetRegions]);
   const edited = useMemo(() => (built ? applyRibOverrides(built.ribs, overrides) : null), [built, overrides]);
   const finalRibs = edited?.ribs ?? null;
   const sel = finalRibs?.find((r) => ribKey(r) === selKey) ?? null;
@@ -454,10 +467,12 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     </div>
   );
 
+  // Сколько деталей на листе соответствует модели: помеченные (набор) или найденные по форме при возврате.
+  const prevCount = Math.max(previousCount, syncInfo?.figIds?.length || 0);
   const create = () => {
     if (!built || !finalRibs?.length) return;
     const name = isCrate ? `${tr(spec.label)} ${parsed.nx}×${parsed.nz} · ${dims.L}×${dims.W}×${parsed.H}` : `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
-    onCreate(finalRibs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t })), name, { nest, replace: replace && previousCount > 0 });
+    onCreate(finalRibs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t, key: ribKey(r) })), name, { nest, replace: replace && prevCount > 0, removeFigIds: syncInfo?.figIds || [] });
     onOpenChange(false);
   };
   const unit = (k) => (["k", "p", "e", "nCross", "holes", "nx", "nz", "outer"].includes(k) ? "" : k === "tw" ? "°" : tr("мм"));
@@ -564,7 +579,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
                 </div>
                 <div className="text-zinc-500">
                   {(() => { const b = ribBounds(sel); return `${fmt(b.maxX - b.minX)}×${fmt(b.maxY - b.minY)} ${tr("мм")}`; })()} · {tr("толщина")} {sel.t} {tr("мм")}{sel.group ? ` · ${tr(sel.group)}` : ""}
-                  {sel.trim ? ` · ${tr("обрезано")}: ${fmt(sel.trim.left)} / ${fmt(sel.trim.right)} ${tr("мм")}` : ""}
+                  {sel.edited ? ` · ${tr("изменена на листе")}` : ""}{sel.trim ? ` · ${tr("обрезано")}: ${fmt(sel.trim.left)} / ${fmt(sel.trim.right)} ${tr("мм")}` : ""}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <Button type="button" size="sm" variant={isolated ? "default" : "outline"} className="h-7 px-2 text-xs" onClick={() => setIsolated((v) => !v)}>{isolated ? tr("Показать все") : tr("Изолировать")}</Button>
@@ -585,6 +600,13 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
                 )}
                 {edited?.errors.includes(selKey) && <div className="text-destructive">{tr("Обрезка больше самой детали — не применена")}</div>}
                 {overrides[selKey] && <button type="button" className="text-blue-700 hover:underline" onClick={() => setOverrides((o) => { const n = { ...o }; delete n[selKey]; return n; })}>{tr("Сбросить правки детали")}</button>}
+              </div>
+            )}
+            {syncInfo && (syncInfo.deleted + syncInfo.edited > 0 || syncInfo.extras > 0) && (
+              <div className="space-y-0.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs text-blue-900">
+                {syncInfo.deleted + syncInfo.edited > 0 && <div>{tr("С листом синхронизировано: удалено деталей {0}, изменено {1}.", syncInfo.deleted, syncInfo.edited)}</div>}
+                {syncInfo.extras > 0 && <div className="text-blue-700">{tr("На листе контуров, не относящихся к модели: {0} — они остаются на листе.", syncInfo.extras)}</div>}
+                {syncInfo.deleted + syncInfo.edited > 0 && <button type="button" className="text-blue-700 underline" onClick={() => { setOverrides({}); setSelKey(null); setIsolated(false); }}>{tr("Вернуть исходную модель")}</button>}
               </div>
             )}
             {(edited?.deleted > 0 || finalRibs?.some((r) => r.hidden)) && (
@@ -612,14 +634,20 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
                 <div className="text-zinc-400">{tr("Нумерация: 1 — самая нижняя деталь, дальше вверх.")}</div>
               </div>
             )}
-            {previousCount > 0 && (
+            {!readOnly && prevCount > 0 && (
               <label className="flex items-center gap-1.5 text-xs text-zinc-700">
                 <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
-                {tr("Заменить ранее созданные детали ({0})", previousCount)}
+                {tr("Заменить ранее созданные детали ({0})", prevCount)}
               </label>
             )}
+            {readOnly && (
+              <div className="space-y-1 rounded-md bg-zinc-100 px-2.5 py-1.5 text-xs text-zinc-600">
+                {drawPending && <div className="text-amber-700">{tr("В рисунке есть правки, не применённые к модели: нажмите «Применить к модели» — тогда они попадут в конструктор.")}</div>}
+                <div>{tr("Идёт «Рисование»: здесь можно только смотреть модель. Чтобы пересоздать детали, перейдите в «2D модель» или «3D модель».")}</div>
+              </div>
+            )}
             <div className="flex justify-end">
-              <Button size="sm" className="gap-1.5" disabled={!built || !finalRibs?.length} onClick={create}><Layers className="h-3.5 w-3.5" />{tr("Создать детали на листе")}</Button>
+              <Button size="sm" className="gap-1.5" disabled={readOnly || !built || !finalRibs?.length} onClick={create}><Layers className="h-3.5 w-3.5" />{tr("Создать детали на листе")}</Button>
             </div>
           </div>
         </div>

@@ -8,10 +8,10 @@ import { build } from 'esbuild';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outfile = path.join(root, 'node_modules', '.cache', 'ribform-tests', 'bundle.mjs');
 await build({
-  stdin: { contents: "export { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary, ribKey, ribBounds, trimRib, applyRibOverrides } from '@/lib/ribForm';", resolveDir: root },
+  stdin: { contents: "export { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary, ribKey, ribBounds, trimRib, applyRibOverrides, syncRibsWithSheet } from '@/lib/ribForm';", resolveDir: root },
   bundle: true, platform: 'node', format: 'esm', alias: { '@': path.join(root, 'src') }, loader: { '.js': 'jsx' }, external: ['three'], outfile, logLevel: 'error',
 });
-const { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary, ribKey, ribBounds, trimRib, applyRibOverrides } = await import(pathToFileURL(outfile).href);
+const { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary, ribKey, ribBounds, trimRib, applyRibOverrides, syncRibsWithSheet } = await import(pathToFileURL(outfile).href);
 const base = { t: 18, gap: 12, band: 0 };
 
 test('число панелей по длине набора', () => {
@@ -356,4 +356,69 @@ test('правки деталей: обрезка наклонного срез�
   // площадь не больше исходной и положительна
   const area = (poly) => Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
   assert.ok(area(cut.outline) > 0 && area(cut.outline) < area(A.outline));
+});
+
+// Область листа из детали: сдвиг и поворот на k·90° (как после раскладки/поворота на листе).
+const asRegion = (outline, dx, dy, k = 0, figId = null, ribKeyHint = null) => {
+  const rot = (p) => { let { x, y } = p; for (let i = 0; i < k; i++) [x, y] = [-y, x]; return { x: x + dx, y: y + dy }; };
+  return { outer: outline.map(rot), holes: [], figId, ribKey: ribKeyHint };
+};
+
+test('синхронизация с листом: детали подвинуты и повёрнуты — правок нет', () => {
+  const { ribs } = buildRibs('crate', crate);
+  const regions = ribs.map((r, i) => asRegion(r.outline, 1000 + i * 700, 40 * i, i % 4, i + 1));
+  const sync = syncRibsWithSheet(ribs, regions);
+  assert.deepEqual(sync.overrides, {});
+  assert.equal(sync.extras, 0);
+  assert.equal(sync.figIds.length, ribs.length);
+});
+
+test('синхронизация: удалённая на листе деталь удаляется из модели', () => {
+  const { ribs } = buildRibs('crate', crate);
+  const regions = ribs.map((r, i) => asRegion(r.outline, 1000 + i * 700, 0, 0, i + 1, ribKey(r))).filter((_, i) => i !== 2 && i !== 5);
+  const sync = syncRibsWithSheet(ribs, regions);
+  assert.equal(sync.deleted, 2);
+  assert.deepEqual(Object.keys(sync.overrides).sort(), [ribKey(ribs[2]), ribKey(ribs[5])].sort());
+  assert.ok(Object.values(sync.overrides).every((o) => o.deleted));
+  const final = applyRibOverrides(ribs, sync.overrides);
+  assert.equal(final.ribs.length, ribs.length - 2);
+});
+
+test('синхронизация: обрезанная на листе деталь заменяет контур модели (с поворотом и сдвигом)', () => {
+  const { ribs } = buildRibs('crate', crate);
+  const target = ribs.find((r) => r.kind === 'A');
+  const trimmed = trimRib(target, 40, 0);
+  const regions = ribs.map((r, i) => asRegion(r === target ? trimmed.outline : r.outline, 500 + i * 650, 90, r === target ? 1 : 0, i + 1, ribKey(r)));
+  const sync = syncRibsWithSheet(ribs, regions);
+  assert.equal(sync.edited, 1);
+  assert.equal(sync.deleted, 0);
+  const ov = sync.overrides[ribKey(target)];
+  assert.ok(ov && ov.outline);
+  // контур модели после правки совпадает с обрезанным по габариту и по вершинам
+  const b = ribBounds({ outline: ov.outline }), bt = ribBounds(trimmed);
+  assert.ok(Math.abs((b.maxX - b.minX) - (bt.maxX - bt.minX)) < 0.1);
+  assert.ok(Math.abs(b.minX - bt.minX) < 0.5 && Math.abs(b.minY - bt.minY) < 0.5);
+  assert.equal(ov.outline.length, trimmed.outline.length);
+  const final = applyRibOverrides(ribs, sync.overrides);
+  assert.equal(final.ribs.length, ribs.length);
+  assert.equal(final.ribs.find((r) => ribKey(r) === ribKey(target)).edited, true);
+});
+
+test('синхронизация: лишний контур на листе считается посторонним', () => {
+  const { ribs } = buildRibs('crate', crate);
+  const regions = ribs.map((r, i) => asRegion(r.outline, 1000 + i * 700, 0, 0, i + 1));
+  regions.push({ outer: [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 50 }, { x: 0, y: 50 }], holes: [], figId: 99 });
+  const sync = syncRibsWithSheet(ribs, regions);
+  assert.equal(sync.extras, 1);
+  assert.deepEqual(sync.overrides, {});
+  assert.ok(!sync.figIds.includes(99));
+});
+
+test('синхронизация без меток: число удалённых верно, одинаковые детали взаимозаменяемы', () => {
+  const { ribs } = buildRibs('crate', crate);
+  const regions = ribs.map((r, i) => asRegion(r.outline, 1000 + i * 700, 0, 0, i + 1)).filter((_, i) => i !== 2 && i !== 5);
+  const sync = syncRibsWithSheet(ribs, regions);
+  assert.equal(sync.deleted, 2);
+  assert.equal(sync.edited, 0);
+  assert.equal(applyRibOverrides(ribs, sync.overrides).ribs.length, ribs.length - 2);
 });

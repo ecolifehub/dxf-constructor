@@ -994,8 +994,21 @@ export default function DatasheetConstructor() {
   const ribSetSeq = useRef(0);
   const latestRibSet = figures.reduce((m, f) => (f.ribSet > m ? f.ribSet : m), 0);
   const previousRibCount = latestRibSet ? figures.filter((f) => f.ribSet === latestRibSet).length : 0;
+  // «Форма» доступна, пока в этой сессии создавались детали (даже если после «Применить к модели» метки на фигурах потерялись).
+  const [ribUsed, setRibUsed] = useState(false);
+  // Замкнутые области листа для синхронизации с моделью конструктора (считаются только при открытом окне).
+  const ribSheetRegions = useMemo(() => {
+    if (!ribDialog.open) return null;
+    const out = [];
+    // Конструктор читает только модель (фигуры): правки из «Рисования» попадают сюда после «Применить к модели».
+    for (const f of figures) {
+      try { for (const r of drawRegions(figuresToObjects([f]))) out.push({ outer: r.outer, holes: r.holes, figId: f.id, ribKey: f.ribKey || null }); } catch { /* нет контура */ }
+    }
+    return out;
+  }, [ribDialog.open, figures]);
   const addRibFigures = useCallback((items, sheetName, packOpts = {}) => {
-    const keep = (f) => !(packOpts.replace && latestRibSet && f.ribSet === latestRibSet);
+    const removeIds = new Set(packOpts.replace ? packOpts.removeFigIds || [] : []);
+    const keep = (f) => !(packOpts.replace && ((latestRibSet && f.ribSet === latestRibSet) || removeIds.has(f.id)));
     const base = figures.filter(keep);
     const active = figures[activeIndex];
     const isEmptyFig = (f) => f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length;
@@ -1012,10 +1025,12 @@ export default function DatasheetConstructor() {
       const f = makeFigure({ ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [{ outer: it.contour.outer, holes: it.contour.holes }] }, model: it.name, name: it.name, side_lengths: [], angles: [], filled: true, ...(Number(it.t) > 0 ? { thickness_mm: Number(it.t) } : {}) });
       f.transform = { ...offsets[i], offsetX: offsets[i].offsetX + shiftX, angle: 0 };
       f.ribSet = setId;
+      f.ribKey = it.key || null;
       return f;
     });
     acc = [...acc, ...made];
     if (sheets > 1) notify(tr("Панели заняли {0} листа(ов) рядом друг с другом", sheets), "info");
+    setRibUsed(true);
     setFigures(acc);
     setActiveIndex(first);
     // Созданные детали сразу выделены: «Деление» и шип-паз применятся ко всем сразу.
@@ -4826,8 +4841,8 @@ export default function DatasheetConstructor() {
           {!drawMode && <Button variant="outline" className="gap-1.5" disabled={!figures[activeIndex]} onClick={() => setBendOpen(true)} title={tr("Гибка (3D): линии гиба и согнутая деталь")}><FoldVertical className="w-4 h-4" />{tr("Гибка")}</Button>}
           <Button variant={penOpen ? "default" : "outline"} size="icon" onClick={() => setPenOpen((v) => !v)} title={tr("Перо: обвести место на экране для скриншота (Esc — закрыть)")}><Highlighter className="w-4 h-4" /></Button>
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
-          {!drawMode && previousRibCount > 0 && (
-            <Button variant="outline" className="gap-1.5" onClick={() => setRibDialog({ open: true, initial: null, resume: true })} title={tr("Вернуться к «Форме из панелей»: параметры сохранены, детали можно пересоздать")}>
+          {(ribUsed || previousRibCount > 0) && (
+            <Button variant="outline" className="gap-1.5" onClick={() => setRibDialog({ open: true, initial: null, resume: true })} title={tr("Вернуться к «Форме из панелей»: параметры сохранены, правки деталей на листе учитываются")}>
               <Layers className="w-4 h-4" />{tr("Форма")}
             </Button>
           )}
@@ -5355,7 +5370,7 @@ export default function DatasheetConstructor() {
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} isAdmin={user?.role === "admin"} />
     <ScreenPen open={penOpen} onClose={() => setPenOpen(false)} />
     <BendDialog open={bendOpen && !!figures[activeIndex]} onOpenChange={setBendOpen} figure={figures[activeIndex] || null} onChange={(patch) => updateActiveData((prev) => ({ ...prev, ...patch }))} />
-    <RibFormDialog workPlane={workPlane} previousCount={previousRibCount} resume={!!ribDialog.resume} onPen={() => setPenOpen((v) => !v)} penActive={penOpen} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
+    <RibFormDialog workPlane={workPlane} previousCount={previousRibCount} resume={!!ribDialog.resume} sheetRegions={ribSheetRegions} readOnly={drawMode} drawPending={drawMode && drawChangedSinceSync()} onPen={() => setPenOpen((v) => !v)} penActive={penOpen} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
     {isMobile && <AiAssistant openRef={aiOpenRef} getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
   );
