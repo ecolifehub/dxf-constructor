@@ -49,10 +49,26 @@ function Check2({ on, label, onClick }) {
 // Окно размеров: поля фигуры и варианты, как в левой панели — «Залить»
 // (снять — рамка с полем W) и «Скруглить углы» (поле радиуса).
 // Enter — следующее поле, на последнем — создать.
+// Последние введённые значения каждой фигуры (размеры, W, радиус, заливка…) —
+// чтобы при следующем открытии они не «слетали» к значениям по умолчанию.
+const MEMO_KEY = "dxf.shapeForm";
+const MEMO_OPTS = ["fill", "w", "di", "round", "radius", "chamfer", "chamferSize", "trunc", "part", "inscribe", "cd", "cutA", "cutB", "slot"];
+function readMemo(id) {
+  try { return JSON.parse(globalThis.localStorage?.getItem(MEMO_KEY) || "{}")[id] || null; } catch { return null; }
+}
+function writeMemo(id, memo) {
+  try {
+    const all = JSON.parse(globalThis.localStorage?.getItem(MEMO_KEY) || "{}");
+    all[id] = memo;
+    globalThis.localStorage?.setItem(MEMO_KEY, JSON.stringify(all));
+  } catch { /* нет хранилища */ }
+}
+
 function SizeForm({ shape, onCreate, onBack }) {
+  const memo = readMemo(shape.id);
   // Значения всех вариантов фигуры (у треугольника у каждого варианта свои поля).
-  const [values, setValues] = useState(() => Object.fromEntries([...(shape.kinds || []).flatMap((k) => k.fields), ...shape.fields].map(([k, , v]) => [k, String(v)])));
-  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius), chamferSize: String(DEFAULT_SHAPE_OPTIONS.chamferSize), cd: String(DEFAULT_SHAPE_OPTIONS.cd), cutA: String(DEFAULT_SHAPE_OPTIONS.cutA), cutB: String(DEFAULT_SHAPE_OPTIONS.cutB), slot: String(DEFAULT_SHAPE_OPTIONS.slot), rel0: "0", rel1: "0", rel2: "0", rel3: "0", thick: String(defaultThickness()), triKind: "iso", triLocks: (shape.kinds || []).find((k) => k.free)?.locks || [] });
+  const [values, setValues] = useState(() => ({ ...Object.fromEntries([...(shape.kinds || []).flatMap((k) => k.fields), ...shape.fields].map(([k, , v]) => [k, String(v)])), ...(memo?.values || {}) }));
+  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius), chamferSize: String(DEFAULT_SHAPE_OPTIONS.chamferSize), cd: String(DEFAULT_SHAPE_OPTIONS.cd), cutA: String(DEFAULT_SHAPE_OPTIONS.cutA), cutB: String(DEFAULT_SHAPE_OPTIONS.cutB), slot: String(DEFAULT_SHAPE_OPTIONS.slot), rel0: "0", rel1: "0", rel2: "0", rel3: "0", thick: String(defaultThickness()), triKind: "iso", triLocks: (shape.kinds || []).find((k) => k.free)?.locks || [], ...(memo?.opts || {}) });
   const [error, setError] = useState("");
   const refs = useRef({});
   // Видимые поля по порядку: размеры, затем W (без заливки) и радиус (скругление).
@@ -96,7 +112,8 @@ function SizeForm({ shape, onCreate, onBack }) {
       { k: "rel3", label: "Прорезь глубже: лево", o: { min: 0 }, opt: true },
       { k: "slot", label: "Ширина прорези (0 — одна линия)", o: { min: 0 }, opt: true },
     ] : []),
-    ...(shape.canFrame && !opts.fill && !cutOn ? [{ k: "w", label: shape.circle ? "Ширина кольца (W)" : "Ширина рамки (W)", o: {}, opt: true }] : []),
+    // Кольцо задаётся двумя диаметрами (внешний и внутренний), рамка — шириной W.
+    ...(shape.canFrame && !opts.fill && !cutOn ? [shape.circle ? { k: "di", label: "Внутренний диаметр", o: {}, opt: true } : { k: "w", label: "Ширина рамки (W)", o: {}, opt: true }] : []),
     ...(shape.canTrunc && opts.trunc ? [{ k: "part", label: "Часть (1/2 или 180°)", o: {}, opt: true, text: true }] : []),
     // Минус — скругление внутрь (у многоугольников; у усечённого круга — только наружу).
     ...(canRound && opts.round ? [{ k: "radius", label: canChamfer ? "Радиус углов (− внутрь)" : "Радиус углов", o: canChamfer ? { min: -100000, nonZero: true } : {}, opt: true }] : []),
@@ -144,6 +161,31 @@ function SizeForm({ shape, onCreate, onBack }) {
       // Произвольный: сохраняются и посчитанные величины (видно в «Свойствах»).
       if (free) Object.assign(nums, ...["a", "b", "c", "alpha", "beta", "gamma"].filter((k) => !locks.includes(k)).map((k) => ({ [k]: t[k] })));
     }
+    // Кольцо: W = (внешний − внутренний) / 2; внутренний должен быть меньше внешнего.
+    if (shape.circle && shape.canFrame && !opts.fill && !cutOn) {
+      if (!(nums.di < nums.d)) {
+        setError(tr("Внутренний диаметр должен быть меньше внешнего (Ø{0}).", nums.d));
+        refs.current.di?.focus();
+        refs.current.di?.select();
+        return;
+      }
+      nums.w = Math.round(((nums.d - nums.di) / 2) * 1000) / 1000;
+    }
+    // Ширина рамки не должна съедать всю фигуру: раньше лишнее молча
+    // обрезалось, и W «слетал». Теперь — понятное сообщение.
+    if (!shape.circle && shape.canFrame && !opts.fill && !cutOn && shape.limit && Number.isFinite(nums.w)) {
+      const lim = shape.limit(nums, opts);
+      if (Number.isFinite(lim) && nums.w > lim) {
+        setError(tr(shape.circle ? "Ширина кольца W больше допустимой: не более {0} мм (радиус − 1)." : "Ширина рамки W больше допустимой: не более {0} мм.", Math.round(lim * 100) / 100));
+        refs.current.w?.focus();
+        refs.current.w?.select();
+        return;
+      }
+    }
+    writeMemo(shape.id, {
+      values: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== "" && v != null)),
+      opts: Object.fromEntries(MEMO_OPTS.filter((k) => opts[k] != null).map((k) => [k, opts[k]])),
+    });
     const { data, name } = buildShape(shape, nums, { triKind: kind ? kind.id : undefined, triLocks: free ? locks : undefined, fill: opts.fill, w: nums.w, round: canRound && opts.round, radius: nums.radius, chamfer: canChamfer && opts.chamfer, chamferSize: nums.chamferSize, innerChamfer: opts.innerChamfer == null ? null : nums.innerChamfer, cornerCut: cutOn, cutA: nums.cutA, cutB: nums.cutB, slot: nums.slot, relief: [nums.rel0, nums.rel1, nums.rel2, nums.rel3], starTips: !!shape.star && opts.starTips, trunc: opts.trunc, part: opts.part, cap: false, inscribe: shape.canInscribe && opts.inscribe, cd: nums.cd });
     rememberThickness(nums.thick);
     onCreate({ ...data, thickness_mm: nums.thick }, name);
@@ -164,9 +206,19 @@ function SizeForm({ shape, onCreate, onBack }) {
       // Вырезы по углам — сплошная пластина без скруглений.
       if (key === "cornerCut" && next.cornerCut) { next.round = false; next.chamfer = false; next.fill = true; }
       if ((key === "round" || key === "chamfer" || key === "fill") && next[key] !== o[key] && (next.round || next.chamfer || !next.fill)) next.cornerCut = false;
+      // Сняли «Залить»: если W не помещается в фигуру — предложить подходящий.
+      if (key === "fill" && !next.fill && shape.circle) {
+        const d = evalNumber(values.d), di = evalNumber(o.di);
+        if (Number.isFinite(d) && d > 0 && !(di > 0 && di < d)) next.di = String(Math.round(d / 2 * 10) / 10);
+      } else if (key === "fill" && !next.fill && shape.limit) {
+        const nums = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, evalNumber(v)]));
+        const lim = shape.limit(nums, next);
+        const w = evalNumber(o.w);
+        if (Number.isFinite(lim) && lim > 0 && (!Number.isFinite(w) || w > lim)) next.w = String(Math.max(0.5, Math.round(Math.min(lim, lim / 2) * 10) / 10));
+      }
       // Дуга-кольцо: при включении скругления радиус = W/2 (круглые концы).
       if (key === "round" && next.round && ringArc) {
-        const w = evalNumber(o.w);
+        const w = shape.circle ? (evalNumber(values.d) - evalNumber(o.di)) / 2 : evalNumber(o.w);
         if (Number.isFinite(w) && w > 0) next.radius = String(Math.round((w / 2) * 100) / 100);
       }
       return next;
@@ -174,7 +226,7 @@ function SizeForm({ shape, onCreate, onBack }) {
     setError("");
     // Появившееся поле (W или радиус) — сразу под курсор.
     setTimeout(() => {
-      const k = key === "fill" ? "w" : key === "trunc" ? "part" : key === "inscribe" ? (opts.inscribe ? "side" : "cd") : key === "chamfer" ? "chamferSize" : key === "cornerCut" ? "cutA" : "radius";
+      const k = key === "fill" ? (shape.circle ? "di" : "w") : key === "trunc" ? "part" : key === "inscribe" ? (opts.inscribe ? "side" : "cd") : key === "chamfer" ? "chamferSize" : key === "cornerCut" ? "cutA" : "radius";
       refs.current[k]?.focus();
       refs.current[k]?.select();
     }, 0);
@@ -263,7 +315,7 @@ function SizeForm({ shape, onCreate, onBack }) {
         <p className="text-[11px] text-zinc-400">{tr("Из каждого угла вырезается прямоугольник (развёртка коробки). «Прорезь глубже» продолжает разрез по линии сгиба этой стороны одной линией реза (лазер проходит один раз); ширина больше 0 — щель.")}</p>
       )}
       {shape.canFrame && !opts.fill && !cutOn && (
-        <p className="text-[11px] text-zinc-400">{tr("Без заливки — рамка: W — ширина канта внутрь от контура.")}</p>
+        <p className="text-[11px] text-zinc-400">{shape.circle ? tr("Без заливки — кольцо: внешний и внутренний диаметр.") : tr("Без заливки — рамка: W — ширина канта внутрь от контура.")}</p>
       )}
       {error && <p className="text-xs text-destructive">{error}</p>}
       <div className="flex gap-2 pt-1">
