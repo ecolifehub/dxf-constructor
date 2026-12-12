@@ -449,3 +449,61 @@ export function ribSummary(contours, plane, opts = {}) {
   }) : [];
   return { count: contours.length, areaM2: Math.round(areaOf(contours) / 1e4) / 100, sheets: packed.sheets, nested: packed.nested, tooBig, groups };
 }
+
+// ---------- Правки отдельных деталей в готовом проекте ----------
+// Деталь: удалить, скрыть, обрезать с торцов (панели продольные/поперечные). Ключ детали — вид+номер.
+export const ribKey = (rib) => `${rib.kind}${rib.index}`;
+export function ribBounds(rib) {
+  const xs = rib.outline.map((p) => p.x), ys = rib.outline.map((p) => p.y);
+  return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+}
+
+// Отсечение многоугольника вертикальной прямой (Sutherland–Hodgman): dir 1 — оставить x ≥ X, −1 — x ≤ X.
+function clipX(poly, X, dir) {
+  const inside = (p) => (dir > 0 ? p.x >= X : p.x <= X);
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const cur = poly[i], prev = poly[(i + poly.length - 1) % poly.length];
+    const cut = () => ({ x: X, y: r2(prev.y + ((cur.y - prev.y) * (X - prev.x)) / (cur.x - prev.x)) });
+    if (inside(cur)) {
+      if (!inside(prev)) out.push(cut());
+      out.push(cur);
+    } else if (inside(prev)) out.push(cut());
+  }
+  return out;
+}
+
+// Обрезка торцов детали: left/right — сколько отрезать слева/справа (мм вдоль детали). null — обрезка съедает деталь.
+export function trimRib(rib, left = 0, right = 0) {
+  if (!(left > 0) && !(right > 0)) return rib;
+  const b = ribBounds(rib);
+  const x0 = b.minX + Math.max(0, left), x1 = b.maxX - Math.max(0, right);
+  if (x1 - x0 < 2) return null;
+  let poly = clipX(rib.outline, x0, 1);
+  poly = clipX(poly, x1, -1);
+  poly = dropCollinear(poly.filter((p, i, a) => !(i && p.x === a[i - 1].x && p.y === a[i - 1].y)));
+  if (poly.length < 3) return null;
+  // Прорези номера остаются, только если целиком в оставшейся части.
+  const holes = (rib.holes || []).filter((h) => h.every((p) => p.x > x0 + 0.5 && p.x < x1 - 0.5));
+  return { ...rib, outline: poly, holes, trim: { left: Math.max(0, left), right: Math.max(0, right) } };
+}
+
+// Применить правки к списку деталей: удалённые убираются, обрезанные обрезаются, скрытые помечаются.
+// overrides: { [ключ]: { deleted, hidden, trimL, trimR } }. Возвращает { ribs, deleted, errors }.
+export function applyRibOverrides(ribs, overrides = {}) {
+  const out = [];
+  let deleted = 0;
+  const errors = [];
+  for (const rib of ribs) {
+    const ov = overrides[ribKey(rib)];
+    if (!ov) { out.push(rib); continue; }
+    if (ov.deleted) { deleted += 1; continue; }
+    let r = rib;
+    if (ov.trimL > 0 || ov.trimR > 0) {
+      r = trimRib(rib, ov.trimL, ov.trimR);
+      if (!r) { errors.push(ribKey(rib)); r = rib; }
+    }
+    out.push(ov.hidden ? { ...r, hidden: true } : r);
+  }
+  return { ribs: out, deleted, errors };
+}

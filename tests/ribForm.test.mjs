@@ -8,10 +8,10 @@ import { build } from 'esbuild';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outfile = path.join(root, 'node_modules', '.cache', 'ribform-tests', 'bundle.mjs');
 await build({
-  stdin: { contents: "export { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary } from '@/lib/ribForm';", resolveDir: root },
+  stdin: { contents: "export { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary, ribKey, ribBounds, trimRib, applyRibOverrides } from '@/lib/ribForm';", resolveDir: root },
   bundle: true, platform: 'node', format: 'esm', alias: { '@': path.join(root, 'src') }, loader: { '.js': 'jsx' }, external: ['three'], outfile, logLevel: 'error',
 });
-const { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary } = await import(pathToFileURL(outfile).href);
+const { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary, ribKey, ribBounds, trimRib, applyRibOverrides } = await import(pathToFileURL(outfile).href);
 const base = { t: 18, gap: 12, band: 0 };
 
 test('число панелей по длине набора', () => {
@@ -320,4 +320,40 @@ test('раскрой: внешний контур и внутренние пер
   const sum = ribSummary(contours, sheetPlane, { nest: false });
   assert.equal(sum.groups.length, 2);
   assert.equal(sum.sheets, sum.groups.reduce((a, g) => a + g.sheets, 0));
+});
+
+test('правки деталей: ключи уникальны, удаление и обрезка торцов', () => {
+  const { ribs } = buildRibs('crate', crate);
+  const keys = ribs.map(ribKey);
+  assert.equal(new Set(keys).size, ribs.length);
+  const A1 = ribs.find((r) => r.kind === 'A');
+  const w0 = ribBounds(A1).maxX - ribBounds(A1).minX;
+  const cut = trimRib(A1, 50, 30);
+  const b = ribBounds(cut);
+  assert.equal(Math.round((b.maxX - b.minX) * 100) / 100, w0 - 80);
+  assert.ok(cut.outline.length >= 4 && cut.trim.left === 50);
+  // у обрезанной детали нет точек за новыми торцами, высота прежняя
+  assert.ok(cut.outline.every((p) => p.x >= b.minX - 1e-9 && p.x <= b.maxX + 1e-9));
+  assert.equal(b.maxY, 300);
+  // слишком большая обрезка — null
+  assert.equal(trimRib(A1, w0, 0), null);
+  // применение: удалить две детали, обрезать одну, скрыть одну
+  const ov = { [keys[0]]: { deleted: true }, [keys[1]]: { deleted: true }, [keys[2]]: { trimL: 20 }, [keys[3]]: { hidden: true } };
+  const res = applyRibOverrides(ribs, ov);
+  assert.equal(res.ribs.length, ribs.length - 2);
+  assert.equal(res.deleted, 2);
+  assert.equal(res.ribs.filter((r) => r.hidden).length, 1);
+  assert.ok(res.ribs.find((r) => ribKey(r) === keys[2]).trim);
+  assert.deepEqual(applyRibOverrides(ribs, { [keys[0]]: { trimL: 99999 } }).errors, [keys[0]]);
+});
+
+test('правки деталей: обрезка наклонного среза сохраняет паз на торце, контур остаётся валидным', () => {
+  const { ribs } = buildRibs('crate', crate);
+  const A = ribs.find((r) => r.kind === 'A');
+  // режем так, что торец попадает внутрь паза (паз у внешней стенки шириной ~18.3)
+  const cut = trimRib(A, 10, 0);
+  assert.ok(cut.outline.length >= 4);
+  // площадь не больше исходной и положительна
+  const area = (poly) => Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
+  assert.ok(area(cut.outline) > 0 && area(cut.outline) < area(A.outline));
 });

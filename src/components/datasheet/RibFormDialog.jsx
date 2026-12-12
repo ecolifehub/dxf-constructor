@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Layers, Maximize2, Minimize2 } from "lucide-react";
+import { Highlighter, Layers, Maximize2, Minimize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
 import { evalNumber, formatCalc, hasExpr } from "@/lib/calc";
-import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary, crateDims, crateSpan, crateCellOf } from "@/lib/ribForm";
+import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary, crateDims, crateSpan, crateCellOf, ribKey, ribBounds, applyRibOverrides } from "@/lib/ribForm";
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
 import { useAccountState } from "@/hooks/use-account-state";
 
@@ -85,10 +85,26 @@ function ThicknessChips({ value, onPick, custom, onCustom, disabled = false }) {
 let fsExitAt = 0;
 const escapeIsForFullscreen = () => !!document.fullscreenElement || Date.now() - fsExitAt < 500;
 
-function RibPreview({ ribs, W, L }) {
+// Окна «2D виды»: сверху, спереди, сбоку и 3D в одном холсте (scissor).
+const VIEW_DEFS = [
+  { key: "top", label: "Сверху", dir: [0, 1, 0], up: [0, 0, -1], col: 0, row: 0, w: "x", h: "z" },
+  { key: "front", label: "Спереди", dir: [0, 0, 1], up: [0, 1, 0], col: 1, row: 0, w: "x", h: "y" },
+  { key: "side", label: "Сбоку", dir: [1, 0, 0], up: [0, 1, 0], col: 0, row: 1, w: "z", h: "y" },
+];
+const ISO_CELL = { col: 1, row: 1 };
+
+// Превью сборки. Один рендерер на всё время жизни окна, меши пересобираются при смене данных.
+// 3D: вращение (мышь), ПКМ/Shift — сдвиг, колесо — масштаб, 2×клик — сброс. Клик по детали — выбрать (onPick).
+// «2D виды»: 4 окна; клик работает в каждом. Выбранная деталь оранжевая; isolated — остальные скрыты.
+function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = false, onPick }) {
   const ref = useRef(null);
   const viewRef = useRef(null);
+  const S = useRef({});
   const [full, setFull] = useState(false);
+  const modeRef = useRef(mode);
+  const pickRef = useRef(onPick);
+  modeRef.current = mode;
+  pickRef.current = onPick;
   useEffect(() => {
     const onChange = () => {
       const on = document.fullscreenElement === ref.current;
@@ -102,32 +118,185 @@ function RibPreview({ ribs, W, L }) {
     if (document.fullscreenElement) document.exitFullscreen?.();
     else ref.current?.requestFullscreen?.();
   };
+
+  // 1) Сцена, рендерер, камеры, события — один раз.
   useEffect(() => {
     const mount = ref.current;
     if (!mount) return undefined;
-    const w = mount.clientWidth || 480, h = mount.clientHeight || 300;
+    const w0 = mount.clientWidth || 480, h0 = mount.clientHeight || 300;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xf1f4f9);
-    const camera = new THREE.PerspectiveCamera(34, w / h, 1, 100000);
+    const persp = new THREE.PerspectiveCamera(34, w0 / h0, 1, 200000);
+    const ortho = Object.fromEntries(VIEW_DEFS.map((v) => [v.key, new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400000)]));
     const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setSize(w, h, false);
+    renderer.setSize(w0, h0, false);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     // Холст не влияет на раскладку: занимает контейнер целиком (иначе после полного экрана раздувает окно).
     renderer.domElement.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block";
     mount.appendChild(renderer.domElement);
-    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.75));
     const d1 = new THREE.DirectionalLight(0xffffff, 0.9);
     d1.position.set(1, 2, 1.5);
     scene.add(d1);
     const group = new THREE.Group();
+    scene.add(group);
+    const st = S.current;
+    Object.assign(st, { scene, persp, ortho, renderer, group, bounds: new THREE.Box3(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 1, 1)), meshes: [] });
+
+    const view = () => viewRef.current;
+    // Один квадрант: viewport/scissor в пикселях CSS (setSize с updateStyle=false работает в CSS-пикселях).
+    const cell = (col, row, cw, ch) => ({ x: (col * cw) / 2, y: ((1 - row) * ch) / 2, w: cw / 2, h: ch / 2 });
+    const fitOrtho = (v, cam, q) => {
+      const bx = st.bounds.getSize(new THREE.Vector3());
+      const c = st.bounds.getCenter(new THREE.Vector3());
+      const ext = { x: bx.x, y: bx.y, z: bx.z };
+      let hw = (ext[v.w] / 2) * 1.18 || 1, hh = (ext[v.h] / 2) * 1.18 || 1;
+      const aspect = q.w / q.h;
+      if (hw / hh < aspect) hw = hh * aspect; else hh = hw / aspect;
+      cam.left = -hw; cam.right = hw; cam.top = hh; cam.bottom = -hh;
+      const R = Math.max(bx.x, bx.y, bx.z, 1) * 3;
+      cam.position.set(c.x + v.dir[0] * R, c.y + v.dir[1] * R, c.z + v.dir[2] * R);
+      cam.up.set(...v.up);
+      cam.lookAt(c);
+      cam.updateProjectionMatrix();
+    };
+    const placeIso = (aspect) => {
+      const { yaw, pitch, dist, tx, ty } = view();
+      persp.aspect = aspect;
+      persp.updateProjectionMatrix();
+      persp.position.set(tx + dist * Math.sin(yaw) * Math.cos(pitch), ty + dist * Math.sin(pitch), dist * Math.cos(yaw) * Math.cos(pitch));
+      persp.lookAt(tx, ty, 0);
+    };
+    const place = () => {
+      if (!view()) return;
+      const cw = mount.clientWidth, ch = mount.clientHeight;
+      if (!cw || !ch) return;
+      if (modeRef.current === "views") {
+        renderer.setScissorTest(true);
+        for (const v of VIEW_DEFS) {
+          const q = cell(v.col, v.row, cw, ch);
+          fitOrtho(v, ortho[v.key], q);
+          renderer.setViewport(q.x, q.y, q.w, q.h);
+          renderer.setScissor(q.x, q.y, q.w, q.h);
+          renderer.render(scene, ortho[v.key]);
+        }
+        const q = cell(ISO_CELL.col, ISO_CELL.row, cw, ch);
+        placeIso(q.w / q.h);
+        renderer.setViewport(q.x, q.y, q.w, q.h);
+        renderer.setScissor(q.x, q.y, q.w, q.h);
+        renderer.render(scene, persp);
+        renderer.setScissorTest(false);
+      } else {
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, cw, ch);
+        placeIso(cw / ch);
+        renderer.render(scene, persp);
+      }
+    };
+    st.place = place;
+    const resize = () => {
+      const cw = mount.clientWidth, ch = mount.clientHeight;
+      if (!cw || !ch) return;
+      renderer.setSize(cw, ch, false);
+      place();
+    };
+    const ro = new ResizeObserver(resize);
+    ro.observe(mount);
+
+    // Какой квадрант и камера под курсором (для выбора детали).
+    const camAt = (x, y) => {
+      const cw = mount.clientWidth, ch = mount.clientHeight;
+      if (modeRef.current !== "views") return { cam: persp, q: { x: 0, y: 0, w: cw, h: ch } };
+      const col = x >= cw / 2 ? 1 : 0, row = y >= ch / 2 ? 1 : 0;
+      const q = { x: (col * cw) / 2, y: (row * ch) / 2, w: cw / 2, h: ch / 2 };   // y здесь — сверху вниз
+      const v = VIEW_DEFS.find((d) => d.col === col && d.row === row);
+      return { cam: v ? ortho[v.key] : persp, q };
+    };
+    const raycaster = new THREE.Raycaster();
+    const pick = (e) => {
+      const r = renderer.domElement.getBoundingClientRect();
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      const { cam, q } = camAt(x, y);
+      const ndc = new THREE.Vector2(((x - q.x) / q.w) * 2 - 1, -(((y - q.y) / q.h) * 2 - 1));
+      raycaster.setFromCamera(ndc, cam);
+      const hit = raycaster.intersectObjects(st.meshes.filter((m) => m.visible), false)[0];
+      pickRef.current?.(hit ? hit.object.userData.key : null);
+    };
+
+    let drag = null;
+    const el = renderer.domElement;
+    const down = (e) => { drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, pan: e.button === 2 || e.shiftKey, moved: false, button: e.button }; el.setPointerCapture(e.pointerId); };
+    const move = (e) => {
+      if (!drag || !view()) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) drag.moved = true;
+      if (!drag.moved) return;
+      const v = view();
+      if (drag.pan) {
+        const k = v.dist * 0.0011;
+        v.tx -= dx * Math.cos(v.yaw) * k;
+        v.ty += dy * k;
+      } else {
+        v.yaw -= dx * 0.01;
+        v.pitch = Math.min(1.55, Math.max(-1.55, v.pitch + dy * 0.01));
+      }
+      drag.x = e.clientX; drag.y = e.clientY;
+      place();
+    };
+    const up = (e) => {
+      if (drag && !drag.moved && drag.button === 0 && !drag.pan) pick(e);
+      drag = null;
+    };
+    const wheel = (e) => {
+      e.preventDefault();
+      const v = view();
+      if (!v) return;
+      const size = st.size || 1;
+      v.dist = Math.min(size * 200, Math.max(size * 0.01, v.dist * (e.deltaY > 0 ? 1.12 : 0.89)));
+      place();
+    };
+    const dbl = () => { const v = view(); if (!v || !st.defaults) return; Object.assign(v, st.defaults); place(); };
+    const menu = (e) => e.preventDefault();
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("wheel", wheel, { passive: false });
+    el.addEventListener("dblclick", dbl);
+    el.addEventListener("contextmenu", menu);
+    return () => {
+      ro.disconnect();
+      group.traverse((o) => { o.geometry?.dispose(); });
+      st.mats?.forEach((m) => m.dispose());
+      renderer.dispose();
+      mount.removeChild(el);
+      S.current = {};
+    };
+  }, []);
+
+  // 2) Детали: пересборка мешей при смене данных, выбора, изоляции.
+  useEffect(() => {
+    const st = S.current;
+    if (!st.group) return;
+    st.group.traverse((o) => { o.geometry?.dispose(); });
+    st.mats?.forEach((m) => m.dispose());
+    st.group.clear();
     const mats = [new THREE.MeshStandardMaterial({ color: DEFAULT_FIGURE_COLOR_HEX, roughness: 0.6 }), new THREE.MeshStandardMaterial({ color: 0x7aa7f7, roughness: 0.6 })];
+    const selMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5, emissive: 0x7a3d00, emissiveIntensity: 0.35 });
+    const edgeMat = new THREE.LineBasicMaterial({ color: 0x0a1f5c, transparent: true, opacity: 0.55 });
+    st.mats = [...mats, selMat, edgeMat];
+    st.meshes = [];
     for (const rib of ribs) {
+      const key = ribKey(rib);
       const shape = new THREE.Shape();
       rib.outline.forEach((p, i) => (i ? shape.lineTo(p.x, p.y) : shape.moveTo(p.x, p.y)));
       shape.closePath();
       (rib.holes || []).forEach((h) => { const path = new THREE.Path(); h.forEach((p, i) => (i ? path.lineTo(p.x, p.y) : path.moveTo(p.x, p.y))); path.closePath(); shape.holes.push(path); });
       const geo = new THREE.ExtrudeGeometry(shape, { depth: rib.t, bevelEnabled: false });
-      const mesh = new THREE.Mesh(geo, mats[(rib.index + (rib.kind === "B" ? 1 : 0)) % 2]);
+      const mesh = new THREE.Mesh(geo, key === selectedKey ? selMat : mats[(rib.index + (rib.kind === "B" ? 1 : 0)) % 2]);
+      mesh.userData.key = key;
+      mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), edgeMat));
+      mesh.visible = !rib.hidden && !(isolated && selectedKey && key !== selectedKey);
+      st.meshes.push(mesh);
       if (rib.kind === "R") {
         // Кольцо: контур в плоскости XZ, толщина вверх, закрутка вокруг вертикали.
         const holder = new THREE.Group();
@@ -135,7 +304,8 @@ function RibPreview({ ribs, W, L }) {
         holder.add(mesh);
         holder.position.set(0, rib.y, 0);
         holder.rotation.y = rib.twist;
-        group.add(holder);
+        holder.visible = mesh.visible;
+        st.group.add(holder);
         continue;
       }
       if (rib.kind === "B") {
@@ -143,77 +313,41 @@ function RibPreview({ ribs, W, L }) {
         mesh.rotation.y = -Math.PI / 2;
         mesh.position.set(rib.x + rib.t - L / 2, 0, -W / 2);
       } else mesh.position.set(-L / 2, 0, rib.z - W / 2);
-      group.add(mesh);
+      st.group.add(mesh);
     }
-    scene.add(group);
+    // Габарит сцены — по всем деталям (скрытые тоже), чтобы кадр не прыгал при изоляции.
+    st.group.visible = true;
+    const all = new THREE.Box3();
+    st.group.children.forEach((c) => { const v = c.visible; c.visible = true; c.updateMatrixWorld(true); all.expandByObject(c); c.visible = v; });
+    if (!all.isEmpty()) st.bounds = all;
     const size = Math.max(W, L, ...ribs.map((r) => r.height), 1);
     const cy = Math.max(...ribs.map((r) => r.height), 1) / 2;
-    // Вид (поворот, приближение, сдвиг) запоминается: при смене размеров камера не прыгает.
-    const view = (viewRef.current ||= { yaw: -0.7, pitch: 0.45, dist: size * 2.8, tx: 0, ty: cy });
-    const place = () => {
-      const { yaw, pitch, dist, tx, ty } = view;
-      camera.position.set(tx + dist * Math.sin(yaw) * Math.cos(pitch), ty + dist * Math.sin(pitch), dist * Math.cos(yaw) * Math.cos(pitch));
-      camera.lookAt(tx, ty, 0);
-      renderer.render(scene, camera);
-    };
-    place();
-    // Размер холста следует за контейнером (в том числе при «На весь экран»).
-    const resize = () => {
-      const cw = mount.clientWidth, ch = mount.clientHeight;
-      if (!cw || !ch) return;
-      renderer.setSize(cw, ch, false);
-      camera.aspect = cw / ch;
-      camera.updateProjectionMatrix();
-      place();
-    };
-    const ro = new ResizeObserver(resize);
-    ro.observe(mount);
-    let drag = null;
-    const el = renderer.domElement;
-    const down = (e) => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; el.setPointerCapture(e.pointerId); };
-    const move = (e) => {
-      if (!drag) return;
-      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (drag.pan) {
-        // Сдвиг: правая кнопка или Shift. Шаг пропорционален расстоянию до модели.
-        const k = (view.dist * 0.0011);
-        view.tx -= (dx * Math.cos(view.yaw)) * k;
-        view.ty += dy * k;
-      } else {
-        view.yaw -= dx * 0.01;
-        // Наклон без ограничений, кроме «через макушку».
-        view.pitch = Math.min(1.55, Math.max(-1.55, view.pitch + dy * 0.01));
-      }
-      drag.x = e.clientX; drag.y = e.clientY;
-      place();
-    };
-    const up = () => { drag = null; };
-    // Приближение без предела: от детали вплотную до далёкого плана.
-    const wheel = (e) => { e.preventDefault(); view.dist = Math.min(size * 200, Math.max(size * 0.01, view.dist * (e.deltaY > 0 ? 1.12 : 0.89))); place(); };
-    const menu = (e) => e.preventDefault();
-    const reset = () => { Object.assign(view, { yaw: -0.7, pitch: 0.45, dist: size * 2.8, tx: 0, ty: cy }); place(); };
-    el.addEventListener("dblclick", reset);
-    el.addEventListener("pointerdown", down);
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-    el.addEventListener("wheel", wheel, { passive: false });
-    el.addEventListener("contextmenu", menu);
-    return () => {
-      ro.disconnect();
-      renderer.dispose();
-      group.traverse((o) => o.geometry?.dispose());
-      mats.forEach((m) => m.dispose());
-      mount.removeChild(el);
-    };
-  }, [ribs, W, L]);
+    st.size = size;
+    st.defaults = { yaw: -0.7, pitch: 0.45, dist: size * 2.8, tx: 0, ty: cy };
+    if (!viewRef.current) viewRef.current = { ...st.defaults };
+    st.place?.();
+  }, [ribs, W, L, selectedKey, isolated]);
+
+  // Режим (3D / 2D виды) меняет раскладку холста.
+  useEffect(() => { S.current.place?.(); }, [mode]);
+
   return (
-    <div ref={ref} className="relative h-[300px] w-full cursor-grab overflow-hidden rounded-md border border-zinc-200 bg-[#f1f4f9] [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:rounded-none">
+    <div ref={ref} className={`relative w-full cursor-pointer overflow-hidden rounded-md border border-zinc-200 bg-[#f1f4f9] [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:rounded-none ${mode === "views" ? "h-[380px]" : "h-[300px]"}`}>
       {document.fullscreenEnabled !== false && (
         <button type="button" onClick={toggleFull} title={full ? tr("Выйти из полного экрана (Esc)") : tr("На весь экран")} className="absolute right-2 top-2 z-10 rounded-md border border-zinc-200 bg-white/90 p-1.5 text-zinc-600 hover:text-zinc-900">
           {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
         </button>
       )}
-      <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-white/80 px-2 py-0.5 text-[10px] text-zinc-500">{tr("Вращать · ПКМ/Shift — сдвиг · колесо — масштаб · 2×клик — сброс")}</div>
+      {mode === "views" && (
+        <>
+          <div className="pointer-events-none absolute left-1/2 top-0 z-[5] h-full w-px bg-zinc-300" />
+          <div className="pointer-events-none absolute left-0 top-1/2 z-[5] h-px w-full bg-zinc-300" />
+          {[["Сверху", "left-2 top-1.5"], ["Спереди", "left-[calc(50%+8px)] top-1.5"], ["Сбоку", "left-2 top-[calc(50%+6px)]"], ["3D", "left-[calc(50%+8px)] top-[calc(50%+6px)]"]].map(([label, pos]) => (
+            <span key={label} className={`pointer-events-none absolute z-[5] rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 ${pos}`}>{tr(label)}</span>
+          ))}
+        </>
+      )}
+      <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-white/80 px-2 py-0.5 text-[10px] text-zinc-500">{tr("Клик — выбрать деталь · Вращать · ПКМ/Shift — сдвиг · колесо — масштаб · 2×клик — сброс")}</div>
     </div>
   );
 }
@@ -221,7 +355,7 @@ function RibPreview({ ribs, W, L }) {
 // Окно «Форма из панелей»: выбрали форму — задали размеры — «Создать».
 // Толщина, зазор, отверстия и допуск — в «Дополнительно» с готовыми значениями.
 // Каждая панель ляжет на лист отдельной фигурой (дальше — раскладка и экспорт).
-export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane }) {
+export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane, onPen, penActive = false }) {
   const [form, setForm] = useState("drop");
   const [vals, setVals] = useState({});
   const [more, setMore] = useState(false);
@@ -232,6 +366,11 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   // Оптимизация раскладки: вложение малых деталей в большие и номера на деталях.
   const [nest, setNest] = useState(true);
   const [numbers, setNumbers] = useState(true);
+  // Просмотр и правка отдельных деталей готового проекта: 3D / 2D виды, выбранная деталь, изоляция, правки.
+  const [viewMode, setViewMode] = useState("3d");
+  const [selKey, setSelKey] = useState(null);
+  const [isolated, setIsolated] = useState(false);
+  const [overrides, setOverrides] = useState({});   // { [ключ детали]: { deleted, hidden, trimL, trimR } }
   // Параметры от AI: форма и размеры подставляются при открытии.
   useEffect(() => {
     if (!open || !initial) return;
@@ -273,18 +412,25 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     const b = buildRibs(form, parsed, { numbers });
     return { ...b, ribs: b.ribs.map((r) => ({ ...r, t: r.t ?? parsed.t })) };
   }, [error, form, parsed, numbers]);
+  // Правки деталей сбрасываются при любой смене формы/размеров: номера и геометрия деталей уже другие.
+  const sig = JSON.stringify([form, parsed, numbers]);
+  useEffect(() => { setOverrides({}); setSelKey(null); setIsolated(false); }, [sig]);
+  const edited = useMemo(() => (built ? applyRibOverrides(built.ribs, overrides) : null), [built, overrides]);
+  const finalRibs = edited?.ribs ?? null;
+  const sel = finalRibs?.find((r) => ribKey(r) === selKey) ?? null;
+  const setOv = (key, patch) => setOverrides((o) => ({ ...o, [key]: { ...o[key], ...patch } }));
   const summary = useMemo(() => {
-    if (!built) return null;
-    const contours = built.ribs.map(ribContour);
+    if (!finalRibs) return null;
+    const contours = finalRibs.map(ribContour);
     const withNest = ribSummary(contours, workPlane, { nest });
     // Что даёт вложение, если оно включено: листов без него.
     return { ...withNest, sheetsFlat: nest ? ribSummary(contours, workPlane, { nest: false }).sheets : withNest.sheets };
-  }, [built, workPlane, nest]);
+  }, [finalRibs, workPlane, nest]);
 
   const create = () => {
-    if (!built) return;
+    if (!built || !finalRibs?.length) return;
     const name = isCrate ? `${tr(spec.label)} ${parsed.nx}×${parsed.nz} · ${dims.L}×${dims.W}×${parsed.H}` : `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
-    onCreate(built.ribs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t })), name, { nest });
+    onCreate(finalRibs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t })), name, { nest });
     onOpenChange(false);
   };
   const unit = (k) => (["k", "p", "e", "nCross", "holes", "nx", "nz", "outer"].includes(k) ? "" : k === "tw" ? "°" : tr("мм"));
@@ -315,7 +461,14 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl" onEscapeKeyDown={(e) => { if (escapeIsForFullscreen() || e.target?.dataset?.draft) e.preventDefault(); }}>
-        <DialogHeader><DialogTitle>{tr("Форма из панелей")}</DialogTitle></DialogHeader>
+        <DialogHeader className="flex-row items-center justify-between space-y-0 pr-8">
+          <DialogTitle>{tr("Форма из панелей")}</DialogTitle>
+          {onPen && (
+            <Button type="button" size="icon" variant={penActive ? "default" : "outline"} className="h-7 w-7" onClick={onPen} title={tr("Перо: обвести деталь на экране для скриншота (Esc — закрыть)")}>
+              <Highlighter className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </DialogHeader>
         <div className="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)]">
           <div className="space-y-3">
             {RIB_GROUPS.map((g) => (
@@ -362,7 +515,54 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
             )}
           </div>
           <div className="min-w-0 space-y-2">
-            {built ? <RibPreview ribs={built.ribs} W={dims.W} L={dims.L} /> : <div className="flex h-[300px] items-center justify-center rounded-md border border-dashed border-zinc-300 px-4 text-center text-xs text-destructive">{error}</div>}
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex rounded-md border border-zinc-200 p-0.5 text-xs">
+                {[["3d", "3D"], ["views", "2D виды"]].map(([id, label]) => (
+                  <button key={id} type="button" onClick={() => setViewMode(id)} className={`rounded px-2 py-0.5 ${viewMode === id ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"}`}>{tr(label)}</button>
+                ))}
+              </div>
+              <span className="text-[11px] text-zinc-400">{tr("Клик по детали — выбрать, изолировать, править")}</span>
+            </div>
+            {built ? (
+              <RibPreview ribs={finalRibs} W={dims.W} L={dims.L} mode={viewMode} selectedKey={selKey} isolated={isolated} onPick={(key) => { setSelKey(key); if (!key) setIsolated(false); }} />
+            ) : <div className="flex h-[300px] items-center justify-center rounded-md border border-dashed border-zinc-300 px-4 text-center text-xs text-destructive">{error}</div>}
+            {sel && (
+              <div className="space-y-1.5 rounded-md border border-amber-300 bg-amber-50/70 px-2.5 py-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-zinc-800">{ribName(sel, built.total, built.totalCross)}</span>
+                  <button type="button" title={tr("Снять выбор")} onClick={() => { setSelKey(null); setIsolated(false); }} className="text-zinc-400 hover:text-zinc-700">✕</button>
+                </div>
+                <div className="text-zinc-500">
+                  {(() => { const b = ribBounds(sel); return `${fmt(b.maxX - b.minX)}×${fmt(b.maxY - b.minY)} ${tr("мм")}`; })()} · {tr("толщина")} {sel.t} {tr("мм")}{sel.group ? ` · ${tr(sel.group)}` : ""}
+                  {sel.trim ? ` · ${tr("обрезано")}: ${fmt(sel.trim.left)} / ${fmt(sel.trim.right)} ${tr("мм")}` : ""}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button type="button" size="sm" variant={isolated ? "default" : "outline"} className="h-7 px-2 text-xs" onClick={() => setIsolated((v) => !v)}>{isolated ? tr("Показать все") : tr("Изолировать")}</Button>
+                  <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setOv(selKey, { hidden: !sel.hidden })}>{sel.hidden ? tr("Показать") : tr("Скрыть")}</Button>
+                  <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs text-red-600" onClick={() => { setOv(selKey, { deleted: true }); setSelKey(null); setIsolated(false); }}>{tr("Удалить")}</Button>
+                </div>
+                {(sel.kind === "A" || sel.kind === "B") && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="text-zinc-600">{tr("Обрезать, мм")}:</span>
+                    {[["trimL", "слева"], ["trimR", "справа"]].map(([k, label]) => (
+                      <label key={k} className="flex items-center gap-1 text-zinc-500">
+                        {tr(label)}
+                        <DraftInput value={String(overrides[selKey]?.[k] ?? 0)} onCommit={(v) => { const n = evalNumber(v); setOv(selKey, { [k]: Number.isFinite(n) && n > 0 ? n : 0 }); }}
+                          className="w-14 rounded-md border border-zinc-300 px-1.5 py-0.5 text-right font-mono text-xs focus:border-blue-600 focus:outline-none" />
+                      </label>
+                    ))}
+                  </div>
+                )}
+                {edited?.errors.includes(selKey) && <div className="text-destructive">{tr("Обрезка больше самой детали — не применена")}</div>}
+                {overrides[selKey] && <button type="button" className="text-blue-700 hover:underline" onClick={() => setOverrides((o) => { const n = { ...o }; delete n[selKey]; return n; })}>{tr("Сбросить правки детали")}</button>}
+              </div>
+            )}
+            {(edited?.deleted > 0 || finalRibs?.some((r) => r.hidden)) && (
+              <div className="flex items-center justify-between gap-2 text-xs text-zinc-500">
+                <span>{edited.deleted > 0 ? `${tr("Удалено деталей")}: ${edited.deleted}` : ""}{edited.deleted > 0 && finalRibs.some((r) => r.hidden) ? " · " : ""}{finalRibs.some((r) => r.hidden) ? `${tr("скрыто")}: ${finalRibs.filter((r) => r.hidden).length}` : ""}</span>
+                <button type="button" className="text-blue-700 hover:underline" onClick={() => { setOverrides({}); setSelKey(null); setIsolated(false); }}>{tr("Вернуть всё")}</button>
+              </div>
+            )}
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-700">
               {isRings && (
                 <label className="flex items-center gap-1.5"><input type="checkbox" checked={nest} onChange={(e) => setNest(e.target.checked)} />{tr("Вкладывать малые детали в большие")}</label>
@@ -373,7 +573,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
               <div className="space-y-1 rounded-md bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-600">
                 <div>{tr("Деталей: {0} · материал {1} м² · листов: {2}", summary.count, summary.areaM2, summary.sheets)}</div>
                 {summary.groups?.length > 1 && summary.groups.map((g) => (
-                  <div key={g.group} className="text-zinc-500">{tr(g.group)} · {built.ribs.find((r) => r.group === g.group)?.t} {tr("мм")}: {tr("Деталей: {0} · материал {1} м² · листов: {2}", g.count, g.areaM2, g.sheets)}</div>
+                  <div key={g.group} className="text-zinc-500">{tr(g.group)} · {finalRibs.find((r) => r.group === g.group)?.t} {tr("мм")}: {tr("Деталей: {0} · материал {1} м² · листов: {2}", g.count, g.areaM2, g.sheets)}</div>
                 ))}
                 {summary.nested > 0 && <div className="text-emerald-700">{tr("Вложено деталей: {0} — листов {1} вместо {2}", summary.nested, summary.sheets, summary.sheetsFlat)}</div>}
                 {summary.tooBig > 0 && <div className="text-amber-700">{tr("Деталей больше листа: {0}. После создания они выделены — разделите их инструментом «Деление» (шип-паз рядом): он применится ко всем сразу.", summary.tooBig)}</div>}
@@ -383,7 +583,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
               </div>
             )}
             <div className="flex justify-end">
-              <Button size="sm" className="gap-1.5" disabled={!built} onClick={create}><Layers className="h-3.5 w-3.5" />{tr("Создать детали на листе")}</Button>
+              <Button size="sm" className="gap-1.5" disabled={!built || !finalRibs?.length} onClick={create}><Layers className="h-3.5 w-3.5" />{tr("Создать детали на листе")}</Button>
             </div>
           </div>
         </div>
