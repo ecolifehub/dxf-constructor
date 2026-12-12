@@ -4655,7 +4655,7 @@ export default function DatasheetConstructor() {
               selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
               onAddFigure={addFigure}
               onAddShape={addShapeFigure}
-              onOpenRibs={() => setRibDialog({ open: true, initial: null })}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null, resume: false })}
               onDeleteFigure={deleteFigure}
               onDuplicateFigure={duplicateFigure}
               customView={customView}
@@ -4827,7 +4827,7 @@ export default function DatasheetConstructor() {
           <Button variant={penOpen ? "default" : "outline"} size="icon" onClick={() => setPenOpen((v) => !v)} title={tr("Перо: обвести место на экране для скриншота (Esc — закрыть)")}><Highlighter className="w-4 h-4" /></Button>
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
           {!drawMode && previousRibCount > 0 && (
-            <Button variant="outline" className="gap-1.5" onClick={() => setRibDialog({ open: true, initial: null })} title={tr("Вернуться к «Форме из панелей»: параметры сохранены, детали можно пересоздать")}>
+            <Button variant="outline" className="gap-1.5" onClick={() => setRibDialog({ open: true, initial: null, resume: true })} title={tr("Вернуться к «Форме из панелей»: параметры сохранены, детали можно пересоздать")}>
               <Layers className="w-4 h-4" />{tr("Форма")}
             </Button>
           )}
@@ -4835,7 +4835,7 @@ export default function DatasheetConstructor() {
             <AddFigureMenu
               onAddShape={addShapeFigure}
               onDraw={() => handleViewMode("draw")}
-              onOpenRibs={() => setRibDialog({ open: true, initial: null })}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null, resume: false })}
             />
           )}
           <DropdownMenu>
@@ -5057,7 +5057,7 @@ export default function DatasheetConstructor() {
             selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
             onAddFigure={addFigure}
             onAddShape={addShapeFigure}
-              onOpenRibs={() => setRibDialog({ open: true, initial: null })}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null, resume: false })}
             onDeleteFigure={deleteFigure}
             onDuplicateFigure={duplicateFigure}
             customView={customView}
@@ -5355,7 +5355,7 @@ export default function DatasheetConstructor() {
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} isAdmin={user?.role === "admin"} />
     <ScreenPen open={penOpen} onClose={() => setPenOpen(false)} />
     <BendDialog open={bendOpen && !!figures[activeIndex]} onOpenChange={setBendOpen} figure={figures[activeIndex] || null} onChange={(patch) => updateActiveData((prev) => ({ ...prev, ...patch }))} />
-    <RibFormDialog workPlane={workPlane} previousCount={previousRibCount} onPen={() => setPenOpen((v) => !v)} penActive={penOpen} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
+    <RibFormDialog workPlane={workPlane} previousCount={previousRibCount} resume={!!ribDialog.resume} onPen={() => setPenOpen((v) => !v)} penActive={penOpen} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
     {isMobile && <AiAssistant openRef={aiOpenRef} getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
   );

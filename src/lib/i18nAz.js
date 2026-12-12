@@ -1,5 +1,6 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Выберите тип конструкции — затем откроются размеры, материал и 3D-превью.": "Konstruksiya növünü seçin — sonra ölçülər, material və 3D önbaxış açılacaq.",
   "Своя толщина…": "Öz qalınlığınız…",
   "Убрать эту толщину из списка": "Bu qalınlığı siyahıdan silin",
   "Заменить ранее созданные детали ({0})": "Əvvəl yaradılmış detalları əvəz et ({0})",

@@ -359,8 +359,11 @@ function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = fa
 // Окно «Форма из панелей»: выбрали форму — задали размеры — «Создать».
 // Толщина, зазор, отверстия и допуск — в «Дополнительно» с готовыми значениями.
 // Каждая панель ляжет на лист отдельной фигурой (дальше — раскладка и экспорт).
-export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane, onPen, penActive = false, previousCount = 0 }) {
+export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane, onPen, penActive = false, previousCount = 0, resume = false }) {
   const [form, setForm] = useState("drop");
+  // Сначала — только список типов; выбрали тип — раскрываются параметры и превью. null — тип ещё не выбран.
+  const [chosen, setChosen] = useState(null);
+  const [listOpen, setListOpen] = useState(false);
   const [vals, setVals] = useState({});
   const [more, setMore] = useState(false);
   // Свои толщины материала — общие для всех форм и строк, хранятся в учётной записи.
@@ -381,10 +384,13 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   useEffect(() => {
     if (!open || !initial) return;
     setForm(initial.form);
+    setChosen(initial.form);
     const p = initial.params || {};
     setCrateSrc({ x: p.cx > 0 && !(p.L > 0) ? "cell" : "total", z: p.cz > 0 && !(p.W > 0) ? "cell" : "total" });
     setVals(Object.fromEntries(Object.entries(initial.params || {}).map(([k, v]) => [`${initial.form}.${k}`, String(v)])));
   }, [open, initial]);
+  // Открыли заново («+ Фигура») — снова список типов; «Форма» в шапке (resume) возвращает к последним параметрам.
+  useEffect(() => { if (open && !resume && !initial) { setChosen(null); setListOpen(false); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const spec = RIB_FORMS.find((f) => f.id === form);
   const all = ribFields(spec);
   const main = spec.fields;
@@ -433,6 +439,21 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     return { ...withNest, sheetsFlat: nest ? ribSummary(contours, workPlane, { nest: false }).sheets : withNest.sheets };
   }, [finalRibs, workPlane, nest]);
 
+  const typeList = (
+    <div className="space-y-3">
+      {RIB_GROUPS.map((g) => (
+        <div key={g}>
+          <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-400">{tr(g)}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {RIB_FORMS.filter((f) => f.group === g).map((f) => (
+              <button key={f.id} type="button" onClick={() => { setForm(f.id); setChosen(f.id); setListOpen(false); }} className={`rounded-md border px-2 py-1 text-xs ${chosen === f.id ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 text-zinc-600 hover:border-zinc-300"}`}>{tr(f.label)}</button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
   const create = () => {
     if (!built || !finalRibs?.length) return;
     const name = isCrate ? `${tr(spec.label)} ${parsed.nx}×${parsed.nz} · ${dims.L}×${dims.W}×${parsed.H}` : `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
@@ -475,18 +496,21 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
             </Button>
           )}
         </DialogHeader>
+        {!chosen ? (
+          <div className="space-y-3">
+            <p className="text-xs text-zinc-500">{tr("Выберите тип конструкции — затем откроются размеры, материал и 3D-превью.")}</p>
+            {typeList}
+          </div>
+        ) : (
         <div className="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)]">
           <div className="space-y-3">
-            {RIB_GROUPS.map((g) => (
-              <div key={g}>
-                <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-400">{tr(g)}</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {RIB_FORMS.filter((f) => f.group === g).map((f) => (
-                    <button key={f.id} type="button" onClick={() => setForm(f.id)} className={`rounded-md border px-2 py-1 text-xs ${form === f.id ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 text-zinc-600 hover:border-zinc-300"}`}>{tr(f.label)}</button>
-                  ))}
-                </div>
-              </div>
-            ))}
+            <div className="space-y-2">
+              <button type="button" onClick={() => setListOpen((v) => !v)} className="flex w-full items-center justify-between gap-2 rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-left text-sm hover:border-zinc-400">
+                <span><span className="text-xs text-zinc-400">{tr("Тип")}: </span><span className="font-medium text-zinc-900">{tr(spec.label)}</span></span>
+                <span className="text-xs text-zinc-400">{listOpen ? "▴" : "▾"}</span>
+              </button>
+              {listOpen && typeList}
+            </div>
             <div className="space-y-1.5 border-t border-zinc-100 pt-3">
               {main.map((f) => field(f))}
             </div>
@@ -599,6 +623,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
             </div>
           </div>
         </div>
+        )}
       </DialogContent>
     </Dialog>
   );
