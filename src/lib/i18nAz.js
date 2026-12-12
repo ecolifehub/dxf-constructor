@@ -1,5 +1,9 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "3D конструктор": "3D konstruktor",
+  "3D конструктор: выбор типа конструкции; последняя созданная — выделена, правки деталей на листе учитываются": "3D konstruktor: konstruksiya növünün seçimi; sonuncu yaradılan seçilib, vərəqdəki detal düzəlişləri nəzərə alınır",
+  "Последняя созданная на листе конструкция": "Vərəqdə sonuncu yaradılan konstruksiya",
+  "● — последняя конструкция на листе. Выберите её, чтобы вернуться к параметрам: правки деталей на листе будут учтены.": "● — vərəqdəki sonuncu konstruksiya. Parametrlərə qayıtmaq üçün onu seçin: vərəqdəki detal düzəlişləri nəzərə alınacaq.",
   "Идёт «Рисование»: здесь можно только смотреть модель. Чтобы пересоздать детали, перейдите в «2D модель» или «3D модель».": "«Rəsm» gedir: burada yalnız modelə baxmaq olar. Detalları yenidən yaratmaq üçün «2D model» və ya «3D model»ə keçin.",
   "В рисунке есть правки, не применённые к модели: нажмите «Применить к модели» — тогда они попадут в конструктор.": "Rəsmdə modelə tətbiq olunmamış düzəlişlər var: «Modelə tətbiq et» düyməsini basın — onda konstruktora düşəcək.",
   "С листом синхронизировано: удалено деталей {0}, изменено {1}.": "Vərəqlə sinxronlaşdırıldı: silinmiş detal {0}, dəyişdirilmiş {1}.",

@@ -379,6 +379,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const [viewMode, setViewMode] = useState("3d");
   const [selKey, setSelKey] = useState(null);
   const [isolated, setIsolated] = useState(false);
+  const [lastForm, setLastForm] = useState(null);   // тип последней созданной на листе конструкции
   const [syncInfo, setSyncInfo] = useState(null);   // итог синхронизации с листом: удалено/изменено/посторонние
   const syncedRef = useRef(false);
   const [overrides, setOverrides] = useState({});   // { [ключ детали]: { deleted, hidden, trimL, trimR } }
@@ -391,8 +392,8 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     setCrateSrc({ x: p.cx > 0 && !(p.L > 0) ? "cell" : "total", z: p.cz > 0 && !(p.W > 0) ? "cell" : "total" });
     setVals(Object.fromEntries(Object.entries(initial.params || {}).map(([k, v]) => [`${initial.form}.${k}`, String(v)])));
   }, [open, initial]);
-  // Открыли заново («+ Фигура») — снова список типов; «Форма» в шапке (resume) возвращает к последним параметрам.
-  useEffect(() => { if (open && !resume && !initial) { setChosen(null); setListOpen(false); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 3D-конструктор всегда открывается на экране выбора типа («+ Фигура» и кнопка «3D конструктор» в шапке).
+  useEffect(() => { if (open && !initial) { setChosen(null); setListOpen(false); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const spec = RIB_FORMS.find((f) => f.id === form);
   const all = ribFields(spec);
   const main = spec.fields;
@@ -432,14 +433,17 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   // Возврат к конструктору («Форма»): сравниваем детали на листе с моделью. Что удалили или изменили в «Рисовании» /
   // «2D модель» — переносим в модель (один раз за открытие; после смены размеров правки сбрасываются).
   useEffect(() => { if (!open) { syncedRef.current = false; setSyncInfo(null); } }, [open]);
+  useEffect(() => { syncedRef.current = false; }, [chosen]);
   useEffect(() => {
-    if (!open || !resume || syncedRef.current || !built || !sheetRegions) return;
+    // Только для того типа, что создавался (другой тип не соответствует деталям на листе), и только если хоть одна деталь нашлась.
+    if (!open || !resume || syncedRef.current || !chosen || chosen !== lastForm || !built || !sheetRegions) return;
     syncedRef.current = true;
     const tagged = sheetRegions.filter((r) => r.ribKey);
     const res = syncRibsWithSheet(built.ribs, tagged.length ? tagged : sheetRegions);
+    if (res.deleted >= built.ribs.length) return;   // на листе нет деталей этой модели
     setOverrides(res.overrides);
     setSyncInfo(res);
-  }, [open, resume, built, sheetRegions]);
+  }, [open, resume, chosen, lastForm, built, sheetRegions]);
   const edited = useMemo(() => (built ? applyRibOverrides(built.ribs, overrides) : null), [built, overrides]);
   const finalRibs = edited?.ribs ?? null;
   const sel = finalRibs?.find((r) => ribKey(r) === selKey) ?? null;
@@ -459,7 +463,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
           <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-400">{tr(g)}</div>
           <div className="flex flex-wrap gap-1.5">
             {RIB_FORMS.filter((f) => f.group === g).map((f) => (
-              <button key={f.id} type="button" onClick={() => { setForm(f.id); setChosen(f.id); setListOpen(false); }} className={`rounded-md border px-2 py-1 text-xs ${chosen === f.id ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 text-zinc-600 hover:border-zinc-300"}`}>{tr(f.label)}</button>
+              <button key={f.id} type="button" onClick={() => { setForm(f.id); setChosen(f.id); setListOpen(false); }} title={lastForm === f.id ? tr("Последняя созданная на листе конструкция") : undefined} className={`rounded-md border px-2 py-1 text-xs ${chosen === f.id ? "border-zinc-900 bg-zinc-900 text-white" : lastForm === f.id ? "border-blue-500 bg-blue-50 text-blue-800" : "border-zinc-200 text-zinc-600 hover:border-zinc-300"}`}>{tr(f.label)}{lastForm === f.id && chosen !== f.id ? " ●" : ""}</button>
             ))}
           </div>
         </div>
@@ -473,6 +477,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     if (!built || !finalRibs?.length) return;
     const name = isCrate ? `${tr(spec.label)} ${parsed.nx}×${parsed.nz} · ${dims.L}×${dims.W}×${parsed.H}` : `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
     onCreate(finalRibs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t, key: ribKey(r) })), name, { nest, replace: replace && prevCount > 0, removeFigIds: syncInfo?.figIds || [] });
+    setLastForm(form);
     onOpenChange(false);
   };
   const unit = (k) => (["k", "p", "e", "nCross", "holes", "nx", "nz", "outer"].includes(k) ? "" : k === "tw" ? "°" : tr("мм"));
@@ -514,6 +519,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
         {!chosen ? (
           <div className="space-y-3">
             <p className="text-xs text-zinc-500">{tr("Выберите тип конструкции — затем откроются размеры, материал и 3D-превью.")}</p>
+            {lastForm && resume && <p className="text-xs text-blue-700">{tr("● — последняя конструкция на листе. Выберите её, чтобы вернуться к параметрам: правки деталей на листе будут учтены.")}</p>}
             {typeList}
           </div>
         ) : (

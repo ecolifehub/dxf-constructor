@@ -4842,8 +4842,8 @@ export default function DatasheetConstructor() {
           <Button variant={penOpen ? "default" : "outline"} size="icon" onClick={() => setPenOpen((v) => !v)} title={tr("Перо: обвести место на экране для скриншота (Esc — закрыть)")}><Highlighter className="w-4 h-4" /></Button>
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
           {(ribUsed || previousRibCount > 0) && (
-            <Button variant="outline" className="gap-1.5" onClick={() => setRibDialog({ open: true, initial: null, resume: true })} title={tr("Вернуться к «Форме из панелей»: параметры сохранены, правки деталей на листе учитываются")}>
-              <Layers className="w-4 h-4" />{tr("Форма")}
+            <Button variant="outline" className="gap-1.5" onClick={() => setRibDialog({ open: true, initial: null, resume: true })} title={tr("3D конструктор: выбор типа конструкции; последняя созданная — выделена, правки деталей на листе учитываются")}>
+              <Layers className="w-4 h-4" />{tr("3D конструктор")}
             </Button>
           )}
           {!drawMode && (
