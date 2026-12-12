@@ -1037,6 +1037,16 @@ export default function DatasheetConstructor() {
       return f;
     });
     acc = [...acc, ...made];
+    // Номер детали — надпись листа, закреплённая на фигуре (как инструмент «Текст»): двигается с деталью, в экспорт не идёт.
+    // У заменённых деталей прежние надписи удаляются.
+    const removedIds = new Set(figures.filter((f) => !keep(f)).map((f) => f.id));
+    const labelTexts = made.map((f, i) => {
+      const it = items[i];
+      if (!it.spot || !it.label) return null;
+      const p = figureToPlan(f.transform, it.spot.x, it.spot.y);
+      return { id: makeTextId(), text: String(it.label), x: p.x, y: p.y, size: clampTextSize(Math.min(24, Math.max(4, Math.floor(it.spot.clearance * 1.5)))), figId: f.id, lx: it.spot.x, ly: it.spot.y };
+    }).filter(Boolean);
+    setTexts((prev) => [...prev.filter((t) => !removedIds.has(t.figId)), ...labelTexts]);
     if (sheets > 1) notify(tr("Панели заняли {0} листа(ов) рядом друг с другом", sheets), "info");
     setRibUsed(true);
     setFigures(acc);

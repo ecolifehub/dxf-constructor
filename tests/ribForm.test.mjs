@@ -8,10 +8,10 @@ import { build } from 'esbuild';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outfile = path.join(root, 'node_modules', '.cache', 'ribform-tests', 'bundle.mjs');
 await build({
-  stdin: { contents: "export { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary, ribKey, ribBounds, trimRib, applyRibOverrides, syncRibsWithSheet } from '@/lib/ribForm';", resolveDir: root },
+  stdin: { contents: "export { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary, ribKey, ribBounds, trimRib, applyRibOverrides, syncRibsWithSheet, labelSpot } from '@/lib/ribForm';", resolveDir: root },
   bundle: true, platform: 'node', format: 'esm', alias: { '@': path.join(root, 'src') }, loader: { '.js': 'jsx' }, external: ['three'], outfile, logLevel: 'error',
 });
-const { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary, ribKey, ribBounds, trimRib, applyRibOverrides, syncRibsWithSheet } = await import(pathToFileURL(outfile).href);
+const { buildRibs, validateRibs, ribCount, ribContour, packRibs, ribSummary, ribKey, ribBounds, trimRib, applyRibOverrides, syncRibsWithSheet, labelSpot } = await import(pathToFileURL(outfile).href);
 const base = { t: 18, gap: 12, band: 0 };
 
 test('число панелей по длине набора', () => {
@@ -489,4 +489,26 @@ test('шип-паз: синхронизация с листом — удалён
   const regions = ribs.map((r, i) => asRegion(r.outline, 1000 + i * 700, 0, 0, i + 1, ribKey(r))).filter((_, i) => i !== 2);
   const sync = syncRibsWithSheet(ribs, regions);
   assert.equal(sync.deleted, 1);
+});
+
+// Точка внутри многоугольника (для проверки места подписи).
+const inside = (poly, x, y) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) c = !c; } return c; };
+
+test('подпись детали: точка внутри материала, вне отверстий, с запасом до кромок', () => {
+  // кольцо: середина — отверстие, подпись должна лечь в обод
+  const ring = buildRibs('rings', { t: 6, gap: 14, band: 40, holes: 3, holeD: 6, D: 500, H: 500, p: 2, e: 1, tw: 0 }).ribs[10];
+  const c = ribContour(ring);
+  const spot = labelSpot(c);
+  assert.ok(inside(c.outer, spot.x, spot.y));
+  assert.ok(!c.holes.some((h) => inside(h, spot.x, spot.y)));
+  assert.ok(spot.clearance > 8 && spot.clearance <= 20);          // обод шириной 40: запас до ~20
+  // плита с пазами: точка между пазами
+  const plate = ribContour(buildRibs('tenon', tenon).ribs.find((r) => r.kind === 'P'));
+  const sp = labelSpot(plate);
+  assert.ok(inside(plate.outer, sp.x, sp.y) && !plate.holes.some((h) => inside(h, sp.x, sp.y)));
+  assert.ok(sp.clearance > 5);
+  // ребро клетки с пазами
+  const cr = ribContour(buildRibs('crate', crate).ribs[0]);
+  const sc = labelSpot(cr);
+  assert.ok(inside(cr.outer, sc.x, sc.y) && sc.clearance > 20);
 });

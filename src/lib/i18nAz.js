@@ -1,5 +1,6 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Номера деталей на листе (надпись, в экспорт не идёт)": "Detalların nömrələri vərəqdə (yazı, ixraca düşmür)",
   "← К началу (выбор типа)": "← Əvvələ (növ seçimi)",
   "Открыть выбранную деталь в 3D конструкторе: она будет выделена в модели": "Seçilmiş detalı 3D konstruktorda açın: modeldə seçiləcək",
   "Шип-паз: плита и рёбра": "Gic-yuva: lövhə və qabırğalar",

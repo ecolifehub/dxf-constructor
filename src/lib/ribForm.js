@@ -641,3 +641,30 @@ export function syncRibsWithSheet(ribs, regions = []) {
   ribs.forEach((rib, i) => { if (!usedRib.has(i)) { overrides[ribKey(rib)] = { deleted: true }; deleted += 1; } });
   return { overrides, deleted, edited, extras: prepped.length - usedReg.size, figIds: [...figIds] };
 }
+
+// ---------- Подпись детали ----------
+// Номер детали — надпись листа («Текст»), закреплённая на фигуре: в DXF/PLT не попадает. Место подписи — точка внутри
+// материала (вне отверстий и пазов) с наибольшим запасом до кромок: у кольца это середина обода, у плиты — между пазами.
+// contour — { outer, holes } вокруг центра детали. Возвращает { x, y, clearance } в координатах детали.
+export function labelSpot(contour) {
+  const rings = [contour.outer, ...(contour.holes || [])];
+  const b = bboxOf(contour.outer);
+  const w = b.maxX - b.minX, h = b.maxY - b.minY;
+  const step = Math.max(0.5, Math.min(w, h) / 28);
+  const edgeDist = (px, py, a, c) => {
+    const dx = c.x - a.x, dy = c.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / len2)) : 0;
+    return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+  };
+  let best = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, clearance: 0 };
+  for (let y = b.minY + step / 2; y < b.maxY; y += step) {
+    for (let x = b.minX + step / 2; x < b.maxX; x += step) {
+      if (!inPoly(contour.outer, x, y) || (contour.holes || []).some((hole) => inPoly(hole, x, y))) continue;
+      let d = Infinity;
+      for (const ring of rings) for (let i = 0; i < ring.length; i++) d = Math.min(d, edgeDist(x, y, ring[i], ring[(i + 1) % ring.length]));
+      if (d > best.clearance) best = { x: r2(x), y: r2(y), clearance: r2(d) };
+    }
+  }
+  return best;
+}

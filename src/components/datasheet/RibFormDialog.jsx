@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
 import { evalNumber, formatCalc, hasExpr } from "@/lib/calc";
-import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary, crateDims, crateSpan, crateCellOf, ribKey, ribBounds, applyRibOverrides, syncRibsWithSheet } from "@/lib/ribForm";
+import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary, crateDims, crateSpan, crateCellOf, ribKey, ribBounds, applyRibOverrides, syncRibsWithSheet, labelSpot } from "@/lib/ribForm";
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
 import { useAccountState } from "@/hooks/use-account-state";
 
@@ -379,6 +379,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const [crateSrc, setCrateSrc] = useState({ x: "total", z: "total" });
   // Оптимизация раскладки: вложение малых деталей в большие и номера на деталях.
   const [nest, setNest] = useState(true);
+  // Номер по порядку — надпись листа на детали («Текст»), в DXF/PLT не попадает; прорезей на деталях нет.
   const [numbers, setNumbers] = useState(true);
   // Повторное «Создать» заменяет детали, созданные ранее (иначе получатся дубли).
   const [replace, setReplace] = useState(true);
@@ -443,11 +444,11 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const dims = isCrate && !error ? crateDims(parsed) : { W: parsed.W ?? parsed.D, L: parsed.L ?? parsed.D };
   const built = useMemo(() => {
     if (error) return null;
-    const b = buildRibs(form, parsed, { numbers });
+    const b = buildRibs(form, parsed);
     return { ...b, ribs: b.ribs.map((r) => ({ ...r, t: r.t ?? parsed.t })) };
-  }, [error, form, parsed, numbers]);
+  }, [error, form, parsed]);
   // Правки деталей сбрасываются при любой смене формы/размеров: номера и геометрия деталей уже другие.
-  const sig = JSON.stringify([form, parsed, numbers]);
+  const sig = JSON.stringify([form, parsed]);
   useEffect(() => { setOverrides({}); setSelKey(null); setIsolated(false); setSyncInfo(null); }, [sig]);
   // Возврат к конструктору («Форма»): сравниваем детали на листе с моделью. Что удалили или изменили в «Рисовании» /
   // «2D модель» — переносим в модель (один раз за открытие; после смены размеров правки сбрасываются).
@@ -496,7 +497,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const create = () => {
     if (!built || !finalRibs?.length) return;
     const name = isTenon ? `${tr(spec.label)} ${parsed.L}×${parsed.W}×${parsed.H} · ${parsed.n}` : isCrate ? `${tr(spec.label)} ${parsed.nx}×${parsed.nz} · ${dims.L}×${dims.W}×${parsed.H}` : `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
-    onCreate(finalRibs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t, key: ribKey(r) })), name, { nest, replace: replace && prevCount > 0, removeFigIds: syncInfo?.figIds || [], meta: { form, vals: Object.fromEntries(Object.entries(vals).filter(([k]) => k.startsWith(`${form}.`)).map(([k, x]) => [k.slice(form.length + 1), x])), src: crateSrc, numbers } });
+    onCreate(finalRibs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t, key: ribKey(r), label: String(finalRibs.indexOf(r) + 1), spot: numbers ? labelSpot(ribContour(r)) : null })), name, { nest, replace: replace && prevCount > 0, removeFigIds: syncInfo?.figIds || [], meta: { form, vals: Object.fromEntries(Object.entries(vals).filter(([k]) => k.startsWith(`${form}.`)).map(([k, x]) => [k.slice(form.length + 1), x])), src: crateSrc, numbers } });
     setLastForm(form);
     onOpenChange(false);
   };
@@ -655,7 +656,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
               {isRings && (
                 <label className="flex items-center gap-1.5"><input type="checkbox" checked={nest} onChange={(e) => setNest(e.target.checked)} />{tr("Вкладывать малые детали в большие")}</label>
               )}
-              <label className="flex items-center gap-1.5"><input type="checkbox" checked={numbers} onChange={(e) => setNumbers(e.target.checked)} />{tr("Номера на деталях (прорезью)")}</label>
+              <label className="flex items-center gap-1.5"><input type="checkbox" checked={numbers} onChange={(e) => setNumbers(e.target.checked)} />{tr("Номера деталей на листе (надпись, в экспорт не идёт)")}</label>
             </div>
             {summary && (
               <div className="space-y-1 rounded-md bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-600">
