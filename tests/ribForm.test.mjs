@@ -216,3 +216,54 @@ test('номера на панелях: А — цифры, поперечные 
   assert.ok(marked.every((r, i) => r.holes.length > plain[i].holes.length));
   assert.ok(marked.filter((r) => r.kind === 'B').every((r) => r.holes.length > 6));
 });
+
+const crate = { nx: 4, nz: 3, cx: 100, cz: 100, H: 300, t: 18, fit: 0.3 };
+
+test('клетка: габарит от ячеек, число перегородок на одну больше числа ячеек', () => {
+  assert.equal(validateRibs('crate', crate), '');
+  const { ribs, total, totalCross } = buildRibs('crate', crate);
+  assert.equal(total, 4);                       // nz+1 продольных
+  assert.equal(totalCross, 5);                  // nx+1 поперечных
+  assert.equal(ribs.filter((r) => r.kind === 'A').length, 4);
+  assert.equal(ribs.filter((r) => r.kind === 'B').length, 5);
+  const w = (r) => Math.max(...r.outline.map((p) => p.x)) - Math.min(...r.outline.map((p) => p.x));
+  assert.equal(w(ribs.find((r) => r.kind === 'A')), 4 * 100 + 5 * 18);   // 490
+  assert.equal(w(ribs.find((r) => r.kind === 'B')), 3 * 100 + 4 * 18);   // 372
+});
+
+test('клетка: пазы вполовину высоты, у продольных сверху, у поперечных снизу, глубина совпадает', () => {
+  const { ribs } = buildRibs('crate', crate);
+  const A = ribs.find((r) => r.kind === 'A'), B = ribs.find((r) => r.kind === 'B');
+  // продольная: прямоугольник 490×300 + 5 пазов сверху до 150 → верхняя кромка достигает 300, дно паза 150
+  assert.ok(A.outline.some((p) => p.y === 150) && A.outline.every((p) => p.y >= 0 && p.y <= 300));
+  assert.ok(A.outline.filter((p) => p.y === 0).length === 2);   // низ — чистая линия без пазов
+  assert.ok(B.outline.some((p) => p.y === 150) && B.outline.filter((p) => p.y === 300).length === 2);
+  // ширина паза = толщина + допуск
+  const floor = A.outline.filter((p) => p.y === 150).map((p) => p.x).sort((p, q) => p - q);
+  assert.ok(Math.abs(floor[1] - floor[0] - 18.3) < 0.02 || Math.abs(floor[1] - floor[0] - 18.15) < 0.02);
+});
+
+test('клетка: контур — чистый прямоугольник с пазами, без лишних точек на кромках', () => {
+  const { ribs } = buildRibs('crate', crate);
+  const A = ribs.find((r) => r.kind === 'A');
+  // 4 угла + по 4 точки на каждый из 5 пазов, крайние пазы срезаны по торцу (по 2 точки)
+  assert.ok(A.outline.length <= 4 + 3 * 4 + 2 * 2 + 2);
+  assert.ok(A.outline.length >= 12);
+});
+
+test('клетка: детали складываются в раскладку и получают номера', () => {
+  const { ribs } = buildRibs('crate', crate, { numbers: true });
+  assert.ok(ribs.every((r) => r.holes.length >= 1));
+  const contours = ribs.map(ribContour);
+  const { sheets, offsets } = packRibs(contours, sheetPlane, 10, { nest: false });
+  assert.equal(offsets.length, ribs.length);
+  assert.ok(sheets >= 1);
+});
+
+test('клетка: проверка параметров', () => {
+  assert.ok(validateRibs('crate', { ...crate, nx: 0 }));
+  assert.ok(validateRibs('crate', { ...crate, nz: 2.5 }));
+  assert.ok(validateRibs('crate', { ...crate, cx: 0 }));
+  assert.ok(validateRibs('crate', { ...crate, fit: 9 }));
+  assert.ok(validateRibs('crate', { ...crate, nx: 21 }));
+});

@@ -722,3 +722,12 @@ test('Worker AI ayarlarını Cloudflare secret-lərinə yazır', async () => {
   const denied = createCloudflareSecrets(env, { fetchImpl: async () => new Response('{"success":false}', { status: 403 }) });
   assert.deepEqual(await denied.save({ AI_MODEL: 'x' }), { error: 'store_auth_failed', saved: [] });
 });
+
+test('rib_form: kafes (crate) parametrləri yoxlanır', () => {
+  const ok = validateActions([{ type: 'rib_form', form: 'crate', params: { nx: 4, nz: 3, cx: 100, cz: 100, H: 300, t: 18, fit: 0.3 } }]);
+  assert.equal(ok.rejected, 0);
+  assert.deepEqual(ok.actions[0].params, { nx: 4, nz: 3, cx: 100, cz: 100, H: 300, t: 18, fit: 0.3 });
+  assert.equal(validateActions([{ type: 'rib_form', form: 'crate', params: { nx: 2.5 } }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'rib_form', form: 'crate', params: { nx: 0 } }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'rib_form', form: 'crate', params: { nx: 25 } }]).rejected, 1);
+});

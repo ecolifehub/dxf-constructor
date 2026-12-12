@@ -8,6 +8,9 @@ const r2 = (v) => Math.round(v * 100) / 100;
 const smooth = (v) => { const t = Math.min(1, Math.max(0, v)); return t * t * (3 - 2 * t); };
 
 export const RIB_FORMS = [
+  // Клетка, как перегородки в ящике для вина: две группы плоских деталей с пазами вполовину высоты,
+  // детали входят друг в друга. Размеры считаются от ячеек: сколько ячеек и какого размера.
+  { id: "crate", family: "crate", label: "Клетка (шип-паз)", fields: [["nx", "Ячеек вдоль", 4, { min: 1, max: 20, integer: true }], ["nz", "Ячеек поперёк", 3, { min: 1, max: 20, integer: true }], ["cx", "Размер ячейки вдоль", 100], ["cz", "Размер ячейки поперёк", 100], ["H", "Высота", 300]] },
   { id: "bench", label: "Скамья-волна", fields: [["W", "Длина набора", 1800], ["L", "Глубина ребра", 700], ["h0", "Высота сиденья", 420], ["B", "Высота спинки", 480]] },
   { id: "wave", label: "Волна", fields: [["W", "Длина набора", 1800], ["L", "Глубина ребра", 500], ["h0", "Мин. высота", 120], ["A", "Размах волны", 300], ["k", "Число волн", 2, { min: 0.5, max: 12 }]] },
   { id: "sphere", label: "Люстра-шар", fields: [["W", "Диаметр (длина набора)", 600], ["L", "Диаметр ребра", 600], ["H", "Высота", 600], ["p", "Форма (2 — шар, 1 — ромб, 4 — куб)", 2, { min: 0.5, max: 8 }]] },
@@ -21,18 +24,20 @@ export const RIB_FORMS = [
 ];
 // Группы для выбора в окне и значения по умолчанию, при которых форма работает сразу.
 const FORM_META = {
+  crate: { group: "Базовые конструкции", defaults: { t: 18 } },
   rings: { group: "Светильники" }, drop: { group: "Светильники" }, bowl: { group: "Светильники" }, barrel: { group: "Светильники" },
   sphere: { group: "Светильники", defaults: { nCross: 5, gap: 40, t: 6 } },
   ceiling: { group: "Потолки", defaults: { t: 12 } },
   wave: { group: "Мебель и декор" }, bench: { group: "Мебель и декор" }, dome: { group: "Мебель и декор" },
 };
 for (const f of RIB_FORMS) Object.assign(f, FORM_META[f.id]);
-export const RIB_GROUPS = ["Светильники", "Потолки", "Мебель и декор"];
+export const RIB_GROUPS = ["Базовые конструкции", "Светильники", "Потолки", "Мебель и декор"];
 export const MATERIAL_THICKNESS = [3, 6, 12, 18];
 
 function RING_SHAPE_FIELDS() { return [["e", "Овальность (1 — круг)", 1, { min: 0.2, max: 1 }], ["tw", "Закрутка, ° (всего)", 0, { min: -720, max: 720, allowNegative: true }]]; }
 export const RING_COMMON_FIELDS = [["t", "Толщина кольца", 6], ["gap", "Зазор между кольцами", 14], ["band", "Ширина кольца", 40], ["holes", "Отверстий под стяжки (шт)", 3, { min: 0, max: 12, integer: true }], ["holeD", "Диаметр отверстия", 6]];
-export const ribFields = (spec) => [...spec.fields, ...(spec.family === "rings" ? RING_COMMON_FIELDS : RIB_COMMON_FIELDS)];
+export const CRATE_COMMON_FIELDS = [["t", "Толщина панели", 18], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
+export const ribFields = (spec) => [...spec.fields, ...(spec.family === "rings" ? RING_COMMON_FIELDS : spec.family === "crate" ? CRATE_COMMON_FIELDS : RIB_COMMON_FIELDS)];
 export const RIB_COMMON_FIELDS = [["t", "Толщина панели", 18], ["gap", "Зазор между панелями", 12], ["band", "Ширина полосы (0 — сплошное)", 0, { min: 0 }], ["nCross", "Поперечных панелей (0 — нет)", 0, { min: 0, max: 30, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
 
 // Поверхность: top(x, u) и bottom(x, u). Без своей нижней кривой — сплошное ребро
@@ -76,6 +81,12 @@ export const ribCount = (v) => Math.floor((v.W + v.gap) / (v.t + v.gap));
 
 export function validateRibs(form, v) {
   const spec = RIB_FORMS.find((f) => f.id === form);
+  if (spec?.family === "crate") {
+    if (![v.cx, v.cz, v.H, v.t].every((n) => n > 0) || !(v.fit >= 0 && v.fit <= 5)) return tr("Введите положительное число");
+    if (![v.nx, v.nz].every((n) => Number.isInteger(n) && n >= 1 && n <= 20)) return tr("Целое число от {0} до {1}", 1, 20);
+    if (v.H < 4 * v.fit + 2) return tr("Высота слишком мала для пазов");
+    return "";
+  }
   if (spec?.family === "rings") {
     if (![v.D, v.H, v.t, v.band, v.holeD].every((n) => n > 0) || !(v.gap >= 0) || !(v.e >= 0.2 && v.e <= 1) || !Number.isFinite(v.tw)) return tr("Введите положительное число");
     if (form === "rings" && !(v.p >= 0.5 && v.p <= 8)) return tr("Введите положительное число");
@@ -235,7 +246,55 @@ function buildRingStack(form, v, opts = {}) {
   return { ribs, total: rings.length, totalCross: 0 };
 }
 
+// Лишние точки на прямых кромках (шаг выборки) убираем: у клетки контур — чистый прямоугольник с пазами.
+function dropCollinear(poly) {
+  const out = [];
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const a = poly[(i + n - 1) % n], b = poly[i], c = poly[(i + 1) % n];
+    if (Math.abs((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)) > 1e-9) out.push(b);
+  }
+  return out.length >= 3 ? out : poly;
+}
+
+// Номер на панели: продольные — цифры, поперечные — буква «b» и цифры. Ближе к середине детали.
+function addPanelNumbers(ribs) {
+  for (const rib of ribs) {
+    const xs = rib.outline.map((p) => p.x), ys = rib.outline.map((p) => p.y);
+    const hh = Math.min(10, Math.max(5, (Math.max(...ys) - Math.min(...ys)) * 0.12));
+    const anchor = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+    rib.holes = numberHoles(rib.outline, rib.holes, (rib.kind === "B" ? "b" : "") + rib.index, hh, anchor);
+  }
+}
+
+// Габарит клетки: внешние стенки — крайние перегородки, поэтому в каждом ряду на одну перегородку больше, чем ячеек.
+export const crateDims = (v) => ({ L: v.nx * v.cx + (v.nx + 1) * v.t, W: v.nz * v.cz + (v.nz + 1) * v.t });
+
+// Клетка: nz+1 продольных перегородок (вдоль x) и nx+1 поперечных (вдоль z). В каждом пересечении
+// у продольной паз сверху до половины высоты, у поперечной — снизу до половины: детали входят друг в друга.
+function buildCrate(v, opts = {}) {
+  const { L, W } = crateDims(v);
+  const fit = Math.max(0, v.fit || 0);
+  const mid = v.H / 2;
+  const top = () => v.H, bottom = () => 0;
+  const slotsFor = (positions, span) => positions.map((p) => ({ s0: Math.max(0, p - fit / 2), s1: Math.min(span, p + v.t + fit / 2), y: mid }));
+  const aZ = Array.from({ length: v.nz + 1 }, (_, i) => i * (v.cz + v.t));
+  const bX = Array.from({ length: v.nx + 1 }, (_, j) => j * (v.cx + v.t));
+  const ribs = [];
+  aZ.forEach((z, i) => {
+    const outline = ribOutline(top, bottom, L, slotsFor(bX, L), "top");
+    if (outline) ribs.push({ kind: "A", title: "Перегородка вдоль", index: i + 1, z, outline: dropCollinear(outline), holes: [], height: v.H });
+  });
+  bX.forEach((x, j) => {
+    const outline = ribOutline(top, bottom, W, slotsFor(aZ, W), "bottom");
+    if (outline) ribs.push({ kind: "B", title: "Перегородка поперёк", index: j + 1, x, outline: dropCollinear(outline), holes: [], height: v.H });
+  });
+  if (opts.numbers) addPanelNumbers(ribs);
+  return { ribs, total: v.nz + 1, totalCross: v.nx + 1 };
+}
+
 export function buildRibs(form, v, opts = {}) {
+  if (RIB_FORMS.find((f) => f.id === form)?.family === "crate") return buildCrate(v, opts);
   if (RIB_FORMS.find((f) => f.id === form)?.family === "rings") return buildRingStack(form, v, opts);
   const { top, bottom } = SURFACES[form](v);
   const n = ribCount(v);
@@ -260,15 +319,7 @@ export function buildRibs(form, v, opts = {}) {
     const outline = ribOutline((u) => top(x + v.t / 2, u), (u) => bottom(x + v.t / 2, u), aZ[n - 1] + v.t, slots, "bottom");
     if (outline) ribs.push({ kind: "B", index: j + 1, x, outline, holes: [], height: Math.max(...outline.map((p) => p.y)) });
   });
-  if (opts.numbers) {
-    // Номер на панели: А — цифры, поперечные — буква «b» и цифры. Ближе к середине ребра.
-    for (const rib of ribs) {
-      const xs = rib.outline.map((p) => p.x), ys = rib.outline.map((p) => p.y);
-      const hh = Math.min(10, Math.max(5, (Math.max(...ys) - Math.min(...ys)) * 0.12));
-      const anchor = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
-      rib.holes = numberHoles(rib.outline, rib.holes, (rib.kind === "B" ? "b" : "") + rib.index, hh, anchor);
-    }
-  }
+  if (opts.numbers) addPanelNumbers(ribs);
   return { ribs, total: n, totalCross: nCross };
 }
 
@@ -281,6 +332,7 @@ export function ribContour(rib) {
 }
 export const ribName = (rib, total, totalCross = 0) => {
   if (rib.kind === "R") return `${tr("Кольцо")} ${rib.index}/${total}`;
+  if (rib.title) return `${tr(rib.title)} ${rib.index}/${rib.kind === "B" ? totalCross : total}`;
   return rib.kind === "B" ? `${tr("Поперечная")} ${rib.index}/${totalCross}` : `${tr("Панель")} ${rib.index}/${total}`;
 };
 

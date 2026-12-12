@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
 import { evalNumber } from "@/lib/calc";
-import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary } from "@/lib/ribForm";
+import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary, crateDims } from "@/lib/ribForm";
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
 
 // 3D-сборка: рёбра по очереди вдоль оси Z, тянется мышью (поворот), колесо — масштаб.
@@ -179,6 +179,9 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vals, form]);
   const error = validateRibs(form, parsed);
+  const isCrate = spec.family === "crate";
+  // Габарит для превью и названия: у клетки считается от ячеек, у остальных берётся из полей.
+  const dims = isCrate && !error ? crateDims(parsed) : { W: parsed.W ?? parsed.D, L: parsed.L ?? parsed.D };
   const built = useMemo(() => {
     if (error) return null;
     const b = buildRibs(form, parsed, { numbers });
@@ -194,11 +197,11 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
 
   const create = () => {
     if (!built) return;
-    const name = `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
+    const name = isCrate ? `${tr(spec.label)} ${parsed.nx}×${parsed.nz} · ${dims.L}×${dims.W}×${parsed.H}` : `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
     onCreate(built.ribs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t })), name, { nest });
     onOpenChange(false);
   };
-  const unit = (k) => (["k", "p", "e", "nCross", "holes"].includes(k) ? "" : k === "tw" ? "°" : tr("мм"));
+  const unit = (k) => (["k", "p", "e", "nCross", "holes", "nx", "nz"].includes(k) ? "" : k === "tw" ? "°" : tr("мм"));
   const Field = ({ f }) => (
     <label className="flex items-center justify-between gap-3 text-xs text-zinc-600">
       {tr(f[1])}
@@ -244,7 +247,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
             {more && <div className="space-y-1.5">{extra.map((f) => <Field key={f[0]} f={f} />)}</div>}
           </div>
           <div className="min-w-0 space-y-2">
-            {built ? <RibPreview ribs={built.ribs} W={parsed.W ?? parsed.D} L={parsed.L ?? parsed.D} /> : <div className="flex h-[300px] items-center justify-center rounded-md border border-dashed border-zinc-300 px-4 text-center text-xs text-destructive">{error}</div>}
+            {built ? <RibPreview ribs={built.ribs} W={dims.W} L={dims.L} /> : <div className="flex h-[300px] items-center justify-center rounded-md border border-dashed border-zinc-300 px-4 text-center text-xs text-destructive">{error}</div>}
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-700">
               {isRings && (
                 <label className="flex items-center gap-1.5"><input type="checkbox" checked={nest} onChange={(e) => setNest(e.target.checked)} />{tr("Вкладывать малые детали в большие")}</label>
@@ -257,6 +260,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
                 {summary.nested > 0 && <div className="text-emerald-700">{tr("Вложено деталей: {0} — листов {1} вместо {2}", summary.nested, summary.sheets, summary.sheetsFlat)}</div>}
                 {summary.tooBig > 0 && <div className="text-amber-700">{tr("Деталей больше листа: {0}. После создания они выделены — разделите их инструментом «Деление» (шип-паз рядом): он применится ко всем сразу.", summary.tooBig)}</div>}
                 {isRings && nest && summary.nested > 0 && <div className="text-zinc-500">{tr("Вложенные кольца не делятся: чтобы разделить детали, снимите «Вкладывать».")}</div>}
+                {isCrate && <div className="text-zinc-500">{tr("Габарит клетки: {0}×{1}×{2} мм. Детали вставляются друг в друга пазами: у продольных паз сверху, у поперечных снизу.", dims.L, dims.W, parsed.H)}</div>}
                 <div className="text-zinc-400">{tr("Нумерация: 1 — самая нижняя деталь, дальше вверх.")}</div>
               </div>
             )}

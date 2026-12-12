@@ -1,5 +1,15 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Клетка (шип-паз)": "Kafes (gic-yuva)",
+  "Базовые конструкции": "Əsas konstruksiyalar",
+  "Ячеек вдоль": "Xana sayı (boyuna)",
+  "Ячеек поперёк": "Xana sayı (köndələn)",
+  "Размер ячейки вдоль": "Xananın ölçüsü (boyuna)",
+  "Размер ячейки поперёк": "Xananın ölçüsü (köndələn)",
+  "Перегородка вдоль": "Boyuna arakəsmə",
+  "Перегородка поперёк": "Köndələn arakəsmə",
+  "Высота слишком мала для пазов": "Hündürlük yuvalar üçün çox azdır",
+  "Габарит клетки: {0}×{1}×{2} мм. Детали вставляются друг в друга пазами: у продольных паз сверху, у поперечных снизу.": "Kafesin ölçüsü: {0}×{1}×{2} mm. Detallar yuvalarla bir-birinə keçir: boyunalarda yuva yuxarıdan, köndələnlərdə aşağıdan.",
   "\"AI не настроен. Администратор задаёт модель в «Настройки → AI модель».\"": "AI qurulmayıb. Administrator modeli «Ayarlar → AI model»-də seçir.",
   "\"AI-сервис отклонил ключ доступа. Администратор может сменить ключ в «Настройки → AI модель».\"": "AI xidməti giriş açarını rədd etdi. Administrator açarı «Ayarlar → AI model»-də dəyişə bilər.",
   "AI модель": "AI model",
