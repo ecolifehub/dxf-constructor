@@ -1,5 +1,7 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "← К началу (выбор типа)": "← Əvvələ (növ seçimi)",
+  "Открыть выбранную деталь в 3D конструкторе: она будет выделена в модели": "Seçilmiş detalı 3D konstruktorda açın: modeldə seçiləcək",
   "Шип-паз: плита и рёбра": "Gic-yuva: lövhə və qabırğalar",
   "Рёбер (папа)": "Qabırğa sayı (ata)",
   "Длина плиты (мама)": "Lövhənin uzunluğu (ana)",

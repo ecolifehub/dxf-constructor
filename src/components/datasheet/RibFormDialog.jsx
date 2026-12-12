@@ -366,7 +366,7 @@ function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = fa
 // Окно «Форма из панелей»: выбрали форму — задали размеры — «Создать».
 // Толщина, зазор, отверстия и допуск — в «Дополнительно» с готовыми значениями.
 // Каждая панель ляжет на лист отдельной фигурой (дальше — раскладка и экспорт).
-export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane, onPen, penActive = false, previousCount = 0, resume = false, sheetRegions = null, readOnly = false, drawPending = false }) {
+export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane, onPen, penActive = false, previousCount = 0, resume = false, sheetRegions = null, readOnly = false, drawPending = false, focusKey = null, lastMeta = null }) {
   const [form, setForm] = useState("drop");
   // Сначала — только список типов; выбрали тип — раскрываются параметры и превью. null — тип ещё не выбран.
   const [chosen, setChosen] = useState(null);
@@ -389,6 +389,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const [lastForm, setLastForm] = useState(null);   // тип последней созданной на листе конструкции
   const [syncInfo, setSyncInfo] = useState(null);   // итог синхронизации с листом: удалено/изменено/посторонние
   const syncedRef = useRef(false);
+  const pendingFocus = useRef(null);   // деталь, на которую открыли конструктор: выделяется после синхронизации
   const [overrides, setOverrides] = useState({});   // { [ключ детали]: { deleted, hidden, trimL, trimR } }
   // Параметры от AI: форма и размеры подставляются при открытии.
   useEffect(() => {
@@ -401,6 +402,16 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   }, [open, initial]);
   // 3D-конструктор всегда открывается на экране выбора типа («+ Фигура» и кнопка «3D конструктор» в шапке).
   useEffect(() => { if (open && !initial) { setChosen(null); setListOpen(false); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Возврат из листа («3D конструктор»): параметры и тип берутся с деталей листа (переживают перезагрузку).
+  // Если открыли на конкретной детали — экран выбора типа пропускается, деталь выделится в модели.
+  useEffect(() => {
+    if (!open || !resume || !lastMeta) return;
+    setLastForm(lastMeta.form);
+    setVals((v) => ({ ...v, ...Object.fromEntries(Object.entries(lastMeta.vals || {}).map(([k, x]) => [`${lastMeta.form}.${k}`, String(x)])) }));
+    if (lastMeta.src) setCrateSrc(lastMeta.src);
+    if (typeof lastMeta.numbers === "boolean") setNumbers(lastMeta.numbers);
+    if (focusKey) { pendingFocus.current = focusKey; setForm(lastMeta.form); setChosen(lastMeta.form); }
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const spec = RIB_FORMS.find((f) => f.id === form);
   const all = ribFields(spec);
   const main = spec.fields;
@@ -451,6 +462,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     if (res.deleted >= built.ribs.length) return;   // на листе нет деталей этой модели
     setOverrides(res.overrides);
     setSyncInfo(res);
+    if (pendingFocus.current) { setSelKey(pendingFocus.current); pendingFocus.current = null; }
   }, [open, resume, chosen, lastForm, built, sheetRegions]);
   const edited = useMemo(() => (built ? applyRibOverrides(built.ribs, overrides) : null), [built, overrides]);
   const finalRibs = edited?.ribs ?? null;
@@ -484,7 +496,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const create = () => {
     if (!built || !finalRibs?.length) return;
     const name = isTenon ? `${tr(spec.label)} ${parsed.L}×${parsed.W}×${parsed.H} · ${parsed.n}` : isCrate ? `${tr(spec.label)} ${parsed.nx}×${parsed.nz} · ${dims.L}×${dims.W}×${parsed.H}` : `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
-    onCreate(finalRibs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t, key: ribKey(r) })), name, { nest, replace: replace && prevCount > 0, removeFigIds: syncInfo?.figIds || [] });
+    onCreate(finalRibs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t, key: ribKey(r) })), name, { nest, replace: replace && prevCount > 0, removeFigIds: syncInfo?.figIds || [], meta: { form, vals: Object.fromEntries(Object.entries(vals).filter(([k]) => k.startsWith(`${form}.`)).map(([k, x]) => [k.slice(form.length + 1), x])), src: crateSrc, numbers } });
     setLastForm(form);
     onOpenChange(false);
   };
@@ -534,6 +546,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
         <div className="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)]">
           <div className="space-y-3">
             <div className="space-y-2">
+              <button type="button" onClick={() => { setChosen(null); setListOpen(false); }} className="text-xs text-blue-700 hover:underline">{tr("← К началу (выбор типа)")}</button>
               <button type="button" onClick={() => setListOpen((v) => !v)} className="flex w-full items-center justify-between gap-2 rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-left text-sm hover:border-zinc-400">
                 <span><span className="text-xs text-zinc-400">{tr("Тип")}: </span><span className="font-medium text-zinc-900">{tr(spec.label)}</span></span>
                 <span className="text-xs text-zinc-400">{listOpen ? "▴" : "▾"}</span>

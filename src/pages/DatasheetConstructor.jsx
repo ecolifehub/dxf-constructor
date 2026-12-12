@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter, Layers } from "lucide-react";
+import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter, Layers, Box } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -309,6 +309,8 @@ function restoreFigures(list = []) {
     fig.isReverse = f.isReverse === true;
     if (f.nestFrame) fig.nestFrame = true;
       if (f.group) fig.group = f.group;
+    // Связь детали с 3D-конструктором («Форма из панелей»): набор, ключ детали и параметры — переживают перезагрузку и смену листа.
+    if (f.ribSet) { fig.ribSet = f.ribSet; fig.ribKey = f.ribKey || null; fig.ribMeta = f.ribMeta || null; }
     // Общая фигура вне листов: видна во всех макетах и листах (looseBase — центр макета в ряду).
     if (f.loose) { fig.loose = true; fig.looseBase = Number(f.looseBase) || 0; }
     return fig;
@@ -318,6 +320,7 @@ function restoreFigures(list = []) {
 // keepLoose — пометка «общая» сохраняется только для открытого рабочего места; копии — обычные фигуры.
 const serializeFigures = (figures = [], keepLoose = false) => figures.map((f) => ({
   data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}),
+  ...(f.ribSet ? { ribSet: f.ribSet, ribKey: f.ribKey || null, ribMeta: f.ribMeta || null } : {}),
   ...(keepLoose && f.loose ? { loose: true, looseBase: f.looseBase || 0 } : {}),
 }));
 
@@ -996,6 +999,10 @@ export default function DatasheetConstructor() {
   const previousRibCount = latestRibSet ? figures.filter((f) => f.ribSet === latestRibSet).length : 0;
   // «Форма» доступна, пока в этой сессии создавались детали (даже если после «Применить к модели» метки на фигурах потерялись).
   const [ribUsed, setRibUsed] = useState(false);
+  // Выбрана ровно одна деталь конструктора — кнопка «3D конструктор» открывает модель сразу на ней.
+  const ribPartKey = selectedFigureIndices.length === 1 ? figures[selectedFigureIndices[0]]?.ribKey || null : null;
+  // Параметры последнего набора (хранятся на фигурах): конструктор вспоминает их после перезагрузки.
+  const lastRibMeta = latestRibSet ? figures.find((f) => f.ribSet === latestRibSet && f.ribMeta)?.ribMeta || null : null;
   // Замкнутые области листа для синхронизации с моделью конструктора (считаются только при открытом окне).
   const ribSheetRegions = useMemo(() => {
     if (!ribDialog.open) return null;
@@ -1026,6 +1033,7 @@ export default function DatasheetConstructor() {
       f.transform = { ...offsets[i], offsetX: offsets[i].offsetX + shiftX, angle: 0 };
       f.ribSet = setId;
       f.ribKey = it.key || null;
+      f.ribMeta = packOpts.meta || null;
       return f;
     });
     acc = [...acc, ...made];
@@ -4670,7 +4678,7 @@ export default function DatasheetConstructor() {
               selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
               onAddFigure={addFigure}
               onAddShape={addShapeFigure}
-              onOpenRibs={() => setRibDialog({ open: true, initial: null, resume: false })}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null, resume: false, focusKey: null })}
               onDeleteFigure={deleteFigure}
               onDuplicateFigure={duplicateFigure}
               customView={customView}
@@ -4842,15 +4850,22 @@ export default function DatasheetConstructor() {
           <Button variant={penOpen ? "default" : "outline"} size="icon" onClick={() => setPenOpen((v) => !v)} title={tr("Перо: обвести место на экране для скриншота (Esc — закрыть)")}><Highlighter className="w-4 h-4" /></Button>
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
           {(ribUsed || previousRibCount > 0) && (
-            <Button variant="outline" className="gap-1.5" onClick={() => setRibDialog({ open: true, initial: null, resume: true })} title={tr("3D конструктор: выбор типа конструкции; последняя созданная — выделена, правки деталей на листе учитываются")}>
-              <Layers className="w-4 h-4" />{tr("3D конструктор")}
-            </Button>
+            <>
+              <Button variant="outline" className="gap-1.5" onClick={() => setRibDialog({ open: true, initial: null, resume: true, focusKey: null })} title={tr("3D конструктор: выбор типа конструкции; последняя созданная — выделена, правки деталей на листе учитываются")}>
+                <Layers className="w-4 h-4" />{tr("3D конструктор")}
+              </Button>
+              {ribPartKey && (
+                <Button variant="default" size="icon" onClick={() => setRibDialog({ open: true, initial: null, resume: true, focusKey: ribPartKey })} title={tr("Открыть выбранную деталь в 3D конструкторе: она будет выделена в модели")}>
+                  <Box className="w-4 h-4" />
+                </Button>
+              )}
+            </>
           )}
           {!drawMode && (
             <AddFigureMenu
               onAddShape={addShapeFigure}
               onDraw={() => handleViewMode("draw")}
-              onOpenRibs={() => setRibDialog({ open: true, initial: null, resume: false })}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null, resume: false, focusKey: null })}
             />
           )}
           <DropdownMenu>
@@ -5072,7 +5087,7 @@ export default function DatasheetConstructor() {
             selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
             onAddFigure={addFigure}
             onAddShape={addShapeFigure}
-              onOpenRibs={() => setRibDialog({ open: true, initial: null, resume: false })}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null, resume: false, focusKey: null })}
             onDeleteFigure={deleteFigure}
             onDuplicateFigure={duplicateFigure}
             customView={customView}
@@ -5370,7 +5385,7 @@ export default function DatasheetConstructor() {
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} isAdmin={user?.role === "admin"} />
     <ScreenPen open={penOpen} onClose={() => setPenOpen(false)} />
     <BendDialog open={bendOpen && !!figures[activeIndex]} onOpenChange={setBendOpen} figure={figures[activeIndex] || null} onChange={(patch) => updateActiveData((prev) => ({ ...prev, ...patch }))} />
-    <RibFormDialog workPlane={workPlane} previousCount={previousRibCount} resume={!!ribDialog.resume} sheetRegions={ribSheetRegions} readOnly={drawMode} drawPending={drawMode && drawChangedSinceSync()} onPen={() => setPenOpen((v) => !v)} penActive={penOpen} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
+    <RibFormDialog workPlane={workPlane} previousCount={previousRibCount} resume={!!ribDialog.resume} focusKey={ribDialog.focusKey || null} lastMeta={lastRibMeta} sheetRegions={ribSheetRegions} readOnly={drawMode} drawPending={drawMode && drawChangedSinceSync()} onPen={() => setPenOpen((v) => !v)} penActive={penOpen} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
     {isMobile && <AiAssistant openRef={aiOpenRef} getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
   );
