@@ -4580,7 +4580,7 @@ export default function DatasheetConstructor() {
             />
           )}
           {/* Телефон: окно одного инструмента (отверстия / шип-паз / деление) или «Свойства». */}
-          {isMobile && !activeTab && ["holes", "joint"].includes(mPanel) && (
+          {isMobile && !activeTab && ["holes", "joint", "split"].includes(mPanel) && (
             <div className="absolute inset-x-2 bottom-2 z-30 flex max-h-[75%] flex-col rounded-lg border border-zinc-200 bg-white text-sm shadow-xl [&_input]:text-base" onPointerDown={(e) => e.stopPropagation()}>
               <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
                 <span className="flex-1 font-semibold">{tr(FIG_PANEL_TITLES[mPanel])}</span>
