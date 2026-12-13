@@ -4,9 +4,10 @@
 // 2) Кнопки выравнивания и распределения выделенных объектов.
 // 3) Выпрямление слегка перекошенных объектов (импорт, скан, AI по фото).
 import { objectPolyline } from "./drawObjects";
-import { copyContourPoint } from "./contourArcs";
+import { arcPoints, copyContourPoint } from "./contourArcs";
+import { fitCurve } from "./fitCurve";
 import { pointsCenter, rotatePoints } from "./drawShapes";
-import { ellipseAxes } from "./drawEllipse";
+import { ellipseAxes, ellipsePolyline } from "./drawEllipse";
 
 const round = (v) => Math.round(v * 100) / 100;
 
@@ -170,22 +171,51 @@ export function groupBox(objects, ids) {
   return pointsCenter(boxes.flatMap((b) => [{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY }]));
 }
 
-// Масштаб: все точки выбранных объектов — от опорной точки в k раз (одинаково по
-// осям, поэтому дуги остаются дугами с тем же bulge, эллипс — эллипсом).
+// Масштаб: все точки выбранных объектов — от опорной точки в k раз по X и в ky
+// по Y (ky не задан — как k). Одинаково по осям — дуги остаются дугами с тем же
+// bulge, эллипс — эллипсом. Разный масштаб (без пропорций): дуга становится
+// эллиптической, поэтому дуги разбиваются на точки, растягиваются и снова
+// собираются в дуги (fitCurve, точность 0,01 мм); повёрнутый эллипс — так же.
 // base: "center" — центр общего габарита, "corner" — его левый нижний угол.
-export function scaleObjects(objects, ids, k, base = "center") {
+export function scaleObjects(objects, ids, k, base = "center", ky = k) {
   const box = groupBox(objects, ids);
-  if (!box || !(k > 0) || k === 1) return objects;
+  if (!box || !(k > 0) || !(ky > 0) || (k === 1 && ky === 1)) return objects;
   const o0 = base === "corner" ? { x: box.minX, y: box.minY } : { x: box.x, y: box.y };
+  const sx = (x) => round(o0.x + (x - o0.x) * k);
+  const sy = (y) => round(o0.y + (y - o0.y) * ky);
+  const uniform = Math.abs(k - ky) < 1e-12;
   return objects.map((o) => {
     if (!ids.includes(o.id)) return o;
-    return {
-      ...o,
-      points: (o.points || []).map((p) => ({
-        ...copyContourPoint(p),
-        x: round(o0.x + (p.x - o0.x) * k),
-        y: round(o0.y + (p.y - o0.y) * k),
-      })),
-    };
+    const pts = o.points || [];
+    if (!uniform) {
+      const ax = o.ellipse ? ellipseAxes(pts) : null;
+      const aligned = ax && (Math.abs(ax.U.y) < 1e-9 || Math.abs(ax.U.x) < 1e-9);
+      const arcs = !o.ellipse && pts.some((p) => Number(p.bulge));
+      if ((o.ellipse && !aligned) || arcs) {
+        const closed = !!o.ellipse || !!o.closed;
+        let fitted;
+        if (o.ellipse) fitted = fitCurve(ellipsePolyline(pts, 360).map((p) => ({ x: sx(p.x), y: sy(p.y) })), { tol: 0.01, closed: true });
+        else {
+          // Каждое ребро отдельно: прямые остаются прямыми (с теми же атрибутами
+          // точки, например инструментом), дуга — растянутая и снова собранная.
+          fitted = [];
+          const n = pts.length, last = closed ? n : n - 1;
+          for (let i = 0; i < last; i++) {
+            const a = pts[i], b = pts[(i + 1) % n];
+            const head = { ...copyContourPoint(a), x: sx(a.x), y: sy(a.y) };
+            delete head.bulge;
+            if (!Number(a.bulge)) { fitted.push(head); continue; }
+            const run = fitCurve(arcPoints(a, b, a.bulge, 0.5).map((p) => ({ x: sx(p.x), y: sy(p.y) })), { tol: 0.01, closed: false });
+            run.slice(0, -1).forEach((p, j) => fitted.push(j === 0 ? { ...head, ...(p.bulge ? { bulge: p.bulge } : {}) } : p));
+          }
+          if (!closed) { const z = pts[n - 1]; fitted.push({ ...copyContourPoint(z), x: sx(z.x), y: sy(z.y) }); }
+        }
+        const out = { ...o, points: fitted };
+        delete out.ellipse;
+        if (closed) out.closed = true;
+        return out;
+      }
+    }
+    return { ...o, points: pts.map((p) => ({ ...copyContourPoint(p), x: sx(p.x), y: sy(p.y) })) };
   });
 }

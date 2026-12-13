@@ -3193,7 +3193,9 @@ export default function ModelViewer3D({
       const t = f.transform || {};
       const a = (Number(t.angle) || 0) * Math.PI / 180;
       parent.rotation.y = -a;
-      parent.position.set((Number(t.offsetX) || 0) * commonScale, 0, (Number(t.offsetY) || 0) * commonScale);
+      // Порядок наложения (на задний / передний план): чуть выше — позже в списке,
+      // чтобы перекрывающиеся фигуры не мерцали и верхняя была видна (0,01 мм).
+      parent.position.set((Number(t.offsetX) || 0) * commonScale, fi * 0.01 * commonScale, (Number(t.offsetY) || 0) * commonScale);
       parent.visible = !hideModel;
       if (!hideModel && fi !== activeIndex && !selectedFigureIds.includes(f.id)) {
         parent.traverse((o) => {

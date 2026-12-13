@@ -103,7 +103,7 @@ import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
 import { packRibs } from "@/lib/ribForm";
-import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 import { getPreviewData, holeOutline, holeShapeOf } from "@/lib/dxfHoles";
 import { circleContour as holeCircleContour } from "@/lib/contourArcs";
@@ -715,6 +715,28 @@ export default function DatasheetConstructor() {
     const ids = new Set(selectedFigureIdList);
     setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, group: g } : f)));
     notify(tr("Сгруппировано фигур: {0}", ids.size), "success");
+  };
+  // Порядок наложения: фигура в начале списка — на заднем плане, в конце — на
+  // переднем (рисуется поверх и первой ловит щелчок). Выделение не меняется.
+  const orderSelected = (toBack) => {
+    if (drawMode) {
+      const ids = new Set(drawSelectedIds);
+      if (!ids.size) return;
+      setDrawObjects((prev) => {
+        const sel = prev.filter((o) => ids.has(o.id)), rest = prev.filter((o) => !ids.has(o.id));
+        return toBack ? [...sel, ...rest] : [...rest, ...sel];
+      });
+      return;
+    }
+    const ids = new Set(selectedFigureIdList);
+    if (!ids.size) return;
+    const activeId = figures[activeIndex]?.id;
+    const sel = figures.filter((f) => ids.has(f.id)), rest = figures.filter((f) => !ids.has(f.id));
+    const next = toBack ? [...sel, ...rest] : [...rest, ...sel];
+    setFigures(next);
+    const ai = next.findIndex((f) => f.id === activeId);
+    if (ai >= 0) setActiveIndex(ai);
+    notify(toBack ? tr("На задний план: {0}", ids.size) : tr("На передний план: {0}", ids.size), "success");
   };
   const ungroupSelected = () => {
     if (splitUngroup && !selectedFigureIndices.some((i) => figures[i]?.group)) { detachRef.current?.(); return; }
@@ -4111,14 +4133,15 @@ export default function DatasheetConstructor() {
     const b = groupBox(drawObjects, scaleIds);
     return b ? { w: b.maxX - b.minX, h: b.maxY - b.minY } : null;
   }, [drawObjects, scaleIds]);
-  const handleScale = useCallback((k, base) => {
+  const handleScale = useCallback((k, base, ky = k) => {
     if (!scaleIds.length) {
       notify(tr("В рисунке нет объектов."), "error");
       return;
     }
-    setDrawObjects((prev) => scaleObjects(prev, scaleIds, k, base));
+    setDrawObjects((prev) => scaleObjects(prev, scaleIds, k, base, ky));
     setDrawSelectedVertex(null);
-    notify(tr("Масштаб ×{0}: объектов {1}", Math.round(k * 10000) / 10000, scaleIds.length), "success");
+    const r4 = (v) => Math.round(v * 10000) / 10000;
+    notify(tr("Масштаб ×{0}: объектов {1}", k === ky ? r4(k) : `${r4(k)} × ${r4(ky)}`, scaleIds.length), "success");
   }, [scaleIds]);
 
   // Поворот выделенных объектов на угол (против часовой) вокруг общего центра.
@@ -5184,6 +5207,8 @@ export default function DatasheetConstructor() {
                 icon: ClipboardPaste, hint: "Ctrl+V", disabled: !clipInfo,
                 onClick: () => pasteClipRef.current?.(ctxMenu?.mm || null),
               },
+              { label: tr("На задний план"), icon: SendToBack, disabled: !ctxMenu?.hasSel, onClick: () => orderSelected(true) },
+              { label: tr("На передний план"), icon: BringToFront, disabled: !ctxMenu?.hasSel, onClick: () => orderSelected(false) },
               ...(!drawMode ? [
                 { label: tr("Группировать"), icon: Group, hint: "Ctrl+G", disabled: !canGroupAny, onClick: groupSelected },
                 { label: tr("Разгруппировать"), icon: Ungroup, hint: "Ctrl+Shift+G", disabled: !canUngroup, onClick: ungroupSelected },
