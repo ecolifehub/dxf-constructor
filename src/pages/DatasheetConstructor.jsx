@@ -4431,6 +4431,7 @@ export default function DatasheetConstructor() {
             </div>
           ) : isMobile && (
             <ModelViewer3D
+              minimal
               interactionRef={interactionRef}
               onCustomViewChange={setCustomView}
               texts={texts}
@@ -4524,7 +4525,7 @@ export default function DatasheetConstructor() {
             />
           )}
           {/* Телефон: окно одного инструмента (отверстия / шип-паз / деление) или «Свойства». */}
-          {isMobile && !activeTab && ["holes", "joint", "split"].includes(mPanel) && (
+          {isMobile && !activeTab && ["holes", "joint"].includes(mPanel) && (
             <div className="absolute inset-x-2 bottom-2 z-30 flex max-h-[75%] flex-col rounded-lg border border-zinc-200 bg-white text-sm shadow-xl [&_input]:text-base" onPointerDown={(e) => e.stopPropagation()}>
               <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
                 <span className="flex-1 font-semibold">{tr(FIG_PANEL_TITLES[mPanel])}</span>
@@ -4550,8 +4551,8 @@ export default function DatasheetConstructor() {
         <MobileBottomSheet open={activeTab === 'export'} onClose={() => setActiveTab(null)} title={tr("Экспорт")}>
           <ExportMenu
             inline
-            formats={["dxf", "plt", "pdf", "xlsx", "book"]}
-            bookSheets={bookSheetCount}
+            formats={["dxf", "plt"]}
+            bookSheets={0}
             pltPens={drawMode ? undefined : activeFigure?.exportState?.pltPens}
             onPltPensChange={drawMode ? undefined : (v) => updateFigureExportState(activeIndex, { pltPens: v })}
             selection={drawMode ? drawSelection : modelSelection}
@@ -4561,11 +4562,6 @@ export default function DatasheetConstructor() {
               else if (req.scope === "book") await handleExportBook(req.formats);
               else await handleConfirmExport(exportReadyRef.current.holes, exportReadyRef.current.splitOpts, req.formats, req.onlySelected);
             }}
-            collect={(req) => collectFiles(async () => {
-              if (drawMode) await handleDrawExport(req);
-              else if (req.scope === "book") await handleExportBook(req.formats);
-              else await handleConfirmExport(exportReadyRef.current.holes, exportReadyRef.current.splitOpts, req.formats);
-            })}
             modelName={data.model}
           />
           <p className="mt-3 text-[11px] leading-snug text-zinc-500">

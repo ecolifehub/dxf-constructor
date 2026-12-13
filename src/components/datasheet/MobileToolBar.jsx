@@ -1,11 +1,11 @@
 import React from "react";
-import { Shapes, FilePlus2, CircleDot, Puzzle, Scissors, Info, Eraser } from "lucide-react";
+import { Shapes, FilePlus2, CircleDot, Puzzle, Info, Eraser } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import StartShapes from "./StartShapes";
 import { tr } from "@/lib/i18n";
 
 // Нижняя панель телефона — всё, что нужно для простейшей модели:
-// «+ Фигура», «+ Новый» (лист), «Отверстия», «Шип-паз», «Разделение», «Свойства», «Очистить».
+// «+ Фигура», «+ Новый» (лист), «Отверстия», «Шип-паз», «Свойства», «Очистить».
 const btn = "flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-2 transition-colors";
 
 function Tool({ icon: Icon, label, active, onClick, danger }) {
@@ -41,7 +41,6 @@ export default function MobileToolBar({ panel, onPanel, onAddShape, onNewSheet, 
       <Tool icon={FilePlus2} label={tr("Новый")} onClick={onNewSheet} />
       <Tool icon={CircleDot} label={tr("Отверстия")} active={panel === "holes"} onClick={() => onPanel("holes")} />
       <Tool icon={Puzzle} label={tr("Шип-паз")} active={panel === "joint"} onClick={() => onPanel("joint")} />
-      <Tool icon={Scissors} label={tr("Разделить")} active={panel === "split"} onClick={() => onPanel("split")} />
       <Tool icon={Info} label={tr("Свойства")} active={panel === "props"} onClick={() => onPanel("props")} />
       <Tool icon={Eraser} label={tr("Очистить")} danger onClick={onClear} />
     </nav>
