@@ -1,5 +1,7 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "К модели": "Modelə",
+  "Вернуться в 3D конструктор к параметрам модели (правки деталей на листе учитываются)": "3D konstruktora, modelin parametrlərinə qayıt (vərəqdəki detal düzəlişləri nəzərə alınır)",
   "Номера деталей на листе (надпись, в экспорт не идёт)": "Detalların nömrələri vərəqdə (yazı, ixraca düşmür)",
   "← К началу (выбор типа)": "← Əvvələ (növ seçimi)",
   "Открыть выбранную деталь в 3D конструкторе: она будет выделена в модели": "Seçilmiş detalı 3D konstruktorda açın: modeldə seçiləcək",

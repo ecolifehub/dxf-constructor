@@ -366,7 +366,7 @@ function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = fa
 // Окно «Форма из панелей»: выбрали форму — задали размеры — «Создать».
 // Толщина, зазор, отверстия и допуск — в «Дополнительно» с готовыми значениями.
 // Каждая панель ляжет на лист отдельной фигурой (дальше — раскладка и экспорт).
-export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane, onPen, penActive = false, previousCount = 0, resume = false, sheetRegions = null, readOnly = false, drawPending = false, focusKey = null, lastMeta = null }) {
+export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane, onPen, penActive = false, previousCount = 0, resume = false, sheetRegions = null, readOnly = false, drawPending = false, focusKey = null, direct = false, lastMeta = null }) {
   const [form, setForm] = useState("drop");
   // Сначала — только список типов; выбрали тип — раскрываются параметры и превью. null — тип ещё не выбран.
   const [chosen, setChosen] = useState(null);
@@ -411,7 +411,8 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     setVals((v) => ({ ...v, ...Object.fromEntries(Object.entries(lastMeta.vals || {}).map(([k, x]) => [`${lastMeta.form}.${k}`, String(x)])) }));
     if (lastMeta.src) setCrateSrc(lastMeta.src);
     if (typeof lastMeta.numbers === "boolean") setNumbers(lastMeta.numbers);
-    if (focusKey) { pendingFocus.current = focusKey; setForm(lastMeta.form); setChosen(lastMeta.form); }
+    if (focusKey) pendingFocus.current = focusKey;
+    if (focusKey || direct) { setForm(lastMeta.form); setChosen(lastMeta.form); }
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const spec = RIB_FORMS.find((f) => f.id === form);
   const all = ribFields(spec);

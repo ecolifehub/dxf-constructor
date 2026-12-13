@@ -373,6 +373,7 @@ export default function ModelViewer3D({
   onPlaneOpen = null,
   onPlaneClose = null,
   onPlaneRestore = null,
+  onReturnToModel = null,
   texts = null,
   onTextsChange = null,
   textPlacing = false,
@@ -4205,7 +4206,7 @@ export default function ModelViewer3D({
     <div className="relative w-full h-full overflow-hidden">
       <div ref={mountRef} className="w-full h-full overflow-hidden" />
       {planeHeads && !minimal && (
-        <PlaneHeads heads={planeHeads} collapsed={collapsedPlanes} stateRef={stateRef} onMinimize={onPlaneMinimize} onOpen={onPlaneOpen} onClose={onPlaneClose} onRestore={onPlaneRestore} />
+        <PlaneHeads heads={planeHeads} collapsed={collapsedPlanes} stateRef={stateRef} onMinimize={onPlaneMinimize} onOpen={onPlaneOpen} onClose={onPlaneClose} onRestore={onPlaneRestore} onReturnToModel={onReturnToModel} />
       )}
       {onTextsChange && (
         <SheetTexts texts={texts || []} onChange={onTextsChange} figures={figures} stateRef={stateRef} placing={textPlacing} onPlaced={onTextPlaced} />
