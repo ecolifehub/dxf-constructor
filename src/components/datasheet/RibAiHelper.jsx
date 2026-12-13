@@ -6,6 +6,9 @@ import { appUrl } from "@/lib/appUrl";
 import { validateActions } from "@/lib/aiActions";
 import { readAttachment, attachmentKind } from "@/lib/aiAttachments";
 
+// Просьба дать развёртку / раскрой: модель подставляется и сразу создаются детали на листе.
+const UNFOLD_RE = /развертк|развёртк|раскро|раскладк|детали на лист|açılış|kəsim|yayılma/i;
+
 // AI-помощник внутри 3D конструктора: образец (картинка) + текст → тип конструкции и размеры.
 // Ответ rib_form сразу подставляется в окно (3D-превью — проверка), «Вернуть» откатывает на прежнее.
 // Контекст маленький: текущий тип и параметры окна, а не весь проект.
@@ -53,8 +56,9 @@ export default function RibAiHelper({ current, onApply, onUndoTo, onClose }) {
       const { actions } = validateActions(body.actions);
       const rib = actions.find((a) => a.type === "rib_form");
       let before = null;
-      if (rib) before = onApply({ form: rib.form, params: rib.params });
-      setMessages((prev) => [...prev, { id: Date.now() + 1, role: "assistant", content: body.reply || "", options: body.options || [], applied: rib ? { form: rib.form, before } : null }]);
+      const wantsUnfold = rib && (rib.unfold || UNFOLD_RE.test(text));
+      if (rib) before = onApply({ form: rib.form, params: rib.params, unfold: !!wantsUnfold });
+      setMessages((prev) => [...prev, { id: Date.now() + 1, role: "assistant", content: body.reply || "", options: body.options || [], applied: rib ? { form: rib.form, before, unfold: !!wantsUnfold } : null }]);
     } catch (e) {
       setMessages((prev) => [...prev, { id: Date.now() + 1, role: "assistant", content: "", error: e.message || tr("Не удалось получить ответ AI.") }]);
     } finally { setLoading(false); }
@@ -83,7 +87,7 @@ export default function RibAiHelper({ current, onApply, onUndoTo, onClose }) {
             {m.error ? <span className="text-red-600">{m.error}</span> : <span className="whitespace-pre-wrap">{m.content}</span>}
             {m.applied && (
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-emerald-700">
-                <span>{tr("Подставлено в окно — проверьте 3D-превью.")}</span>
+                <span>{m.applied.unfold ? tr("Подставлено в окно, детали (развёртка) создаются на листе.") : tr("Подставлено в окно — проверьте 3D-превью.")}</span>
                 {m.applied.before && <button type="button" className="flex items-center gap-0.5 text-blue-700 hover:underline" onClick={() => { onUndoTo(m.applied.before); setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, applied: null } : x))); }}><Undo2 className="h-3 w-3" />{tr("Вернуть как было")}</button>}
               </div>
             )}

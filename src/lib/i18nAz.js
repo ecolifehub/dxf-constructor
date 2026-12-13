@@ -1,5 +1,6 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Подставлено в окно, детали (развёртка) создаются на листе.": "Pəncərəyə yazıldı, detallar (açılış) vərəqdə yaradılır.",
   "AI помощник по 3D моделям": "3D modellər üzrə AI köməkçi",
   "Нужен рисунок (PNG, JPG) или PDF.": "Şəkil (PNG, JPG) və ya PDF lazımdır.",
   "Определи конструкцию по образцу и предложи размеры.": "Konstruksiyanı nümunəyə görə müəyyən et və ölçüləri təklif et.",

@@ -430,11 +430,13 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     params: chosen ? Object.fromEntries(Object.entries(vals).filter(([k]) => k.startsWith(`${form}.`)).map(([k, x]) => [k.slice(form.length + 1), x])) : {},
     sheetHasModel: previousCount > 0,
   });
-  const aiApply = ({ form: f, params }) => {
+  const [autoCreate, setAutoCreate] = useState(false);   // AI попросили дать развёртку: после подстановки детали создаются на листе
+  const aiApply = ({ form: f, params, unfold }) => {
     const before = { chosen, form, vals, crateSrc, overrides };
     setForm(f); setChosen(f); setListOpen(false);
     setCrateSrc({ x: params.cx > 0 && !(params.L > 0) ? "cell" : "total", z: params.cz > 0 && !(params.W > 0) ? "cell" : "total" });
     setVals((v) => ({ ...Object.fromEntries(Object.entries(v).filter(([k]) => !k.startsWith(`${f}.`))), ...Object.fromEntries(Object.entries(params).map(([k, x]) => [`${f}.${k}`, String(x)])) }));
+    if (unfold && !readOnly) setAutoCreate(true);
     return before;
   };
   const aiUndo = (b) => { setForm(b.form); setChosen(b.chosen); setVals(b.vals); setCrateSrc(b.crateSrc); pendingOv.current = b.overrides || null; };
@@ -528,6 +530,11 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     setLastForm(form);
     onOpenChange(false);
   };
+  useEffect(() => {
+    if (!autoCreate) return;
+    setAutoCreate(false);
+    if (built && finalRibs?.length) create();
+  }, [autoCreate]); // eslint-disable-line react-hooks/exhaustive-deps
   const unit = (k) => (["k", "p", "e", "nCross", "holes", "nx", "nz", "outer", "n"].includes(k) ? "" : k === "tw" ? "°" : tr("мм"));
   // У клетки одно из пары «общий размер / ячейка» по оси считается: показываем результат, ввод в поле делает его заданным.
   const CRATE_AXIS = { L: ["x", "total"], cx: ["x", "cell"], W: ["z", "total"], cz: ["z", "cell"] };

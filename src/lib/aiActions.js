@@ -179,7 +179,7 @@ function cleanAction(raw) {
         if (!isNumber(v, o?.min ?? 0, o?.max ?? MAX_MM) || (o?.integer && !Number.isInteger(v))) return null;
         params[key] = v;
       }
-      return { type, form: spec.id, params };
+      return { type, form: spec.id, params, ...(raw.unfold === true ? { unfold: true } : {}) };
     }
     case "auto_nest":
       if (!isIndex(raw.source) || !isIndex(raw.target) || raw.source === raw.target || !optional(raw.gap, (g) => isNumber(g, 0, 10000))) return null;

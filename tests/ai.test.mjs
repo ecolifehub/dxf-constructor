@@ -747,3 +747,10 @@ test('3D konstruktor pəncərəsi üçün AI qaydası promptda: state.ribDialog,
   assert.match(SYSTEM_PROMPT, /ONE rib_form action/);
   assert.match(SYSTEM_PROMPT, /FULL params/);
 });
+
+test('rib_form: unfold bayrağı yalnız true olanda saxlanır (açılış istənəndə detallar vərəqdə yaradılır)', () => {
+  const a = validateActions([{ type: 'rib_form', form: 'bench', unfold: true, params: { W: 1800, L: 700 } }]).actions[0];
+  assert.equal(a.unfold, true);
+  const b = validateActions([{ type: 'rib_form', form: 'bench', unfold: 'yes', params: { W: 1800, L: 700 } }]).actions[0];
+  assert.equal(b.unfold, undefined);
+});
