@@ -1022,7 +1022,8 @@ export default function DatasheetConstructor() {
     const active = figures[activeIndex];
     const emptyActive = active && active.data.construction_type === "custom" && !(active.data.custom_contour?.polygons || []).length;
     const others = emptyActive ? figures.filter((_, i) => i !== activeIndex) : figures;
-    figure.transform = { ...placeBeside(others, figure, workPlane), angle: 0 };
+    // Телефон (Fast DXF): новая фигура сразу в центре листа, а не сбоку от остальных.
+    figure.transform = { ...(isMobile ? { offsetX: 0, offsetY: 0 } : placeBeside(others, figure, workPlane)), angle: 0 };
     if (emptyActive) {
       setFigures((prev) => prev.map((f, i) => (i === activeIndex ? figure : f)));
       if (figures.length === 1) nameCurrentSheet(name);
@@ -1030,8 +1031,7 @@ export default function DatasheetConstructor() {
       setFigures((prev) => [...prev, figure]);
       setActiveIndex(figures.length);
     }
-   
-  }, [figures, activeIndex, workPlane]);
+  }, [figures, activeIndex, workPlane, isMobile]);
 
   // Фигура из меню в «Рисовании»: её контуры — объекты рисунка на свободном месте.
   const addShapeDraw = (data) => {
