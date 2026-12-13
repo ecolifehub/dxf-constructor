@@ -450,12 +450,38 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const importMesh = async (file) => {
     setMeshErr("");
     if (!file) return;
+    if (!readOnly) { setForm("mesh"); setChosen("mesh"); setListOpen(false); }
     try {
       const m = await readMeshFile(file);
       setMeshData(m);
       putMesh(meshKey(m), m);
     } catch (e) { setMeshErr(tr(e.message || "Не удалось прочитать файл.")); }
   };
+  const [dragOver, setDragOver] = useState(false);
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+  const onDragOver = (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setDragOver(true); };
+  const onDrop = (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); setDragOver(false);
+    const f = e.dataTransfer.files?.[0];
+    if (f) importMesh(f);
+  };
+  // Ctrl+V: файл, скопированный в проводнике (вне полей ввода), загружается как 3D-модель.
+  const importRef = useRef(null);
+  importRef.current = importMesh;
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPaste = (e) => {
+      const t = e.target, tag = (t?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || t?.isContentEditable) return;
+      const f = [...(e.clipboardData?.files || [])][0];
+      if (!f) return;
+      e.preventDefault();
+      importRef.current?.(f);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [open]);
   const spec = RIB_FORMS.find((f) => f.id === form);
   const all = ribFields(spec);
   const main = spec.fields;
@@ -579,7 +605,8 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const isRings = spec.family === "rings";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl" onEscapeKeyDown={(e) => { if (escapeIsForFullscreen() || e.target?.dataset?.draft) e.preventDefault(); }}>
+      <DialogContent className="max-w-3xl" onDragOver={onDragOver} onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }} onDrop={onDrop} onEscapeKeyDown={(e) => { if (escapeIsForFullscreen() || e.target?.dataset?.draft) e.preventDefault(); }}>
+        {dragOver && <div className="pointer-events-none absolute inset-2 z-50 flex items-center justify-center rounded-lg border-2 border-dashed border-blue-500 bg-blue-50/80 text-sm font-medium text-blue-800">{tr("Отпустите файл 3D-модели (STL / OBJ / 3MF)")}</div>}
         <DialogHeader className="flex-row items-center justify-between space-y-0 pr-8">
           <DialogTitle>{tr("Форма из панелей")}</DialogTitle>
           <div className="flex items-center gap-1.5">
@@ -613,9 +640,10 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
             </div>
             {isMesh && (
               <div className="space-y-1.5 border-t border-zinc-100 pt-3 text-xs">
-                <input ref={meshFile} type="file" accept=".stl,.obj,.3mf" className="hidden" onChange={(e) => { importMesh(e.target.files?.[0]); e.target.value = ""; }} />
+                <input ref={meshFile} type="file" className="hidden" onChange={(e) => { importMesh(e.target.files?.[0]); e.target.value = ""; }} />
                 <Button type="button" size="sm" variant={meshData ? "outline" : "default"} className="w-full" onClick={() => meshFile.current?.click()}>{meshData ? tr("Заменить файл (STL / OBJ / 3MF)") : tr("Загрузить 3D-файл (STL / OBJ / 3MF)")}</Button>
                 {meshData && (() => { const b = meshBounds(meshData); return <div className="text-zinc-500">{meshData.name || tr("Модель")}: {tr("треугольников")} {meshData.idx.length / 3}, {tr("размер файла")} {b.size.map((x) => Math.round(x * 10) / 10).join(" × ")}</div>; })()}
+                {!meshData && <div className="rounded border border-dashed border-zinc-300 px-2 py-2 text-center text-zinc-500">{tr("Перетащите файл сюда, выберите кнопкой или вставьте Ctrl+V (STL, OBJ, 3MF)")}</div>}
                 {meshErr && <div className="text-red-600">{meshErr}</div>}
                 <label className="flex items-center justify-between gap-2 text-zinc-600">{tr("Вертикаль модели")}
                   <select className="rounded border border-zinc-300 px-1 py-0.5" value={get("up", 3)} onChange={(e) => set("up", e.target.value)}>
