@@ -366,7 +366,7 @@ function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = fa
 // Окно «Форма из панелей»: выбрали форму — задали размеры — «Создать».
 // Толщина, зазор, отверстия и допуск — в «Дополнительно» с готовыми значениями.
 // Каждая панель ляжет на лист отдельной фигурой (дальше — раскладка и экспорт).
-export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane, onPen, penActive = false, previousCount = 0, resume = false, sheetRegions = null, readOnly = false, drawPending = false, onApplyDrawing = null, focusKey = null, direct = false, lastMeta = null }) {
+export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane, onPen, penActive = false, previousCount = 0, resume = false, sheetRegions = null, readOnly = false, drawPending = false, onApplyDrawing = null, onSaveModel = null, focusKey = null, direct = false, lastMeta = null }) {
   const [form, setForm] = useState("drop");
   // Сначала — только список типов; выбрали тип — раскрываются параметры и превью. null — тип ещё не выбран.
   const [chosen, setChosen] = useState(null);
@@ -390,6 +390,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const [lastForm, setLastForm] = useState(null);   // тип последней созданной на листе конструкции
   const [syncInfo, setSyncInfo] = useState(null);   // итог синхронизации с листом: удалено/изменено/посторонние
   const syncedRef = useRef(false);
+  const pendingOv = useRef(null);
   const pendingFocus = useRef(null);   // деталь, на которую открыли конструктор: выделяется после синхронизации
   const [overrides, setOverrides] = useState({});   // { [ключ детали]: { deleted, hidden, trimL, trimR } }
   // Параметры от AI: форма и размеры подставляются при открытии.
@@ -400,6 +401,13 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     const p = initial.params || {};
     setCrateSrc({ x: p.cx > 0 && !(p.L > 0) ? "cell" : "total", z: p.cz > 0 && !(p.W > 0) ? "cell" : "total" });
     setVals(Object.fromEntries(Object.entries(initial.params || {}).map(([k, v]) => [`${initial.form}.${k}`, String(v)])));
+    if (initial.src) setCrateSrc(initial.src);
+    if (typeof initial.numbers === "boolean") setNumbers(initial.numbers);
+    if (typeof initial.nest === "boolean") setNest(initial.nest);
+    // Правки деталей сохранённой модели: сброс по смене параметров ([sig]) их не должен стирать.
+    pendingOv.current = initial.overrides && Object.keys(initial.overrides).length ? initial.overrides : null;
+    setOverrides(pendingOv.current || {});
+    if (pendingOv.current) setTimeout(() => { pendingOv.current = null; }, 400);
   }, [open, initial]);
   // 3D-конструктор всегда открывается на экране выбора типа («+ Фигура» и кнопка «3D конструктор» в шапке).
   useEffect(() => { if (open && !initial) { setChosen(null); setListOpen(false); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -450,7 +458,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   }, [error, form, parsed]);
   // Правки деталей сбрасываются при любой смене формы/размеров: номера и геометрия деталей уже другие.
   const sig = JSON.stringify([form, parsed]);
-  useEffect(() => { setOverrides({}); setSelKey(null); setIsolated(false); setSyncInfo(null); }, [sig]);
+  useEffect(() => { setOverrides(pendingOv.current || {}); pendingOv.current = null; setSelKey(null); setIsolated(false); setSyncInfo(null); }, [sig]);
   // Возврат к конструктору («Форма»): сравниваем детали на листе с моделью. Что удалили или изменили в «Рисовании» /
   // «2D модель» — переносим в модель (один раз за открытие; после смены размеров правки сбрасываются).
   useEffect(() => { if (!open) { syncedRef.current = false; setSyncInfo(null); } }, [open]);
@@ -495,9 +503,11 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
 
   // Сколько деталей на листе соответствует модели: помеченные (набор) или найденные по форме при возврате.
   const prevCount = Math.max(previousCount, syncInfo?.figIds?.length || 0);
+  const modelName = !built ? "" : isTenon ? `${tr(spec.label)} ${parsed.L}×${parsed.W}×${parsed.H} · ${parsed.n}` : isCrate ? `${tr(spec.label)} ${parsed.nx}×${parsed.nz} · ${dims.L}×${dims.W}×${parsed.H}` : `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
+  const snapshot = () => ({ name: modelName, form, vals: Object.fromEntries(Object.entries(vals).filter(([k]) => k.startsWith(`${form}.`)).map(([k, x]) => [k.slice(form.length + 1), x])), src: crateSrc, numbers, nest, overrides, count: finalRibs?.length || 0 });
   const create = () => {
     if (!built || !finalRibs?.length) return;
-    const name = isTenon ? `${tr(spec.label)} ${parsed.L}×${parsed.W}×${parsed.H} · ${parsed.n}` : isCrate ? `${tr(spec.label)} ${parsed.nx}×${parsed.nz} · ${dims.L}×${dims.W}×${parsed.H}` : `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
+    const name = modelName;
     onCreate(finalRibs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t, key: ribKey(r), label: String(finalRibs.indexOf(r) + 1), spot: numbers ? labelSpot(ribContour(r)) : null })), name, { nest, replace: replace && prevCount > 0, removeFigIds: syncInfo?.figIds || [], meta: { form, vals: Object.fromEntries(Object.entries(vals).filter(([k]) => k.startsWith(`${form}.`)).map(([k, x]) => [k.slice(form.length + 1), x])), src: crateSrc, numbers } });
     setLastForm(form);
     onOpenChange(false);
@@ -690,7 +700,8 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
                 <div>{tr("Идёт «Рисование»: здесь можно только смотреть модель. Чтобы пересоздать детали, перейдите в «2D модель» или «3D модель».")}</div>
               </div>
             )}
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
+              {onSaveModel && <Button size="sm" variant="outline" className="gap-1.5" disabled={!built || !finalRibs?.length} onClick={() => onSaveModel(snapshot())} title={tr("Сохранить эту модель (тип, размеры, правки деталей) в блок «3D модели» правой панели")}>{tr("Сохранить модель")}</Button>}
               <Button size="sm" className="gap-1.5" disabled={readOnly || !built || !finalRibs?.length} onClick={create}><Layers className="h-3.5 w-3.5" />{tr("Создать детали на листе")}</Button>
             </div>
           </div>

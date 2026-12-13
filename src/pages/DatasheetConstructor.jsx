@@ -88,6 +88,7 @@ import { useStoredState } from '@/hooks/use-stored-state';
 import ContourDrawToolbar from '@/components/datasheet/ContourDrawToolbar';
 import MeasurePanel from '@/components/datasheet/MeasurePanel';
 import LibrarySection from "@/components/datasheet/library/LibrarySection";
+import RibModelsList from "@/components/datasheet/RibModelsList";
 import AiAssistant from "@/components/datasheet/AiAssistant";
 import SheetTabs from "@/components/datasheet/SheetTabs";
 import StartShapes from "@/components/datasheet/StartShapes";
@@ -101,7 +102,7 @@ import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
-import { packRibs } from "@/lib/ribForm";
+import { packRibs, RIB_FORMS } from "@/lib/ribForm";
 import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 import { getPreviewData, holeOutline, holeShapeOf } from "@/lib/dxfHoles";
@@ -1062,6 +1063,46 @@ export default function DatasheetConstructor() {
   const ribPartKey = selectedFigureIndices.length === 1 ? figures[selectedFigureIndices[0]]?.ribKey || null : null;
   // Параметры последнего набора (хранятся на фигурах): конструктор вспоминает их после перезагрузки.
   const lastRibMeta = latestRibSet ? figures.find((f) => f.ribSet === latestRibSet && f.ribMeta)?.ribMeta || null : null;
+  // Блок «3D модели»: сохранённые конструкции (сущность RibModel — общая для всех, как шаблоны).
+  const [ribModels, setRibModels] = useState([]);
+  const loadRibModels = useCallback(async () => {
+    try {
+      const list = await base44.entities.RibModel.list();
+      setRibModels((list || []).filter((x) => x && x.id && x.form).sort((a, b) => String(b.created || "").localeCompare(String(a.created || ""))));
+    } catch { /* нет доступа к хранилищу — блок остаётся пустым */ }
+  }, []);
+  useEffect(() => { loadRibModels(); }, [loadRibModels]);
+  const saveRibModel = async (snap) => {
+    const name = await promptDialog({ title: tr("Сохранить 3D модель"), description: tr("Название — так она будет видна в блоке «3D модели»."), defaultValue: snap.name || tr("3D модель"), confirmText: tr("Сохранить") });
+    if (!name || !name.trim()) return;
+    try {
+      await base44.entities.RibModel.create({ ...snap, name: name.trim(), created: new Date().toISOString() });
+      await loadRibModels();
+      notify(tr("3D модель сохранена."), "success");
+    } catch (e) { notify(tr("Не удалось сохранить: ") + (e.message || e), "error"); }
+  };
+  const saveCurrentRibModel = () => {
+    if (!lastRibMeta) return;
+    const spec = RIB_FORMS.find((f) => f.id === lastRibMeta.form);
+    saveRibModel({ name: `${spec ? tr(spec.label) : lastRibMeta.form}`, form: lastRibMeta.form, vals: lastRibMeta.vals || {}, src: lastRibMeta.src || null, numbers: lastRibMeta.numbers, nest: true, overrides: {}, count: figures.filter((f) => f.ribSet === latestRibSet).length });
+  };
+  const openRibModel = (m) => setRibDialog({ open: true, initial: { form: m.form, params: m.vals || {}, src: m.src || null, numbers: m.numbers, nest: m.nest, overrides: m.overrides || {} }, resume: false, focusKey: null });
+  const renameRibModel = async (m, name) => {
+    setRibModels((prev) => prev.map((x) => (x.id === m.id ? { ...x, name } : x)));
+    try { await base44.entities.RibModel.update(m.id, { name }); } catch (e) { notify(tr("Не удалось сохранить: ") + (e.message || e), "error"); loadRibModels(); }
+  };
+  const copyRibModel = async (m) => {
+    try {
+      const { id, ...rest } = m;
+      await base44.entities.RibModel.create({ ...rest, name: `${m.name} ${tr("(копия)")}`, created: new Date().toISOString() });
+      await loadRibModels();
+    } catch (e) { notify(tr("Не удалось сохранить: ") + (e.message || e), "error"); }
+  };
+  const deleteRibModel = async (m) => {
+    if (!await confirmDialog({ title: tr("Удалить 3D модель «{0}»?", m.name), description: tr("Она пропадёт у всех пользователей."), confirmText: tr("Удалить"), destructive: true })) return;
+    setRibModels((prev) => prev.filter((x) => x.id !== m.id));
+    try { await base44.entities.RibModel.delete(m.id); } catch (e) { notify(tr("Не удалось удалить: ") + (e.message || e), "error"); loadRibModels(); }
+  };
   // Замкнутые области листа для синхронизации с моделью конструктора (считаются только при открытом окне).
   const ribSheetRegions = useMemo(() => {
     if (!ribDialog.open) return null;
@@ -5338,6 +5379,9 @@ export default function DatasheetConstructor() {
               openIds={books.map((x) => x.templateId).filter(Boolean)}
             />
           </LibrarySection>
+          <LibrarySection id="ribmodels" title={tr("3D модели")} count={ribModels.length}>
+            <RibModelsList models={ribModels} canSaveCurrent={!!lastRibMeta} onSaveCurrent={saveCurrentRibModel} onOpen={openRibModel} onRename={renameRibModel} onCopy={copyRibModel} onDelete={deleteRibModel} />
+          </LibrarySection>
         </aside>
         </div>
       </div>
@@ -5366,7 +5410,7 @@ export default function DatasheetConstructor() {
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} isAdmin={user?.role === "admin"} />
     <ScreenPen open={penOpen} onClose={() => setPenOpen(false)} />
     <BendDialog open={bendOpen && !!figures[activeIndex]} onOpenChange={setBendOpen} figure={figures[activeIndex] || null} onChange={(patch) => updateActiveData((prev) => ({ ...prev, ...patch }))} />
-    <RibFormDialog workPlane={workPlane} previousCount={previousRibCount} resume={!!ribDialog.resume} focusKey={ribDialog.focusKey || null} direct={!!ribDialog.direct} lastMeta={lastRibMeta} sheetRegions={ribSheetRegions} readOnly={drawMode} drawPending={drawMode && drawChangedSinceSync()} onApplyDrawing={applyDrawingToModel} onPen={() => setPenOpen((v) => !v)} penActive={penOpen} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
+    <RibFormDialog workPlane={workPlane} previousCount={previousRibCount} resume={!!ribDialog.resume} focusKey={ribDialog.focusKey || null} direct={!!ribDialog.direct} lastMeta={lastRibMeta} sheetRegions={ribSheetRegions} readOnly={drawMode} drawPending={drawMode && drawChangedSinceSync()} onApplyDrawing={applyDrawingToModel} onSaveModel={saveRibModel} onPen={() => setPenOpen((v) => !v)} penActive={penOpen} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
     {isMobile && <AiAssistant openRef={aiOpenRef} getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
   );
