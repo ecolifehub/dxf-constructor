@@ -15,6 +15,7 @@ await build({
       export { unionDrawObjects } from '@/lib/shapeUnion';
       export { makeDrawObject, isCircleObject } from '@/lib/drawObjects';
       export { circleContour } from '@/lib/contourArcs';
+      export * as ell from '@/lib/drawEllipse';
       export { symmetricCuts, splitObjectsWithLines } from '@/lib/drawDividers';
       export { objectPolyline, figuresToObjects, offsetObjectPoints, moveObjects, copyObjectsWithStep } from '@/lib/drawObjects';
       export { drawingToFigures, drawRegions } from '@/lib/drawToModel';
@@ -2299,4 +2300,87 @@ test('deşiklər: ayrı deşiyin tipi (edits.shapes) dəyişir, ölçü eyni qal
   assert.equal(out[2].shape, 'keyhole'); assert.equal(out[2].angle, 90); assert.equal(out[2].r2, 20);
   assert.equal(out[3].shape, 'rect'); assert.equal(out[3].r2, 5);
   assert.ok(Math.abs(out[1].cx - base[1].cx) < 1e-9);
+});
+
+test('masştab: proporsiyasız (kx ≠ ky) — qövslü kontur yenidən qövslərə yığılır, ölçü dəqiq', () => {
+  // Stadion: 2 düz + 2 yarımdairə (R50), 100×200 qabarit.
+  const stadium = { id: 's', closed: true, points: [
+    { x: 0, y: 50 }, { x: 0, y: 150, bulge: -1 }, { x: 100, y: 150 }, { x: 100, y: 50, bulge: -1 },
+  ] };
+  const rect = { id: 'r', closed: true, points: [{ x: 10, y: 10 }, { x: 30, y: 10 }, { x: 30, y: 40 }, { x: 10, y: 40 }] };
+  const box0 = g.align.groupBox([stadium], ['s']);
+  const [s2] = g.align.scaleObjects([stadium], ['s'], 2, 'corner', 0.5);
+  const b = g.align.groupBox([s2], ['s']);
+  assert.ok(Math.abs((b.maxX - b.minX) - 2 * (box0.maxX - box0.minX)) < 0.05, `en ${b.maxX - b.minX}`);
+  assert.ok(Math.abs((b.maxY - b.minY) - 0.5 * (box0.maxY - box0.minY)) < 0.05, `hündürlük ${b.maxY - b.minY}`);
+  assert.ok(s2.closed && s2.points.some((p) => p.bulge), 'qövslər qalır');
+  assert.ok(s2.points.length < 200, 'nöqtələr qövslərə yığılıb');
+  // Qövssüz kontur: yalnız nöqtələr dartılır.
+  const [r2] = g.align.scaleObjects([rect], ['r'], 3, 'corner', 1);
+  assert.deepEqual(r2.points.map((p) => [p.x, p.y]), [[10, 10], [70, 10], [70, 40], [10, 40]]);
+  // Eyni əmsal — bulge dəyişmir.
+  const [s3] = g.align.scaleObjects([stadium], ['s'], 2, 'center');
+  assert.equal(s3.points[1].bulge, -1);
+});
+
+test('ölçü nisbətsiz (resizeObjects): düz xətlər uzanır, qövs radiusu qalır; dairə yerini dəyişir', () => {
+  // Şaquli stadion 100×300 (R50), mərkəzdə dairə R10.
+  const st = { id: 's', closed: true, points: [
+    { x: 0, y: 50 }, { x: 0, y: 250, bulge: -1 }, { x: 100, y: 250 }, { x: 100, y: 50, bulge: -1 },
+  ] };
+  const circ = { id: 'c', closed: true, points: [{ x: 40, y: 150, bulge: 1 }, { x: 60, y: 150, bulge: 1 }] };
+  const box0 = g.align.groupBox([st], ['s']);
+  const h0 = box0.maxY - box0.minY;
+  const res = g.align.resizeObjects([st, circ], ['s', 'c'], 1, 500 / h0, 'center');
+  const s2 = res[0], c2 = res[1];
+  const b = g.align.groupBox([s2], ['s']);
+  assert.ok(Math.abs((b.maxY - b.minY) - 500) < 0.05, `hündürlük ${b.maxY - b.minY}`);
+  assert.ok(Math.abs((b.maxX - b.minX) - 100) < 0.05, 'en dəyişmir');
+  assert.equal(s2.points.length, 4);
+  assert.equal(s2.points[1].bulge, -1);
+  assert.equal(s2.points[3].bulge, -1);
+  // Dairə xəttin üstündədir — bütöv qalır (ölçüsü dəyişmir).
+  const cb = g.align.groupBox([c2], ['c']);
+  assert.ok(Math.abs((cb.maxX - cb.minX) - 20) < 0.05 && Math.abs((cb.maxY - cb.minY) - 20) < 0.05);
+  // Sıxma qövsü keçərsə — adi masştab (dartılma mümkün deyil).
+  const small = g.align.resizeObjects([st], ['s'], 1, 50 / h0, 'center');
+  assert.ok(Math.abs((g.align.groupBox(small, ['s']).maxY - g.align.groupBox(small, ['s']).minY) - 50) < 0.1);
+});
+
+test('ellips: nisbətsiz miqyasda ellips/dairə hamar ellips qalır, ləçəkli kontur ellips kimi tanınır', () => {
+  const E = g.ell, A = g.align;
+  const c = { id: 'c', closed: true, points: g.circleContour(0, 0, 150) };
+  const r = A.resizeObjects([c], ['c'], 2, 1)[0];
+  assert.equal(r.ellipse, true);
+  assert.equal(r.points.length, 4);
+  const ax = E.ellipseAxes(r.points);
+  assert.ok(Math.abs(ax.rx - 300) < 0.01 && Math.abs(ax.ry - 150) < 0.01);
+  // Fırladılmış ellips 1.5 × 0.8 — eyni əyri, 4 nöqtə.
+  const rot = (p, a) => ({ x: p.x * Math.cos(a) - p.y * Math.sin(a), y: p.x * Math.sin(a) + p.y * Math.cos(a) });
+  const er = { id: 'r', closed: true, ellipse: true, points: E.ellipseAxisPoints(0, 0, 300, 150).map((p) => rot(p, 0.5)) };
+  const s = A.scaleObjects([er], ['r'], 1.5, 'center', 0.8)[0];
+  assert.equal(s.ellipse, true);
+  const b = E.ellipseAxes(s.points), ux = b.U.x / b.rx, uy = b.U.y / b.rx;
+  for (const p of E.ellipsePolyline(er.points, 60).map((q) => ({ x: q.x * 1.5, y: q.y * 0.8 }))) {
+    const dx = p.x - b.cx, dy = p.y - b.cy;
+    assert.ok(Math.abs(Math.hypot((dx * ux + dy * uy) / b.rx, (-dx * uy + dy * ux) / b.ry) - 1) < 1e-3);
+  }
+  // Ellipsin sınıq xətti və qövslərlə yığılmış forması — yenə ellips; stadion yox.
+  assert.equal(g.makeDrawObject(E.ellipsePolyline(er.points, 180)).ellipse, true);
+  assert.equal(g.makeDrawObject([{ x: 0, y: 0 }, { x: 200, y: 0, bulge: 1 }, { x: 200, y: 100 }, { x: 0, y: 100, bulge: 1 }]).ellipse, false);
+});
+
+test('«Объединить» keepInner: içəridəki kontur kəsik kimi qalır, kəsişənlər birləşir', () => {
+  const ell = { id: 'e', closed: true, ellipse: true, points: g.ell.ellipseAxisPoints(0, 0, 450, 150) };
+  const c = { id: 'c', closed: true, points: g.circleContour(0, 0, 100) };
+  const plain = g.unionDrawObjects([ell, c], ['e', 'c']);
+  assert.equal(plain.created.length, 1); // susmaya görə dairə udulur
+  const keep = g.unionDrawObjects([ell, c], ['e', 'c'], { keepInner: true });
+  assert.equal(keep.created.length, 2);
+  const objs = keep.objects.filter((o) => keep.created.includes(o.id));
+  assert.ok(objs.some((o) => o.ellipse));
+  assert.ok(objs.some((o) => g.isCircleObject(o)));
+  // Kəsişən dairə yenə birləşir.
+  const c2 = { id: 'c2', closed: true, points: g.circleContour(450, 0, 100) };
+  assert.equal(g.unionDrawObjects([ell, c2], ['e', 'c2'], { keepInner: true }).created.length, 1);
 });

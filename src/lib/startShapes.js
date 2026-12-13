@@ -600,7 +600,8 @@ function buildShapeRaw(spec, values, options = {}) {
     const w = Math.max(0.5, Math.min(o.w, limit));
     if (spec.circle) data = { ...data, width_mm: frame ? w : 0 };
     else data = frame ? { ...data, filled: false, width_mm: w } : { ...data, filled: true };
-    if (frame) name += ` ${tr("рамка")} ${o.w}`;
+    if (frame && spec.circle) name += ` / Ø${Math.round((Number(values.d) - 2 * w) * 100) / 100}`;
+    else if (frame) name += ` ${tr("рамка")} ${o.w}`;
   }
   // Усечённый круг: часть дуги (1/2, 180°…).
   const sweep = spec.canTrunc && o.trunc ? parseCirclePart(o.part) : null;

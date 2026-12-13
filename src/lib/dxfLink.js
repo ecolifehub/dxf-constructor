@@ -5,6 +5,7 @@
 // инструменты рёбер (point.tool) сохраняются — контур не дробится на отрезки.
 import { figuresToObjects, objectPolyline } from "./drawObjects";
 import { pointInPolygon } from "./dxfSplit";
+import { tr } from "@/lib/i18n";
 
 const round = (v) => Math.round(v * 1000) / 1000;
 
@@ -115,10 +116,22 @@ export function syncLinkedFigures(figures, prevObjects, objects, { newFigure, ba
     if (!list.length) continue; // все контуры удалены — фигуры нет
     const regions = objectsToPolygons(list);
     if (!regions.length) { next.push(f); continue; } // остались незамкнутые линии
+    // Фигура из нескольких областей (после «Объединить» и т.п.) остаётся одной
+    // фигурой при любой правке — разделить её можно только «Разгруппировать».
+    // combined — фигура собрана «Объединить»: «Разгруппировать» разбирает её на
+    // исходные контуры, в том числе вырезы.
+    const combined = list.some((o) => o.keepParts) || !!f.data?.combined;
+    // Новый объект — со своим именем «Объединение» (один раз, переименование не трогаем).
+    const fresh = combined && !f.data?.combined;
+    const mark = (fig) => (combined && fig ? { ...fig, data: { ...fig.data, combined: true, ...(fresh ? { model: tr("Объединение"), name: tr("Объединение") } : {}) } } : fig);
+    if (regions.length > 1 && (list.some((o) => o.keepParts) || (f.data?.custom_contour?.polygons || []).length > 1)) {
+      const asOne = mark(figureAsCustom(f, undefined, list));
+      if (asOne) { next.push(asOne); continue; }
+    }
     regions.forEach((r, i) => {
       const c = polygonToContour(r);
       if (i === 0) {
-        next.push({ ...f, data: { ...f.data, construction_type: "custom", custom_contour: c.custom_contour, side_lengths: [], angles: [] }, transform: c.transform });
+        next.push(mark({ ...f, data: { ...f.data, construction_type: "custom", custom_contour: c.custom_contour, side_lengths: [], angles: [] }, transform: c.transform }));
       } else {
         const nf = newFigure(c, f);
         next.push(nf);
@@ -148,8 +161,9 @@ export function syncLinkedFigures(figures, prevObjects, objects, { newFigure, ba
 // Фигура → та же фигура с произвольным контуром (дуги и инструменты рёбер
 // сохраняются). mapPoint — преобразование точек листа (масштаб и т.п.).
 // Остальные области — в координатах первой. null — замкнутого контура нет.
-export function figureAsCustom(figure, mapPoint = (p) => p) {
-  const objs = figureLinkObjects([figure]).map((o) => ({ ...o, points: o.points.map((p) => ({ ...p, ...mapPoint(p) })) }));
+// objs — уже преобразованные объекты контура этой фигуры (вместо mapPoint).
+export function figureAsCustom(figure, mapPoint = (p) => p, objs = null) {
+  objs = objs || figureLinkObjects([figure]).map((o) => ({ ...o, points: o.points.map((p) => ({ ...p, ...mapPoint(p) })) }));
   const regions = objectsToPolygons(objs);
   if (!regions.length) return null;
   const first = polygonToContour(regions[0]);

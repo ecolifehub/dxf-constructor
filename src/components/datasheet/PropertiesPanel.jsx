@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ChevronDown, GripHorizontal, Info, X } from "lucide-react";
+import { ChevronDown, GripHorizontal, Info, Link2, Unlink2, X } from "lucide-react";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { evalNumber } from "@/lib/calc";
 import { summarizeAngles } from "@/lib/objectInfo";
@@ -66,7 +66,7 @@ const Row = ({ label, children }) => (
 // «Свойства»: всё о выделенном (фигура или объекты рисунка) и правка
 // положения, размера, поворота; у фигуры — название и отверстия вдоль контура.
 // rotation === null — у объектов рисунка нет своего угла: поле «Повернуть на».
-export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, arc = null, onFillet, fill, onFill, shape, onShape, holes, onHoles, thickness, onThickness, group = null, onClose }) {
+export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, arc = null, onFillet, fill, onFill, shape, onShape, holes, onHoles, thickness, onThickness, group = null, onClose, compact = false }) {
   const [nameText, setNameText] = useState(name || "");
   useEffect(() => { setNameText(name || ""); }, [name]);
   // Панель перетаскивается за заголовок; место запоминается (null — справа сверху).
@@ -75,6 +75,8 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
   // Свёрнутые группы запоминаются (по умолчанию все открыты).
   const [closed, setClosed] = useStoredState("dxf.propsClosed", {}, (v) => v && typeof v === "object");
   const toggle = (id) => setClosed((c) => ({ ...c, [id]: !c[id] }));
+  // Пропорции ширины и высоты (по умолчанию сохраняются); снят — каждая отдельно.
+  const [keepRatio, setKeepRatio] = useStoredState("dxf.propsKeepRatio", true, (v) => typeof v === "boolean");
   const shapeR = !!(shape && onShape && shape.round != null);
   const startDrag = (e) => {
     if (e.button !== 0 || e.target.closest("button")) return;
@@ -90,11 +92,50 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
+  // Телефон: только размеры и радиусы — ширина, высота, R (круг / кольцо), радиус углов, поворот.
+  if (compact) {
+    const showFillet = !group && onFillet && info && (info.corners > 0 || shapeR);
+    return (
+      <div ref={boxRef} className="absolute inset-x-2 bottom-2 z-30 flex max-h-[70%] flex-col rounded-lg border border-zinc-200 bg-white text-sm shadow-xl [&_input]:py-1.5 [&_input]:text-base" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
+          <Info className="h-4 w-4" />
+          <span className="min-w-0 flex-1 truncate font-semibold">{title || tr("Свойства")}</span>
+          <button type="button" onClick={onClose} className="rounded p-1 text-zinc-400 active:bg-zinc-100" aria-label={tr("Закрыть")}><X className="h-5 w-5" /></button>
+        </div>
+        {!info ? (
+          <p className="px-3 py-4 text-zinc-500">{tr("Выделите фигуру — здесь появятся её размеры и радиусы.")}</p>
+        ) : (
+          <div className="space-y-2 overflow-auto px-3 py-3">
+            <Grid>
+              {round && onRound ? (
+                <>
+                  <NumField stack label={tr("R внешний")} value={round.R} onCommit={(v) => onRound(v, round.r)} />
+                  <NumField stack label={tr("R внутренний")} value={round.r} allowZero onCommit={(v) => onRound(round.R, v)} />
+                </>
+              ) : (
+                <>
+                  <NumField stack label={tr("Ширина")} value={info.width} disabled={!(info.width > 0)} onCommit={(v) => onScale(v / info.width)} />
+                  <NumField stack label={tr("Высота")} value={info.height} disabled={!(info.height > 0)} onCommit={(v) => onScale(v / info.height)} />
+                </>
+              )}
+              {showFillet && (
+                <NumField stack label={shapeR ? tr("Радиус углов (− внутрь)") : tr("Радиус углов")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={shapeR} onCommit={(v) => onFillet(v)} />
+              )}
+              {onRotate && rotation != null && <NumField stack label={tr("Поворот")} value={Math.round(rotation * 100) / 100} unit="°" signed onCommit={(v) => onRotate(v)} />}
+            </Grid>
+            {!group && arc && <div className="text-[11px] text-zinc-500">{tr("Радиус дуги")}: R{fmt(arc.outer.r, 2)}{arc.inner ? ` / R${fmt(arc.inner.r, 2)}` : ""} {tr("мм")}</div>}
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div
       ref={boxRef}
-      style={pos ? { left: pos.x, top: pos.y, maxHeight: `calc(100% - ${pos.y + 12}px)` } : undefined}
-      className={`absolute z-30 flex w-72 flex-col rounded-lg border border-zinc-200 bg-white text-xs shadow-xl ${pos ? "" : "right-3 top-3 max-h-[calc(100%-24px)]"}`}
+      style={!compact && pos ? { left: pos.x, top: pos.y, maxHeight: `calc(100% - ${pos.y + 12}px)` } : undefined}
+      className={compact
+        ? "absolute inset-x-2 bottom-2 z-30 flex max-h-[70%] flex-col rounded-lg border border-zinc-200 bg-white text-sm shadow-xl"
+        : `absolute z-30 flex w-72 flex-col rounded-lg border border-zinc-200 bg-white text-xs shadow-xl ${pos ? "" : "right-3 top-3 max-h-[calc(100%-24px)]"}`}
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div onPointerDown={startDrag} onDoubleClick={() => setPos(null)} title={tr("Перетащите панель. Двойной щелчок — на место")} className="flex cursor-grab touch-none select-none items-center gap-2 border-b border-zinc-100 px-3 py-2 active:cursor-grabbing">
@@ -150,8 +191,16 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                 </>
               ) : (
                 <>
-                  <NumField stack label={tr("Ширина")} value={info.width} disabled={!(info.width > 0)} onCommit={(v) => onScale(v / info.width)} />
-                  <NumField stack label={tr("Высота")} value={info.height} disabled={!(info.height > 0)} onCommit={(v) => onScale(v / info.height)} />
+                  <NumField stack label={tr("Ширина")} value={info.width} disabled={!(info.width > 0)} onCommit={(v) => (keepRatio ? onScale(v / info.width) : onScale(v / info.width, 1))} />
+                  <NumField stack label={tr("Высота")} value={info.height} disabled={!(info.height > 0)} onCommit={(v) => (keepRatio ? onScale(v / info.height) : onScale(1, v / info.height))} />
+                  <button
+                    type="button" onClick={() => setKeepRatio(!keepRatio)} aria-pressed={keepRatio}
+                    title={keepRatio ? tr("Ширина и высота меняются вместе. Нажмите, чтобы менять отдельно") : tr("Ширина и высота меняются отдельно: прямые удлиняются, радиусы скруглений сохраняются")}
+                    className={`col-span-2 flex items-center gap-1.5 rounded border px-2 py-1 text-left text-[11px] ${keepRatio ? "border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50" : "border-amber-300 bg-amber-50 text-amber-800"}`}
+                  >
+                    {keepRatio ? <Link2 className="h-3.5 w-3.5" /> : <Unlink2 className="h-3.5 w-3.5" />}
+                    {keepRatio ? tr("Пропорции сохраняются") : tr("Без пропорций: ширина и высота отдельно")}
+                  </button>
                 </>
               )}
               {onRotate && (rotation == null
