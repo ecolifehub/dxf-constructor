@@ -115,6 +115,12 @@ export function syncLinkedFigures(figures, prevObjects, objects, { newFigure, ba
     if (!list.length) continue; // все контуры удалены — фигуры нет
     const regions = objectsToPolygons(list);
     if (!regions.length) { next.push(f); continue; } // остались незамкнутые линии
+    // Фигура из нескольких областей (после «Объединить» и т.п.) остаётся одной
+    // фигурой при любой правке — разделить её можно только «Разгруппировать».
+    if (regions.length > 1 && (list.some((o) => o.keepParts) || (f.data?.custom_contour?.polygons || []).length > 1)) {
+      const asOne = figureAsCustom(f, undefined, list);
+      if (asOne) { next.push(asOne); continue; }
+    }
     regions.forEach((r, i) => {
       const c = polygonToContour(r);
       if (i === 0) {

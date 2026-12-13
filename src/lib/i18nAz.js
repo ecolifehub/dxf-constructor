@@ -822,6 +822,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Разгруппировано: частей {0}": "Qrupdan çıxarıldı: hissə {0}",
   "Выделите фигуру или контур.": "Fiqur və ya kontur seçin.",
   "Ширина и высота меняются вместе. Нажмите, чтобы менять отдельно": "En və hündürlük birlikdə dəyişir. Ayrıca dəyişmək üçün basın",
   "Ширина и высота меняются отдельно: прямые удлиняются, радиусы скруглений сохраняются": "En və hündürlük ayrıca dəyişir: düz xətlər uzanır, yumrulanma radiusları qalır",

@@ -60,7 +60,7 @@ import BackgroundImagePanel from "@/components/datasheet/BackgroundImagePanel";
 import { alignObjects, distributeObjects, groupBox, scaleObjects, straightenObjects } from '@/lib/drawAlign';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
 import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
-import { figureLinkObjects, syncLinkedFigures, figureAsCustom, PARAM_ROUNDING } from '@/lib/dxfLink';
+import { figureLinkObjects, syncLinkedFigures, figureAsCustom, PARAM_ROUNDING, objectsToPolygons, polygonToContour } from '@/lib/dxfLink';
 import { objectsInfo } from '@/lib/objectInfo';
 import { figureFillState, setFigureFill } from '@/lib/figureFill';
 import { shapeEditFields, rebuildShape, truncArcInfo, shapeSource } from '@/lib/startShapes';
@@ -707,7 +707,9 @@ export default function DatasheetConstructor() {
     setFigures((prev) => prev.map((f) => (f.id === id ? { ...f, exportState: { ...(f.exportState || {}), holesFree: free } } : f)));
     notify(free ? tr("Отверстия разгруппированы — их можно двигать по одному") : tr("Отверстия сгруппированы с фигурой"), "success");
   };
-  const canUngroup = splitUngroup || selectedFigureIndices.some((i) => figures[i]?.group) || holesUngroup;
+  // Фигура из нескольких частей (после «Объединить»): «Разгруппировать» — каждая часть отдельной фигурой.
+  const multiPart = (f) => !f?.group && f?.data?.construction_type === "custom" && (f.data.custom_contour?.polygons || []).length > 1;
+  const canUngroup = splitUngroup || selectedFigureIndices.some((i) => figures[i]?.group || multiPart(figures[i])) || holesUngroup;
   const canGroupAny = canGroup || holesGroup;
   const groupSelected = () => {
     if (selectedFigureIndices.length < 2) { if (holesGroup) setHolesFree(false); return; }
@@ -739,6 +741,26 @@ export default function DatasheetConstructor() {
     notify(toBack ? tr("На задний план: {0}", ids.size) : tr("На передний план: {0}", ids.size), "success");
   };
   const ungroupSelected = () => {
+    const multi = selectedFigureIndices.map((i) => figures[i]).filter(multiPart);
+    if (multi.length && !selectedFigureIndices.some((i) => figures[i]?.group)) {
+      const ids = new Set(multi.map((f) => f.id));
+      const out = [];
+      let made = 0;
+      for (const f of figures) {
+        if (!ids.has(f.id)) { out.push(f); continue; }
+        const regions = objectsToPolygons(figureLinkObjects([f]));
+        if (regions.length < 2) { out.push(f); continue; }
+        regions.forEach((rg, i) => {
+          const c = polygonToContour(rg);
+          const data = { ...f.data, construction_type: "custom", custom_contour: c.custom_contour, side_lengths: [], angles: [] };
+          out.push(i === 0 ? { ...f, data, transform: c.transform } : { ...makeFigure(data), color: f.color || null, exportState: f.exportState, transform: c.transform });
+          made++;
+        });
+      }
+      setFigures(out);
+      notify(tr("Разгруппировано: частей {0}", made), "success");
+      return;
+    }
     if (splitUngroup && !selectedFigureIndices.some((i) => figures[i]?.group)) { detachRef.current?.(); return; }
     if (holesUngroup && !selectedFigureIndices.some((i) => figures[i]?.group)) { setHolesFree(true); return; }
     const ids = new Set(selectedFigureIdList);
@@ -3965,13 +3987,21 @@ export default function DatasheetConstructor() {
         notify(tr("Для объединения выделите минимум два замкнутых контура"), "info");
         return;
       }
-      setDrawObjects(result.objects);
-      setDrawSelectedIds(result.created.slice(0, 1));
+      // «2D модель»: результат — одна фигура (первой из объединённых), даже если
+      // части не касаются; разделить её — только «Разгруппировать».
+      let objs = result.objects;
+      if (!drawMode) {
+        const fid = drawObjects.find((o) => drawSelectedIds.includes(o.id) && o.figId != null)?.figId ?? drawObjects.find((o) => o.figId != null && (o.closed || o.ellipse))?.figId;
+        const made = new Set(result.created);
+        if (fid != null) objs = objs.map((o) => (made.has(o.id) ? { ...o, figId: fid, keepParts: true } : o));
+      }
+      setDrawObjects(objs);
+      setDrawSelectedIds(result.created);
       setDrawSelectedVertex(null);
     } catch (e) {
       notify(tr("Не удалось объединить контуры") + ": " + (e.message || e), "error");
     }
-  }, [drawObjects, drawSelectedIds]);
+  }, [drawObjects, drawSelectedIds, drawMode]);
 
   // «Объединить → Убрать наложения»: совпадающие линии — одной линией.
   const handleRemoveOverlaps = useCallback(() => {
