@@ -366,6 +366,7 @@ function ShapeSizePrompt({ prompt, onApply, onClose }) {
 }
 
 export default function ModelViewer3D({
+  minimal = false, // телефон: без линеек, сетки, осей, плашки справа и шапки листа
   planeHeads = null,
   collapsedPlanes = [],
   onPlaneMinimize = null,
@@ -469,16 +470,16 @@ export default function ModelViewer3D({
   // Размеры только что нарисованной фигуры: поля по очереди, Enter — дальше.
   const [shapePrompt, setShapePrompt] = useState(null);
   // Сетка рабочей плоскости в реальных единицах: "mm" (клетка 1 мм), "cm" (1 см) или выключена.
-  const [gridUnit, setGridUnit] = useStoredState("dxf.gridUnit.v2", "cm", (v) => v === null || v === "mm" || v === "cm");
+  const [gridUnit, setGridUnit] = useStoredState(minimal ? "dxf.m.gridUnit" : "dxf.gridUnit.v2", minimal ? null : "cm", (v) => v === null || v === "mm" || v === "cm");
   // Центральные оси листа (начало координат «Свойств» — их пересечение).
-  const [showAxes, setShowAxes] = useStoredState("dxf.centerAxes", true, (v) => typeof v === "boolean");
+  const [showAxes, setShowAxes] = useStoredState(minimal ? "dxf.m.centerAxes" : "dxf.centerAxes", !minimal, (v) => typeof v === "boolean");
   // Линии рисунка листа (незамкнутые: профили, надписи импорта) поверх модели.
   const [showUnderlay, setShowUnderlay] = useStoredState("dxf.drawUnderlay", true, (v) => typeof v === "boolean");
   const hasUnderlay = !drawMode && !!(underlayObjects && underlayObjects.length);
   // Отверстия в 3D: false — красные контуры (как в DXF), true — сквозные в металле.
   const [holes3d, setHoles3d] = useStoredState("dxf.holes3d", true, (v) => typeof v === "boolean");
   // Линейки вдоль верхнего и левого края рабочей плоскости (в см) — только в виде сверху.
-  const [showRuler, setShowRuler] = useStoredState("dxf.showRuler.v2", true, (v) => typeof v === "boolean");
+  const [showRuler, setShowRuler] = useStoredState(minimal ? "dxf.m.showRuler" : "dxf.showRuler.v2", !minimal, (v) => typeof v === "boolean");
 
   // Картинка-подложка: плоскость с текстурой между рабочей плоскостью и сеткой,
   // поэтому она всегда под рисунком и моделью. Выделенная — с рамкой и углами.
@@ -4162,7 +4163,7 @@ export default function ModelViewer3D({
   return (
     <div className="relative w-full h-full overflow-hidden">
       <div ref={mountRef} className="w-full h-full overflow-hidden" />
-      {planeHeads && (
+      {planeHeads && !minimal && (
         <PlaneHeads heads={planeHeads} collapsed={collapsedPlanes} stateRef={stateRef} onMinimize={onPlaneMinimize} onOpen={onPlaneOpen} onClose={onPlaneClose} onRestore={onPlaneRestore} />
       )}
       {onTextsChange && (
@@ -4230,7 +4231,7 @@ export default function ModelViewer3D({
         </form>
       )}
       <div ref={rulerCornerRef} className="absolute z-10 w-5 h-5 bg-slate-100 border border-slate-300 pointer-events-none" style={{ display: "none" }} />
-      <div className={`absolute top-2 right-2 z-20 flex items-center gap-1 rounded-md border border-zinc-200 bg-white/90 px-1.5 py-1 shadow-sm text-[11px]`}>
+      {!minimal && <div className={`absolute top-2 right-2 z-20 flex items-center gap-1 rounded-md border border-zinc-200 bg-white/90 px-1.5 py-1 shadow-sm text-[11px]`}>
         <button
           type="button"
           onClick={() => setShowRuler(!showRuler)}
@@ -4294,7 +4295,7 @@ export default function ModelViewer3D({
             {u === "mm" ? tr("мм") : tr("см")}
           </button>
         ))}
-      </div>
+      </div>}
       <button
         type="button"
         onClick={resetView}
