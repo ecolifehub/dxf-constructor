@@ -60,13 +60,13 @@ import BackgroundImagePanel from "@/components/datasheet/BackgroundImagePanel";
 import { alignObjects, distributeObjects, groupBox, scaleObjects, straightenObjects } from '@/lib/drawAlign';
 import { segmentsToObjects, objectsToSegments } from '@/lib/drawSegments';
 import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
-import { figureLinkObjects, syncLinkedFigures, figureAsCustom, PARAM_ROUNDING } from '@/lib/dxfLink';
+import { figureLinkObjects, syncLinkedFigures, figureAsCustom, PARAM_ROUNDING, objectsToPolygons, polygonToContour } from '@/lib/dxfLink';
 import { objectsInfo } from '@/lib/objectInfo';
 import { figureFillState, setFigureFill } from '@/lib/figureFill';
-import { shapeEditFields, rebuildShape, truncArcInfo } from '@/lib/startShapes';
+import { shapeEditFields, rebuildShape, truncArcInfo, shapeSource } from '@/lib/startShapes';
 import { computeFigureExport } from '@/lib/figureExport';
 import PropertiesPanel from '@/components/datasheet/PropertiesPanel';
-import { scaleObjects as scaleDrawObjects } from '@/lib/drawAlign';
+import { scaleObjects as scaleDrawObjects, resizeObjects } from '@/lib/drawAlign';
 import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
 import { closeAndSmoothPaths, openEnds, gapObjects, simplifyPoints } from '@/lib/drawCloseSmooth';
@@ -102,7 +102,7 @@ import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
 import { packRibs } from "@/lib/ribForm";
-import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 import { getPreviewData, holeOutline, holeShapeOf } from "@/lib/dxfHoles";
 import { circleContour as holeCircleContour } from "@/lib/contourArcs";
@@ -707,7 +707,9 @@ export default function DatasheetConstructor() {
     setFigures((prev) => prev.map((f) => (f.id === id ? { ...f, exportState: { ...(f.exportState || {}), holesFree: free } } : f)));
     notify(free ? tr("Отверстия разгруппированы — их можно двигать по одному") : tr("Отверстия сгруппированы с фигурой"), "success");
   };
-  const canUngroup = splitUngroup || selectedFigureIndices.some((i) => figures[i]?.group) || holesUngroup;
+  // Фигура из нескольких частей (после «Объединить»): «Разгруппировать» — каждая часть отдельной фигурой.
+  const multiPart = (f) => !f?.group && f?.data?.construction_type === "custom" && (f.data.custom_contour?.polygons || []).length > 1;
+  const canUngroup = splitUngroup || selectedFigureIndices.some((i) => figures[i]?.group || multiPart(figures[i])) || holesUngroup;
   const canGroupAny = canGroup || holesGroup;
   const groupSelected = () => {
     if (selectedFigureIndices.length < 2) { if (holesGroup) setHolesFree(false); return; }
@@ -716,7 +718,49 @@ export default function DatasheetConstructor() {
     setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, group: g } : f)));
     notify(tr("Сгруппировано фигур: {0}", ids.size), "success");
   };
+  // Порядок наложения: фигура в начале списка — на заднем плане, в конце — на
+  // переднем (рисуется поверх и первой ловит щелчок). Выделение не меняется.
+  const orderSelected = (toBack) => {
+    if (drawMode) {
+      const ids = new Set(drawSelectedIds);
+      if (!ids.size) return;
+      setDrawObjects((prev) => {
+        const sel = prev.filter((o) => ids.has(o.id)), rest = prev.filter((o) => !ids.has(o.id));
+        return toBack ? [...sel, ...rest] : [...rest, ...sel];
+      });
+      return;
+    }
+    const ids = new Set(selectedFigureIdList);
+    if (!ids.size) return;
+    const activeId = figures[activeIndex]?.id;
+    const sel = figures.filter((f) => ids.has(f.id)), rest = figures.filter((f) => !ids.has(f.id));
+    const next = toBack ? [...sel, ...rest] : [...rest, ...sel];
+    setFigures(next);
+    const ai = next.findIndex((f) => f.id === activeId);
+    if (ai >= 0) setActiveIndex(ai);
+    notify(toBack ? tr("На задний план: {0}", ids.size) : tr("На передний план: {0}", ids.size), "success");
+  };
   const ungroupSelected = () => {
+    const multi = selectedFigureIndices.map((i) => figures[i]).filter(multiPart);
+    if (multi.length && !selectedFigureIndices.some((i) => figures[i]?.group)) {
+      const ids = new Set(multi.map((f) => f.id));
+      const out = [];
+      let made = 0;
+      for (const f of figures) {
+        if (!ids.has(f.id)) { out.push(f); continue; }
+        const regions = objectsToPolygons(figureLinkObjects([f]));
+        if (regions.length < 2) { out.push(f); continue; }
+        regions.forEach((rg, i) => {
+          const c = polygonToContour(rg);
+          const data = { ...f.data, construction_type: "custom", custom_contour: c.custom_contour, side_lengths: [], angles: [] };
+          out.push(i === 0 ? { ...f, data, transform: c.transform } : { ...makeFigure(data), color: f.color || null, exportState: f.exportState, transform: c.transform });
+          made++;
+        });
+      }
+      setFigures(out);
+      notify(tr("Разгруппировано: частей {0}", made), "success");
+      return;
+    }
     if (splitUngroup && !selectedFigureIndices.some((i) => figures[i]?.group)) { detachRef.current?.(); return; }
     if (holesUngroup && !selectedFigureIndices.some((i) => figures[i]?.group)) { setHolesFree(true); return; }
     const ids = new Set(selectedFigureIdList);
@@ -4000,13 +4044,21 @@ export default function DatasheetConstructor() {
         notify(tr("Для объединения выделите минимум два замкнутых контура"), "info");
         return;
       }
-      setDrawObjects(result.objects);
-      setDrawSelectedIds(result.created.slice(0, 1));
+      // «2D модель»: результат — одна фигура (первой из объединённых), даже если
+      // части не касаются; разделить её — только «Разгруппировать».
+      let objs = result.objects;
+      if (!drawMode) {
+        const fid = drawObjects.find((o) => drawSelectedIds.includes(o.id) && o.figId != null)?.figId ?? drawObjects.find((o) => o.figId != null && (o.closed || o.ellipse))?.figId;
+        const made = new Set(result.created);
+        if (fid != null) objs = objs.map((o) => (made.has(o.id) ? { ...o, figId: fid, keepParts: true } : o));
+      }
+      setDrawObjects(objs);
+      setDrawSelectedIds(result.created);
       setDrawSelectedVertex(null);
     } catch (e) {
       notify(tr("Не удалось объединить контуры") + ": " + (e.message || e), "error");
     }
-  }, [drawObjects, drawSelectedIds]);
+  }, [drawObjects, drawSelectedIds, drawMode]);
 
   // «Объединить → Убрать наложения»: совпадающие линии — одной линией.
   const handleRemoveOverlaps = useCallback(() => {
@@ -4159,23 +4211,28 @@ export default function DatasheetConstructor() {
     notify(tr("Выпрямлено объектов: {0}", res.count), "success");
   }, [drawObjects, drawSelectedIds]);
 
-  // Масштаб: выделенные объекты, без выделения — весь видимый рисунок.
-  const scaleIds = useMemo(
-    () => (drawSelectedIds.length ? drawSelectedIds : drawObjects.filter((o) => !o.hidden).map((o) => o.id)),
-    [drawSelectedIds, drawObjects]
-  );
+  // Масштаб: выделенные объекты (контуры). В «Рисовании» без выделения — весь
+  // видимый рисунок; в «2D модель» — только контуры выделенных фигур (другие
+  // фигуры листа не трогаются), ничего не выделено — масштабировать нечего.
+  const scaleIds = useMemo(() => {
+    if (drawSelectedIds.length) return drawSelectedIds;
+    if (drawMode) return drawObjects.filter((o) => !o.hidden).map((o) => o.id);
+    const figIds = new Set(selectedFigureIdList);
+    return drawObjects.filter((o) => !o.hidden && o.figId && figIds.has(o.figId)).map((o) => o.id);
+  }, [drawSelectedIds, drawObjects, drawMode, selectedFigureIdList.join("|")]);
   const scaleBox = useMemo(() => {
     const b = groupBox(drawObjects, scaleIds);
     return b ? { w: b.maxX - b.minX, h: b.maxY - b.minY } : null;
   }, [drawObjects, scaleIds]);
-  const handleScale = useCallback((k, base) => {
+  const handleScale = useCallback((k, base, ky = k) => {
     if (!scaleIds.length) {
-      notify(tr("В рисунке нет объектов."), "error");
+      notify(drawMode ? tr("В рисунке нет объектов.") : tr("Выделите фигуру или контур."), "error");
       return;
     }
-    setDrawObjects((prev) => scaleObjects(prev, scaleIds, k, base));
+    setDrawObjects((prev) => (k === ky ? scaleObjects(prev, scaleIds, k, base) : resizeObjects(prev, scaleIds, k, ky, base)));
     setDrawSelectedVertex(null);
-    notify(tr("Масштаб ×{0}: объектов {1}", Math.round(k * 10000) / 10000, scaleIds.length), "success");
+    const r4 = (v) => Math.round(v * 10000) / 10000;
+    notify(tr("Масштаб ×{0}: объектов {1}", k === ky ? r4(k) : `${r4(k)} × ${r4(ky)}`, scaleIds.length), "success");
   }, [scaleIds]);
 
   // Поворот выделенных объектов на угол (против часовой) вокруг общего центра.
@@ -4237,7 +4294,7 @@ export default function DatasheetConstructor() {
           rotation={null}
           onRotate={(deg) => rotateSelectedObjects(deg)}
           onMove={(dx, dy) => moveDrawObjects(ids, dx, dy)}
-          onScale={(k) => setDrawObjects((prev) => scaleDrawObjects(prev, ids, k, "center"))}
+          onScale={(k, ky = k) => setDrawObjects((prev) => (k === ky ? scaleDrawObjects(prev, ids, k, "center") : resizeObjects(prev, ids, k, ky, "center")))}
           onFillet={(r) => setDrawObjects((prev) => prev.map((o) => (ids.includes(o.id) && o.closed && !o.ellipse
             ? { ...o, points: r > 0 ? filletAll(o.points, true, r) : unfilletAll(o.points, true) }
             : o)))}
@@ -4273,11 +4330,28 @@ export default function DatasheetConstructor() {
       return true;
     };
     // Масштаб фигур вокруг общего центра: контур — точками (дуги остаются дугами).
-    const scaleFigures = (k) => {
-      if (!info || !(k > 0)) return;
+    // Без пропорций (k ≠ ky): фигура из меню с длиной/высотой — новые размеры
+    // (скругления, рамка, отверстия считаются заново), иначе контур растягивается
+    // (resizeObjects: прямые удлиняются, радиусы дуг сохраняются).
+    const scaleFigures = (k, ky = k) => {
+      if (!info || !(k > 0) || !(ky > 0)) return;
       const c = { x: info.cx, y: info.cy };
       const ids = new Set(figs.map((f) => f.id));
-      setFigures((prev) => prev.map((f) => (ids.has(f.id) ? figureAsCustom(f, (p) => ({ x: c.x + (p.x - c.x) * k, y: c.y + (p.y - c.y) * k })) || f : f)));
+      if (k === ky) {
+        setFigures((prev) => prev.map((f) => (ids.has(f.id) ? figureAsCustom(f, (p) => ({ x: c.x + (p.x - c.x) * k, y: c.y + (p.y - c.y) * k })) || f : f)));
+        return;
+      }
+      const src = one ? shapeSource(one.data) : null;
+      const ang = one ? (((Math.round(Number(one.transform?.angle) || 0) % 180) + 180) % 180) : -1;
+      const pair = src && (ang === 0 || ang === 90) ? [["length", "height"], ["width", "height"]].find(([a, b]) => src.values[a] > 0 && src.values[b] > 0) : null;
+      if (pair) {
+        const [ax, ay] = ang === 90 ? [ky, k] : [k, ky];
+        const r2 = (v) => Math.round(v * 1000) / 1000;
+        if (applyShapePatch({ [pair[0]]: r2(src.values[pair[0]] * ax), [pair[1]]: r2(src.values[pair[1]] * ay) })) return;
+      }
+      const all = figs.flatMap((f) => figureLinkObjects([f]).map((o, i) => ({ ...o, id: `${f.id}::${i}`, _fid: f.id })));
+      const res = resizeObjects(all, all.map((o) => o.id), k, ky, "center");
+      setFigures((prev) => prev.map((f) => (ids.has(f.id) ? figureAsCustom(f, undefined, res.filter((o) => o._fid === f.id)) || f : f)));
     };
     return (
       <PropertiesPanel
@@ -4374,7 +4448,7 @@ export default function DatasheetConstructor() {
                 onStraighten={handleStraighten}
                 onScale={handleScale}
                 scaleBox={scaleBox}
-                scaleCount={drawSelectedIds.length}
+                scaleCount={scaleIds.length}
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
                 onUnion={handleUnionObjects}
@@ -5056,6 +5130,8 @@ export default function DatasheetConstructor() {
                 icon: ClipboardPaste, hint: "Ctrl+V", disabled: !clipInfo,
                 onClick: () => pasteClipRef.current?.(ctxMenu?.mm || null),
               },
+              { label: tr("На задний план"), icon: SendToBack, disabled: !ctxMenu?.hasSel, onClick: () => orderSelected(true) },
+              { label: tr("На передний план"), icon: BringToFront, disabled: !ctxMenu?.hasSel, onClick: () => orderSelected(false) },
               ...(!drawMode ? [
                 { label: tr("Группировать"), icon: Group, hint: "Ctrl+G", disabled: !canGroupAny, onClick: groupSelected },
                 { label: tr("Разгруппировать"), icon: Ungroup, hint: "Ctrl+Shift+G", disabled: !canUngroup, onClick: ungroupSelected },

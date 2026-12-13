@@ -2300,3 +2300,48 @@ test('deşiklər: ayrı deşiyin tipi (edits.shapes) dəyişir, ölçü eyni qal
   assert.equal(out[3].shape, 'rect'); assert.equal(out[3].r2, 5);
   assert.ok(Math.abs(out[1].cx - base[1].cx) < 1e-9);
 });
+
+test('masştab: proporsiyasız (kx ≠ ky) — qövslü kontur yenidən qövslərə yığılır, ölçü dəqiq', () => {
+  // Stadion: 2 düz + 2 yarımdairə (R50), 100×200 qabarit.
+  const stadium = { id: 's', closed: true, points: [
+    { x: 0, y: 50 }, { x: 0, y: 150, bulge: -1 }, { x: 100, y: 150 }, { x: 100, y: 50, bulge: -1 },
+  ] };
+  const rect = { id: 'r', closed: true, points: [{ x: 10, y: 10 }, { x: 30, y: 10 }, { x: 30, y: 40 }, { x: 10, y: 40 }] };
+  const box0 = g.align.groupBox([stadium], ['s']);
+  const [s2] = g.align.scaleObjects([stadium], ['s'], 2, 'corner', 0.5);
+  const b = g.align.groupBox([s2], ['s']);
+  assert.ok(Math.abs((b.maxX - b.minX) - 2 * (box0.maxX - box0.minX)) < 0.05, `en ${b.maxX - b.minX}`);
+  assert.ok(Math.abs((b.maxY - b.minY) - 0.5 * (box0.maxY - box0.minY)) < 0.05, `hündürlük ${b.maxY - b.minY}`);
+  assert.ok(s2.closed && s2.points.some((p) => p.bulge), 'qövslər qalır');
+  assert.ok(s2.points.length < 200, 'nöqtələr qövslərə yığılıb');
+  // Qövssüz kontur: yalnız nöqtələr dartılır.
+  const [r2] = g.align.scaleObjects([rect], ['r'], 3, 'corner', 1);
+  assert.deepEqual(r2.points.map((p) => [p.x, p.y]), [[10, 10], [70, 10], [70, 40], [10, 40]]);
+  // Eyni əmsal — bulge dəyişmir.
+  const [s3] = g.align.scaleObjects([stadium], ['s'], 2, 'center');
+  assert.equal(s3.points[1].bulge, -1);
+});
+
+test('ölçü nisbətsiz (resizeObjects): düz xətlər uzanır, qövs radiusu qalır; dairə yerini dəyişir', () => {
+  // Şaquli stadion 100×300 (R50), mərkəzdə dairə R10.
+  const st = { id: 's', closed: true, points: [
+    { x: 0, y: 50 }, { x: 0, y: 250, bulge: -1 }, { x: 100, y: 250 }, { x: 100, y: 50, bulge: -1 },
+  ] };
+  const circ = { id: 'c', closed: true, points: [{ x: 40, y: 150, bulge: 1 }, { x: 60, y: 150, bulge: 1 }] };
+  const box0 = g.align.groupBox([st], ['s']);
+  const h0 = box0.maxY - box0.minY;
+  const res = g.align.resizeObjects([st, circ], ['s', 'c'], 1, 500 / h0, 'center');
+  const s2 = res[0], c2 = res[1];
+  const b = g.align.groupBox([s2], ['s']);
+  assert.ok(Math.abs((b.maxY - b.minY) - 500) < 0.05, `hündürlük ${b.maxY - b.minY}`);
+  assert.ok(Math.abs((b.maxX - b.minX) - 100) < 0.05, 'en dəyişmir');
+  assert.equal(s2.points.length, 4);
+  assert.equal(s2.points[1].bulge, -1);
+  assert.equal(s2.points[3].bulge, -1);
+  // Dairə xəttin üstündədir — bütöv qalır (ölçüsü dəyişmir).
+  const cb = g.align.groupBox([c2], ['c']);
+  assert.ok(Math.abs((cb.maxX - cb.minX) - 20) < 0.05 && Math.abs((cb.maxY - cb.minY) - 20) < 0.05);
+  // Sıxma qövsü keçərsə — adi masştab (dartılma mümkün deyil).
+  const small = g.align.resizeObjects([st], ['s'], 1, 50 / h0, 'center');
+  assert.ok(Math.abs((g.align.groupBox(small, ['s']).maxY - g.align.groupBox(small, ['s']).minY) - 50) < 0.1);
+});

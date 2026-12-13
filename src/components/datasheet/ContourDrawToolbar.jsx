@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderClosed, FolderPlus, Shapes, X, Type, Waypoints, Highlighter } from "lucide-react";
+import { Link2, Unlink2, Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderClosed, FolderPlus, Shapes, X, Type, Waypoints, Highlighter } from "lucide-react";
 import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { useAccountState } from "@/hooks/use-account-state";
@@ -168,22 +168,35 @@ function AlignPanel({ onAlign, onDistribute, onStraighten, onClose }) {
 }
 
 // Масштаб выделенных объектов (без выделения — всего рисунка): коэффициент или
-// новый размер по ширине / высоте; пропорции сохраняются, дуги остаются дугами.
+// новый размер по ширине / высоте. Замок пропорций (по умолчанию закрыт): открыт —
+// ширина и высота меняются отдельно (дуги пересчитываются, scaleObjects).
+const SCALE_LOCK_KEY = "dxf.scaleLock";
 function ScalePanel({ box, count, onScale, onClose }) {
-  const [k, setK] = useState("1");
+  const [kx, setKx] = useState("1");
+  const [ky, setKy] = useState("1");
   const [base, setBase] = useState("center");
+  const [locked, setLocked] = useState(() => { try { return localStorage.getItem(SCALE_LOCK_KEY) !== "0"; } catch { return true; } });
   const num = evalNumber;
-  const kv = num(k);
-  const valid = Number.isFinite(kv) && kv > 0 && kv !== 1;
+  const vx = num(kx), vy = num(locked ? kx : ky);
+  const ok = (v) => Number.isFinite(v) && v > 0;
+  const valid = ok(vx) && ok(vy) && (vx !== 1 || vy !== 1);
   const fmt = (v) => String(Math.round(v * 10) / 10);
   const w = box ? box.w : 0, h = box ? box.h : 0;
-  const fromSize = (v, size) => {
-    const n = num(v);
-    if (size > 0 && Number.isFinite(n) && n > 0) setK(String(Math.round((n / size) * 1e6) / 1e6));
+  const ratio = (v, size) => { const n = num(v); return size > 0 && Number.isFinite(n) && n > 0 ? String(Math.round((n / size) * 1e6) / 1e6) : null; };
+  const setX = (v) => { setKx(v); if (locked) setKy(v); };
+  const setY = (v) => { setKy(v); if (locked) setKx(v); };
+  const toggleLock = () => {
+    const next = !locked;
+    setLocked(next);
+    if (next) setKy(kx);
+    try { localStorage.setItem(SCALE_LOCK_KEY, next ? "1" : "0"); } catch { /* нет хранилища */ }
   };
   const field = "w-16 rounded border border-zinc-300 px-1 py-0.5 text-right text-[11px] text-zinc-800";
-  // После применения поля показывают новый размер (коэффициент снова 1).
-  const apply = (value) => { if (value > 0 && value !== 1) { onScale?.(value, base); setK("1"); } };
+  // После применения поля показывают новый размер (коэффициенты снова 1).
+  const apply = (x, y = x) => { if (ok(x) && ok(y) && (x !== 1 || y !== 1)) { onScale?.(x, base, y); setKx("1"); setKy("1"); } };
+  const enter = (e) => { e.stopPropagation(); if (e.key === "Enter" && valid) apply(vx, vy); };
+  const shownW = ok(vx) ? fmt(w * vx) : "";
+  const shownH = ok(vy) ? fmt(h * vy) : "";
   return (
     <div className="relative col-span-2 h-0 w-full">
       <div className="absolute left-full bottom-[-40px] ml-3 z-40 w-60 space-y-2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-md">
@@ -195,21 +208,39 @@ function ScalePanel({ box, count, onScale, onClose }) {
           {count ? tr("Выделено объектов: {0}", count) : tr("Ничего не выделено — масштабируется весь рисунок.")}
           {box ? ` · ${fmt(w)}×${fmt(h)} ${tr("мм")}` : ""}
         </p>
-        <label className="flex items-center justify-between gap-1">
-          <span className="text-zinc-500">{tr("Коэффициент")}</span>
-          <input aria-label={tr("Коэффициент масштаба")} value={k} inputMode="decimal" onChange={(e) => setK(e.target.value)}
-            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && valid) apply(kv); }} className={field} />
-        </label>
-        <label className="flex items-center justify-between gap-1">
-          <span className="text-zinc-500">{tr("Новая ширина, мм")}</span>
-          <CalcInput as="input" aria-label={tr("Новая ширина, мм")} value={valid || kv === 1 ? fmt(w * kv) : ""} disabled={!w}
-            onChange={(e) => fromSize(e.target.value, w)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && valid) apply(kv); }} className={field} />
-        </label>
-        <label className="flex items-center justify-between gap-1">
-          <span className="text-zinc-500">{tr("Новая высота, мм")}</span>
-          <CalcInput as="input" aria-label={tr("Новая высота, мм")} value={valid || kv === 1 ? fmt(h * kv) : ""} disabled={!h}
-            onChange={(e) => fromSize(e.target.value, h)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && valid) apply(kv); }} className={field} />
-        </label>
+        {locked ? (
+          <label className="flex items-center justify-between gap-1">
+            <span className="text-zinc-500">{tr("Коэффициент")}</span>
+            <input aria-label={tr("Коэффициент масштаба")} value={kx} inputMode="decimal" onChange={(e) => setX(e.target.value)} onKeyDown={enter} className={field} />
+          </label>
+        ) : (
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-zinc-500">{tr("Коэфф. X / Y")}</span>
+            <span className="flex gap-1">
+              <input aria-label={tr("Коэффициент по X")} value={kx} inputMode="decimal" onChange={(e) => setX(e.target.value)} onKeyDown={enter} className="w-12 rounded border border-zinc-300 px-1 py-0.5 text-right text-[11px] text-zinc-800" />
+              <input aria-label={tr("Коэффициент по Y")} value={ky} inputMode="decimal" onChange={(e) => setY(e.target.value)} onKeyDown={enter} className="w-12 rounded border border-zinc-300 px-1 py-0.5 text-right text-[11px] text-zinc-800" />
+            </span>
+          </div>
+        )}
+        <div className="flex items-stretch gap-1">
+          <div className="flex-1 space-y-2">
+            <label className="flex items-center justify-between gap-1">
+              <span className="text-zinc-500">{tr("Новая ширина, мм")}</span>
+              <CalcInput as="input" aria-label={tr("Новая ширина, мм")} value={shownW} disabled={!w}
+                onChange={(e) => { const r = ratio(e.target.value, w); if (r) setX(r); }} onKeyDown={enter} className={field} />
+            </label>
+            <label className="flex items-center justify-between gap-1">
+              <span className="text-zinc-500">{tr("Новая высота, мм")}</span>
+              <CalcInput as="input" aria-label={tr("Новая высота, мм")} value={shownH} disabled={!h}
+                onChange={(e) => { const r = ratio(e.target.value, h); if (r) setY(r); }} onKeyDown={enter} className={field} />
+            </label>
+          </div>
+          <button type="button" onClick={toggleLock} aria-pressed={locked}
+            title={locked ? tr("Пропорции сохраняются — нажмите, чтобы менять ширину и высоту отдельно") : tr("Ширина и высота меняются отдельно — нажмите, чтобы сохранять пропорции")}
+            className={`flex w-6 flex-col items-center justify-center rounded border ${locked ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white text-zinc-400 hover:text-zinc-700"}`}>
+            {locked ? <Link2 className="h-3.5 w-3.5" /> : <Unlink2 className="h-3.5 w-3.5" />}
+          </button>
+        </div>
         <div className="flex flex-wrap items-center gap-1">
           <span className="text-zinc-500">{tr("Опорная точка")}:</span>
           <SubToggle active={base === "center"} onClick={() => setBase("center")} title={tr("Масштаб от центра габарита")}>{tr("центр")}</SubToggle>
@@ -219,7 +250,7 @@ function ScalePanel({ box, count, onScale, onClose }) {
           {[0.5, 2, 0.1, 10].map((q) => (
             <SubToggle key={q} active={false} onClick={() => apply(q)} title={tr("Сразу применить ×{0}", q)}>×{q}</SubToggle>
           ))}
-          <button type="button" disabled={!valid || !box} onClick={() => apply(kv)}
+          <button type="button" disabled={!valid || !box} onClick={() => apply(vx, vy)}
             className="ml-auto rounded bg-zinc-900 px-2 py-1 text-[11px] text-white hover:bg-zinc-800 disabled:opacity-40">
             {tr("Применить")}
           </button>
