@@ -15,6 +15,7 @@ await build({
       export { unionDrawObjects } from '@/lib/shapeUnion';
       export { makeDrawObject, isCircleObject } from '@/lib/drawObjects';
       export { circleContour } from '@/lib/contourArcs';
+      export * as ell from '@/lib/drawEllipse';
       export { symmetricCuts, splitObjectsWithLines } from '@/lib/drawDividers';
       export { objectPolyline, figuresToObjects, offsetObjectPoints, moveObjects, copyObjectsWithStep } from '@/lib/drawObjects';
       export { drawingToFigures, drawRegions } from '@/lib/drawToModel';
@@ -2344,4 +2345,27 @@ test('ölçü nisbətsiz (resizeObjects): düz xətlər uzanır, qövs radiusu q
   // Sıxma qövsü keçərsə — adi masştab (dartılma mümkün deyil).
   const small = g.align.resizeObjects([st], ['s'], 1, 50 / h0, 'center');
   assert.ok(Math.abs((g.align.groupBox(small, ['s']).maxY - g.align.groupBox(small, ['s']).minY) - 50) < 0.1);
+});
+
+test('ellips: nisbətsiz miqyasda ellips/dairə hamar ellips qalır, ləçəkli kontur ellips kimi tanınır', () => {
+  const E = g.ell, A = g.align;
+  const c = { id: 'c', closed: true, points: g.circleContour(0, 0, 150) };
+  const r = A.resizeObjects([c], ['c'], 2, 1)[0];
+  assert.equal(r.ellipse, true);
+  assert.equal(r.points.length, 4);
+  const ax = E.ellipseAxes(r.points);
+  assert.ok(Math.abs(ax.rx - 300) < 0.01 && Math.abs(ax.ry - 150) < 0.01);
+  // Fırladılmış ellips 1.5 × 0.8 — eyni əyri, 4 nöqtə.
+  const rot = (p, a) => ({ x: p.x * Math.cos(a) - p.y * Math.sin(a), y: p.x * Math.sin(a) + p.y * Math.cos(a) });
+  const er = { id: 'r', closed: true, ellipse: true, points: E.ellipseAxisPoints(0, 0, 300, 150).map((p) => rot(p, 0.5)) };
+  const s = A.scaleObjects([er], ['r'], 1.5, 'center', 0.8)[0];
+  assert.equal(s.ellipse, true);
+  const b = E.ellipseAxes(s.points), ux = b.U.x / b.rx, uy = b.U.y / b.rx;
+  for (const p of E.ellipsePolyline(er.points, 60).map((q) => ({ x: q.x * 1.5, y: q.y * 0.8 }))) {
+    const dx = p.x - b.cx, dy = p.y - b.cy;
+    assert.ok(Math.abs(Math.hypot((dx * ux + dy * uy) / b.rx, (-dx * uy + dy * ux) / b.ry) - 1) < 1e-3);
+  }
+  // Ellipsin sınıq xətti və qövslərlə yığılmış forması — yenə ellips; stadion yox.
+  assert.equal(g.makeDrawObject(E.ellipsePolyline(er.points, 180)).ellipse, true);
+  assert.equal(g.makeDrawObject([{ x: 0, y: 0 }, { x: 200, y: 0, bulge: 1 }, { x: 200, y: 100 }, { x: 0, y: 100, bulge: 1 }]).ellipse, false);
 });

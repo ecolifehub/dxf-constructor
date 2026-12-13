@@ -7,7 +7,8 @@ import { objectPolyline } from "./drawObjects";
 import { arcPoints, copyContourPoint } from "./contourArcs";
 import { fitCurve } from "./fitCurve";
 import { pointsCenter, rotatePoints } from "./drawShapes";
-import { ellipseAxes, ellipsePolyline } from "./drawEllipse";
+import { ellipseAxes, ellipsePolyline, scaleEllipseAxes } from "./drawEllipse";
+import { getFullCircle } from "./contourArcs";
 
 const round = (v) => Math.round(v * 100) / 100;
 
@@ -188,6 +189,18 @@ export function scaleObjects(objects, ids, k, base = "center", ky = k) {
     if (!ids.includes(o.id)) return o;
     const pts = o.points || [];
     if (!uniform) {
+      // Эллипс и полный круг остаются гладким эллипсом — без узлов.
+      if (o.ellipse || (o.closed && getFullCircle(pts))) {
+        const c = o.ellipse ? null : getFullCircle(pts);
+        const axes = o.ellipse ? pts : [
+          { x: c.cx + c.r, y: c.cy }, { x: c.cx, y: c.cy + c.r }, { x: c.cx - c.r, y: c.cy }, { x: c.cx, y: c.cy - c.r },
+        ];
+        const el = scaleEllipseAxes(axes, k, ky, o0);
+        if (el) {
+          const tool = pts[0]?.tool;
+          return { ...o, closed: true, ellipse: true, points: el.map((p) => ({ x: round(p.x), y: round(p.y), ...(tool ? { tool } : {}) })) };
+        }
+      }
       const ax = o.ellipse ? ellipseAxes(pts) : null;
       const aligned = ax && (Math.abs(ax.U.y) < 1e-9 || Math.abs(ax.U.x) < 1e-9);
       const arcs = !o.ellipse && pts.some((p) => Number(p.bulge));
@@ -261,7 +274,9 @@ export function resizeObjects(objects, ids, kx, ky = kx, base = "center") {
     const bad = (dw && (o.ellipse ? side(objectBox(o).minX, lx) !== side(objectBox(o).maxX, lx) : straddles(o, "x", lx)))
       || (dh && (o.ellipse ? side(objectBox(o).minY, ly) !== side(objectBox(o).maxY, ly) : straddles(o, "y", ly)));
     if (!bad) continue;
-    if (o.ellipse || allArcs(o)) rigid.push(o.id);
+    const ob = objectBox(o);
+    const spans = (dw && ob.maxX - ob.minX >= w - 1e-3) || (dh && ob.maxY - ob.minY >= h - 1e-3);
+    if ((o.ellipse || allArcs(o)) && !spans) rigid.push(o.id);
     else return scaleObjects(objects, ids, kx, base, ky);
   }
   return objects.map((o) => {
