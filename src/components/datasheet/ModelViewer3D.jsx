@@ -4302,7 +4302,7 @@ export default function ModelViewer3D({
         onPointerDown={(e) => e.stopPropagation()}
         title={tr("По центру: вернуть вид листа по умолчанию (масштаб и положение)")}
         aria-label={tr("По центру")}
-        className="absolute bottom-3 right-3 z-20 flex h-9 w-9 items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-700 shadow hover:bg-zinc-50"
+        className={`absolute right-3 z-30 flex items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-700 shadow hover:bg-zinc-50 ${minimal ? "top-3 h-11 w-11" : "bottom-3 h-9 w-9"}`}
       >
         <Focus className="h-4 w-4" />
       </button>

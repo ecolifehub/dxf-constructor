@@ -1,5 +1,5 @@
 import React from "react";
-import { Shapes, FilePlus2, CircleDot, Puzzle, Info, Eraser } from "lucide-react";
+import { Shapes, Plus, CircleDot, Puzzle, Info, Eraser } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import StartShapes from "./StartShapes";
 import { tr } from "@/lib/i18n";
@@ -8,16 +8,17 @@ import { tr } from "@/lib/i18n";
 // «+ Фигура», «+ Новый» (лист), «Отверстия», «Шип-паз», «Свойства», «Очистить».
 const btn = "flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-2 transition-colors";
 
-function Tool({ icon: Icon, label, active, onClick, danger }) {
+function Tool({ icon: Icon, label, active, onClick, danger, iconClass = "h-5 w-5", ariaLabel }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={!!active}
+      aria-label={ariaLabel}
       className={`${btn} ${active ? "bg-blue-50 text-blue-600" : danger ? "text-amber-600 active:bg-zinc-100" : "text-zinc-600 active:bg-zinc-100"}`}
     >
-      <Icon className="h-5 w-5" />
-      <span className="max-w-full truncate text-[10px] font-medium leading-none">{label}</span>
+      <Icon className={iconClass} />
+      {label ? <span className="max-w-full truncate text-[10px] font-medium leading-none">{label}</span> : null}
     </button>
   );
 }
@@ -38,7 +39,7 @@ export default function MobileToolBar({ panel, onPanel, onAddShape, onNewSheet, 
           <StartShapes onCreate={(data, name) => { setShapesOpen(false); onAddShape(data, name); }} />
         </PopoverContent>
       </Popover>
-      <Tool icon={FilePlus2} label={tr("Новый")} onClick={onNewSheet} />
+      <Tool icon={Plus} label="" iconClass="h-7 w-7" onClick={onNewSheet} ariaLabel={tr("Новый лист")} />
       <Tool icon={CircleDot} label={tr("Отверстия")} active={panel === "holes"} onClick={() => onPanel("holes")} />
       <Tool icon={Puzzle} label={tr("Шип-паз")} active={panel === "joint"} onClick={() => onPanel("joint")} />
       <Tool icon={Info} label={tr("Свойства")} active={panel === "props"} onClick={() => onPanel("props")} />
