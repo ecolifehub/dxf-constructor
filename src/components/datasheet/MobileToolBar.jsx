@@ -1,5 +1,5 @@
 import React from "react";
-import { Shapes, Plus, CircleDot, Puzzle, Info, Eraser } from "lucide-react";
+import { Shapes, CircleDot, Puzzle, Info, Eraser } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import StartShapes from "./StartShapes";
 import { tr } from "@/lib/i18n";
@@ -23,7 +23,7 @@ function Tool({ icon: Icon, label, active, onClick, danger, iconClass = "h-5 w-5
   );
 }
 
-export default function MobileToolBar({ panel, onPanel, onAddShape, onNewSheet, onClear }) {
+export default function MobileToolBar({ panel, onPanel, onAddShape, onClear }) {
   const [shapesOpen, setShapesOpen] = React.useState(false);
   return (
     <nav className="relative z-30 flex shrink-0 items-stretch border-t border-zinc-200 bg-white pb-[env(safe-area-inset-bottom)]">
@@ -39,7 +39,6 @@ export default function MobileToolBar({ panel, onPanel, onAddShape, onNewSheet, 
           <StartShapes onCreate={(data, name) => { setShapesOpen(false); onAddShape(data, name); }} />
         </PopoverContent>
       </Popover>
-      <Tool icon={Plus} label="" iconClass="h-7 w-7" onClick={onNewSheet} ariaLabel={tr("Новый лист")} />
       <Tool icon={CircleDot} label={tr("Отверстия")} active={panel === "holes"} onClick={() => onPanel("holes")} />
       <Tool icon={Puzzle} label={tr("Шип-паз")} active={panel === "joint"} onClick={() => onPanel("joint")} />
       <Tool icon={Info} label={tr("Свойства")} active={panel === "props"} onClick={() => onPanel("props")} />

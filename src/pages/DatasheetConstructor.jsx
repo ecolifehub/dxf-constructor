@@ -2345,7 +2345,7 @@ export default function DatasheetConstructor() {
 
   // Переключатель языка AZ / RU — виден в шапке, а не только в настройках.
   const languageSwitch = (
-    <div role="group" aria-label={tr("Язык")} className="flex items-center gap-0.5 rounded-md border border-zinc-200 bg-zinc-50 p-0.5 text-[11px] font-semibold">
+    <div role="group" aria-label={tr("Язык")} className="flex items-center rounded-md border border-zinc-200 bg-zinc-50 p-0.5 text-[11px] font-semibold">
       {LANGUAGES.map((l) => (
         <button
           key={l.value}
@@ -2353,7 +2353,7 @@ export default function DatasheetConstructor() {
           title={l.label}
           aria-pressed={l.value === getLanguage()}
           onClick={() => changeLanguage(l.value)}
-          className={`rounded px-2 py-1 ${l.value === getLanguage() ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-200"}`}
+          className={`rounded px-1.5 py-1 ${l.value === getLanguage() ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-200"}`}
         >
           {l.value.toUpperCase()}
         </button>
@@ -4598,7 +4598,6 @@ export default function DatasheetConstructor() {
           panel={mPanel}
           onPanel={(k) => setMPanel((cur) => (cur === k ? null : k))}
           onAddShape={addShapeFigure}
-          onNewSheet={handleNew}
           onClear={clearThisSheet}
         />
 
