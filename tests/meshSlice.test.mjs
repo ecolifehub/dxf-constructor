@@ -83,7 +83,7 @@ test('форма mesh: стоячие панели из куба, слои из 
   const c = M.ribContour(layers.ribs[0]);
   assert.ok(c.outer.length >= 3);
   // слишком много срезов
-  assert.match(M.validateRibs('mesh', { ...v, n: 100 }, { mesh: cube }), /перекрыв/);
+  assert.match(M.validateRibs('mesh', { ...v, n: 100 }, { mesh: cube }), /перекрыв|üst-üstə/);
 });
 
 test('кодирование для библиотеки сохраняет сетку', () => {
