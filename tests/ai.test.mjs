@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { cleanImages, createAi, isStructuredReply, parseModelReply } from '../server/ai.mjs';
 import { createCloudflareSecrets } from '../server/cfSecrets.mjs';
+import { SYSTEM_PROMPT } from '../server/aiPrompt.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outfile = path.join(root, 'node_modules', '.cache', 'ai-tests', 'bundle.mjs');
@@ -739,4 +740,10 @@ test('rib_form: tenon (gic-yuva) parametrləri yoxlanır', () => {
   assert.equal(validateActions([{ type: 'rib_form', form: 'tenon', params: { n: 2.5 } }]).rejected, 1);
   assert.equal(validateActions([{ type: 'rib_form', form: 'tenon', params: { k: 9 } }]).rejected, 1);
   assert.equal(validateActions([{ type: 'rib_form', form: 'tenon', params: { n: 0 } }]).rejected, 1);
+});
+
+test('3D konstruktor pəncərəsi üçün AI qaydası promptda: state.ribDialog, tam params, yalnız rib_form', () => {
+  assert.match(SYSTEM_PROMPT, /3D CONSTRUCTOR WINDOW \(state\.ribDialog present\)/);
+  assert.match(SYSTEM_PROMPT, /ONE rib_form action/);
+  assert.match(SYSTEM_PROMPT, /FULL params/);
 });

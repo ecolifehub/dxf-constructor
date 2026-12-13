@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Highlighter, Layers, Maximize2, Minimize2 } from "lucide-react";
+import { Highlighter, Layers, Maximize2, Minimize2, Sparkles } from "lucide-react";
+import RibAiHelper from "./RibAiHelper";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
@@ -422,6 +423,21 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     if (focusKey) pendingFocus.current = focusKey;
     if (focusKey || direct) { setForm(lastMeta.form); setChosen(lastMeta.form); }
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // AI-помощник внутри окна: подставляет тип и размеры из ответа (rib_form) и умеет откатить.
+  const [aiOpen, setAiOpen] = useState(false);
+  const aiCurrent = () => ({
+    form: chosen ? form : null,
+    params: chosen ? Object.fromEntries(Object.entries(vals).filter(([k]) => k.startsWith(`${form}.`)).map(([k, x]) => [k.slice(form.length + 1), x])) : {},
+    sheetHasModel: previousCount > 0,
+  });
+  const aiApply = ({ form: f, params }) => {
+    const before = { chosen, form, vals, crateSrc, overrides };
+    setForm(f); setChosen(f); setListOpen(false);
+    setCrateSrc({ x: params.cx > 0 && !(params.L > 0) ? "cell" : "total", z: params.cz > 0 && !(params.W > 0) ? "cell" : "total" });
+    setVals((v) => ({ ...Object.fromEntries(Object.entries(v).filter(([k]) => !k.startsWith(`${f}.`))), ...Object.fromEntries(Object.entries(params).map(([k, x]) => [`${f}.${k}`, String(x)])) }));
+    return before;
+  };
+  const aiUndo = (b) => { setForm(b.form); setChosen(b.chosen); setVals(b.vals); setCrateSrc(b.crateSrc); pendingOv.current = b.overrides || null; };
   const spec = RIB_FORMS.find((f) => f.id === form);
   const all = ribFields(spec);
   const main = spec.fields;
@@ -542,12 +558,18 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
       <DialogContent className="max-w-3xl" onEscapeKeyDown={(e) => { if (escapeIsForFullscreen() || e.target?.dataset?.draft) e.preventDefault(); }}>
         <DialogHeader className="flex-row items-center justify-between space-y-0 pr-8">
           <DialogTitle>{tr("Форма из панелей")}</DialogTitle>
+          <div className="flex items-center gap-1.5">
+          <Button type="button" size="sm" variant={aiOpen ? "default" : "outline"} className="h-7 gap-1 px-2 text-xs" onClick={() => setAiOpen((v) => !v)} title={tr("AI помощник: покажите образец и напишите, что изменить — он подберёт тип и размеры")}>
+            <Sparkles className="h-3.5 w-3.5 text-amber-500" />{tr("AI помощник")}
+          </Button>
           {onPen && (
             <Button type="button" size="icon" variant={penActive ? "default" : "outline"} className="h-7 w-7" onClick={onPen} title={tr("Перо: обвести деталь на экране для скриншота (Esc — закрыть)")}>
               <Highlighter className="h-3.5 w-3.5" />
             </Button>
           )}
+          </div>
         </DialogHeader>
+        {aiOpen && <RibAiHelper current={aiCurrent()} onApply={aiApply} onUndoTo={aiUndo} onClose={() => setAiOpen(false)} />}
         {!chosen ? (
           <div className="space-y-3">
             <p className="text-xs text-zinc-500">{tr("Выберите тип конструкции — затем откроются размеры, материал и 3D-превью.")}</p>
