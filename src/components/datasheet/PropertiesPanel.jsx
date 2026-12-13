@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ChevronDown, GripHorizontal, Info, X } from "lucide-react";
+import { ChevronDown, GripHorizontal, Info, Link2, Unlink2, X } from "lucide-react";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { evalNumber } from "@/lib/calc";
 import { summarizeAngles } from "@/lib/objectInfo";
@@ -75,6 +75,8 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
   // Свёрнутые группы запоминаются (по умолчанию все открыты).
   const [closed, setClosed] = useStoredState("dxf.propsClosed", {}, (v) => v && typeof v === "object");
   const toggle = (id) => setClosed((c) => ({ ...c, [id]: !c[id] }));
+  // Пропорции ширины и высоты (по умолчанию сохраняются); снят — каждая отдельно.
+  const [keepRatio, setKeepRatio] = useStoredState("dxf.propsKeepRatio", true, (v) => typeof v === "boolean");
   const shapeR = !!(shape && onShape && shape.round != null);
   const startDrag = (e) => {
     if (e.button !== 0 || e.target.closest("button")) return;
@@ -150,8 +152,16 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                 </>
               ) : (
                 <>
-                  <NumField stack label={tr("Ширина")} value={info.width} disabled={!(info.width > 0)} onCommit={(v) => onScale(v / info.width)} />
-                  <NumField stack label={tr("Высота")} value={info.height} disabled={!(info.height > 0)} onCommit={(v) => onScale(v / info.height)} />
+                  <NumField stack label={tr("Ширина")} value={info.width} disabled={!(info.width > 0)} onCommit={(v) => (keepRatio ? onScale(v / info.width) : onScale(v / info.width, 1))} />
+                  <NumField stack label={tr("Высота")} value={info.height} disabled={!(info.height > 0)} onCommit={(v) => (keepRatio ? onScale(v / info.height) : onScale(1, v / info.height))} />
+                  <button
+                    type="button" onClick={() => setKeepRatio(!keepRatio)} aria-pressed={keepRatio}
+                    title={keepRatio ? tr("Ширина и высота меняются вместе. Нажмите, чтобы менять отдельно") : tr("Ширина и высота меняются отдельно: прямые удлиняются, радиусы скруглений сохраняются")}
+                    className={`col-span-2 flex items-center gap-1.5 rounded border px-2 py-1 text-left text-[11px] ${keepRatio ? "border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50" : "border-amber-300 bg-amber-50 text-amber-800"}`}
+                  >
+                    {keepRatio ? <Link2 className="h-3.5 w-3.5" /> : <Unlink2 className="h-3.5 w-3.5" />}
+                    {keepRatio ? tr("Пропорции сохраняются") : tr("Без пропорций: ширина и высота отдельно")}
+                  </button>
                 </>
               )}
               {onRotate && (rotation == null

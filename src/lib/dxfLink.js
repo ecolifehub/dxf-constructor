@@ -148,8 +148,9 @@ export function syncLinkedFigures(figures, prevObjects, objects, { newFigure, ba
 // Фигура → та же фигура с произвольным контуром (дуги и инструменты рёбер
 // сохраняются). mapPoint — преобразование точек листа (масштаб и т.п.).
 // Остальные области — в координатах первой. null — замкнутого контура нет.
-export function figureAsCustom(figure, mapPoint = (p) => p) {
-  const objs = figureLinkObjects([figure]).map((o) => ({ ...o, points: o.points.map((p) => ({ ...p, ...mapPoint(p) })) }));
+// objs — уже преобразованные объекты контура этой фигуры (вместо mapPoint).
+export function figureAsCustom(figure, mapPoint = (p) => p, objs = null) {
+  objs = objs || figureLinkObjects([figure]).map((o) => ({ ...o, points: o.points.map((p) => ({ ...p, ...mapPoint(p) })) }));
   const regions = objectsToPolygons(objs);
   if (!regions.length) return null;
   const first = polygonToContour(regions[0]);

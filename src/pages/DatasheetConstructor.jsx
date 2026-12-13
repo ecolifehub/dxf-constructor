@@ -63,10 +63,10 @@ import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { figureLinkObjects, syncLinkedFigures, figureAsCustom, PARAM_ROUNDING } from '@/lib/dxfLink';
 import { objectsInfo } from '@/lib/objectInfo';
 import { figureFillState, setFigureFill } from '@/lib/figureFill';
-import { shapeEditFields, rebuildShape, truncArcInfo } from '@/lib/startShapes';
+import { shapeEditFields, rebuildShape, truncArcInfo, shapeSource } from '@/lib/startShapes';
 import { computeFigureExport } from '@/lib/figureExport';
 import PropertiesPanel from '@/components/datasheet/PropertiesPanel';
-import { scaleObjects as scaleDrawObjects } from '@/lib/drawAlign';
+import { scaleObjects as scaleDrawObjects, resizeObjects } from '@/lib/drawAlign';
 import { trimAt } from '@/lib/drawTrim';
 import { unionDrawObjects } from '@/lib/shapeUnion';
 import { closeAndSmoothPaths, openEnds, gapObjects, simplifyPoints } from '@/lib/drawCloseSmooth';
@@ -4124,21 +4124,25 @@ export default function DatasheetConstructor() {
     notify(tr("Выпрямлено объектов: {0}", res.count), "success");
   }, [drawObjects, drawSelectedIds]);
 
-  // Масштаб: выделенные объекты, без выделения — весь видимый рисунок.
-  const scaleIds = useMemo(
-    () => (drawSelectedIds.length ? drawSelectedIds : drawObjects.filter((o) => !o.hidden).map((o) => o.id)),
-    [drawSelectedIds, drawObjects]
-  );
+  // Масштаб: выделенные объекты (контуры). В «Рисовании» без выделения — весь
+  // видимый рисунок; в «2D модель» — только контуры выделенных фигур (другие
+  // фигуры листа не трогаются), ничего не выделено — масштабировать нечего.
+  const scaleIds = useMemo(() => {
+    if (drawSelectedIds.length) return drawSelectedIds;
+    if (drawMode) return drawObjects.filter((o) => !o.hidden).map((o) => o.id);
+    const figIds = new Set(selectedFigureIdList);
+    return drawObjects.filter((o) => !o.hidden && o.figId && figIds.has(o.figId)).map((o) => o.id);
+  }, [drawSelectedIds, drawObjects, drawMode, selectedFigureIdList.join("|")]);
   const scaleBox = useMemo(() => {
     const b = groupBox(drawObjects, scaleIds);
     return b ? { w: b.maxX - b.minX, h: b.maxY - b.minY } : null;
   }, [drawObjects, scaleIds]);
   const handleScale = useCallback((k, base, ky = k) => {
     if (!scaleIds.length) {
-      notify(tr("В рисунке нет объектов."), "error");
+      notify(drawMode ? tr("В рисунке нет объектов.") : tr("Выделите фигуру или контур."), "error");
       return;
     }
-    setDrawObjects((prev) => scaleObjects(prev, scaleIds, k, base, ky));
+    setDrawObjects((prev) => (k === ky ? scaleObjects(prev, scaleIds, k, base) : resizeObjects(prev, scaleIds, k, ky, base)));
     setDrawSelectedVertex(null);
     const r4 = (v) => Math.round(v * 10000) / 10000;
     notify(tr("Масштаб ×{0}: объектов {1}", k === ky ? r4(k) : `${r4(k)} × ${r4(ky)}`, scaleIds.length), "success");
@@ -4202,7 +4206,7 @@ export default function DatasheetConstructor() {
           rotation={null}
           onRotate={(deg) => rotateSelectedObjects(deg)}
           onMove={(dx, dy) => moveDrawObjects(ids, dx, dy)}
-          onScale={(k) => setDrawObjects((prev) => scaleDrawObjects(prev, ids, k, "center"))}
+          onScale={(k, ky = k) => setDrawObjects((prev) => (k === ky ? scaleDrawObjects(prev, ids, k, "center") : resizeObjects(prev, ids, k, ky, "center")))}
           onFillet={(r) => setDrawObjects((prev) => prev.map((o) => (ids.includes(o.id) && o.closed && !o.ellipse
             ? { ...o, points: r > 0 ? filletAll(o.points, true, r) : unfilletAll(o.points, true) }
             : o)))}
@@ -4238,11 +4242,28 @@ export default function DatasheetConstructor() {
       return true;
     };
     // Масштаб фигур вокруг общего центра: контур — точками (дуги остаются дугами).
-    const scaleFigures = (k) => {
-      if (!info || !(k > 0)) return;
+    // Без пропорций (k ≠ ky): фигура из меню с длиной/высотой — новые размеры
+    // (скругления, рамка, отверстия считаются заново), иначе контур растягивается
+    // (resizeObjects: прямые удлиняются, радиусы дуг сохраняются).
+    const scaleFigures = (k, ky = k) => {
+      if (!info || !(k > 0) || !(ky > 0)) return;
       const c = { x: info.cx, y: info.cy };
       const ids = new Set(figs.map((f) => f.id));
-      setFigures((prev) => prev.map((f) => (ids.has(f.id) ? figureAsCustom(f, (p) => ({ x: c.x + (p.x - c.x) * k, y: c.y + (p.y - c.y) * k })) || f : f)));
+      if (k === ky) {
+        setFigures((prev) => prev.map((f) => (ids.has(f.id) ? figureAsCustom(f, (p) => ({ x: c.x + (p.x - c.x) * k, y: c.y + (p.y - c.y) * k })) || f : f)));
+        return;
+      }
+      const src = one ? shapeSource(one.data) : null;
+      const ang = one ? (((Math.round(Number(one.transform?.angle) || 0) % 180) + 180) % 180) : -1;
+      const pair = src && (ang === 0 || ang === 90) ? [["length", "height"], ["width", "height"]].find(([a, b]) => src.values[a] > 0 && src.values[b] > 0) : null;
+      if (pair) {
+        const [ax, ay] = ang === 90 ? [ky, k] : [k, ky];
+        const r2 = (v) => Math.round(v * 1000) / 1000;
+        if (applyShapePatch({ [pair[0]]: r2(src.values[pair[0]] * ax), [pair[1]]: r2(src.values[pair[1]] * ay) })) return;
+      }
+      const all = figs.flatMap((f) => figureLinkObjects([f]).map((o, i) => ({ ...o, id: `${f.id}::${i}`, _fid: f.id })));
+      const res = resizeObjects(all, all.map((o) => o.id), k, ky, "center");
+      setFigures((prev) => prev.map((f) => (ids.has(f.id) ? figureAsCustom(f, undefined, res.filter((o) => o._fid === f.id)) || f : f)));
     };
     return (
       <PropertiesPanel
@@ -4338,7 +4359,7 @@ export default function DatasheetConstructor() {
                 onStraighten={handleStraighten}
                 onScale={handleScale}
                 scaleBox={scaleBox}
-                scaleCount={drawSelectedIds.length}
+                scaleCount={scaleIds.length}
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
                 onUnion={handleUnionObjects}
