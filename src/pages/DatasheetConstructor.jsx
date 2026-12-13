@@ -5366,7 +5366,7 @@ export default function DatasheetConstructor() {
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} isAdmin={user?.role === "admin"} />
     <ScreenPen open={penOpen} onClose={() => setPenOpen(false)} />
     <BendDialog open={bendOpen && !!figures[activeIndex]} onOpenChange={setBendOpen} figure={figures[activeIndex] || null} onChange={(patch) => updateActiveData((prev) => ({ ...prev, ...patch }))} />
-    <RibFormDialog workPlane={workPlane} previousCount={previousRibCount} resume={!!ribDialog.resume} focusKey={ribDialog.focusKey || null} direct={!!ribDialog.direct} lastMeta={lastRibMeta} sheetRegions={ribSheetRegions} readOnly={drawMode} drawPending={drawMode && drawChangedSinceSync()} onPen={() => setPenOpen((v) => !v)} penActive={penOpen} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
+    <RibFormDialog workPlane={workPlane} previousCount={previousRibCount} resume={!!ribDialog.resume} focusKey={ribDialog.focusKey || null} direct={!!ribDialog.direct} lastMeta={lastRibMeta} sheetRegions={ribSheetRegions} readOnly={drawMode} drawPending={drawMode && drawChangedSinceSync()} onApplyDrawing={applyDrawingToModel} onPen={() => setPenOpen((v) => !v)} penActive={penOpen} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
     {isMobile && <AiAssistant openRef={aiOpenRef} getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
   );

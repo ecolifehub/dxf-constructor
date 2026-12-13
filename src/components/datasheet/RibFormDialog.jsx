@@ -366,7 +366,7 @@ function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = fa
 // Окно «Форма из панелей»: выбрали форму — задали размеры — «Создать».
 // Толщина, зазор, отверстия и допуск — в «Дополнительно» с готовыми значениями.
 // Каждая панель ляжет на лист отдельной фигурой (дальше — раскладка и экспорт).
-export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane, onPen, penActive = false, previousCount = 0, resume = false, sheetRegions = null, readOnly = false, drawPending = false, focusKey = null, direct = false, lastMeta = null }) {
+export default function RibFormDialog({ open, onOpenChange, onCreate, initial = null, workPlane, onPen, penActive = false, previousCount = 0, resume = false, sheetRegions = null, readOnly = false, drawPending = false, onApplyDrawing = null, focusKey = null, direct = false, lastMeta = null }) {
   const [form, setForm] = useState("drop");
   // Сначала — только список типов; выбрали тип — раскрываются параметры и превью. null — тип ещё не выбран.
   const [chosen, setChosen] = useState(null);
@@ -454,7 +454,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   // Возврат к конструктору («Форма»): сравниваем детали на листе с моделью. Что удалили или изменили в «Рисовании» /
   // «2D модель» — переносим в модель (один раз за открытие; после смены размеров правки сбрасываются).
   useEffect(() => { if (!open) { syncedRef.current = false; setSyncInfo(null); } }, [open]);
-  useEffect(() => { syncedRef.current = false; }, [chosen]);
+  useEffect(() => { syncedRef.current = false; }, [chosen, sheetRegions]);
   useEffect(() => {
     // Только для того типа, что создавался (другой тип не соответствует деталям на листе), и только если хоть одна деталь нашлась.
     if (!open || !resume || syncedRef.current || !chosen || chosen !== lastForm || !built || !sheetRegions) return;
@@ -681,7 +681,12 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
             )}
             {readOnly && (
               <div className="space-y-1 rounded-md bg-zinc-100 px-2.5 py-1.5 text-xs text-zinc-600">
-                {drawPending && <div className="text-amber-700">{tr("В рисунке есть правки, не применённые к модели: нажмите «Применить к модели» — тогда они попадут в конструктор.")}</div>}
+                {drawPending && (
+                  <div className="space-y-1.5 text-amber-700">
+                    <div>{tr("В рисунке есть правки, не применённые к модели: нажмите «Применить к модели» — тогда они попадут в конструктор.")}</div>
+                    {onApplyDrawing && <Button type="button" size="sm" variant="outline" className="border-amber-400 text-amber-800 hover:bg-amber-100" onClick={onApplyDrawing}>{tr("Применить к модели")}</Button>}
+                  </div>
+                )}
                 <div>{tr("Идёт «Рисование»: здесь можно только смотреть модель. Чтобы пересоздать детали, перейдите в «2D модель» или «3D модель».")}</div>
               </div>
             )}
