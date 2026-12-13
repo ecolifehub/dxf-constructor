@@ -8,7 +8,7 @@ import { build } from 'esbuild';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outfile = path.join(root, 'node_modules', '.cache', 'meshslice-tests', 'bundle.mjs');
 await build({
-  stdin: { contents: "export { parseStl, parseObj, meshBounds, sliceLoops, loopsToRegions, encodeMesh, decodeMesh, meshKey } from '@/lib/meshSlice'; export { buildRibs, validateRibs, ribContour } from '@/lib/ribForm';", resolveDir: root },
+  stdin: { contents: "export { parseStl, parseObj, parse3mf, meshBounds, sliceLoops, loopsToRegions, encodeMesh, decodeMesh, meshKey } from '@/lib/meshSlice'; export { buildRibs, validateRibs, ribContour } from '@/lib/ribForm';", resolveDir: root },
   bundle: true, platform: 'node', format: 'esm', alias: { '@': path.join(root, 'src') }, loader: { '.js': 'jsx' }, external: ['three'], outfile, logLevel: 'error',
 });
 const M = await import(pathToFileURL(outfile).href);
@@ -93,4 +93,52 @@ test('кодирование для библиотеки сохраняет се
   assert.equal(back.idx.length, m.idx.length);
   assert.deepEqual([...back.idx.slice(0, 30)], [...m.idx.slice(0, 30)]);
   assert.equal(M.meshKey(back), M.meshKey(m));
+});
+
+// ── 3MF ──
+import { deflateRawSync } from 'node:zlib';
+const zipOf = (files) => {
+  const parts = [], central = [];
+  let off = 0;
+  for (const [name, str] of Object.entries(files)) {
+    const nm = Buffer.from(name), raw = Buffer.from(str), comp = deflateRawSync(raw);
+    const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(8, 8); lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(raw.length, 22); lh.writeUInt16LE(nm.length, 26);
+    parts.push(lh, nm, comp);
+    const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(8, 10); ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(raw.length, 24); ch.writeUInt16LE(nm.length, 28); ch.writeUInt32LE(off, 42);
+    central.push(ch, nm);
+    off += 30 + nm.length + comp.length;
+  }
+  const cd = Buffer.concat(central);
+  const e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(central.length / 2, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
+  const all = Buffer.concat([...parts, cd, e]);
+  return all.buffer.slice(all.byteOffset, all.byteOffset + all.byteLength);
+};
+const CUBE3MF = (unit, build) => `<?xml version="1.0"?><model unit="${unit}" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>
+<object id="1" type="model"><mesh><vertices>
+<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="10" y="10" z="0"/><vertex x="0" y="10" z="0"/>
+<vertex x="0" y="0" z="10"/><vertex x="10" y="0" z="10"/><vertex x="10" y="10" z="10"/><vertex x="0" y="10" z="10"/></vertices><triangles>
+<triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="3" v3="2"/><triangle v1="4" v2="5" v3="6"/><triangle v1="4" v2="6" v3="7"/>
+<triangle v1="0" v2="1" v3="5"/><triangle v1="0" v2="5" v3="4"/><triangle v1="1" v2="2" v3="6"/><triangle v1="1" v2="6" v3="5"/>
+<triangle v1="2" v2="3" v3="7"/><triangle v1="2" v2="7" v3="6"/><triangle v1="3" v2="0" v3="4"/><triangle v1="3" v2="4" v3="7"/></triangles></mesh></object>
+<object id="2"><components><component objectid="1" transform="1 0 0 0 1 0 0 0 1 100 0 0"/></components></object>
+</resources><build>${build}</build></model>`;
+
+test('3MF: ZIP + XML, единицы, компоненты и матрицы', async () => {
+  const a = await M.parse3mf(zipOf({ '[Content_Types].xml': '<x/>', '3D/3dmodel.model': CUBE3MF('millimeter', '<item objectid="1"/>') }), 'c.3mf');
+  assert.equal(a.idx.length / 3, 12);
+  assert.deepEqual(M.meshBounds(a).size, [10, 10, 10]);
+  const b = await M.parse3mf(zipOf({ '3D/3dmodel.model': CUBE3MF('centimeter', '<item objectid="2"/>') }), 'c.3mf');
+  const bb = M.meshBounds(b);
+  assert.deepEqual(bb.size, [100, 100, 100]);
+  assert.equal(bb.min[0], 1000);                // сдвиг 100 см·… матрица в единицах модели: 100 см = 1000 мм
+  const c = await M.parse3mf(zipOf({ '3D/3dmodel.model': CUBE3MF('millimeter', '<item objectid="1"/><item objectid="2"/>') }), 'c.3mf');
+  assert.equal(c.idx.length / 3, 24);
+  assert.equal(M.meshBounds(c).size[0], 110);
+  await assert.rejects(() => M.parse3mf(new ArrayBuffer(40), 'x.3mf'), /ZIP|3MF/);
+});
+
+test('3MF режется как STL: куб даёт панели', async () => {
+  const mesh = await M.parse3mf(zipOf({ '3D/3dmodel.model': CUBE3MF('millimeter', '<item objectid="1"/>') }), 'c.3mf');
+  const loops = M.sliceLoops(mesh, 2, 5);
+  assert.equal(loops.length, 1);
 });

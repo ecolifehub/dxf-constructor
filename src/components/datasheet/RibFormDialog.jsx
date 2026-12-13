@@ -613,8 +613,8 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
             </div>
             {isMesh && (
               <div className="space-y-1.5 border-t border-zinc-100 pt-3 text-xs">
-                <input ref={meshFile} type="file" accept=".stl,.obj" className="hidden" onChange={(e) => { importMesh(e.target.files?.[0]); e.target.value = ""; }} />
-                <Button type="button" size="sm" variant={meshData ? "outline" : "default"} className="w-full" onClick={() => meshFile.current?.click()}>{meshData ? tr("Заменить файл (STL / OBJ)") : tr("Загрузить 3D-файл (STL / OBJ)")}</Button>
+                <input ref={meshFile} type="file" accept=".stl,.obj,.3mf" className="hidden" onChange={(e) => { importMesh(e.target.files?.[0]); e.target.value = ""; }} />
+                <Button type="button" size="sm" variant={meshData ? "outline" : "default"} className="w-full" onClick={() => meshFile.current?.click()}>{meshData ? tr("Заменить файл (STL / OBJ / 3MF)") : tr("Загрузить 3D-файл (STL / OBJ / 3MF)")}</Button>
                 {meshData && (() => { const b = meshBounds(meshData); return <div className="text-zinc-500">{meshData.name || tr("Модель")}: {tr("треугольников")} {meshData.idx.length / 3}, {tr("размер файла")} {b.size.map((x) => Math.round(x * 10) / 10).join(" × ")}</div>; })()}
                 {meshErr && <div className="text-red-600">{meshErr}</div>}
                 <label className="flex items-center justify-between gap-2 text-zinc-600">{tr("Вертикаль модели")}

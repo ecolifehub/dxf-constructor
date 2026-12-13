@@ -1,4 +1,4 @@
-// Своя 3D-модель (STL / OBJ) → параллельные срезы для раскроя из листового материала.
+// Своя 3D-модель (STL / OBJ / 3MF) → параллельные срезы для раскроя из листового материала.
 // Чистая математика без three: разбор файла, сварка вершин, сечение плоскостью, сборка контуров
 // (внешний + отверстия), кодирование для библиотеки.
 
@@ -77,13 +77,119 @@ export function parseObj(text, name = "") {
   return finish(Float32Array.from(raw), name);
 }
 
+// ── 3MF: ZIP с XML (3D/3dmodel.model). Без внешних библиотек: ZIP читается сам, распаковка — DecompressionStream.
+const zipEntries = (buf) => {
+  const dv = new DataView(buf);
+  let e = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error("Файл 3MF повреждён (это не ZIP-архив).");
+  const count = dv.getUint16(e + 10, true);
+  let p = dv.getUint32(e + 16, true);
+  const out = [];
+  const dec = new TextDecoder();
+  for (let k = 0; k < count; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true), comp = dv.getUint32(p + 20, true);
+    const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+    if (comp === 0xffffffff || off === 0xffffffff) throw new Error("Слишком большой 3MF (ZIP64): упростите модель в CAD.");
+    out.push({ name: dec.decode(new Uint8Array(buf, p + 46, nl)), method, comp, off });
+    p += 46 + nl + xl + cl;
+  }
+  return out;
+};
+
+const zipRead = async (buf, ent) => {
+  const dv = new DataView(buf);
+  const o = ent.off;
+  if (dv.getUint32(o, true) !== 0x04034b50) throw new Error("Файл 3MF повреждён.");
+  const start = o + 30 + dv.getUint16(o + 26, true) + dv.getUint16(o + 28, true);
+  const data = new Uint8Array(buf, start, ent.comp);
+  if (ent.method === 0) return data.slice().buffer;
+  if (ent.method !== 8) throw new Error("Файл 3MF сжат неподдерживаемым способом.");
+  if (typeof DecompressionStream === "undefined") throw new Error("Браузер не умеет распаковывать 3MF: обновите его или сохраните модель как STL/OBJ.");
+  return await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer();
+};
+
+const UNIT_MM = { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 };
+
+const xmlAttrs = (s) => {
+  const a = {};
+  const re = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let m;
+  while ((m = re.exec(s))) a[m[1].replace(/^.*:/, "")] = m[2] ?? m[3];
+  return a;
+};
+
+// Матрица 3MF: 12 чисел «m00 m01 m02 m10 … m30 m31 m32», точка-строка: v' = v·M + t.
+const mat = (str) => {
+  const n = (str || "").trim().split(/\s+/).map(Number);
+  return n.length === 12 && n.every(Number.isFinite) ? n : null;
+};
+const mul = (a, b) => {                    // сначала a, потом b
+  if (!a) return b;
+  if (!b) return a;
+  const r = [];
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) {
+    const ai = i < 3 ? [a[i * 3], a[i * 3 + 1], a[i * 3 + 2]] : [a[9], a[10], a[11]];
+    r.push(ai[0] * b[j] + ai[1] * b[3 + j] + ai[2] * b[6 + j] + (i === 3 ? b[9 + j] : 0));
+  }
+  return r;
+};
+
+export function parse3mfModel(xml, name = "") {
+  const text = xml.replace(/<!--[\s\S]*?-->/g, "");
+  const um = /<model\b[^>]*>/i.exec(text);
+  const unit = UNIT_MM[(xmlAttrs(um?.[0] || "").unit || "millimeter").toLowerCase()] || 1;
+  const objects = new Map();               // id → { type, verts: [], tris: [], comps: [{id, m}] }
+  const items = [];
+  let cur = null, inBuild = false, inMesh = false;
+  const re = /<(\/?)([\w:.-]+)([^>]*?)(\/?)>/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const closing = m[1] === "/", tag = m[2].replace(/^.*:/, "").toLowerCase(), a = closing ? null : xmlAttrs(m[3]);
+    if (tag === "object" && !closing) { cur = { type: (a.type || "model").toLowerCase(), verts: [], tris: [], comps: [] }; objects.set(a.id, cur); if (m[4]) cur = null; }
+    else if (tag === "object") cur = null;
+    else if (tag === "mesh") inMesh = !closing;
+    else if (tag === "build") inBuild = !closing;
+    else if (tag === "vertex" && cur && inMesh) cur.verts.push(+a.x, +a.y, +a.z);
+    else if (tag === "triangle" && cur && inMesh) cur.tris.push(+a.v1, +a.v2, +a.v3);
+    else if (tag === "component" && cur) cur.comps.push({ id: a.objectid, m: mat(a.transform) });
+    else if (tag === "item" && inBuild && !closing) items.push({ id: a.objectid, m: mat(a.transform) });
+  }
+  const raw = [];
+  const emit = (id, M, depth) => {
+    const o = objects.get(id);
+    if (!o || depth > 8 || o.type === "support" || o.type === "solidsupport") return;
+    for (let i = 0; i < o.tris.length; i++) {
+      const vi = o.tris[i] * 3;
+      let x = o.verts[vi], y = o.verts[vi + 1], z = o.verts[vi + 2];
+      if (!(x === x) || !(y === y) || !(z === z)) throw new Error("Не удалось прочитать 3MF.");
+      if (M) { const nx = x * M[0] + y * M[3] + z * M[6] + M[9], ny = x * M[1] + y * M[4] + z * M[7] + M[10], nz = x * M[2] + y * M[5] + z * M[8] + M[11]; x = nx; y = ny; z = nz; }
+      raw.push(x * unit, y * unit, z * unit);
+    }
+    for (const c of o.comps) emit(c.id, mul(c.m, M), depth + 1);
+  };
+  if (items.length) for (const it of items) emit(it.id, it.m, 0);
+  else for (const id of objects.keys()) emit(id, null, 0);
+  if (raw.length % 9) throw new Error("Не удалось прочитать 3MF.");
+  return finish(Float32Array.from(raw), name);
+}
+
+export async function parse3mf(buf, name = "") {
+  const ents = zipEntries(buf);
+  const model = ents.find((e) => /^3d\/3dmodel\.model$/i.test(e.name)) || ents.find((e) => /\.model$/i.test(e.name));
+  if (!model) throw new Error("В файле 3MF нет модели.");
+  return parse3mfModel(new TextDecoder().decode(await zipRead(buf, model)), name);
+}
+
 export async function readMeshFile(file) {
   const name = file.name || "model";
   if (file.size > 60 * 1024 * 1024) throw new Error("Файл слишком большой (больше 60 МБ).");
   if (/\.obj$/i.test(name)) return parseObj(await file.text(), name);
   if (/\.stl$/i.test(name)) return parseStl(await file.arrayBuffer(), name);
-  if (/\.(step|stp|igs|iges|3dm|fbx|dwg)$/i.test(name)) throw new Error("Этот формат не поддерживается: сохраните модель в CAD как STL или OBJ.");
-  throw new Error("Поддерживаются файлы STL и OBJ.");
+  if (/\.3mf$/i.test(name)) return parse3mf(await file.arrayBuffer(), name);
+  if (/\.(step|stp|igs|iges|3dm|fbx|dwg)$/i.test(name)) throw new Error("Этот формат не поддерживается: сохраните модель в CAD как STL, OBJ или 3MF.");
+  throw new Error("Поддерживаются файлы STL, OBJ и 3MF.");
 }
 
 export function meshBounds(mesh) {
