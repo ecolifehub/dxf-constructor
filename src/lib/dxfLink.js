@@ -5,6 +5,7 @@
 // инструменты рёбер (point.tool) сохраняются — контур не дробится на отрезки.
 import { figuresToObjects, objectPolyline } from "./drawObjects";
 import { pointInPolygon } from "./dxfSplit";
+import { tr } from "@/lib/i18n";
 
 const round = (v) => Math.round(v * 1000) / 1000;
 
@@ -120,7 +121,9 @@ export function syncLinkedFigures(figures, prevObjects, objects, { newFigure, ba
     // combined — фигура собрана «Объединить»: «Разгруппировать» разбирает её на
     // исходные контуры, в том числе вырезы.
     const combined = list.some((o) => o.keepParts) || !!f.data?.combined;
-    const mark = (fig) => (combined && fig ? { ...fig, data: { ...fig.data, combined: true } } : fig);
+    // Новый объект — со своим именем «Объединение» (один раз, переименование не трогаем).
+    const fresh = combined && !f.data?.combined;
+    const mark = (fig) => (combined && fig ? { ...fig, data: { ...fig.data, combined: true, ...(fresh ? { model: tr("Объединение"), name: tr("Объединение") } : {}) } } : fig);
     if (regions.length > 1 && (list.some((o) => o.keepParts) || (f.data?.custom_contour?.polygons || []).length > 1)) {
       const asOne = mark(figureAsCustom(f, undefined, list));
       if (asOne) { next.push(asOne); continue; }

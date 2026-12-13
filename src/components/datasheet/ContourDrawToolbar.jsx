@@ -298,7 +298,8 @@ function PaintPanel({ tool, onTool, layers = {}, onLayers, count, onPaintSelecte
   );
 }
 
-// «Объединить»: слить контуры в один (внутренние линии удаляются) или только
+// «Объединить»: из выделенного — одна новая фигура (пересечения сливаются,
+// вложенный контур — вырез; обратно — «Разгруппировать») или только
 // убрать наложенные линии (внутренние остаются — для подготовки к резке).
 function UnionPanel({ count, onUnion, onRemoveOverlaps, onClose }) {
   const btn = "w-full rounded border border-zinc-200 px-2 py-1.5 text-left hover:border-zinc-400 hover:bg-zinc-50";
@@ -314,7 +315,7 @@ function UnionPanel({ count, onUnion, onRemoveOverlaps, onClose }) {
         </p>
         <button type="button" className={btn} onClick={() => { onUnion?.(); onClose(); }}>
           <div className="font-medium">{tr("Объединить контуры")}</div>
-          <div className="text-[10px] text-zinc-500">{tr("Замкнутые контуры сливаются в один, внутренние линии удаляются.")}</div>
+          <div className="text-[10px] text-zinc-500">{tr("Из выделенного — одна новая фигура: пересекающиеся контуры сливаются, контур внутри другого становится вырезом. Обратно — «Разгруппировать».")}</div>
         </button>
         <button type="button" className={btn} onClick={() => { onRemoveOverlaps?.(); onClose(); }}>
           <div className="font-medium">{tr("Убрать наложения")}</div>
@@ -863,8 +864,8 @@ export default function ContourDrawToolbar({
           icon={groupState === "ungroup" ? Ungroup : Group}
           name={groupState === "ungroup" ? tr("Разгруппировать") : tr("Группировать")}
           label={groupState === "ungroup"
-            ? tr("Разгруппировать: фигуры снова выделяются по одной (Ctrl+Shift+G)")
-            : tr("Группировать выделенные фигуры: выделяются и двигаются только вместе (Ctrl+G)")}
+            ? tr("Разгруппировать: каждая фигура снова свободна; объединённая фигура — снова отдельными фигурами (Ctrl+Shift+G)")
+            : tr("Группировать: фигуры остаются отдельными, но выделяются, двигаются и копируются вместе (Ctrl+G)")}
           active={groupState === "ungroup"}
           disabled={!groupState}
           onClick={onGroupToggle}

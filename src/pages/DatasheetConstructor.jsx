@@ -760,7 +760,9 @@ export default function DatasheetConstructor() {
         if (regions.length < 2) { out.push(f); continue; }
         regions.forEach((rg, i) => {
           const c = polygonToContour(rg);
-          const { combined: _c, ...base } = f.data;
+          // Части объединения — снова обычные фигуры без имени «Объединение».
+          const { combined: _c, ...rest } = f.data;
+          const base = f.data.combined ? { ...rest, model: "", name: "" } : rest;
           const data = { ...base, construction_type: "custom", custom_contour: c.custom_contour, side_lengths: [], angles: [] };
           out.push(i === 0 ? { ...f, data, transform: c.transform } : { ...makeFigure(data), color: f.color || null, exportState: f.exportState, transform: c.transform });
           made++;
@@ -4058,7 +4060,7 @@ export default function DatasheetConstructor() {
           ids = drawObjects.filter((o) => o.figId != null && figSet.has(o.figId)).map((o) => o.id);
         }
       }
-      const result = unionDrawObjects(drawObjects, ids, { keepInner: !drawMode });
+      const result = unionDrawObjects(drawObjects, ids, { keepInner: true });
       if (!result) {
         notify(tr("Для объединения выделите минимум два замкнутых контура"), "info");
         return;
