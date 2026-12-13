@@ -16,7 +16,7 @@ const MAX_FAILURES = 5;
 // Bir hesaba bütün ünvanlardan cəmi cəhd həddi: IP dəyişdirməklə parol seçməyə qarşı.
 const MAX_ACCOUNT_FAILURES = 20;
 // Giriş səhifəsinin özünə lazım olan fayllar.
-const PUBLIC_PATHS = new Set(['/ecolife-logo.png', '/ecolife-favicon.png', '/dxf-favicon.png', '/manifest.webmanifest']);
+const PUBLIC_PATHS = new Set(['/ecolife-logo.png', '/ecolife-favicon.png', '/dxf-favicon.png', '/manifest.webmanifest', '/sw.js', '/dxf-icon-192.png', '/dxf-icon-512.png', '/dxf-icon-maskable-512.png']);
 
 const USERS_TEMPLATE = `# DXF Constructor istifadəçiləri
 # Hər sətir bir hesabdır:  istifadəçi:şifrə:rol

@@ -13,6 +13,11 @@ applySiteFavicon()
 applyUiSettings(readUiSettings())
 installCalcFields()
 
+// Quraşdırma («Установить приложение») üçün service worker — yalnız canlı/sınaq saytında.
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL }).catch(() => {})
+}
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <App />
 )
