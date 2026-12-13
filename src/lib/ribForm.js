@@ -418,7 +418,8 @@ function buildMesh(v, opts) {
   let idx = 0;
   for (let i = 0; i < n; i++) {
     const pos = i * pitch;                                        // низ среза (мм от края модели)
-    const d = m.b.min[m.slice] + (pos + v.t / 2) / m.k;           // плоскость сечения в единицах файла
+    // Плоскость чуть сдвигается (~0,01 мм): в CAD-моделях грани лежат на «круглых» координатах, и сечение точно по грани теряет контур.
+    const d = m.b.min[m.slice] + (pos + v.t / 2) / m.k + m.b.size[m.slice] * 7.3e-6;           // плоскость сечения в единицах файла
     const loops = sliceLoops(mesh, m.slice, d);
     const A = (m.slice + 1) % 3, B = (m.slice + 2) % 3;           // оси петель
     const regions = loopsToRegions(loops, 1 / (m.k * m.k));

@@ -8,7 +8,7 @@ import { tr } from "@/lib/i18n";
 import { evalNumber, formatCalc, hasExpr } from "@/lib/calc";
 import { readMeshFile, meshBounds, meshKey, encodeMesh, decodeMesh } from "@/lib/meshSlice";
 import { putMesh, getMesh } from "@/lib/meshStore";
-import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary, crateDims, crateSpan, crateCellOf, ribKey, ribBounds, applyRibOverrides, syncRibsWithSheet, labelSpot } from "@/lib/ribForm";
+import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, meshDims, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary, crateDims, crateSpan, crateCellOf, ribKey, ribBounds, applyRibOverrides, syncRibsWithSheet, labelSpot } from "@/lib/ribForm";
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
 import { useAccountState } from "@/hooks/use-account-state";
 
@@ -396,6 +396,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const pendingOv = useRef(null);
   const [meshData, setMeshData] = useState(null);   // загруженная 3D-модель (STL/OBJ) для типа «Своя 3D модель»
   const [meshErr, setMeshErr] = useState("");
+  const [meshNote, setMeshNote] = useState("");
   const meshFile = useRef(null);
   const pendingFocus = useRef(null);   // деталь, на которую открыли конструктор: выделяется после синхронизации
   const [overrides, setOverrides] = useState({});   // { [ключ детали]: { deleted, hidden, trimL, trimR } }
@@ -455,6 +456,21 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
       const m = await readMeshFile(file);
       setMeshData(m);
       putMesh(meshKey(m), m);
+      // Подбор по форме файла: плоская модель (плита, накладка, логотип) режется слоями по толщине материала,
+      // объёмная — стоячими панелями. Размер — как в файле (если он в миллиметрах).
+      const b = meshBounds(m), big = Math.max(...b.size) || 1;
+      const thin = b.size.indexOf(Math.min(...b.size));
+      const t = Number(evalNumber(get("t", 6))) || 6;
+      const patch = {};
+      if (big >= 5) patch["mesh.S"] = String(Math.round(big * 10) / 10);
+      if (b.size[thin] / big < 0.3) {
+        const H = b.size[thin] * (big >= 5 ? 1 : 600 / big);
+        patch["mesh.up"] = String(thin + 1);
+        patch["mesh.dir"] = "0";
+        patch["mesh.n"] = String(Math.min(200, Math.max(2, Math.floor(H / t + 1e-6))));
+        setMeshNote(tr("Модель плоская: выбраны горизонтальные слои по толщине материала. Число слоёв можно поменять."));
+      } else setMeshNote("");
+      setVals((v) => ({ ...v, ...patch }));
     } catch (e) { setMeshErr(tr(e.message || "Не удалось прочитать файл.")); }
   };
   const [dragOver, setDragOver] = useState(false);
@@ -657,6 +673,13 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
                     <option value="0">{tr("Горизонтальные слои")}</option>
                   </select>
                 </label>
+                {meshNote && <div className="rounded bg-blue-50 px-2 py-1 text-blue-800">{meshNote}</div>}
+                {meshData && String(get("dir", 1)) === "0" && (
+                  <Button type="button" size="sm" variant="outline" className="w-full" onClick={() => {
+                    const mm = meshDims(meshData, parsed);
+                    set("n", String(Math.min(200, Math.max(2, Math.floor(mm.H / (parsed.t || 6) + 1e-6)))));
+                  }}>{tr("Число слоёв по толщине материала")}</Button>
+                )}
               </div>
             )}
             <div className="space-y-1.5 border-t border-zinc-100 pt-3">

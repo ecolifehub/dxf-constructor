@@ -1,5 +1,7 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Модель плоская: выбраны горизонтальные слои по толщине материала. Число слоёв можно поменять.": "Model yastıdır: material qalınlığı üzrə üfüqi laylar seçildi. Layların sayını dəyişmək olar.",
+  "Число слоёв по толщине материала": "Layların sayı material qalınlığına görə",
   "Отпустите файл 3D-модели (STL / OBJ / 3MF)": "3D model faylını buraxın (STL / OBJ / 3MF)",
   "Перетащите файл сюда, выберите кнопкой или вставьте Ctrl+V (STL, OBJ, 3MF)": "Faylı bura sürüşdürün, düymə ilə seçin və ya Ctrl+V ilə yapışdırın (STL, OBJ, 3MF)",
   "Файл 3MF повреждён (это не ZIP-архив).": "3MF faylı zədəlidir (ZIP arxivi deyil).",
