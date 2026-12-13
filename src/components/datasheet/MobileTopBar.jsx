@@ -6,7 +6,7 @@ import { tr } from "@/lib/i18n";
 
 // Верхняя панель телефона: лист книги (переключение и новый лист), состояние
 // автосохранения, отмена / повтор и «Экспорт». Всё в одну строку высотой 44 px.
-export default function MobileTopBar({ sheets = [], activeId, onActivate, onAddSheet, onUndo, onRedo, canUndo, canRedo, onExport, autoState, languageSwitch = null }) {
+export default function MobileTopBar({ sheets = [], activeId, onActivate, onAddSheet, onUndo, onRedo, canUndo, canRedo, onExport, autoState, languageSwitch = null, planeSize = null }) {
   const current = sheets.find((x) => x.id === activeId);
   const status = autoState?.status;
   const iconBtn = "flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-zinc-700 active:bg-zinc-100 disabled:opacity-30";
@@ -17,7 +17,6 @@ export default function MobileTopBar({ sheets = [], activeId, onActivate, onAddS
           {SITE.stage === "test" ? `${tr("Тест")} ${SITE.pr ? `#${SITE.pr}` : ""}`.trim() : "DEV"}
         </span>
       )}
-      <span className="shrink-0 pl-1 text-[13px] font-extrabold leading-none tracking-tight text-zinc-900">Fast<span className="rounded bg-[#FCD757] px-1 py-0.5 ml-0.5">DXF</span></span>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1.5 text-left text-sm font-medium text-zinc-900 active:bg-zinc-100" aria-label={tr("Листы книги")}>
@@ -45,6 +44,7 @@ export default function MobileTopBar({ sheets = [], activeId, onActivate, onAddS
       </span>
       <button type="button" className={iconBtn} onClick={onUndo} disabled={!canUndo} aria-label={tr("Отменить (Ctrl+Z)")}><Undo2 className="h-5 w-5" /></button>
       <button type="button" className={iconBtn} onClick={onRedo} disabled={!canRedo} aria-label={tr("Вернуть (Ctrl+Shift+Z)")}><Redo2 className="h-5 w-5" /></button>
+      {planeSize}
       {languageSwitch}
       <button type="button" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-white active:bg-zinc-700" onClick={onExport} aria-label={tr("Экспорт")}>
         <Download className="h-4 w-4" />

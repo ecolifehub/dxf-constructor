@@ -39,6 +39,7 @@ import MobileTopBar from '@/components/datasheet/MobileTopBar';
 import ScreenPen from '@/components/datasheet/ScreenPen';
 import AddFigureMenu from '@/components/datasheet/AddFigureMenu';
 import MobileToolBar from '@/components/datasheet/MobileToolBar';
+import MobilePlaneSize from '@/components/datasheet/MobilePlaneSize';
 import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle, edgePathPoints } from '@/lib/contourArcs';
@@ -783,6 +784,8 @@ export default function DatasheetConstructor() {
   const [propsOpen, setPropsOpen] = useState(false);
   // Телефон: какое окно открыто внизу — holes | joint | split | props | null.
   const [mPanel, setMPanel] = useState(null);
+  // Телефон: лист подстраивается под модель (по умолчанию) или размер задан явно сверху.
+  const [mAutoPlane, setMAutoPlane] = useStoredState("dxf.m.autoPlane", true, (v) => typeof v === "boolean");
   const dxfDrawOn = viewMode === "all";
   useEffect(() => { if (!dxfDrawOn) setDxfDrawTool(null); }, [dxfDrawOn]);
 
@@ -2978,6 +2981,32 @@ export default function DatasheetConstructor() {
     }
     setViewMode(mode);
   }, [figures, drawObjects, rawDrawObjects, viewMode, drawChangedSinceSync, applyDrawingToModel, drawRegionCount]);
+  // Телефон, «Авто»: лист = габарит всех фигур от центра листа + поле 50 мм со всех сторон.
+  useEffect(() => {
+    if (!isMobile || !mAutoPlane || isEmptyProject) return undefined;
+    const t = setTimeout(() => {
+      let hx = 0, hy = 0;
+      for (const f of figures) {
+        const b = figureBounds(f);
+        if (!b) continue;
+        hx = Math.max(hx, Math.abs(b.minX), Math.abs(b.maxX));
+        hy = Math.max(hy, Math.abs(b.minY), Math.abs(b.maxY));
+      }
+      if (!(hx > 0 && hy > 0)) return;
+      const next = { width: Math.ceil(2 * (hx + 50)), height: Math.ceil(2 * (hy + 50)) };
+      setWorkPlane((prev) => (Math.abs(prev.width - next.width) < 1 && Math.abs(prev.height - next.height) < 1 ? prev : next));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [isMobile, mAutoPlane, isEmptyProject, figures]);
+  // Телефон: двойной тап не должен увеличивать страницу (кнопки уезжают за экран).
+  useEffect(() => {
+    if (!isMobile) return undefined;
+    const meta = document.querySelector('meta[name="viewport"]');
+    const old = meta?.getAttribute("content");
+    meta?.setAttribute("content", "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no");
+    document.documentElement.style.touchAction = "manipulation";
+    return () => { if (meta && old) meta.setAttribute("content", old); document.documentElement.style.touchAction = ""; };
+  }, [isMobile]);
   // Телефон работает только в «2D модель» (минимальный режим для простых моделей).
   useEffect(() => { if (isMobile && viewMode !== "all") handleViewMode("all"); }, [isMobile, viewMode, handleViewMode]);
 
@@ -4422,6 +4451,7 @@ export default function DatasheetConstructor() {
             onExport={() => setActiveTab(activeTab === 'export' ? null : 'export')}
             autoState={autoState}
             languageSwitch={languageSwitch}
+            planeSize={<MobilePlaneSize plane={workPlane} auto={mAutoPlane} onAuto={setMAutoPlane} onSize={(p) => { setMAutoPlane(false); setWorkPlane(p); }} />}
           />
         )}
         <main className="flex-1 min-h-0 relative overflow-hidden bg-zinc-100">
