@@ -2,9 +2,9 @@
 // контур или открытый отрезок (цепочка отрезков). Координаты объектов — сразу в
 // общих миллиметрах плана, поэтому переносы и повороты макетов уже учтены.
 import { getContours } from "./dxfHoles";
-import { circleContour, copyContourPoint, detectCircle, edgePathPoints, getFullCircle } from "./contourArcs";
+import { circleContour, copyContourPoint, detectCircle, edgePathPoints, getFullCircle, tessellateContour } from "./contourArcs";
 import { fitArcsInPolyline } from "./fitArcs";
-import { ellipseAxes, ellipseAxisPoints, ellipsePolyline } from "./drawEllipse";
+import { detectEllipse, ellipseAxes, ellipseAxisPoints, ellipsePolyline } from "./drawEllipse";
 import { filletAll } from "./drawShapes";
 import { tr } from "@/lib/i18n";
 
@@ -22,6 +22,27 @@ export function makeDrawObject(points, { closed = true, color = null, ellipse = 
     if (circle) {
       pts = circleContour(circle.cx, circle.cy, circle.r);
       isClosed = true;
+    } else if (isClosed) {
+      // Так же эллипс, пришедший ломаной («Объединить», импорт) — снова эллипс.
+      const el = detectEllipse(pts);
+      if (el) {
+        const tool = pts[0]?.tool;
+        pts = el.map((p) => (tool ? { ...p, tool } : p));
+        ellipse = true;
+      }
+    }
+  }
+  // Эллипс, уже собранный из множества дуг (сохранённый контур после правки) —
+  // тоже снова гладкий эллипс.
+  if (!ellipse && isClosed && pts.length >= 8 && pts.some((p) => Number(p.bulge))) {
+    const el = detectEllipse(tessellateContour(pts, 2));
+    if (el) {
+      const tool = pts[0]?.tool;
+      const rx = Math.hypot(el[0].x - el[2].x, el[0].y - el[2].y) / 2, ry = Math.hypot(el[1].x - el[3].x, el[1].y - el[3].y) / 2;
+      if (Math.abs(rx - ry) > 1e-3 * Math.max(rx, ry)) {
+        pts = el.map((p) => (tool ? { ...p, tool } : p));
+        ellipse = true;
+      }
     }
   }
   // Дуги, разложенные в ломаную (разрезанный контур, импорт DXF, старый рисунок),

@@ -107,15 +107,26 @@ export function rebuildArcs(ring, circles) {
 
 // Режим рисования: замкнутые объекты сливаются. Возвращает новый список объектов
 // или null, если объединять нечего (нужно хотя бы два замкнутых контура).
-export function unionDrawObjects(objects = [], ids = []) {
+// keepInner: контур, целиком лежащий внутри другого выделенного (не пересекая его),
+// не поглощается, а остаётся внутренним контуром — вырезом детали (как «Combine»).
+export function unionDrawObjects(objects = [], ids = [], { keepInner = false } = {}) {
   const pool = objects.filter((o) => !o.hidden && (o.closed || o.ellipse) && (o.points || []).length >= 2);
   const targets = ids.length ? pool.filter((o) => ids.includes(o.id)) : pool;
   if (targets.length < 2) return null;
-  const regions = targets.map((o) => ({ outer: normalizeRing(objectRing(o), true), holes: [] })).filter((r) => r.outer.length >= 3);
+  const rings = targets.map((o) => objectRing(o));
+  const inner = new Set();
+  if (keepInner) {
+    targets.forEach((o, i) => {
+      if (rings.some((r, j) => j !== i && rings[i].every((p) => contains(p, r)))) inner.add(o.id);
+    });
+  }
+  const outerTargets = targets.filter((o) => !inner.has(o.id));
+  const regions = outerTargets.map((o) => ({ outer: normalizeRing(objectRing(o), true), holes: [] })).filter((r) => r.outer.length >= 3);
   const merged = unionRegions(regions);
-  const circles = sourceCircles(targets.filter((o) => !o.ellipse).map((o) => o.points));
+  const circles = sourceCircles(outerTargets.filter((o) => !o.ellipse).map((o) => o.points));
   const color = targets[0].color || null;
   const made = merged.flatMap((r) => [r.outer, ...r.holes]).map((ring) => makeDrawObject(rebuildArcs(ring, circles), { closed: true, color }));
+  for (const o of targets) if (inner.has(o.id)) made.push(makeDrawObject(o.points, { closed: true, color: o.color || color, ellipse: !!o.ellipse }));
   const used = new Set(targets.map((o) => o.id));
   const first = objects.findIndex((o) => used.has(o.id));
   const rest = objects.filter((o) => !used.has(o.id));

@@ -5,6 +5,7 @@
 // инструменты рёбер (point.tool) сохраняются — контур не дробится на отрезки.
 import { figuresToObjects, objectPolyline } from "./drawObjects";
 import { pointInPolygon } from "./dxfSplit";
+import { tr } from "@/lib/i18n";
 
 const round = (v) => Math.round(v * 1000) / 1000;
 
@@ -117,14 +118,20 @@ export function syncLinkedFigures(figures, prevObjects, objects, { newFigure, ba
     if (!regions.length) { next.push(f); continue; } // остались незамкнутые линии
     // Фигура из нескольких областей (после «Объединить» и т.п.) остаётся одной
     // фигурой при любой правке — разделить её можно только «Разгруппировать».
+    // combined — фигура собрана «Объединить»: «Разгруппировать» разбирает её на
+    // исходные контуры, в том числе вырезы.
+    const combined = list.some((o) => o.keepParts) || !!f.data?.combined;
+    // Новый объект — со своим именем «Объединение» (один раз, переименование не трогаем).
+    const fresh = combined && !f.data?.combined;
+    const mark = (fig) => (combined && fig ? { ...fig, data: { ...fig.data, combined: true, ...(fresh ? { model: tr("Объединение"), name: tr("Объединение") } : {}) } } : fig);
     if (regions.length > 1 && (list.some((o) => o.keepParts) || (f.data?.custom_contour?.polygons || []).length > 1)) {
-      const asOne = figureAsCustom(f, undefined, list);
+      const asOne = mark(figureAsCustom(f, undefined, list));
       if (asOne) { next.push(asOne); continue; }
     }
     regions.forEach((r, i) => {
       const c = polygonToContour(r);
       if (i === 0) {
-        next.push({ ...f, data: { ...f.data, construction_type: "custom", custom_contour: c.custom_contour, side_lengths: [], angles: [] }, transform: c.transform });
+        next.push(mark({ ...f, data: { ...f.data, construction_type: "custom", custom_contour: c.custom_contour, side_lengths: [], angles: [] }, transform: c.transform }));
       } else {
         const nf = newFigure(c, f);
         next.push(nf);
