@@ -708,7 +708,11 @@ export default function DatasheetConstructor() {
     notify(free ? tr("Отверстия разгруппированы — их можно двигать по одному") : tr("Отверстия сгруппированы с фигурой"), "success");
   };
   // Фигура из нескольких частей (после «Объединить»): «Разгруппировать» — каждая часть отдельной фигурой.
-  const multiPart = (f) => !f?.group && f?.data?.construction_type === "custom" && (f.data.custom_contour?.polygons || []).length > 1;
+  const multiPart = (f) => {
+    if (f?.group || f?.data?.construction_type !== "custom") return false;
+    const pg = f.data.custom_contour?.polygons || [];
+    return pg.length > 1 || (!!f.data.combined && pg.some((p) => (p.holes || []).length));
+  };
   const canUngroup = splitUngroup || selectedFigureIndices.some((i) => figures[i]?.group || multiPart(figures[i])) || holesUngroup;
   const canGroupAny = canGroup || holesGroup;
   const groupSelected = () => {
@@ -748,11 +752,16 @@ export default function DatasheetConstructor() {
       let made = 0;
       for (const f of figures) {
         if (!ids.has(f.id)) { out.push(f); continue; }
-        const regions = objectsToPolygons(figureLinkObjects([f]));
+        // Собранная «Объединить» — каждый контур (и вырез) отдельной фигурой.
+        const links = figureLinkObjects([f]);
+        const regions = f.data.combined
+          ? links.filter((o) => o.closed || o.ellipse).flatMap((o) => objectsToPolygons([o]))
+          : objectsToPolygons(links);
         if (regions.length < 2) { out.push(f); continue; }
         regions.forEach((rg, i) => {
           const c = polygonToContour(rg);
-          const data = { ...f.data, construction_type: "custom", custom_contour: c.custom_contour, side_lengths: [], angles: [] };
+          const { combined: _c, ...base } = f.data;
+          const data = { ...base, construction_type: "custom", custom_contour: c.custom_contour, side_lengths: [], angles: [] };
           out.push(i === 0 ? { ...f, data, transform: c.transform } : { ...makeFigure(data), color: f.color || null, exportState: f.exportState, transform: c.transform });
           made++;
         });
@@ -4039,7 +4048,17 @@ export default function DatasheetConstructor() {
   // видимые) сливаются, внутренние линии исчезают.
   const handleUnionObjects = useCallback(() => {
     try {
-      const result = unionDrawObjects(drawObjects, drawSelectedIds);
+      // «2D модель»: фигуры, выделенные щелчком (Ctrl), — их контуры; контур внутри
+      // другого остаётся вырезом общей фигуры.
+      let ids = drawSelectedIds;
+      if (!drawMode) {
+        const closedSel = drawObjects.filter((o) => ids.includes(o.id) && (o.closed || o.ellipse));
+        if (closedSel.length < 2 && selectedFigureIdList.length > 1) {
+          const figSet = new Set(selectedFigureIdList);
+          ids = drawObjects.filter((o) => o.figId != null && figSet.has(o.figId)).map((o) => o.id);
+        }
+      }
+      const result = unionDrawObjects(drawObjects, ids, { keepInner: !drawMode });
       if (!result) {
         notify(tr("Для объединения выделите минимум два замкнутых контура"), "info");
         return;
@@ -4048,7 +4067,7 @@ export default function DatasheetConstructor() {
       // части не касаются; разделить её — только «Разгруппировать».
       let objs = result.objects;
       if (!drawMode) {
-        const fid = drawObjects.find((o) => drawSelectedIds.includes(o.id) && o.figId != null)?.figId ?? drawObjects.find((o) => o.figId != null && (o.closed || o.ellipse))?.figId;
+        const fid = drawObjects.find((o) => ids.includes(o.id) && o.figId != null)?.figId ?? drawObjects.find((o) => o.figId != null && (o.closed || o.ellipse))?.figId;
         const made = new Set(result.created);
         if (fid != null) objs = objs.map((o) => (made.has(o.id) ? { ...o, figId: fid, keepParts: true } : o));
       }
@@ -4058,7 +4077,7 @@ export default function DatasheetConstructor() {
     } catch (e) {
       notify(tr("Не удалось объединить контуры") + ": " + (e.message || e), "error");
     }
-  }, [drawObjects, drawSelectedIds, drawMode]);
+  }, [drawObjects, drawSelectedIds, drawMode, selectedFigureIdList]);
 
   // «Объединить → Убрать наложения»: совпадающие линии — одной линией.
   const handleRemoveOverlaps = useCallback(() => {

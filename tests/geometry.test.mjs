@@ -2369,3 +2369,18 @@ test('ellips: nisbətsiz miqyasda ellips/dairə hamar ellips qalır, ləçəkli 
   assert.equal(g.makeDrawObject(E.ellipsePolyline(er.points, 180)).ellipse, true);
   assert.equal(g.makeDrawObject([{ x: 0, y: 0 }, { x: 200, y: 0, bulge: 1 }, { x: 200, y: 100 }, { x: 0, y: 100, bulge: 1 }]).ellipse, false);
 });
+
+test('«Объединить» keepInner: içəridəki kontur kəsik kimi qalır, kəsişənlər birləşir', () => {
+  const ell = { id: 'e', closed: true, ellipse: true, points: g.ell.ellipseAxisPoints(0, 0, 450, 150) };
+  const c = { id: 'c', closed: true, points: g.circleContour(0, 0, 100) };
+  const plain = g.unionDrawObjects([ell, c], ['e', 'c']);
+  assert.equal(plain.created.length, 1); // susmaya görə dairə udulur
+  const keep = g.unionDrawObjects([ell, c], ['e', 'c'], { keepInner: true });
+  assert.equal(keep.created.length, 2);
+  const objs = keep.objects.filter((o) => keep.created.includes(o.id));
+  assert.ok(objs.some((o) => o.ellipse));
+  assert.ok(objs.some((o) => g.isCircleObject(o)));
+  // Kəsişən dairə yenə birləşir.
+  const c2 = { id: 'c2', closed: true, points: g.circleContour(450, 0, 100) };
+  assert.equal(g.unionDrawObjects([ell, c2], ['e', 'c2'], { keepInner: true }).created.length, 1);
+});
