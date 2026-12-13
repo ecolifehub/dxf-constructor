@@ -4421,6 +4421,7 @@ export default function DatasheetConstructor() {
             canRedo={canRedoAny}
             onExport={() => setActiveTab(activeTab === 'export' ? null : 'export')}
             autoState={autoState}
+            languageSwitch={languageSwitch}
           />
         )}
         <main className="flex-1 min-h-0 relative overflow-hidden bg-zinc-100">

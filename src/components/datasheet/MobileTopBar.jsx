@@ -6,7 +6,7 @@ import { tr } from "@/lib/i18n";
 
 // Верхняя панель телефона: лист книги (переключение и новый лист), состояние
 // автосохранения, отмена / повтор и «Экспорт». Всё в одну строку высотой 44 px.
-export default function MobileTopBar({ sheets = [], activeId, onActivate, onAddSheet, onUndo, onRedo, canUndo, canRedo, onExport, autoState }) {
+export default function MobileTopBar({ sheets = [], activeId, onActivate, onAddSheet, onUndo, onRedo, canUndo, canRedo, onExport, autoState, languageSwitch = null }) {
   const current = sheets.find((x) => x.id === activeId);
   const status = autoState?.status;
   const iconBtn = "flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-zinc-700 active:bg-zinc-100 disabled:opacity-30";
@@ -45,8 +45,9 @@ export default function MobileTopBar({ sheets = [], activeId, onActivate, onAddS
       </span>
       <button type="button" className={iconBtn} onClick={onUndo} disabled={!canUndo} aria-label={tr("Отменить (Ctrl+Z)")}><Undo2 className="h-5 w-5" /></button>
       <button type="button" className={iconBtn} onClick={onRedo} disabled={!canRedo} aria-label={tr("Вернуть (Ctrl+Shift+Z)")}><Redo2 className="h-5 w-5" /></button>
-      <button type="button" className="flex h-9 shrink-0 items-center gap-1 rounded-full bg-zinc-900 px-3 text-xs font-semibold text-white active:bg-zinc-700" onClick={onExport} aria-label={tr("Экспорт")}>
-        <Download className="h-4 w-4" /> {tr("Экспорт")}
+      {languageSwitch}
+      <button type="button" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-white active:bg-zinc-700" onClick={onExport} aria-label={tr("Экспорт")}>
+        <Download className="h-4 w-4" />
       </button>
     </header>
   );
