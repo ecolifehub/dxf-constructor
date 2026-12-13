@@ -2,7 +2,7 @@
 // bütün işçilər eyni siyahını görür, brauzer keşi təmizlənəndə heç nə itmir.
 // db — D1 bazası (prepare().bind().run()/all()/first()); testlərdə eyni API-li yaddaş bazası.
 
-export const ENTITIES = ['Datasheet', 'Layout', 'EmailRecipient', 'Preset', 'DxfTemplate', 'UserPref', 'RibModel'];
+export const ENTITIES = ['Datasheet', 'Layout', 'EmailRecipient', 'Preset', 'DxfTemplate', 'UserPref', 'RibModel', 'RibMesh'];
 // D1-də bir sətir ≤ 2 MB ola bilər: böyük obyekt (məs. şəkilli kitab) hissələrə
 // bölünüb entity_chunks cədvəlində saxlanır. Yuxarı hədd — Worker sorğusunun
 // həddindən bir az az (Cloudflare: 100 MB).

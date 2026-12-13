@@ -103,6 +103,8 @@ import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
 import { packRibs, RIB_FORMS } from "@/lib/ribForm";
+import { encodeMesh } from "@/lib/meshSlice";
+import { getMesh } from "@/lib/meshStore";
 import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 import { getPreviewData, holeOutline, holeShapeOf } from "@/lib/dxfHoles";
@@ -1076,17 +1078,34 @@ export default function DatasheetConstructor() {
     const name = await promptDialog({ title: tr("Сохранить 3D модель"), description: tr("Название — так она будет видна в блоке «3D модели»."), defaultValue: snap.name || tr("3D модель"), confirmText: tr("Сохранить") });
     if (!name || !name.trim()) return;
     try {
-      await base44.entities.RibModel.create({ ...snap, name: name.trim(), created: new Date().toISOString() });
+      // Сетка своей 3D-модели (мегабайты) лежит отдельной записью RibMesh: список моделей остаётся лёгким.
+      const { mesh, ...rest } = snap;
+      let meshId = rest.meshId;
+      if (mesh) meshId = (await base44.entities.RibMesh.create({ name: mesh.name || "", data: mesh })).id;
+      await base44.entities.RibModel.create({ ...rest, ...(meshId ? { meshId } : {}), name: name.trim(), created: new Date().toISOString() });
       await loadRibModels();
       notify(tr("3D модель сохранена."), "success");
     } catch (e) { notify(tr("Не удалось сохранить: ") + (e.message || e), "error"); }
   };
-  const saveCurrentRibModel = () => {
+  const saveCurrentRibModel = async () => {
     if (!lastRibMeta) return;
     const spec = RIB_FORMS.find((f) => f.id === lastRibMeta.form);
-    saveRibModel({ name: `${spec ? tr(spec.label) : lastRibMeta.form}`, form: lastRibMeta.form, vals: lastRibMeta.vals || {}, src: lastRibMeta.src || null, numbers: lastRibMeta.numbers, nest: true, overrides: {}, count: figures.filter((f) => f.ribSet === latestRibSet).length });
+    let mesh = null;
+    if (lastRibMeta.meshKey) {
+      const m = await getMesh(lastRibMeta.meshKey);
+      if (!m) { notify(tr("Исходный 3D-файл не найден в этом браузере: откройте окно конструктора, загрузите файл заново и сохраните модель оттуда."), "error"); return; }
+      mesh = encodeMesh(m);
+    }
+    saveRibModel({ name: `${spec ? tr(spec.label) : lastRibMeta.form}`, form: lastRibMeta.form, vals: lastRibMeta.vals || {}, src: lastRibMeta.src || null, numbers: lastRibMeta.numbers, nest: true, overrides: {}, count: figures.filter((f) => f.ribSet === latestRibSet).length, ...(mesh ? { mesh } : {}) });
   };
-  const openRibModel = (m) => setRibDialog({ open: true, initial: { form: m.form, params: m.vals || {}, src: m.src || null, numbers: m.numbers, nest: m.nest, overrides: m.overrides || {} }, resume: false, focusKey: null });
+  const openRibModel = async (m) => {
+    let mesh = null;
+    if (m.meshId) {
+      try { mesh = (await base44.entities.RibMesh.get(m.meshId))?.data || null; } catch { mesh = null; }
+      if (!mesh) notify(tr("3D-файл этой модели не найден в библиотеке: загрузите его заново в окне конструктора."), "error");
+    }
+    setRibDialog({ open: true, initial: { form: m.form, params: m.vals || {}, src: m.src || null, numbers: m.numbers, nest: m.nest, overrides: m.overrides || {}, ...(mesh ? { mesh } : {}) }, resume: false, focusKey: null });
+  };
   const renameRibModel = async (m, name) => {
     setRibModels((prev) => prev.map((x) => (x.id === m.id ? { ...x, name } : x)));
     try { await base44.entities.RibModel.update(m.id, { name }); } catch (e) { notify(tr("Не удалось сохранить: ") + (e.message || e), "error"); loadRibModels(); }
@@ -1101,7 +1120,11 @@ export default function DatasheetConstructor() {
   const deleteRibModel = async (m) => {
     if (!await confirmDialog({ title: tr("Удалить 3D модель «{0}»?", m.name), description: tr("Она пропадёт у всех пользователей."), confirmText: tr("Удалить"), destructive: true })) return;
     setRibModels((prev) => prev.filter((x) => x.id !== m.id));
-    try { await base44.entities.RibModel.delete(m.id); } catch (e) { notify(tr("Не удалось удалить: ") + (e.message || e), "error"); loadRibModels(); }
+    try {
+      await base44.entities.RibModel.delete(m.id);
+      // Сетку удаляем, если на неё не ссылается другая модель (копии делят одну сетку).
+      if (m.meshId && !ribModels.some((x) => x.id !== m.id && x.meshId === m.meshId)) await base44.entities.RibMesh.delete(m.meshId).catch(() => {});
+    } catch (e) { notify(tr("Не удалось удалить: ") + (e.message || e), "error"); loadRibModels(); }
   };
   // Замкнутые области листа для синхронизации с моделью конструктора (считаются только при открытом окне).
   const ribSheetRegions = useMemo(() => {

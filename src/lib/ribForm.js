@@ -4,6 +4,7 @@
 // шириной band вдоль верхней кривой. Чистая математика, без three.
 import { tr } from "@/lib/i18n";
 import { tessellateContour } from "@/lib/contourArcs";
+import { meshBounds, sliceLoops, loopsToRegions } from "@/lib/meshSlice";
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const smooth = (v) => { const t = Math.min(1, Math.max(0, v)); return t * t * (3 - 2 * t); };
@@ -12,6 +13,8 @@ export const RIB_FORMS = [
   // Клетка, как перегородки в ящике для вина: две группы плоских деталей с пазами вполовину высоты,
   // детали входят друг в друга. Размеры считаются от ячеек: сколько ячеек и какого размера.
   { id: "crate", family: "crate", label: "Клетка (шип-паз)", fields: [["nx", "Ячеек вдоль", 4, { min: 1, max: 20, integer: true }], ["nz", "Ячеек поперёк", 3, { min: 1, max: 20, integer: true }], ["L", "Общая длина", 800], ["W", "Общая ширина", 600], ["H", "Высота", 300]] },
+  // Своя 3D-модель из файла (STL / OBJ): режется параллельными срезами (стоячие панели) или горизонтальными слоями.
+  { id: "mesh", family: "mesh", label: "Своя 3D модель (STL/OBJ)", fields: [["S", "Размер по длинной стороне", 600], ["n", "Число срезов", 20, { min: 2, max: 200, integer: true }]] },
   // Шип-паз в перпендикулярных плоскостях: плита («мама», сквозные пазы) и рёбра («папа», шипы входят в пазы).
   { id: "tenon", family: "tenon", label: "Шип-паз: плита и рёбра", fields: [["n", "Рёбер (папа)", 3, { min: 1, max: 30, integer: true }], ["L", "Длина плиты (мама)", 600], ["W", "Ширина плиты", 300], ["H", "Высота рёбер над плитой", 200], ["k", "Шипов на ребре", 3, { min: 1, max: 8, integer: true }], ["wt", "Ширина шипа", 40]] },
   { id: "bench", label: "Скамья-волна", fields: [["W", "Длина набора", 1800], ["L", "Глубина ребра", 700], ["h0", "Высота сиденья", 420], ["B", "Высота спинки", 480]] },
@@ -29,6 +32,7 @@ export const RIB_FORMS = [
 const FORM_META = {
   crate: { group: "Базовые конструкции", defaults: { t: 9, tw: 9 } },
   tenon: { group: "Базовые конструкции", defaults: { t: 9, tb: 9 } },
+  mesh: { group: "Базовые конструкции", defaults: { t: 6, up: 3, dir: 1 } },
   rings: { group: "Светильники" }, drop: { group: "Светильники" }, bowl: { group: "Светильники" }, barrel: { group: "Светильники" },
   sphere: { group: "Светильники", defaults: { nCross: 5, gap: 40, t: 6 } },
   ceiling: { group: "Потолки", defaults: { t: 12 } },
@@ -42,7 +46,8 @@ function RING_SHAPE_FIELDS() { return [["e", "Овальность (1 — кру
 export const RING_COMMON_FIELDS = [["t", "Толщина кольца", 6], ["gap", "Зазор между кольцами", 14], ["band", "Ширина кольца", 40], ["holes", "Отверстий под стяжки (шт)", 3, { min: 0, max: 12, integer: true }], ["holeD", "Диаметр отверстия", 6]];
 export const CRATE_COMMON_FIELDS = [["cx", "Размер ячейки вдоль", 100], ["cz", "Размер ячейки поперёк", 100], ["t", "Толщина перегородок", 9], ["tw", "Толщина внешних стенок", 9, { min: 0 }], ["outer", "Внешние стенки (1 — да, 0 — нет)", 1, { min: 0, max: 1, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
 export const TENON_COMMON_FIELDS = [["t", "Толщина рёбер (папа)", 9], ["tb", "Толщина плиты (мама)", 9], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
-export const ribFields = (spec) => [...spec.fields, ...(spec.family === "rings" ? RING_COMMON_FIELDS : spec.family === "crate" ? CRATE_COMMON_FIELDS : spec.family === "tenon" ? TENON_COMMON_FIELDS : RIB_COMMON_FIELDS)];
+export const MESH_COMMON_FIELDS = [["t", "Толщина среза (материал)", 6], ["up", "Вертикаль модели (1 — X, 2 — Y, 3 — Z)", 3, { min: 1, max: 3, integer: true }], ["dir", "Срезы: 1, 2 — стоячие панели вдоль 1-й / 2-й оси, 0 — горизонтальные слои", 1, { min: 0, max: 2, integer: true }]];
+export const ribFields = (spec) => [...spec.fields, ...(spec.family === "mesh" ? MESH_COMMON_FIELDS : spec.family === "rings" ? RING_COMMON_FIELDS : spec.family === "crate" ? CRATE_COMMON_FIELDS : spec.family === "tenon" ? TENON_COMMON_FIELDS : RIB_COMMON_FIELDS)];
 export const RIB_COMMON_FIELDS = [["t", "Толщина панели", 18], ["gap", "Зазор между панелями", 12], ["band", "Ширина полосы (0 — сплошное)", 0, { min: 0 }], ["nCross", "Поперечных панелей (0 — нет)", 0, { min: 0, max: 30, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
 
 // Поверхность: top(x, u) и bottom(x, u). Без своей нижней кривой — сплошное ребро
@@ -84,8 +89,19 @@ const SURFACES = {
 export const ringCount = (v) => Math.floor((v.H + v.gap) / (v.t + v.gap));
 export const ribCount = (v) => Math.floor((v.W + v.gap) / (v.t + v.gap));
 
-export function validateRibs(form, v) {
+export function validateRibs(form, v, ctx = {}) {
   const spec = RIB_FORMS.find((f) => f.id === form);
+  if (spec?.family === "mesh") {
+    if (!ctx.mesh) return tr("Загрузите 3D-файл (STL или OBJ)");
+    if (![v.S, v.t].every((x) => x > 0)) return tr("Введите положительное число");
+    if (!Number.isInteger(v.n) || v.n < 2 || v.n > 200) return tr("Целое число от {0} до {1}", 2, 200);
+    if (!Number.isInteger(v.up) || v.up < 1 || v.up > 3 || !Number.isInteger(v.dir) || v.dir < 0 || v.dir > 2) return tr("Целое число от {0} до {1}", 0, 3);
+    const m = meshDims(ctx.mesh, v);
+    const span = v.dir === 0 ? m.H : m.D;
+    if (span < v.t * 1.5) return tr("Модель слишком тонкая для такой толщины среза");
+    if ((span - v.t) / (v.n - 1) < v.t) return tr("Срезы перекрываются: уменьшите число срезов или толщину");
+    return "";
+  }
   if (spec?.family === "tenon") {
     if (![v.L, v.W, v.H, v.wt, v.t, v.tb].every((x) => x > 0) || !(v.fit >= 0 && v.fit <= 5)) return tr("Введите положительное число");
     if (!Number.isInteger(v.n) || v.n < 1 || v.n > 30) return tr("Целое число от {0} до {1}", 1, 30);
@@ -381,7 +397,55 @@ function buildTenon(v, opts = {}) {
   return { ribs, total: 1, totalCross: v.n };
 }
 
+// Размеры модели в мм после масштаба (по длинной стороне S) и выбора осей.
+export function meshDims(mesh, v) {
+  const b = meshBounds(mesh);
+  const k = v.S / (Math.max(...b.size) || 1);
+  const up = v.up - 1;
+  const hz = [0, 1, 2].filter((a) => a !== up);
+  const slice = v.dir === 0 ? up : hz[v.dir - 1];
+  const other = v.dir === 0 ? hz : [hz[v.dir === 1 ? 1 : 0]];
+  return { k, b, up, hz, slice, other, H: b.size[up] * k, D: b.size[slice] * k, L: v.dir === 0 ? Math.max(b.size[hz[0]], b.size[hz[1]]) * k : b.size[other[0]] * k };
+}
+
+function buildMesh(v, opts) {
+  const mesh = opts.mesh;
+  const m = meshDims(mesh, v);
+  const n = v.n;
+  const span = v.dir === 0 ? m.H : m.D;
+  const pitch = (span - v.t) / (n - 1);
+  const ribs = [];
+  let idx = 0;
+  for (let i = 0; i < n; i++) {
+    const pos = i * pitch;                                        // низ среза (мм от края модели)
+    const d = m.b.min[m.slice] + (pos + v.t / 2) / m.k;           // плоскость сечения в единицах файла
+    const loops = sliceLoops(mesh, m.slice, d);
+    const A = (m.slice + 1) % 3, B = (m.slice + 2) % 3;           // оси петель
+    const regions = loopsToRegions(loops, 1 / (m.k * m.k));
+    regions.forEach((reg, j) => {
+      // Петли даны в осях (A, B); панели: x — горизонталь, y — вертикаль (стоячие) или оба горизонтальны (слои).
+      const map = (pt) => {
+        const ax = { [A]: pt.x, [B]: pt.y };
+        if (v.dir === 0) {
+          const hx = m.hz[0], hy = m.hz[1];
+          return { x: r2((ax[hx] - (m.b.min[hx] + m.b.max[hx]) / 2) * m.k), y: r2((ax[hy] - (m.b.min[hy] + m.b.max[hy]) / 2) * m.k) };
+        }
+        return { x: r2((ax[m.other[0]] - m.b.min[m.other[0]]) * m.k), y: r2((ax[m.up] - m.b.min[m.up]) * m.k) };
+      };
+      const outline = reg.outer.map(map);
+      const holes = reg.holes.map((h) => h.map(map));
+      if (outline.length < 3) return;
+      idx += 1;
+      const name = `${tr("Срез")} ${i + 1}/${n}${regions.length > 1 ? `.${j + 1}` : ""}`;
+      const base = { index: idx, outline, holes, name, height: v.dir === 0 ? pos + v.t : Math.max(...outline.map((p) => p.y)) };
+      ribs.push(v.dir === 0 ? { kind: "R", y: pos, twist: 0, ...base } : { kind: "A", z: pos, ...base });
+    });
+  }
+  return { ribs, total: ribs.length, totalCross: 0, dims: v.dir === 0 ? { L: m.L, W: m.L } : { L: m.L, W: m.D } };
+}
+
 export function buildRibs(form, v, opts = {}) {
+  if (RIB_FORMS.find((f) => f.id === form)?.family === "mesh") return buildMesh(v, opts);
   if (RIB_FORMS.find((f) => f.id === form)?.family === "crate") return buildCrate(v, opts);
   if (RIB_FORMS.find((f) => f.id === form)?.family === "tenon") return buildTenon(v, opts);
   if (RIB_FORMS.find((f) => f.id === form)?.family === "rings") return buildRingStack(form, v, opts);

@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
 import { evalNumber, formatCalc, hasExpr } from "@/lib/calc";
+import { readMeshFile, meshBounds, meshKey, encodeMesh, decodeMesh } from "@/lib/meshSlice";
+import { putMesh, getMesh } from "@/lib/meshStore";
 import { RIB_FORMS, RIB_GROUPS, MATERIAL_THICKNESS, ribFields, buildRibs, validateRibs, ribContour, ribName, ribSummary, crateDims, crateSpan, crateCellOf, ribKey, ribBounds, applyRibOverrides, syncRibsWithSheet, labelSpot } from "@/lib/ribForm";
 import { DEFAULT_FIGURE_COLOR_HEX } from "@/lib/figureColors";
 import { useAccountState } from "@/hooks/use-account-state";
@@ -392,6 +394,9 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const [syncInfo, setSyncInfo] = useState(null);   // итог синхронизации с листом: удалено/изменено/посторонние
   const syncedRef = useRef(false);
   const pendingOv = useRef(null);
+  const [meshData, setMeshData] = useState(null);   // загруженная 3D-модель (STL/OBJ) для типа «Своя 3D модель»
+  const [meshErr, setMeshErr] = useState("");
+  const meshFile = useRef(null);
   const pendingFocus = useRef(null);   // деталь, на которую открыли конструктор: выделяется после синхронизации
   const [overrides, setOverrides] = useState({});   // { [ключ детали]: { deleted, hidden, trimL, trimR } }
   // Параметры от AI: форма и размеры подставляются при открытии.
@@ -402,6 +407,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     const p = initial.params || {};
     setCrateSrc({ x: p.cx > 0 && !(p.L > 0) ? "cell" : "total", z: p.cz > 0 && !(p.W > 0) ? "cell" : "total" });
     setVals(Object.fromEntries(Object.entries(initial.params || {}).map(([k, v]) => [`${initial.form}.${k}`, String(v)])));
+    if (initial.mesh) { try { setMeshData(decodeMesh(initial.mesh)); } catch { setMeshErr(tr("Не удалось прочитать сохранённую 3D-модель.")); } }
     if (initial.src) setCrateSrc(initial.src);
     if (typeof initial.numbers === "boolean") setNumbers(initial.numbers);
     if (typeof initial.nest === "boolean") setNest(initial.nest);
@@ -419,6 +425,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     setLastForm(lastMeta.form);
     setVals((v) => ({ ...v, ...Object.fromEntries(Object.entries(lastMeta.vals || {}).map(([k, x]) => [`${lastMeta.form}.${k}`, String(x)])) }));
     if (lastMeta.src) setCrateSrc(lastMeta.src);
+    if (lastMeta.meshKey) getMesh(lastMeta.meshKey).then((m) => { if (m) setMeshData(m); else setMeshErr(tr("Исходный 3D-файл не найден в этом браузере: загрузите его заново (детали на листе остаются).")); });
     if (typeof lastMeta.numbers === "boolean") setNumbers(lastMeta.numbers);
     if (focusKey) pendingFocus.current = focusKey;
     if (focusKey || direct) { setForm(lastMeta.form); setChosen(lastMeta.form); }
@@ -440,15 +447,25 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     return before;
   };
   const aiUndo = (b) => { setForm(b.form); setChosen(b.chosen); setVals(b.vals); setCrateSrc(b.crateSrc); pendingOv.current = b.overrides || null; };
+  const importMesh = async (file) => {
+    setMeshErr("");
+    if (!file) return;
+    try {
+      const m = await readMeshFile(file);
+      setMeshData(m);
+      putMesh(meshKey(m), m);
+    } catch (e) { setMeshErr(tr(e.message || "Не удалось прочитать файл.")); }
+  };
   const spec = RIB_FORMS.find((f) => f.id === form);
   const all = ribFields(spec);
   const main = spec.fields;
   // У клетки толщина решётки и внешнего контура выбираются отдельно (могут быть разные материалы) — они на виду.
-  const extra = all.filter(([k]) => !main.some(([m]) => m === k) && !(spec.family === "crate" && (k === "tw" || k === "outer")) && !(spec.family === "tenon" && k === "tb"));
+  const extra = all.filter(([k]) => !main.some(([m]) => m === k) && !(spec.family === "crate" && (k === "tw" || k === "outer")) && !(spec.family === "tenon" && k === "tb") && !(spec.family === "mesh" && (k === "up" || k === "dir")));
   const get = (k, def) => vals[`${form}.${k}`] ?? String(spec.defaults?.[k] ?? def);
   const set = (k, value) => setVals((v) => ({ ...v, [`${form}.${k}`]: value }));
   const isCrate = spec.family === "crate";
   const isTenon = spec.family === "tenon";
+  const isMesh = spec.family === "mesh";
   const parsed = useMemo(() => {
     const v = {};
     for (const [k, , def, o] of all) {
@@ -466,14 +483,14 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
     return v;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vals, form, crateSrc]);
-  const error = validateRibs(form, parsed);
-  // Габарит для превью и названия: у клетки считается от ячеек, у остальных берётся из полей.
-  const dims = isCrate && !error ? crateDims(parsed) : { W: parsed.W ?? parsed.D, L: parsed.L ?? parsed.D };
+  const error = validateRibs(form, parsed, { mesh: meshData });
   const built = useMemo(() => {
     if (error) return null;
-    const b = buildRibs(form, parsed);
+    const b = buildRibs(form, parsed, { mesh: meshData });
     return { ...b, ribs: b.ribs.map((r) => ({ ...r, t: r.t ?? parsed.t })) };
-  }, [error, form, parsed]);
+  }, [error, form, parsed, meshData]);
+  // Габарит для превью и названия: у клетки считается от ячеек, у своей модели — от срезов, у остальных берётся из полей.
+  const dims = isMesh && built ? built.dims : isCrate && !error ? crateDims(parsed) : { W: parsed.W ?? parsed.D, L: parsed.L ?? parsed.D };
   // Правки деталей сбрасываются при любой смене формы/размеров: номера и геометрия деталей уже другие.
   const sig = JSON.stringify([form, parsed]);
   useEffect(() => { setOverrides(pendingOv.current || {}); pendingOv.current = null; setSelKey(null); setIsolated(false); setSyncInfo(null); }, [sig]);
@@ -521,12 +538,12 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
 
   // Сколько деталей на листе соответствует модели: помеченные (набор) или найденные по форме при возврате.
   const prevCount = Math.max(previousCount, syncInfo?.figIds?.length || 0);
-  const modelName = !built ? "" : isTenon ? `${tr(spec.label)} ${parsed.L}×${parsed.W}×${parsed.H} · ${parsed.n}` : isCrate ? `${tr(spec.label)} ${parsed.nx}×${parsed.nz} · ${dims.L}×${dims.W}×${parsed.H}` : `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
-  const snapshot = () => ({ name: modelName, form, vals: Object.fromEntries(Object.entries(vals).filter(([k]) => k.startsWith(`${form}.`)).map(([k, x]) => [k.slice(form.length + 1), x])), src: crateSrc, numbers, nest, overrides, count: finalRibs?.length || 0 });
+  const modelName = !built ? "" : isMesh ? `${meshData?.name ? meshData.name.replace(/\.[^.]+$/, "") : tr(spec.label)} · ${parsed.S} · ${parsed.n}` : isTenon ? `${tr(spec.label)} ${parsed.L}×${parsed.W}×${parsed.H} · ${parsed.n}` : isCrate ? `${tr(spec.label)} ${parsed.nx}×${parsed.nz} · ${dims.L}×${dims.W}×${parsed.H}` : `${tr(spec.label)} ${parsed.W ?? parsed.D}×${parsed.L ?? parsed.H}`;
+  const snapshot = () => ({ name: modelName, form, vals: Object.fromEntries(Object.entries(vals).filter(([k]) => k.startsWith(`${form}.`)).map(([k, x]) => [k.slice(form.length + 1), x])), src: crateSrc, numbers, nest, overrides, count: finalRibs?.length || 0, ...(isMesh && meshData ? { mesh: encodeMesh(meshData) } : {}) });
   const create = () => {
     if (!built || !finalRibs?.length) return;
     const name = modelName;
-    onCreate(finalRibs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t, key: ribKey(r), label: String(finalRibs.indexOf(r) + 1), spot: numbers ? labelSpot(ribContour(r)) : null })), name, { nest, replace: replace && prevCount > 0, removeFigIds: syncInfo?.figIds || [], meta: { form, vals: Object.fromEntries(Object.entries(vals).filter(([k]) => k.startsWith(`${form}.`)).map(([k, x]) => [k.slice(form.length + 1), x])), src: crateSrc, numbers } });
+    onCreate(finalRibs.map((r) => ({ name: ribName(r, built.total, built.totalCross), contour: ribContour(r), t: r.t, key: ribKey(r), label: String(finalRibs.indexOf(r) + 1), spot: numbers ? labelSpot(ribContour(r)) : null })), name, { nest, replace: replace && prevCount > 0, removeFigIds: syncInfo?.figIds || [], meta: { form, vals: Object.fromEntries(Object.entries(vals).filter(([k]) => k.startsWith(`${form}.`)).map(([k, x]) => [k.slice(form.length + 1), x])), src: crateSrc, numbers, meshKey: isMesh && meshData ? meshKey(meshData) : undefined } });
     setLastForm(form);
     onOpenChange(false);
   };
@@ -594,6 +611,26 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
               </button>
               {listOpen && typeList}
             </div>
+            {isMesh && (
+              <div className="space-y-1.5 border-t border-zinc-100 pt-3 text-xs">
+                <input ref={meshFile} type="file" accept=".stl,.obj" className="hidden" onChange={(e) => { importMesh(e.target.files?.[0]); e.target.value = ""; }} />
+                <Button type="button" size="sm" variant={meshData ? "outline" : "default"} className="w-full" onClick={() => meshFile.current?.click()}>{meshData ? tr("Заменить файл (STL / OBJ)") : tr("Загрузить 3D-файл (STL / OBJ)")}</Button>
+                {meshData && (() => { const b = meshBounds(meshData); return <div className="text-zinc-500">{meshData.name || tr("Модель")}: {tr("треугольников")} {meshData.idx.length / 3}, {tr("размер файла")} {b.size.map((x) => Math.round(x * 10) / 10).join(" × ")}</div>; })()}
+                {meshErr && <div className="text-red-600">{meshErr}</div>}
+                <label className="flex items-center justify-between gap-2 text-zinc-600">{tr("Вертикаль модели")}
+                  <select className="rounded border border-zinc-300 px-1 py-0.5" value={get("up", 3)} onChange={(e) => set("up", e.target.value)}>
+                    <option value="1">X</option><option value="2">Y</option><option value="3">Z</option>
+                  </select>
+                </label>
+                <label className="flex items-center justify-between gap-2 text-zinc-600">{tr("Как резать")}
+                  <select className="w-40 rounded border border-zinc-300 px-1 py-0.5" value={get("dir", 1)} onChange={(e) => set("dir", e.target.value)}>
+                    <option value="1">{tr("Панели вдоль 1-й оси")}</option>
+                    <option value="2">{tr("Панели вдоль 2-й оси")}</option>
+                    <option value="0">{tr("Горизонтальные слои")}</option>
+                  </select>
+                </label>
+              </div>
+            )}
             <div className="space-y-1.5 border-t border-zinc-100 pt-3">
               {main.map((f) => field(f))}
             </div>

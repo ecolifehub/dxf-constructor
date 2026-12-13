@@ -171,7 +171,7 @@ function cleanAction(raw) {
     case "rib_form": {
       // Форма из панелей: открывает окно с параметрами (3D-вид и создание — там).
       const spec = RIB_FORMS.find((f) => f.id === raw.form);
-      if (!spec || !raw.params || typeof raw.params !== "object") return null;
+      if (!spec || spec.family === "mesh" || !raw.params || typeof raw.params !== "object") return null;
       const params = {};
       for (const [key, , , o] of ribFields(spec)) {
         const v = raw.params[key];
