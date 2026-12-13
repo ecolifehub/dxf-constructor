@@ -2841,6 +2841,41 @@ export default function ModelViewer3D({
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
     dom.addEventListener("wheel", onWheel, { passive: false });
+    // Сенсорный экран: два пальца — масштаб и сдвиг листа (страница не масштабируется).
+    dom.style.touchAction = "none";
+    let pinch = null;
+    const twoTouch = (e) => {
+      const [a, b] = [e.touches[0], e.touches[1]];
+      return { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+    };
+    const onTouchStart = (e) => {
+      if (e.touches.length === 2) { e.preventDefault(); pinch = twoTouch(e); } else pinch = null;
+    };
+    const onTouchMove = (e) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const now = twoTouch(e);
+      const before = screenToScene({ clientX: pinch.x, clientY: pinch.y });
+      const zoomKey = camera.isOrthographicCamera ? "orthoHalfH" : "orbitRadius";
+      const current = stateRef.current[zoomKey] || (camera.isOrthographicCamera ? 200 : 600);
+      const fit = stateRef.current.fitZoom || current;
+      stateRef.current[zoomKey] = Math.max(fit / MAX_ZOOM_IN, Math.min(fit * MAX_ZOOM_OUT, current * (pinch.d / now.d)));
+      stateRef.current.userView = true;
+      applyCamera();
+      // Точка листа под серединой пальцев остаётся под ней (и при сдвиге двумя пальцами).
+      const after = screenToScene({ clientX: now.x, clientY: now.y });
+      if (before && after) {
+        const center = stateRef.current.orbitCenter || new THREE.Vector3(0, 0, 0);
+        stateRef.current.orbitCenter = new THREE.Vector3(center.x + (before.x - after.x), 0, center.z + (before.z - after.z));
+        applyCamera();
+      }
+      pinch = now;
+    };
+    const onTouchEnd = (e) => { if (e.touches.length < 2) pinch = null; };
+    dom.addEventListener("touchstart", onTouchStart, { passive: false });
+    dom.addEventListener("touchmove", onTouchMove, { passive: false });
+    dom.addEventListener("touchend", onTouchEnd);
+    dom.addEventListener("touchcancel", onTouchEnd);
     dom.addEventListener("contextmenu", (e) => e.preventDefault());
     dom.style.cursor = (hideModel || activeData?.view_angle === "top") ? "crosshair" : "grab";
 
@@ -2870,6 +2905,10 @@ export default function ModelViewer3D({
       dom.removeEventListener("mousedown", sideDown);
       dom.removeEventListener("mouseup", sideUp);
       dom.removeEventListener("wheel", onWheel);
+      dom.removeEventListener("touchstart", onTouchStart);
+      dom.removeEventListener("touchmove", onTouchMove);
+      dom.removeEventListener("touchend", onTouchEnd);
+      dom.removeEventListener("touchcancel", onTouchEnd);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       window.removeEventListener("resize", onResize);
