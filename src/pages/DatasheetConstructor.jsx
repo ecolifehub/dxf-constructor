@@ -38,9 +38,8 @@ import MobileBottomSheet from '@/components/datasheet/MobileBottomSheet';
 import MobileTopBar from '@/components/datasheet/MobileTopBar';
 import ScreenPen from '@/components/datasheet/ScreenPen';
 import AddFigureMenu from '@/components/datasheet/AddFigureMenu';
-import MobileTabBar from '@/components/datasheet/MobileTabBar';
+import MobileToolBar from '@/components/datasheet/MobileToolBar';
 import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
-import { MobileToolRail, MobileToolPanel } from '@/components/datasheet/MobileToolRail';
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle, edgePathPoints } from '@/lib/contourArcs';
 import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea, isCircleObject } from '@/lib/drawObjects';
@@ -87,7 +86,6 @@ import ObjectDimensions from '@/components/datasheet/ObjectDimensions';
 import { useStoredState } from '@/hooks/use-stored-state';
 import ContourDrawToolbar from '@/components/datasheet/ContourDrawToolbar';
 import MeasurePanel from '@/components/datasheet/MeasurePanel';
-import GroupHeading from "@/components/datasheet/GroupHeading";
 import LibrarySection from "@/components/datasheet/library/LibrarySection";
 import AiAssistant from "@/components/datasheet/AiAssistant";
 import SheetTabs from "@/components/datasheet/SheetTabs";
@@ -783,6 +781,8 @@ export default function DatasheetConstructor() {
   // фигура листа (настройки профиля — как у активной), остальные не трогаются.
   const [dxfDrawTool, setDxfDrawTool] = useState(null);
   const [propsOpen, setPropsOpen] = useState(false);
+  // Телефон: какое окно открыто внизу — holes | joint | split | props | null.
+  const [mPanel, setMPanel] = useState(null);
   const dxfDrawOn = viewMode === "all";
   useEffect(() => { if (!dxfDrawOn) setDxfDrawTool(null); }, [dxfDrawOn]);
 
@@ -2187,6 +2187,9 @@ export default function DatasheetConstructor() {
 
   // «Новый» открывает новую вкладку; старая остаётся внизу. На телефоне вкладок нет.
   // «Новый»: новый лист (вкладка) или этот лист заново.
+  // Телефон: «Свойства» и обычное окно свойств — одно и то же; телефон всегда в «2D модель».
+  useEffect(() => { if (isMobile) setPropsOpen(mPanel === "props"); }, [isMobile, mPanel]);
+
   const handleNew = () => addSheet();
   // «Этот лист заново»: фигуры и рисунок удаляются (Ctrl+Z вернёт фигуры);
   // размер плоскости, примечания и картинки-подложки остаются.
@@ -2975,6 +2978,8 @@ export default function DatasheetConstructor() {
     }
     setViewMode(mode);
   }, [figures, drawObjects, rawDrawObjects, viewMode, drawChangedSinceSync, applyDrawingToModel, drawRegionCount]);
+  // Телефон работает только в «2D модель» (минимальный режим для простых моделей).
+  useEffect(() => { if (isMobile && viewMode !== "all") handleViewMode("all"); }, [isMobile, viewMode, handleViewMode]);
 
   // Rəsmdə geri al / irəli al: hər dəyişiklik (trim, union, bölmə, təpə, silmə) bir addımdır.
   const drawHistoryRef = useRef({ past: [], future: [], last: null, skip: false });
@@ -4154,7 +4159,7 @@ export default function DatasheetConstructor() {
   // объекты — в рисунке и при правке контуров в «2D модель»).
   const propsPanel = (() => {
     if (!propsOpen) return null;
-    const close = () => setPropsOpen(false);
+    const close = () => { setPropsOpen(false); if (isMobile) setMPanel(null); };
     // Координаты — от центра листа (пересечение центральных осей): X вправо, Y вверх, как в DXF.
     const onSheet = (inf) => (inf ? { ...inf, cx: Math.round(inf.cx * 100) / 100, cy: Math.round(inf.cy * 100) / 100 } : inf);
     // Несколько выделенных: количество и типы (по названию, одинаковые — вместе).
@@ -4174,6 +4179,7 @@ export default function DatasheetConstructor() {
       const es = fig ? { ...DEFAULT_EXPORT_STATE, ...(fig.exportState || {}) } : null;
       return (
         <PropertiesPanel
+          compact={isMobile}
           title={sel.length > 1 ? tr("Объектов: {0}", sel.length) : fig ? (fig.data?.model || fig.data?.name || tr("Фигура")) : tr("Объект")}
           info={sel.length ? onSheet(objectsInfo(sel)) : null}
           rotation={null}
@@ -4223,6 +4229,7 @@ export default function DatasheetConstructor() {
     };
     return (
       <PropertiesPanel
+        compact={isMobile}
         title={one ? (one.data?.model || one.data?.name || tr("Фигура")) : figs.length ? tr("Фигур: {0}", figs.length) : tr("Свойства")}
         info={onSheet(info)}
         group={groupOf(figs.map(figName))}
@@ -4412,8 +4419,7 @@ export default function DatasheetConstructor() {
             onRedo={redoAny}
             canUndo={canUndoAny}
             canRedo={canRedoAny}
-            onAi={() => aiOpenRef.current?.()}
-            onPen={() => setPenOpen(true)}
+            onExport={() => setActiveTab(activeTab === 'export' ? null : 'export')}
             autoState={autoState}
           />
         )}
@@ -4517,178 +4523,28 @@ export default function DatasheetConstructor() {
               onEditDimension={handleEditDimensionLabel}
             />
           )}
-          {!activeTab && !drawMode && !linked && (
-            <MobileToolRail
-              activeTool={activeTool} setActiveTool={setActiveTool}
-              interactionMode={interactionMode} setInteractionMode={setInteractionMode}
-              es={activeFigure?.exportState || DEFAULT_EXPORT_STATE}
-              set={(patch) => updateFigureExportState(activeIndex, patch)}
-              data={data}
-              splittable={splittable}
-              copyCount={copyCount} setCopyCount={setCopyCount}
-              copyStep={copyStep} setCopyStep={setCopyStep}
-              copyDirX={copyDirX} setCopyDirX={setCopyDirX}
-              copyDirY={copyDirY} setCopyDirY={setCopyDirY}
-              interactionRef={interactionRef}
-            />
-          )}
-          {isMobile && !activeTab && (drawMode || dxfDrawOn) && drawToolsBlock(true)}
-          {isMobile && !activeTab && !drawMode && !dxfDrawTool && isEmptyProject && !bgImages.length && !startHidden[currentSheetId] && startOverlay}
-          {isMobile && !activeTab && nestPanel}
-          {isMobile && !activeTab && !nestOpen && cutPanel}
-          {isMobile && !activeTab && !nestOpen && !cutPanelOpen && propsPanel}
-        </main>
-        {!activeTab && !drawMode && !linked && (
-          <MobileToolPanel
-            activeTool={activeTool} setActiveTool={setActiveTool}
-            interactionMode={interactionMode} setInteractionMode={setInteractionMode}
-            es={activeFigure?.exportState || DEFAULT_EXPORT_STATE}
-            set={(patch) => updateFigureExportState(activeIndex, patch)}
-            data={data}
-            splittable={splittable}
-            copyCount={copyCount} setCopyCount={setCopyCount}
-            copyStep={copyStep} setCopyStep={setCopyStep}
-            copyDirX={copyDirX} setCopyDirX={setCopyDirX}
-            copyDirY={copyDirY} setCopyDirY={setCopyDirY}
-            interactionRef={interactionRef}
-          />
-        )}
-        <MobileTabBar
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          viewMode={viewMode}
-          setViewMode={handleViewMode}
-          onNew={handleNew}
-          onNewBook={addBook}
-          onClearSheet={clearThisSheet}
-          onSave={handleSave}
-          saving={saving}
-        />
-
-        <MobileBottomSheet open={activeTab === 'work'} onClose={() => setActiveTab(null)} title={drawMode ? tr("Контуры и отрезки") : tr("Работа")}>
-          <div className="space-y-4">
-            {drawMode ? (
-              <>
-                <ContourObjectsList
-                  objects={drawObjects}
-                  selectedId={drawSelectedId}
-                  selectedIds={drawSelectedIds}
-                  onSelect={selectDrawObject}
-                  onToggleHidden={toggleDrawObjectHidden}
-                  onDelete={deleteDrawObject}
-                  onColorChange={colorDrawObject}
-                />
-                <div className="border-t border-zinc-200 pt-3">
-                  <ObjectDimensions
-                    object={selectedDrawObject}
-                    index={selectedDrawIndex}
-                    selectedVertex={drawSelectedVertex}
-                    onSplit={handleSplitDrawObject}
-                    onRotate={rotateSelectedObjects}
-                    onEditDimension={(kind, index, value) => editObjectDimension(selectedDrawObject?.id, kind, index, value)}
-                  />
-                </div>
-                {drawSelectedIds.length > 0 && (
-                  <div className="border-t border-zinc-200 pt-3">
-                    <MoveCopyPanel
-                      count={drawSelectedIds.length}
-                      onMove={(dx, dy) => moveDrawObjects(drawSelectedIds, dx, dy)}
-                      onCopy={(dx, dy, k) => copyDrawObjects(drawSelectedIds, dx, dy, k)}
-                    />
-                  </div>
-                )}
-                <div className="space-y-2 border-t border-zinc-200 pt-3">
-                  <ExportMenu formats={["dxf", "plt", "pdf", "xlsx", "book"]} bookSheets={bookSheetCount} selection={drawSelection} onExport={handleDrawExport} collect={(req) => collectFiles(() => handleDrawExport(req))} modelName={data.model} />
-                </div>
-                <div className="border-t border-zinc-200 pt-3">
-                  <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
-                  <LayoutList
-                    layouts={layouts}
-                    loading={layoutsLoading}
-                    onLoad={handleLoadLayout}
-                    onDelete={handleDeleteLayout}
-                    onRename={handleRenameLayout}
-                  />
-                </div>
-              </>
-            ) : (
-              <>
-            <NestedFigureEditor
-              figure={activeFigure}
-              onUpdate={(patch) => updateTransform(activeIndex, patch)}
-              onDelete={() => deleteFigure(activeIndex)}
-            />
-            <div className="pb-3 border-b border-zinc-200">
-              <div className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground mb-2">{tr("Рабочая плоскость, мм")}</div>
-              <WorkPlaneSize plane={workPlane} onChange={setWorkPlane} workspaces={{ list: wsList, onSize: setWsSize, activeId: activeWsId, onSwitch: (id) => enterWorkspace(id), onAdd: addWorkspace, onRename: renameWorkspace, onDelete: deleteWorkspace, selected: drawMode ? 0 : selectedFigureIndices.filter((i) => figures[i] && !isEmptyFigures([figures[i]])).length, onTransfer: (id) => transferFigures(id) }} />
-              <Button onClick={handleReverseAction} variant="outline" className="w-full mt-2 gap-1.5 border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 hover:text-amber-800">
-                <FlipHorizontal2 className="w-4 h-4" />
-                {tr("Реверс (негатив)")}
-              </Button>
-              <div className="grid grid-cols-2 gap-2 mt-2">
-                <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
-                <Button variant="outline" className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); if (nestOpen) setNestOpen(false); else { openNest(); setActiveTab(null); } }}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>
-                <Button variant="outline" className="gap-1.5" onClick={() => { setNestOpen(false); setCutPanelOpen(true); setActiveTab(null); }}><Paintbrush className="w-4 h-4" />{tr("Инструменты станка")}</Button>
-                <Button variant="outline" className="gap-1.5" disabled={!figures[activeIndex]} onClick={() => { setBendOpen(true); setActiveTab(null); }}><FoldVertical className="w-4 h-4" />{tr("Гибка")}</Button>
+          {/* Телефон: окно одного инструмента (отверстия / шип-паз / деление) или «Свойства». */}
+          {isMobile && !activeTab && ["holes", "joint", "split"].includes(mPanel) && (
+            <div className="absolute inset-x-2 bottom-2 z-30 flex max-h-[75%] flex-col rounded-lg border border-zinc-200 bg-white text-sm shadow-xl [&_input]:text-base" onPointerDown={(e) => e.stopPropagation()}>
+              <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
+                <span className="flex-1 font-semibold">{tr(FIG_PANEL_TITLES[mPanel])}</span>
+                <button type="button" onClick={() => setMPanel(null)} className="rounded p-1 text-zinc-400 active:bg-zinc-100" aria-label={tr("Закрыть")}><X className="h-5 w-5" /></button>
+              </div>
+              <div className="space-y-3 overflow-auto px-3 py-2">
+                {!figures[activeIndex] || isEmptyFigures([figures[activeIndex]]) ? <p className="text-xs text-zinc-500">{tr("Выделите фигуру на листе.")}</p> : null}
+                {slotDivs([mPanel])}
               </div>
             </div>
-            <MechanicalParameterForm
-              data={data}
-              onChange={setData}
-              figures={figures}
-              activeIndex={activeIndex}
-              onSelectFigure={(i, e) => pickFigure(i, e && (e.ctrlKey || e.metaKey) ? "toggle" : "single")}
-              selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
-              onAddFigure={addFigure}
-              onAddShape={addShapeFigure}
-              onOpenRibs={() => setRibDialog({ open: true, initial: null })}
-              onDeleteFigure={deleteFigure}
-              onDuplicateFigure={duplicateFigure}
-              customView={customView}
-              onViewAngleChange={selectViewAngle}
-            />
-            <div className="border-t border-zinc-200 pt-3">
-              <DxfExportPanel
-                key={activeFigure?.id}
-                holesLocked={!!activeFigure?.group || !activeFigure?.exportState?.holesFree}
-                data={data}
-                onExport={handleConfirmExport}
-              onExportBook={handleExportBook}
-              bookSheets={bookSheetCount}
-                onExportReady={handleExportReady}
-                onVizChange={setVizData}
-                interactionRef={interactionRef}
-                state={activeFigure?.exportState || DEFAULT_EXPORT_STATE}
-                onChange={updateSelectedExportState}
-                multiCount={selectedFigureIndices.length > 1 ? selectedFigureIndices.length : 0}
-                selection={modelSelection}
-                onDetachPieces={detachPieces}
-                detachRef={detachRef}
-                onDetachAvail={setDetachAvail}
-                onGroup={canGroupAny ? groupSelected : null}
-                onUngroup={canUngroup ? ungroupSelected : null}
-                toolsSlot={toolsSlots}
-                onOpenTools={() => { if (isMobile) { setNestOpen(false); setCutPanelOpen(true); } else toggleFigPanel("all"); }}
-                interactionMode={interactionMode}
-                onInteractionModeChange={setInteractionMode}
-                copyCount={copyCount}
-                onCopyCountChange={setCopyCount}
-                copyStep={copyStep}
-                onCopyStepChange={setCopyStep}
-                copyDirX={copyDirX}
-                onCopyDirXChange={setCopyDirX}
-                copyDirY={copyDirY}
-                onCopyDirYChange={setCopyDirY}
-                figureId={activeFigure?.id}
-                workPlane={workPlane}
-                figureTransform={activeFigure?.transform}
-                onHistoryState={setDxfHistory}
-              />
-            </div>
-              </>
-            )}
-          </div>
-        </MobileBottomSheet>
+          )}
+          {isMobile && !activeTab && mPanel === "props" && propsPanel}
+        </main>
+        <MobileToolBar
+          panel={mPanel}
+          onPanel={(k) => setMPanel((cur) => (cur === k ? null : k))}
+          onAddShape={addShapeFigure}
+          onNewSheet={handleNew}
+          onClear={clearThisSheet}
+        />
 
         {/* Экспорт на телефоне: галочки форматов (DXF, PLT, PDF…) и «Скачать». */}
         <MobileBottomSheet open={activeTab === 'export'} onClose={() => setActiveTab(null)} title={tr("Экспорт")}>
@@ -4715,40 +4571,6 @@ export default function DatasheetConstructor() {
           <p className="mt-3 text-[11px] leading-snug text-zinc-500">
             {drawMode ? tr("В файл уходят все видимые контуры и отрезки как независимые объекты.") : tr("Выгружается текущий вид листа: фигуры, отверстия и деление на части.")}
           </p>
-        </MobileBottomSheet>
-
-        <MobileBottomSheet open={activeTab === 'templates'} onClose={() => setActiveTab(null)} title={tr("Шаблоны")}>
-          <div className="mb-4 flex items-center gap-2">
-            <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setSettingsOpen(true)}>
-              <Settings className="w-3.5 h-3.5" /> {tr("Настройки")}
-            </Button>
-            {languageSwitch}
-            <Button size="sm" variant="outline" className="ml-auto gap-1.5 text-destructive" onClick={() => logout(true)}>
-              <LogOut className="w-3.5 h-3.5" /> {tr("Выход")}
-            </Button>
-          </div>
-          <div className="mb-4"><BuiltinTemplateList {...builtinProps} onLoad={(template) => { handleLoadBuiltin(template); setActiveTab(null); }} /></div>
-          <TemplateList
-            templates={bookTemplates}
-            loading={loading}
-            isAdmin={false}
-            can={can}
-            onLoad={handleLoadAnyTemplate}
-            onDelete={handleDelete}
-            onDeleteMany={handleDeleteMany}
-            onDuplicate={handleDuplicate}
-            onRename={handleRename}
-          />
-          <div className="mt-4 border-t border-zinc-200 pt-3">
-            <GroupHeading count={layouts.length} className="mb-2">{tr("Автосохранённые")}</GroupHeading>
-            <LayoutList
-              layouts={layouts}
-              loading={layoutsLoading}
-              onLoad={handleLoadLayout}
-              onDelete={handleDeleteLayout}
-              onRename={handleRenameLayout}
-            />
-          </div>
         </MobileBottomSheet>
       </div>
 
