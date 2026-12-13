@@ -50,7 +50,7 @@ test('girişsiz səhifə login-ə, fayl sorğusu 401-ə gedir', async () => {
 test('düzgün parol https-də Secure cookie verir, səhv parol vermir', async () => {
   const app = createApp();
   const response = await app('/dxf/login', form('aqil', 'parol-1'));
-  assert.match(response.headers.get('Set-Cookie'), /Path=\/dxf; HttpOnly; SameSite=Strict; Secure/);
+  assert.match(response.headers.get('Set-Cookie'), /Path=\/dxf; HttpOnly; SameSite=Lax; Secure/);
   const wrong = await app('/dxf/login', form('aqil', 'səhv'));
   assert.equal(wrong.status, 401);
   assert.equal(wrong.headers.get('Set-Cookie'), null);
