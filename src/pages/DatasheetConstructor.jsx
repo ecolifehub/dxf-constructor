@@ -320,6 +320,7 @@ const serializeFigures = (figures = [], keepLoose = false) => figures.map((f) =>
   ...(keepLoose && f.loose ? { loose: true, looseBase: f.looseBase || 0 } : {}),
 }));
 
+const MOBILE_MAX_SHEETS = 10; // телефон: сколько листов хранить
 const isEmptyFigures = (figures = []) => figures.every((f) => f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length);
 
 // Сохранённый проект вкладки (книга, шаблон, смена языка) → снимок вкладки.
@@ -2344,7 +2345,7 @@ export default function DatasheetConstructor() {
 
   // Переключатель языка AZ / RU — виден в шапке, а не только в настройках.
   const languageSwitch = (
-    <div role="group" aria-label={tr("Язык")} className="flex items-center gap-0.5 rounded-md border border-zinc-200 bg-zinc-50 p-0.5 text-[11px] font-semibold">
+    <div role="group" aria-label={tr("Язык")} className="flex items-center rounded-md border border-zinc-200 bg-zinc-50 p-0.5 text-[11px] font-semibold">
       {LANGUAGES.map((l) => (
         <button
           key={l.value}
@@ -2352,7 +2353,7 @@ export default function DatasheetConstructor() {
           title={l.label}
           aria-pressed={l.value === getLanguage()}
           onClick={() => changeLanguage(l.value)}
-          className={`rounded px-2 py-1 ${l.value === getLanguage() ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-200"}`}
+          className={`rounded px-1.5 py-1 ${l.value === getLanguage() ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-200"}`}
         >
           {l.value.toUpperCase()}
         </button>
@@ -3207,7 +3208,29 @@ export default function DatasheetConstructor() {
   };
   const addSheet = () => {
     const sheet = newSheet(currentBookId);
-    goToSheet(sheet.id, [...sheets, sheet]);
+    let next = [...sheets, sheet];
+    // Телефон: хранятся последние 10 листов — самые старые удаляются.
+    if (isMobile) {
+      const own = next.filter((x) => x.bookId === currentBookId);
+      const drop = own.slice(0, Math.max(0, own.length - MOBILE_MAX_SHEETS)).map((x) => x.id);
+      if (drop.length) {
+        const names = next.filter((x) => drop.includes(x.id)).map((x) => x.name).join(", ");
+        next = next.filter((x) => !drop.includes(x.id));
+        notify(tr("Удалены старые листы: {0}. Хранятся последние {1}.", names, MOBILE_MAX_SHEETS), "info");
+      }
+    }
+    goToSheet(sheet.id, next);
+  };
+  // Телефон: удалить ненужный лист (с подтверждением); последний лист — очищается.
+  const deleteSheetMobile = async (id) => {
+    const sheet = sheets.find((x) => x.id === id);
+    if (!sheet) return;
+    const ok = await confirmDialog({
+      title: tr("Удалить лист «{0}»?", sheet.name),
+      description: tr("Лист и его фигуры будут удалены."),
+      confirmText: tr("Удалить"),
+    });
+    if (ok) removeSheets([id]);
   };
   const addBook = () => {
     const book = { id: makeSheetId(), name: nextBookName(), auto: true, templateId: null };
@@ -4444,6 +4467,7 @@ export default function DatasheetConstructor() {
             activeId={currentSheetId}
             onActivate={activateSheet}
             onAddSheet={addSheet}
+            onDeleteSheet={deleteSheetMobile}
             onUndo={undoAny}
             onRedo={redoAny}
             canUndo={canUndoAny}
@@ -4574,7 +4598,6 @@ export default function DatasheetConstructor() {
           panel={mPanel}
           onPanel={(k) => setMPanel((cur) => (cur === k ? null : k))}
           onAddShape={addShapeFigure}
-          onNewSheet={handleNew}
           onClear={clearThisSheet}
         />
 

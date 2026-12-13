@@ -32,7 +32,7 @@ export default function MobilePlaneSize({ plane, auto, onAuto, onSize }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" aria-label={tr("Размер листа")} className="flex h-9 shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] font-medium leading-none text-zinc-700 active:bg-zinc-100">
+        <button type="button" aria-label={tr("Размер листа")} className="flex h-9 shrink-0 items-center gap-0.5 rounded-md border border-zinc-200 bg-zinc-50 px-1 text-[11px] font-medium leading-none text-zinc-700 active:bg-zinc-100">
           <Ruler className="h-3.5 w-3.5 text-zinc-400" />
           <span className="flex flex-col items-end font-mono leading-[1.1]"><span>{Math.round(plane.width)}</span><span>{Math.round(plane.height)}</span></span>
         </button>
