@@ -103,7 +103,8 @@ const ISO_CELL = { col: 1, row: 1 };
 // Превью сборки. Один рендерер на всё время жизни окна, меши пересобираются при смене данных.
 // 3D: вращение (мышь), ПКМ/Shift — сдвиг, колесо — масштаб, 2×клик — сброс. Клик по детали — выбрать (onPick).
 // «2D виды»: 4 окна; клик работает в каждом. Выбранная деталь оранжевая; isolated — остальные скрыты.
-function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = false, onPick }) {
+function RibPreview({ ribs, W, L, mode = "3d", selectedKeys = [], isolated = false, onPick }) {
+  const selSig = selectedKeys.join("\n");
   const ref = useRef(null);
   const viewRef = useRef(null);
   const S = useRef({});
@@ -227,7 +228,7 @@ function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = fa
       const ndc = new THREE.Vector2(((x - q.x) / q.w) * 2 - 1, -(((y - q.y) / q.h) * 2 - 1));
       raycaster.setFromCamera(ndc, cam);
       const hit = raycaster.intersectObjects(st.meshes.filter((m) => m.visible), false)[0];
-      pickRef.current?.(hit ? hit.object.userData.key : null);
+      pickRef.current?.(hit ? hit.object.userData.key : null, e.ctrlKey || e.metaKey);
     };
 
     let drag = null;
@@ -288,6 +289,7 @@ function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = fa
     st.mats?.forEach((m) => m.dispose());
     st.group.clear();
     const mats = [new THREE.MeshStandardMaterial({ color: DEFAULT_FIGURE_COLOR_HEX, roughness: 0.6 }), new THREE.MeshStandardMaterial({ color: 0x7aa7f7, roughness: 0.6 })];
+    const selSet = new Set(selSig ? selSig.split("\n") : []);
     const selMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5, emissive: 0x7a3d00, emissiveIntensity: 0.35 });
     const edgeMat = new THREE.LineBasicMaterial({ color: 0x0a1f5c, transparent: true, opacity: 0.55 });
     st.mats = [...mats, selMat, edgeMat];
@@ -299,10 +301,10 @@ function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = fa
       shape.closePath();
       (rib.holes || []).forEach((h) => { const path = new THREE.Path(); h.forEach((p, i) => (i ? path.lineTo(p.x, p.y) : path.moveTo(p.x, p.y))); path.closePath(); shape.holes.push(path); });
       const geo = new THREE.ExtrudeGeometry(shape, { depth: rib.t, bevelEnabled: false });
-      const mesh = new THREE.Mesh(geo, key === selectedKey ? selMat : mats[(rib.index + (rib.kind === "B" ? 1 : 0)) % 2]);
+      const mesh = new THREE.Mesh(geo, selSet.has(key) ? selMat : mats[(rib.index + (rib.kind === "B" ? 1 : 0)) % 2]);
       mesh.userData.key = key;
       mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), edgeMat));
-      mesh.visible = !rib.hidden && !(isolated && selectedKey && key !== selectedKey);
+      mesh.visible = !rib.hidden && !(isolated && selSet.size && !selSet.has(key));
       st.meshes.push(mesh);
       if (rib.kind === "R") {
         // Кольцо: контур в плоскости XZ, толщина вверх, закрутка вокруг вертикали.
@@ -340,7 +342,7 @@ function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = fa
     st.defaults = { yaw: -0.7, pitch: 0.45, dist: size * 2.8, tx: 0, ty: cy };
     if (!viewRef.current) viewRef.current = { ...st.defaults };
     st.place?.();
-  }, [ribs, W, L, selectedKey, isolated]);
+  }, [ribs, W, L, selSig, isolated]);
 
   // Режим (3D / 2D виды) меняет раскладку холста.
   useEffect(() => { S.current.place?.(); }, [mode]);
@@ -361,7 +363,7 @@ function RibPreview({ ribs, W, L, mode = "3d", selectedKey = null, isolated = fa
           ))}
         </>
       )}
-      <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-white/80 px-2 py-0.5 text-[10px] text-zinc-500">{tr("Клик — выбрать деталь · Вращать · ПКМ/Shift — сдвиг · колесо — масштаб · 2×клик — сброс")}</div>
+      <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-white/80 px-2 py-0.5 text-[10px] text-zinc-500">{tr("Клик — выбрать деталь, Ctrl+клик — несколько · Вращать · ПКМ/Shift — сдвиг · колесо — масштаб · 2×клик — сброс")}</div>
     </div>
   );
 }
@@ -388,7 +390,9 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const [replace, setReplace] = useState(true);
   // Просмотр и правка отдельных деталей готового проекта: 3D / 2D виды, выбранная деталь, изоляция, правки.
   const [viewMode, setViewMode] = useState("3d");
-  const [selKey, setSelKey] = useState(null);
+  const [selKeys, setSelKeys] = useState([]);                       // выбранные детали (Ctrl+клик — несколько)
+  const selKey = selKeys.length === 1 ? selKeys[0] : null;
+  const setSelKey = (k) => setSelKeys(k ? [k] : []);
   const [isolated, setIsolated] = useState(false);
   const [lastForm, setLastForm] = useState(null);   // тип последней созданной на листе конструкции
   const [syncInfo, setSyncInfo] = useState(null);   // итог синхронизации с листом: удалено/изменено/посторонние
@@ -554,6 +558,25 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const edited = useMemo(() => (built ? applyRibOverrides(built.ribs, overrides) : null), [built, overrides]);
   const finalRibs = edited?.ribs ?? null;
   const sel = finalRibs?.find((r) => ribKey(r) === selKey) ?? null;
+  const deleteSelected = () => {
+    if (!selKeys.length) return;
+    setOverrides((o) => { const n = { ...o }; for (const k of selKeys) n[k] = { ...n[k], deleted: true }; return n; });
+    setSelKeys([]); setIsolated(false);
+  };
+  const delRef = useRef(null);
+  delRef.current = deleteSelected;
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => {
+      if (e.key !== "Delete" || readOnly) return;
+      const t = e.target, tag = (t?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || t?.isContentEditable) return;
+      e.preventDefault(); e.stopPropagation();
+      delRef.current?.();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, readOnly]);
   const setOv = (key, patch) => setOverrides((o) => ({ ...o, [key]: { ...o[key], ...patch } }));
   const summary = useMemo(() => {
     if (!finalRibs) return null;
@@ -734,8 +757,22 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
               <span className="text-[11px] text-zinc-400">{tr("Клик по детали — выбрать, изолировать, править")}</span>
             </div>
             {built ? (
-              <RibPreview ribs={finalRibs} W={dims.W} L={dims.L} mode={viewMode} selectedKey={selKey} isolated={isolated} onPick={(key) => { setSelKey(key); if (!key) setIsolated(false); }} />
+              <RibPreview ribs={finalRibs} W={dims.W} L={dims.L} mode={viewMode} selectedKeys={selKeys} isolated={isolated} onPick={(key, add) => { if (add) { if (key) setSelKeys((a) => (a.includes(key) ? a.filter((x) => x !== key) : [...a, key])); return; } setSelKey(key); if (!key) setIsolated(false); }} />
             ) : <div className="flex h-[300px] items-center justify-center rounded-md border border-dashed border-zinc-300 px-4 text-center text-xs text-destructive">{error}</div>}
+            {selKeys.length > 1 && (
+              <div className="space-y-1.5 rounded-md border border-amber-300 bg-amber-50/70 px-2.5 py-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-zinc-800">{tr("Выбрано деталей")}: {selKeys.length}</span>
+                  <button type="button" title={tr("Снять выбор")} onClick={() => { setSelKeys([]); setIsolated(false); }} className="text-zinc-400 hover:text-zinc-700">✕</button>
+                </div>
+                <div className="text-zinc-500">{tr("Ctrl+клик — добавить или убрать деталь. Delete — удалить выбранные.")}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button type="button" size="sm" variant={isolated ? "default" : "outline"} className="h-7 px-2 text-xs" onClick={() => setIsolated((v) => !v)}>{isolated ? tr("Показать все") : tr("Изолировать")}</Button>
+                  <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setOverrides((o) => { const n = { ...o }; for (const k of selKeys) n[k] = { ...n[k], hidden: true }; return n; })}>{tr("Скрыть")}</Button>
+                  <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs text-red-600" onClick={deleteSelected}>{tr("Удалить")} ({selKeys.length})</Button>
+                </div>
+              </div>
+            )}
             {sel && (
               <div className="space-y-1.5 rounded-md border border-amber-300 bg-amber-50/70 px-2.5 py-2 text-xs">
                 <div className="flex items-center justify-between gap-2">

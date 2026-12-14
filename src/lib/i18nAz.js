@@ -1,5 +1,7 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Выбрано деталей": "Seçilmiş detallar",
+  "Ctrl+клик — добавить или убрать деталь. Delete — удалить выбранные.": "Ctrl+klik — detalı əlavə et və ya çıxar. Delete — seçilmişləri sil.",
   "Модель плоская: выбраны горизонтальные слои по толщине материала. Число слоёв можно поменять.": "Model yastıdır: material qalınlığı üzrə üfüqi laylar seçildi. Layların sayını dəyişmək olar.",
   "Число слоёв по толщине материала": "Layların sayı material qalınlığına görə",
   "Отпустите файл 3D-модели (STL / OBJ / 3MF)": "3D model faylını buraxın (STL / OBJ / 3MF)",
@@ -113,7 +115,7 @@ export const AZ = {
   "Вернуться к «Форме из панелей»: параметры сохранены, детали можно пересоздать": "«Panellərdən forma»ya qayıt: parametrlər saxlanıb, detalları yenidən yaratmaq olar",
   "2D виды": "2D görünüşlər",
   "Клик по детали — выбрать, изолировать, править": "Detala klik — seç, təcrid et, düzəlt",
-  "Клик — выбрать деталь · Вращать · ПКМ/Shift — сдвиг · колесо — масштаб · 2×клик — сброс": "Klik — detalı seç · Fırlat · sağ düymə/Shift — sürüşdür · çarx — miqyas · 2×klik — sıfırla",
+  "Клик — выбрать деталь, Ctrl+клик — несколько · Вращать · ПКМ/Shift — сдвиг · колесо — масштаб · 2×клик — сброс": "Klik — detalı seç, Ctrl+klik — bir neçə · Fırlat · sağ düymə/Shift — sürüşdür · çarx — miqyas · 2×klik — sıfırla",
   "Перо: обвести деталь на экране для скриншота (Esc — закрыть)": "Qələm: skrinşot üçün detalı ekranda dairəyə alın (Esc — bağla)",
   "толщина": "qalınlıq",
   "обрезано": "kəsilib",
