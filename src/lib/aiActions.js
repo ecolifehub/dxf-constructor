@@ -171,7 +171,7 @@ function cleanAction(raw) {
     case "rib_form": {
       // Форма из панелей: открывает окно с параметрами (3D-вид и создание — там).
       const spec = RIB_FORMS.find((f) => f.id === raw.form);
-      if (!spec || !raw.params || typeof raw.params !== "object") return null;
+      if (!spec || spec.family === "mesh" || !raw.params || typeof raw.params !== "object") return null;
       const params = {};
       for (const [key, , , o] of ribFields(spec)) {
         const v = raw.params[key];
@@ -179,7 +179,7 @@ function cleanAction(raw) {
         if (!isNumber(v, o?.min ?? 0, o?.max ?? MAX_MM) || (o?.integer && !Number.isInteger(v))) return null;
         params[key] = v;
       }
-      return { type, form: spec.id, params };
+      return { type, form: spec.id, params, ...(raw.unfold === true ? { unfold: true } : {}) };
     }
     case "auto_nest":
       if (!isIndex(raw.source) || !isIndex(raw.target) || raw.source === raw.target || !optional(raw.gap, (g) => isNumber(g, 0, 10000))) return null;

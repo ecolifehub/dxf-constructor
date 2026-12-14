@@ -109,7 +109,7 @@ export default function ScreenPen({ open, onClose }) {
 
   const btn = "flex h-8 w-8 items-center justify-center rounded-md text-zinc-700 hover:bg-zinc-100 disabled:opacity-30";
   return (
-    <div className="fixed inset-0 z-[200]" data-screen-pen>
+    <div className="fixed inset-0 z-[200]" data-screen-pen style={{ pointerEvents: "auto" }}>
       <canvas
         ref={canvasRef}
         className="absolute inset-0 h-full w-full cursor-crosshair"

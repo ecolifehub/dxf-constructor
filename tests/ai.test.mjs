@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { cleanImages, createAi, isStructuredReply, parseModelReply } from '../server/ai.mjs';
 import { createCloudflareSecrets } from '../server/cfSecrets.mjs';
+import { SYSTEM_PROMPT } from '../server/aiPrompt.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outfile = path.join(root, 'node_modules', '.cache', 'ai-tests', 'bundle.mjs');
@@ -721,4 +722,35 @@ test('Worker AI ayarlarını Cloudflare secret-lərinə yazır', async () => {
   // Cloudflare tokeni rədd edir.
   const denied = createCloudflareSecrets(env, { fetchImpl: async () => new Response('{"success":false}', { status: 403 }) });
   assert.deepEqual(await denied.save({ AI_MODEL: 'x' }), { error: 'store_auth_failed', saved: [] });
+});
+
+test('rib_form: kafes (crate) parametrləri yoxlanır', () => {
+  const ok = validateActions([{ type: 'rib_form', form: 'crate', params: { nx: 4, nz: 3, cx: 100, cz: 100, H: 300, t: 18, fit: 0.3 } }]);
+  assert.equal(ok.rejected, 0);
+  assert.deepEqual(ok.actions[0].params, { nx: 4, nz: 3, cx: 100, cz: 100, H: 300, t: 18, fit: 0.3 });
+  assert.equal(validateActions([{ type: 'rib_form', form: 'crate', params: { nx: 2.5 } }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'rib_form', form: 'crate', params: { nx: 0 } }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'rib_form', form: 'crate', params: { nx: 25 } }]).rejected, 1);
+});
+
+test('rib_form: tenon (gic-yuva) parametrləri yoxlanır', () => {
+  const ok = validateActions([{ type: 'rib_form', form: 'tenon', params: { n: 4, L: 800, W: 300, H: 200, k: 3, wt: 40, t: 9, tb: 12, fit: 0.3 } }]);
+  assert.equal(ok.rejected, 0);
+  assert.deepEqual(ok.actions[0].params, { n: 4, L: 800, W: 300, H: 200, k: 3, wt: 40, t: 9, tb: 12, fit: 0.3 });
+  assert.equal(validateActions([{ type: 'rib_form', form: 'tenon', params: { n: 2.5 } }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'rib_form', form: 'tenon', params: { k: 9 } }]).rejected, 1);
+  assert.equal(validateActions([{ type: 'rib_form', form: 'tenon', params: { n: 0 } }]).rejected, 1);
+});
+
+test('3D konstruktor pəncərəsi üçün AI qaydası promptda: state.ribDialog, tam params, yalnız rib_form', () => {
+  assert.match(SYSTEM_PROMPT, /3D CONSTRUCTOR WINDOW \(state\.ribDialog present\)/);
+  assert.match(SYSTEM_PROMPT, /ONE rib_form action/);
+  assert.match(SYSTEM_PROMPT, /FULL params/);
+});
+
+test('rib_form: unfold bayrağı yalnız true olanda saxlanır (açılış istənəndə detallar vərəqdə yaradılır)', () => {
+  const a = validateActions([{ type: 'rib_form', form: 'bench', unfold: true, params: { W: 1800, L: 700 } }]).actions[0];
+  assert.equal(a.unfold, true);
+  const b = validateActions([{ type: 'rib_form', form: 'bench', unfold: 'yes', params: { W: 1800, L: 700 } }]).actions[0];
+  assert.equal(b.unfold, undefined);
 });
