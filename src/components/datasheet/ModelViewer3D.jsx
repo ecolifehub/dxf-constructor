@@ -50,6 +50,9 @@ function rotateFigureSet(figs, cx, cy, a, update) {
   }
 }
 
+// Наибольшая высота подписи размера на экране, px.
+const LABEL_MAX_PX = 26;
+
 const screenSized = (mesh, px, r0) => {
   mesh.userData.px = px;
   mesh.userData.r0 = r0;
@@ -1080,6 +1083,14 @@ export default function ModelViewer3D({
           if (ng) {
             const k = stateRef.current.commonScale || 1, yy = (stateRef.current.topY || 0) + 2;
             for (const m of ng.children) if (m.userData.mm) m.position.set(m.userData.mm.x * k, yy, m.userData.mm.y * k);
+          }
+          // Подписи размеров (дуга, прямоугольник, измерения): не крупнее
+          // LABEL_MAX_PX на экране — при сильном увеличении не закрывают чертёж.
+          if (og) for (const m of og.children) {
+            const cfg = m.isSprite && m.userData && m.userData.label;
+            if (!cfg || !(m.scale.y > 0)) continue;
+            const hh = Math.min(cfg.height, LABEL_MAX_PX / pxPerUnit);
+            if (Math.abs(m.scale.y - hh) > hh * 1e-3) m.scale.set((m.scale.x / m.scale.y) * hh, hh, 1);
           }
           for (const m of [...(og ? og.children : []), ...(ng ? ng.children : [])]) {
             if (!m.userData || !m.userData.px) continue;
@@ -4085,7 +4096,7 @@ export default function ModelViewer3D({
         line.computeLineDistances();
         overlayGroup.add(line);
         for (const v of [a, b]) {
-          const dot = new THREE.Mesh(dotGeom, sel ? selDotMat : dotMat);
+          const dot = screenSized(new THREE.Mesh(dotGeom, sel ? selDotMat : dotMat), 4, Math.max(h * 0.16, 1));
           dot.position.copy(v);
           overlayGroup.add(dot);
         }
