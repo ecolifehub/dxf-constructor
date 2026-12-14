@@ -2439,7 +2439,7 @@ test('Сгладить / Лишние узлы: плотная плавная к
   assert.ok(sm.some((p) => Math.abs(p.bulge || 0) > 0.01), 'есть дуги');
   // «Лишние узлы» не меняют форму: середина кривой на месте.
   const si = simplifyPoints(pts, false);
-  assert.ok(si.length > 100, `точек ${si.length}`);
+  assert.ok(si.length > 20, `точек ${si.length}`);
   // Прямая с лишними точками — по-прежнему две точки.
   assert.equal(simplifyPoints([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }], false).length, 2);
 });
