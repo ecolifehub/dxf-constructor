@@ -413,6 +413,7 @@ export default function ModelViewer3D({
   underlayObjects = null,
   drawSelectedId = null,
   drawSelectedIds = [],
+  edgePickOnly = false,
   onSelectObject = () => {},
   onEditObject = () => {},
   onMoveObjects = null,
@@ -640,6 +641,7 @@ export default function ModelViewer3D({
   stateRef.current.drawObjects = drawObjects;
   stateRef.current.drawSelectedId = drawSelectedId;
   stateRef.current.drawSelectedIds = drawSelectedIds;
+  stateRef.current.edgePickOnly = edgePickOnly;
   stateRef.current.drawSelected = (drawObjects || []).find((o) => o.id === drawSelectedId) || null;
   stateRef.current.onSelectObject = onSelectObject;
   stateRef.current.onCreateObject = onCreateObject;
@@ -1547,6 +1549,8 @@ export default function ModelViewer3D({
         }
       }
       if (best && bestD <= tol) return best;
+      // «Рисование»: тел нет, только контуры — объект берётся только за линию.
+      if (stateRef.current.edgePickOnly) return null;
       // Клик внутри замкнутого контура: из содержащих берём самый маленький.
       let inside = null, insideLen = Infinity;
       for (const o of objs) {
@@ -1892,21 +1896,25 @@ export default function ModelViewer3D({
             return;
           }
           deselectBg();
+          // Группа (контуры одной фигуры и т.п.) выделяется и тянется целиком.
+          const allObjs = stateRef.current.drawObjects || [];
+          const hitObj = allObjs.find((o) => o.id === hit.id);
+          const gids = hitObj?.group ? allObjs.filter((o) => o.group === hitObj.group).map((o) => o.id) : [hit.id];
           // Несколько выделенных объектов тянутся вместе; с Alt — копия на новом
           // месте (оригиналы остаются). Клик без протяжки выделяет один объект.
           const sel = stateRef.current.drawSelectedIds || [];
           const inSel = sel.includes(hit.id);
-          if (!additive && (e.altKey || (inSel && sel.length > 1))) {
-            const ids = inSel ? sel : [hit.id];
+          if (!additive && (e.altKey || (inSel && sel.length > 1) || gids.length > 1)) {
+            const ids = inSel ? [...new Set([...sel, ...gids])] : gids;
             if (!inSel) {
               clearDrawOffset();
-              stateRef.current.onSelectObject?.(hit.id, false);
+              stateRef.current.onSelectObject?.(gids.length > 1 ? gids : hit.id, false);
               stateRef.current.onSelectVertex?.(null);
             }
             const objs = (stateRef.current.drawObjects || []).filter((o) => ids.includes(o.id) && (o.points || []).length >= 2);
             if (objs.length && stateRef.current.onMoveObjects) {
               stateRef.current.groupDrag = {
-                ids: objs.map((o) => o.id), objs, hitId: hit.id, copy: !!e.altKey,
+                ids: objs.map((o) => o.id), objs, hitId: hit.id, clickIds: gids.length > 1 ? gids : null, copy: !!e.altKey,
                 startMm: { x: mm.x, y: mm.y }, startClient: { x: e.clientX, y: e.clientY }, active: false, dx: 0, dy: 0,
               };
               return;
@@ -1917,7 +1925,11 @@ export default function ModelViewer3D({
           const wasSelected = !additive && hit.id === stateRef.current.drawSelectedId;
           if (!wasSelected) {
             clearDrawOffset();
-            stateRef.current.onSelectObject?.(hit.id, additive);
+            if (additive && gids.length > 1) {
+              // Ctrl+клик по группе: добавить её целиком или целиком убрать.
+              if (gids.every((x) => sel.includes(x))) gids.forEach((x) => stateRef.current.onSelectObject?.(x, true));
+              else stateRef.current.onSelectObject?.(gids, true);
+            } else stateRef.current.onSelectObject?.(hit.id, additive);
             stateRef.current.onSelectVertex?.(null);
           }
           const grabbed = !additive ? (stateRef.current.drawObjects || []).find((o) => o.id === hit.id) : null;
@@ -2622,9 +2634,11 @@ export default function ModelViewer3D({
             y0: Math.min(bs.startMm.y, end.y), y1: Math.max(bs.startMm.y, end.y),
           };
           const crossing = e.clientX < bs.startClient.x;
-          const ids = (stateRef.current.drawObjects || [])
-            .filter((o) => !o.hidden && objectInBox(objectPolyline(o), rect, crossing, !!o.closed))
-            .map((o) => o.id);
+          const all = stateRef.current.drawObjects || [];
+          const boxed = all.filter((o) => !o.hidden && objectInBox(objectPolyline(o), rect, crossing, !!o.closed));
+          // Задетый объект группы приводит с собой всю группу.
+          const grp = new Set(boxed.map((o) => o.group).filter(Boolean));
+          const ids = [...new Set([...boxed.map((o) => o.id), ...all.filter((o) => o.group && grp.has(o.group)).map((o) => o.id)])];
           if (ids.length) {
             stateRef.current.onSelectObject?.(ids, bs.additive);
             stateRef.current.onSelectVertex?.(null);
@@ -2689,8 +2703,8 @@ export default function ModelViewer3D({
           if (g.copy || e.altKey) stateRef.current.onCopyObjects?.(g.ids, g.dx, g.dy, 1);
           else stateRef.current.onMoveObjects?.(g.ids, g.dx, g.dy);
         } else if (!g.active) {
-          // Простой клик по одному из выделенных — выделить только его.
-          stateRef.current.onSelectObject?.(g.hitId, false);
+          // Простой клик по одному из выделенных — выделить только его (или его группу).
+          stateRef.current.onSelectObject?.(g.clickIds || g.hitId, false);
         }
         return;
       }

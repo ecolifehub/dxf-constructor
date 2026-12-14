@@ -822,6 +822,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Сгруппировано контуров: {0}": "Qruplaşdırılan kontur: {0}",
   "Разгруппировать: каждая фигура снова свободна; объединённая фигура — снова отдельными фигурами (Ctrl+Shift+G)": "Qrupu aç: hər fiqur yenə sərbəstdir; birləşdirilmiş fiqur yenə ayrı fiqurlara bölünür (Ctrl+Shift+G)",
   "Группировать: фигуры остаются отдельными, но выделяются, двигаются и копируются вместе (Ctrl+G)": "Qruplaşdır: fiqurlar ayrı qalır, amma birlikdə seçilir, sürüşdürülür və kopyalanır (Ctrl+G)",
   "Из выделенного — одна новая фигура: пересекающиеся контуры сливаются, контур внутри другого становится вырезом. Обратно — «Разгруппировать».": "Seçilmişdən bir yeni fiqur: kəsişən konturlar birləşir, başqasının içindəki kontur kəsik olur. Geri — «Разгруппировать».",

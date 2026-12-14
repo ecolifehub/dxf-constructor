@@ -2384,3 +2384,15 @@ test('«Объединить» keepInner: içəridəki kontur kəsik kimi qalır
   const c2 = { id: 'c2', closed: true, points: g.circleContour(450, 0, 100) };
   assert.equal(g.unionDrawObjects([ell, c2], ['e', 'c2'], { keepInner: true }).created.length, 1);
 });
+
+test('«Рисование»: qrupun surəti öz qrupunda, orijinala bağlı deyil', () => {
+  const a = { id: 'a', closed: true, group: 'g1', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }] };
+  const b = { id: 'b', closed: true, group: 'g1', points: g.circleContour(5, 5, 2) };
+  const c = { id: 'c', closed: true, points: g.circleContour(50, 50, 2) };
+  const out = g.copyObjectsWithStep([a, b, c], ['a', 'b', 'c'], 100, 0, 2);
+  assert.equal(out.length, 6);
+  const k1 = out.slice(0, 3), k2 = out.slice(3);
+  assert.ok(k1[0].group && k1[0].group === k1[1].group && k1[0].group !== 'g1');
+  assert.ok(k2[0].group && k2[0].group !== k1[0].group);
+  assert.equal(k1[2].group, undefined);
+});
