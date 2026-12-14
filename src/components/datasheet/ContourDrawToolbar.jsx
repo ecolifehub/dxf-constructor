@@ -548,6 +548,7 @@ export default function ContourDrawToolbar({
   onPaintSelected,
   onCloseSmooth,
   onSimplify,
+  simplifyActive = false,
   closeCount = 0,
   openCount = 0,
   showDims = false,
@@ -1010,7 +1011,8 @@ export default function ContourDrawToolbar({
         key="simplify"
         icon={Waypoints}
         name={tr("Лишние узлы")}
-        label={tr("Убрать лишние узлы: форма не меняется — точки посреди прямой и между дугами одной окружности удаляются, окружность становится цельной. Выделенные объекты, без выделения — все.")}
+        label={tr("Убрать лишние узлы: форма не меняется — точки посреди прямой и между дугами одной окружности удаляются, окружность становится цельной. Выберите объекты и нажмите Enter.")}
+        active={simplifyActive}
         onClick={() => { onPanel?.(); onSimplify(); }}
       />) },
   ].filter((t) => t.on);

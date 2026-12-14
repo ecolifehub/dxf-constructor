@@ -4163,13 +4163,25 @@ export default function DatasheetConstructor() {
   }, [drawObjects, drawSelectedIds]);
 
   // «Убрать лишние узлы»: выделенные объекты (без выделения — все), форма та же.
-  const handleSimplify = useCallback(() => {
-    const ids = drawSelectedIds.length ? new Set(drawSelectedIds) : null;
+  // Объекты для «Лишних узлов»: выделенные контуры, в «2D модель» — контуры
+  // выделенных фигур.
+  const simplifyTargets = useCallback(() => {
+    if (drawSelectedIds.length) return drawSelectedIds;
+    if (linked && selectedFigureIdList.length) {
+      const set = new Set(selectedFigureIdList);
+      return drawObjects.filter((o) => set.has(o.figId)).map((o) => o.id);
+    }
+    return [];
+  }, [drawSelectedIds, linked, selectedFigureIdList, drawObjects]);
+
+  const handleSimplify = useCallback((targetIds) => {
+    const ids = new Set(targetIds || []);
+    if (!ids.size) { notify(tr("Сначала выберите объект."), "info"); return; }
     // Узлы для счёта: у цельной окружности их нет.
     const nodes = (pts) => (getFullCircle(pts) ? 0 : pts.length);
     let before = 0, after = 0;
     const next = drawObjects.map((o) => {
-      if ((ids && !ids.has(o.id)) || o.ellipse || o.hidden || (o.points || []).length < 2) return o;
+      if (!ids.has(o.id) || o.ellipse || o.hidden || (o.points || []).length < 2) return o;
       if (getFullCircle(o.points)) return o;
       let src = o.points, closed = !!o.closed;
       // Незамкнутый контур, концы которого совпадают, — на деле замкнутый.
@@ -4186,7 +4198,36 @@ export default function DatasheetConstructor() {
     setDrawObjects(next);
     setDrawSelectedVertex(null);
     notify(tr("Убрано узлов: {0} (было {1}, стало {2}).", before - after, before, after), "success");
-  }, [drawObjects, drawSelectedIds]);
+  }, [drawObjects]);
+
+  // «Лишние узлы» — как команда CAD: кнопка включает команду, объекты
+  // выбираются (или уже выбраны), Enter — выполнить, Esc — отмена.
+  const [simplifyArmed, setSimplifyArmed] = useState(false);
+  const simplifyCount = simplifyArmed ? simplifyTargets().length : 0;
+  const armSimplify = useCallback(() => {
+    // Фокус с кнопки снимаем — иначе Enter снова нажал бы её.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setSimplifyArmed((v) => !v);
+    if (drawMode || linked) { setDrawTool("select"); setDrawSelectedVertex(null); }
+  }, [drawMode, linked]);
+  const runSimplify = useCallback(() => {
+    const ids = simplifyTargets();
+    if (!ids.length) { notify(tr("Сначала выберите объект."), "info"); return; }
+    handleSimplify(ids);
+    setSimplifyArmed(false);
+  }, [simplifyTargets, handleSimplify]);
+  useEffect(() => { if (!drawMode && !linked) setSimplifyArmed(false); }, [drawMode, linked]);
+  useEffect(() => {
+    if (!simplifyArmed) return undefined;
+    const onKey = (e) => {
+      const t = e.target;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); runSimplify(); }
+      else if (e.key === "Escape") setSimplifyArmed(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [simplifyArmed, runSimplify]);
 
   const handleDeleteVertex = () => {
     if (drawSelectedVertex == null || !drawSelectedId) return;
@@ -4485,6 +4526,18 @@ export default function DatasheetConstructor() {
   const drawToolsBlock = (mobile) => (
             <>
               {!mobile && (drawMode || linked) && <ToolHint tool={drawTool} />}
+              {simplifyArmed && (drawMode || linked) && (
+                <div className="fixed left-1/2 top-24 z-40 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-orange-300 bg-white/95 px-3 py-2 text-sm shadow-lg" data-simplify-bar>
+                  <span>
+                    <b>{tr("Лишние узлы")}:</b>{" "}
+                    {simplifyCount
+                      ? tr("выбрано объектов: {0} — нажмите Enter", simplifyCount)
+                      : tr("выберите объекты и нажмите Enter")}
+                  </span>
+                  <Button size="sm" className="h-7" disabled={!simplifyCount} onClick={runSimplify}>{tr("Применить (Enter)")}</Button>
+                  <Button size="sm" variant="ghost" className="h-7" onClick={() => setSimplifyArmed(false)}>{tr("Отмена (Esc)")}</Button>
+                </div>
+              )}
               <ContourDrawToolbar
                 drawTool={drawMode ? drawTool : linked ? (drawTool || "select") : (dxfDrawTool || "select")}
                 onToolChange={drawMode ? handleSelectTool : dxfToolChange}
@@ -4527,7 +4580,8 @@ export default function DatasheetConstructor() {
                 onToolLayers={setToolLayers}
                 onPaintSelected={handlePaintSelected}
                 onCloseSmooth={handleCloseSmooth}
-                onSimplify={handleSimplify}
+                onSimplify={armSimplify}
+                simplifyActive={simplifyArmed}
                 closeCount={drawSelectedIds.length}
                 openCount={drawObjects.filter((o) => !o.closed).length}
                 onUndo={undoDraw}
