@@ -2406,3 +2406,19 @@ test('«Лишние узлы»: окружность из двух неравн
   assert.ok(out.every((p) => Math.abs(Math.abs(p.bulge) - 1) < 1e-6));
   assert.ok(Math.abs(Math.hypot(out[1].x - out[0].x, out[1].y - out[0].y) - 200) < 1e-6);
 });
+
+test('smoothPoints: цепочка коротких дуг (импорт сплайна) сглаживается в несколько дуг', () => {
+  const { smoothPoints } = g.closeSmooth;
+  // Четверть окружности R100 из 40 коротких дуг с «шумом» центров, затем прямые.
+  const pts = [];
+  for (let i = 0; i < 40; i++) {
+    const t = (Math.PI / 2) * (i / 40), w = 0.02 * Math.sin(i * 1.7);
+    pts.push({ x: (100 + w) * Math.cos(t), y: (100 + w) * Math.sin(t), bulge: Math.tan(((Math.PI / 2) / 40) / 4) * (1 + 0.3 * Math.sin(i)) });
+  }
+  pts.push({ x: 0, y: 100 }, { x: -50, y: 100 }, { x: -50, y: 0 });
+  const out = smoothPoints(pts, true, 0.05);
+  assert.ok(out.length < 12, `узлов осталось ${out.length}`);
+  // Длинные дуги не трогаются.
+  const big = [{ x: 0, y: 0, bulge: 0.5 }, { x: 100, y: 0 }, { x: 100, y: 100 }];
+  assert.ok(smoothPoints(big, true, 0.05).some((p) => p.x === 0 && p.y === 0 && p.bulge === 0.5));
+});

@@ -136,7 +136,13 @@ export function simplifyPoints(points, closed, tol = 0.05) {
 }
 
 // Сглаживание: прямые прогоны из многих точек → несколько дуг (точность tol,
-// мм), острые углы остаются. Готовые дуги (bulge) не трогаются.
+// мм), острые углы остаются. Большие готовые дуги (bulge) не трогаются, мелкие
+// и пологие подгоняются заново вместе с соседями.
+// Дуги короче этого (хорда, мм) сглаживание переделывает вместе с соседями.
+const SHORT_ARC_MM = 3;
+// …и пологие дуги меньше 10° — их подгонка заново даёт ту же дугу в пределах точности.
+const SHORT_ARC_RAD = (10 * Math.PI) / 180;
+
 export function smoothPoints(points, closed, tol = 0.05) {
   let pts = cleanPoints(points, closed);
   if (!pts.some((p) => p.bulge)) return mergeSameArcs(fitCurve(pts, { tol, closed }), closed);
@@ -155,13 +161,27 @@ export function smoothPoints(points, closed, tol = 0.05) {
     }
     run = [];
   };
-  for (const p of pts) {
-    if (p.bulge) {
+  const n = pts.length;
+  pts.forEach((p, i) => {
+    const next = i < n - 1 ? pts[i + 1] : closed ? pts[0] : null;
+    const arc = p.bulge && next ? arcFromBulge(p, next, p.bulge) : null;
+    // Короткие дуги (цепочки из импорта, сплайны) сглаживаются вместе с
+    // соседними отрезками: дуга раскладывается в точки и идёт в общий прогон.
+    if (arc && (dist(p, next) < SHORT_ARC_MM || Math.abs(arc.sweep) < SHORT_ARC_RAD)) {
+      const k = Math.max(2, Math.ceil(Math.abs(arc.sweep) / ((5 * Math.PI) / 180)));
+      run.push(pt(p));
+      for (let j = 1; j < k; j++) {
+        const t = arc.start + (arc.sweep * j) / k;
+        run.push({ x: arc.cx + arc.r * Math.cos(t), y: arc.cy + arc.r * Math.sin(t) });
+      }
+    } else if (p.bulge) {
       flush(p);
       out.push(p);
     } else run.push(p);
-  }
-  flush(closed ? out[0] || null : null);
+  });
+  // Все дуги оказались короткими — весь контур сглаживается заново.
+  if (!out.length) return mergeSameArcs(fitCurve(run, { tol, closed }), closed);
+  flush(closed ? out[0] : null);
   return mergeSameArcs(out, closed);
 }
 

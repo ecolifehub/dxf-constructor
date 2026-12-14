@@ -156,7 +156,9 @@ function distToEdge(p, a, b) {
   return best;
 }
 
+// Ортогональный вид (2D, рисунок) можно увеличивать сильнее — до долей миллиметра.
 const MAX_ZOOM_IN = 200;
+const MAX_ZOOM_IN_2D = 5000;
 const MAX_ZOOM_OUT = 8;
 
 const VIEW_ANGLES = {
@@ -2813,7 +2815,7 @@ export default function ModelViewer3D({
       const zoomKey = camera.isOrthographicCamera ? "orthoHalfH" : "orbitRadius";
       const current = stateRef.current[zoomKey] || (camera.isOrthographicCamera ? 200 : 600);
       const fit = stateRef.current.fitZoom || current;
-      stateRef.current[zoomKey] = Math.max(fit / MAX_ZOOM_IN, Math.min(fit * MAX_ZOOM_OUT, current * factor));
+      stateRef.current[zoomKey] = Math.max(fit / (camera.isOrthographicCamera ? MAX_ZOOM_IN_2D : MAX_ZOOM_IN), Math.min(fit * MAX_ZOOM_OUT, current * factor));
       stateRef.current.userView = true;
       applyCamera();
       // Keep the point under the cursor fixed: after zoom the same screen point
@@ -2873,7 +2875,7 @@ export default function ModelViewer3D({
       const zoomKey = camera.isOrthographicCamera ? "orthoHalfH" : "orbitRadius";
       const current = stateRef.current[zoomKey] || (camera.isOrthographicCamera ? 200 : 600);
       const fit = stateRef.current.fitZoom || current;
-      stateRef.current[zoomKey] = Math.max(fit / MAX_ZOOM_IN, Math.min(fit * MAX_ZOOM_OUT, current * (pinch.d / now.d)));
+      stateRef.current[zoomKey] = Math.max(fit / (camera.isOrthographicCamera ? MAX_ZOOM_IN_2D : MAX_ZOOM_IN), Math.min(fit * MAX_ZOOM_OUT, current * (pinch.d / now.d)));
       stateRef.current.userView = true;
       applyCamera();
       // Точка листа под серединой пальцев остаётся под ней (и при сдвиге двумя пальцами).
