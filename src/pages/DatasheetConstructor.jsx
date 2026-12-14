@@ -1361,7 +1361,9 @@ export default function DatasheetConstructor() {
       // В шаблон идёт всё выделенное, и незамкнутые линии тоже.
       const closed = pool.filter((o) => !o.hidden && (o.points || []).length >= 2);
       if (!closed.length) throw new Error(tr("Нет объектов для шаблона."));
-      return { dxf: buildDrawDxf(closed), name: closed.length === 1 && closed[0].name ? closed[0].name : sheets.find((x) => x.id === currentSheetId)?.name };
+      // Закреплённые надписи в габарите выделенных контуров идут в шаблон и в «Рисовании».
+      const tTexts = templateTexts(closed, (t, p, inBox) => t.figId != null && inBox(p));
+      return { dxf: buildDrawDxf(closed), texts: tTexts, name: closed.length === 1 && closed[0].name ? closed[0].name : sheets.find((x) => x.id === currentSheetId)?.name };
     }
     const figs = isEmptyProject ? [] : selectedFigureIndices.map((i) => figures[i]).filter(Boolean);
     if (!figs.length) throw new Error(tr("Выделите фигуры, которые нужно сохранить в шаблон."));
