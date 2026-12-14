@@ -3,10 +3,10 @@
 // Свёрнутые макеты — плашки внизу слева, щелчок разворачивает.
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
-import { Minus, Square, X } from "lucide-react";
+import { ArrowLeft, Minus, Square, X } from "lucide-react";
 import { tr } from "@/lib/i18n";
 
-export default function PlaneHeads({ heads = [], collapsed = [], stateRef, onMinimize, onOpen, onClose, onRestore }) {
+export default function PlaneHeads({ heads = [], collapsed = [], stateRef, onMinimize, onOpen, onClose, onRestore, onReturnToModel }) {
   const els = useRef(new Map());
   const live = useRef(heads);
   live.current = heads;
@@ -62,6 +62,16 @@ export default function PlaneHeads({ heads = [], collapsed = [], stateRef, onMin
           >
             {p.book} · {p.sheet}
           </div>
+          {p.active && onReturnToModel && (
+            <button
+              type="button"
+              onClick={onReturnToModel}
+              className="pointer-events-auto flex shrink-0 items-center gap-1 rounded border border-blue-300 bg-white/90 px-1.5 text-[11px] leading-5 text-blue-700 shadow-sm hover:bg-blue-50"
+              title={tr("Вернуться в 3D конструктор к параметрам модели (правки деталей на листе учитываются)")}
+            >
+              <ArrowLeft className="h-3 w-3" /> {tr("К модели")}
+            </button>
+          )}
           <div className="pointer-events-auto flex shrink-0 items-center rounded border border-zinc-200 bg-white/90 shadow-sm">
             <button type="button" className={btn} disabled={!many} onClick={() => onMinimize?.(p.id)} title={tr("Свернуть макет")}>
               <Minus className="h-3.5 w-3.5" />

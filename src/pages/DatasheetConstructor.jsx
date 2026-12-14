@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter } from "lucide-react";
+import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter, Layers, Box } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -88,6 +88,7 @@ import { useStoredState } from '@/hooks/use-stored-state';
 import ContourDrawToolbar from '@/components/datasheet/ContourDrawToolbar';
 import MeasurePanel from '@/components/datasheet/MeasurePanel';
 import LibrarySection from "@/components/datasheet/library/LibrarySection";
+import RibModelsList from "@/components/datasheet/RibModelsList";
 import AiAssistant from "@/components/datasheet/AiAssistant";
 import SheetTabs from "@/components/datasheet/SheetTabs";
 import StartShapes from "@/components/datasheet/StartShapes";
@@ -101,7 +102,9 @@ import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
-import { packRibs } from "@/lib/ribForm";
+import { packRibs, RIB_FORMS } from "@/lib/ribForm";
+import { encodeMesh } from "@/lib/meshSlice";
+import { getMesh } from "@/lib/meshStore";
 import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 import { getPreviewData, holeOutline, holeShapeOf } from "@/lib/dxfHoles";
@@ -308,6 +311,8 @@ function restoreFigures(list = []) {
     fig.isReverse = f.isReverse === true;
     if (f.nestFrame) fig.nestFrame = true;
       if (f.group) fig.group = f.group;
+    // Связь детали с 3D-конструктором («Форма из панелей»): набор, ключ детали и параметры — переживают перезагрузку и смену листа.
+    if (f.ribSet) { fig.ribSet = f.ribSet; fig.ribKey = f.ribKey || null; fig.ribMeta = f.ribMeta || null; }
     // Общая фигура вне листов: видна во всех макетах и листах (looseBase — центр макета в ряду).
     if (f.loose) { fig.loose = true; fig.looseBase = Number(f.looseBase) || 0; }
     return fig;
@@ -317,6 +322,7 @@ function restoreFigures(list = []) {
 // keepLoose — пометка «общая» сохраняется только для открытого рабочего места; копии — обычные фигуры.
 const serializeFigures = (figures = [], keepLoose = false) => figures.map((f) => ({
   data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}),
+  ...(f.ribSet ? { ribSet: f.ribSet, ribKey: f.ribKey || null, ribMeta: f.ribMeta || null } : {}),
   ...(keepLoose && f.loose ? { loose: true, looseBase: f.looseBase || 0 } : {}),
 }));
 
@@ -1074,26 +1080,131 @@ export default function DatasheetConstructor() {
 
   const [ribDialog, setRibDialog] = useState({ open: false, initial: null });
   // «Форма из панелей»: каждая панель — отдельная фигура, рядом с остальными.
+  // Детали «Формы из панелей» помечены номером набора (`ribSet`): по ним кнопка «Форма» в шапке возвращает к параметрам,
+  // а повторное «Создать» может заменить прежний набор.
+  const ribSetSeq = useRef(0);
+  const latestRibSet = figures.reduce((m, f) => (f.ribSet > m ? f.ribSet : m), 0);
+  const previousRibCount = latestRibSet ? figures.filter((f) => f.ribSet === latestRibSet).length : 0;
+  // «Форма» доступна, пока в этой сессии создавались детали (даже если после «Применить к модели» метки на фигурах потерялись).
+  const [ribUsed, setRibUsed] = useState(false);
+  // Выбрана ровно одна деталь конструктора — кнопка «3D конструктор» открывает модель сразу на ней.
+  const ribPartKey = selectedFigureIndices.length === 1 ? figures[selectedFigureIndices[0]]?.ribKey || null : null;
+  // Параметры последнего набора (хранятся на фигурах): конструктор вспоминает их после перезагрузки.
+  const lastRibMeta = latestRibSet ? figures.find((f) => f.ribSet === latestRibSet && f.ribMeta)?.ribMeta || null : null;
+  // Блок «3D модели»: сохранённые конструкции (сущность RibModel — общая для всех, как шаблоны).
+  const [ribModels, setRibModels] = useState([]);
+  const loadRibModels = useCallback(async () => {
+    try {
+      const list = await base44.entities.RibModel.list();
+      setRibModels((list || []).filter((x) => x && x.id && x.form).sort((a, b) => String(b.created || "").localeCompare(String(a.created || ""))));
+    } catch { /* нет доступа к хранилищу — блок остаётся пустым */ }
+  }, []);
+  useEffect(() => { loadRibModels(); }, [loadRibModels]);
+  const saveRibModel = async (snap) => {
+    const name = await promptDialog({ title: tr("Сохранить 3D модель"), description: tr("Название — так она будет видна в блоке «3D модели»."), defaultValue: snap.name || tr("3D модель"), confirmText: tr("Сохранить") });
+    if (!name || !name.trim()) return;
+    try {
+      // Сетка своей 3D-модели (мегабайты) лежит отдельной записью RibMesh: список моделей остаётся лёгким.
+      const { mesh, ...rest } = snap;
+      let meshId = rest.meshId;
+      if (mesh) meshId = (await base44.entities.RibMesh.create({ name: mesh.name || "", data: mesh })).id;
+      await base44.entities.RibModel.create({ ...rest, ...(meshId ? { meshId } : {}), name: name.trim(), created: new Date().toISOString() });
+      await loadRibModels();
+      notify(tr("3D модель сохранена."), "success");
+    } catch (e) { notify(tr("Не удалось сохранить: ") + (e.message || e), "error"); }
+  };
+  const saveCurrentRibModel = async () => {
+    if (!lastRibMeta) return;
+    const spec = RIB_FORMS.find((f) => f.id === lastRibMeta.form);
+    let mesh = null;
+    if (lastRibMeta.meshKey) {
+      const m = await getMesh(lastRibMeta.meshKey);
+      if (!m) { notify(tr("Исходный 3D-файл не найден в этом браузере: откройте окно конструктора, загрузите файл заново и сохраните модель оттуда."), "error"); return; }
+      mesh = encodeMesh(m);
+    }
+    saveRibModel({ name: `${spec ? tr(spec.label) : lastRibMeta.form}`, form: lastRibMeta.form, vals: lastRibMeta.vals || {}, src: lastRibMeta.src || null, numbers: lastRibMeta.numbers, nest: true, overrides: {}, count: figures.filter((f) => f.ribSet === latestRibSet).length, ...(mesh ? { mesh } : {}) });
+  };
+  const openRibModel = async (m) => {
+    let mesh = null;
+    if (m.meshId) {
+      try { mesh = (await base44.entities.RibMesh.get(m.meshId))?.data || null; } catch { mesh = null; }
+      if (!mesh) notify(tr("3D-файл этой модели не найден в библиотеке: загрузите его заново в окне конструктора."), "error");
+    }
+    setRibDialog({ open: true, initial: { form: m.form, params: m.vals || {}, src: m.src || null, numbers: m.numbers, nest: m.nest, overrides: m.overrides || {}, ...(mesh ? { mesh } : {}) }, resume: false, focusKey: null });
+  };
+  const renameRibModel = async (m, name) => {
+    setRibModels((prev) => prev.map((x) => (x.id === m.id ? { ...x, name } : x)));
+    try { await base44.entities.RibModel.update(m.id, { name }); } catch (e) { notify(tr("Не удалось сохранить: ") + (e.message || e), "error"); loadRibModels(); }
+  };
+  const copyRibModel = async (m) => {
+    try {
+      const { id, ...rest } = m;
+      await base44.entities.RibModel.create({ ...rest, name: `${m.name} ${tr("(копия)")}`, created: new Date().toISOString() });
+      await loadRibModels();
+    } catch (e) { notify(tr("Не удалось сохранить: ") + (e.message || e), "error"); }
+  };
+  const deleteRibModel = async (m) => {
+    if (!await confirmDialog({ title: tr("Удалить 3D модель «{0}»?", m.name), description: tr("Она пропадёт у всех пользователей."), confirmText: tr("Удалить"), destructive: true })) return;
+    setRibModels((prev) => prev.filter((x) => x.id !== m.id));
+    try {
+      await base44.entities.RibModel.delete(m.id);
+      // Сетку удаляем, если на неё не ссылается другая модель (копии делят одну сетку).
+      if (m.meshId && !ribModels.some((x) => x.id !== m.id && x.meshId === m.meshId)) await base44.entities.RibMesh.delete(m.meshId).catch(() => {});
+    } catch (e) { notify(tr("Не удалось удалить: ") + (e.message || e), "error"); loadRibModels(); }
+  };
+  // Замкнутые области листа для синхронизации с моделью конструктора (считаются только при открытом окне).
+  const ribSheetRegions = useMemo(() => {
+    if (!ribDialog.open) return null;
+    const out = [];
+    // Конструктор читает только модель (фигуры): правки из «Рисования» попадают сюда после «Применить к модели».
+    for (const f of figures) {
+      try { for (const r of drawRegions(figuresToObjects([f]))) out.push({ outer: r.outer, holes: r.holes, figId: f.id, ribKey: f.ribKey || null }); } catch { /* нет контура */ }
+    }
+    return out;
+  }, [ribDialog.open, figures]);
   const addRibFigures = useCallback((items, sheetName, packOpts = {}) => {
+    const removeIds = new Set(packOpts.replace ? packOpts.removeFigIds || [] : []);
+    const keep = (f) => !(packOpts.replace && ((latestRibSet && f.ribSet === latestRibSet) || removeIds.has(f.id)));
+    const base = figures.filter(keep);
     const active = figures[activeIndex];
-    const emptyActive = active && active.data.construction_type === "custom" && !(active.data.custom_contour?.polygons || []).length;
-    let acc = emptyActive ? figures.filter((_, i) => i !== activeIndex) : figures.slice();
+    const isEmptyFig = (f) => f.data.construction_type === "custom" && !(f.data.custom_contour?.polygons || []).length;
+    const emptyActive = active && keep(active) && isEmptyFig(active);
+    let acc = emptyActive ? base.filter((f) => f !== active) : base.slice();
     const first = acc.length;
     const { offsets, sheets } = packRibs(items.map((it) => it.contour), workPlane, 10, packOpts);
+    // Остальные фигуры листа остаются на месте: новый набор ставим правее них, чтобы не наложиться.
+    const bounds = acc.filter((f) => !isEmptyFig(f)).map(figureBounds).filter(Boolean);
+    const shiftX = bounds.length ? Math.max(...bounds.map((b) => b.maxX)) + 200 + (Number(workPlane.width) || 1222) / 2 : 0;
+    ribSetSeq.current = Math.max(ribSetSeq.current, latestRibSet) + 1;
+    const setId = ribSetSeq.current;
     const made = items.map((it, i) => {
       const f = makeFigure({ ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [{ outer: it.contour.outer, holes: it.contour.holes }] }, model: it.name, name: it.name, side_lengths: [], angles: [], filled: true, ...(Number(it.t) > 0 ? { thickness_mm: Number(it.t) } : {}) });
-      f.transform = { ...offsets[i], angle: 0 };
+      f.transform = { ...offsets[i], offsetX: offsets[i].offsetX + shiftX, angle: 0 };
+      f.ribSet = setId;
+      f.ribKey = it.key || null;
+      f.ribMeta = packOpts.meta || null;
       return f;
     });
     acc = [...acc, ...made];
+    // Номер детали — надпись листа, закреплённая на фигуре (как инструмент «Текст»): двигается с деталью, в экспорт не идёт.
+    // У заменённых деталей прежние надписи удаляются.
+    const removedIds = new Set(figures.filter((f) => !keep(f)).map((f) => f.id));
+    const labelTexts = made.map((f, i) => {
+      const it = items[i];
+      if (!it.spot || !it.label) return null;
+      const p = figureToPlan(f.transform, it.spot.x, it.spot.y);
+      return { id: makeTextId(), text: String(it.label), x: p.x, y: p.y, size: clampTextSize(Math.min(24, Math.max(4, Math.floor(it.spot.clearance * 1.5)))), figId: f.id, lx: it.spot.x, ly: it.spot.y };
+    }).filter(Boolean);
+    setTexts((prev) => [...prev.filter((t) => !removedIds.has(t.figId)), ...labelTexts]);
     if (sheets > 1) notify(tr("Панели заняли {0} листа(ов) рядом друг с другом", sheets), "info");
+    setRibUsed(true);
     setFigures(acc);
     setActiveIndex(first);
     // Созданные детали сразу выделены: «Деление» и шип-паз применятся ко всем сразу.
     setFigSelIds(made.length > 1 ? made.map((f) => f.id) : []);
     if (emptyActive && figures.length === 1 && sheetName) nameCurrentSheet(sheetName);
    
-  }, [figures, activeIndex, workPlane]);
+  }, [figures, activeIndex, workPlane, latestRibSet]);
 
   const deleteFigure = useCallback((idx) => {
     setFigures((prev) => {
@@ -4731,6 +4842,7 @@ export default function DatasheetConstructor() {
               onPlaneOpen={openWorkspace}
               onPlaneClose={deleteWorkspace}
               onPlaneRestore={restoreWorkspace}
+              onReturnToModel={ribUsed || previousRibCount > 0 ? () => setRibDialog({ open: true, initial: null, resume: true, focusKey: null, direct: true }) : null}
               onSidePlaneClick={(id) => enterWorkspace(id)}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
@@ -4883,11 +4995,23 @@ export default function DatasheetConstructor() {
           {!drawMode && <Button variant="outline" className="gap-1.5" disabled={!figures[activeIndex]} onClick={() => setBendOpen(true)} title={tr("Гибка (3D): линии гиба и согнутая деталь")}><FoldVertical className="w-4 h-4" />{tr("Гибка")}</Button>}
           <Button variant={penOpen ? "default" : "outline"} size="icon" onClick={() => setPenOpen((v) => !v)} title={tr("Перо: обвести место на экране для скриншота (Esc — закрыть)")}><Highlighter className="w-4 h-4" /></Button>
           <DxfImportDialog workPlane={workPlane} onImport={handleDxfImport} onImportImage={handleImportImage} onSaveTemplate={saveDxfTemplate} onImportBook={(b) => openBook({ id: null, model: b.name, book: { sheets: b.sheets } })} />
+          {(ribUsed || previousRibCount > 0) && (
+            <>
+              <Button variant="outline" className="gap-1.5" onClick={() => setRibDialog({ open: true, initial: null, resume: true, focusKey: null })} title={tr("3D конструктор: выбор типа конструкции; последняя созданная — выделена, правки деталей на листе учитываются")}>
+                <Layers className="w-4 h-4" />{tr("3D конструктор")}
+              </Button>
+              {ribPartKey && (
+                <Button variant="default" size="icon" onClick={() => setRibDialog({ open: true, initial: null, resume: true, focusKey: ribPartKey })} title={tr("Открыть выбранную деталь в 3D конструкторе: она будет выделена в модели")}>
+                  <Box className="w-4 h-4" />
+                </Button>
+              )}
+            </>
+          )}
           {!drawMode && (
             <AddFigureMenu
               onAddShape={addShapeFigure}
               onDraw={() => handleViewMode("draw")}
-              onOpenRibs={() => setRibDialog({ open: true, initial: null })}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null, resume: false, focusKey: null })}
             />
           )}
           <DropdownMenu>
@@ -5109,7 +5233,7 @@ export default function DatasheetConstructor() {
             selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
             onAddFigure={addFigure}
             onAddShape={addShapeFigure}
-              onOpenRibs={() => setRibDialog({ open: true, initial: null })}
+              onOpenRibs={() => setRibDialog({ open: true, initial: null, resume: false, focusKey: null })}
             onDeleteFigure={deleteFigure}
             onDuplicateFigure={duplicateFigure}
             customView={customView}
@@ -5188,6 +5312,7 @@ export default function DatasheetConstructor() {
               onPlaneOpen={openWorkspace}
               onPlaneClose={deleteWorkspace}
               onPlaneRestore={restoreWorkspace}
+              onReturnToModel={ribUsed || previousRibCount > 0 ? () => setRibDialog({ open: true, initial: null, resume: true, focusKey: null, direct: true }) : null}
               onSidePlaneClick={(id) => enterWorkspace(id)}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
@@ -5380,6 +5505,9 @@ export default function DatasheetConstructor() {
               openIds={books.map((x) => x.templateId).filter(Boolean)}
             />
           </LibrarySection>
+          <LibrarySection id="ribmodels" title={tr("3D модели")} count={ribModels.length}>
+            <RibModelsList models={ribModels} canSaveCurrent={!!lastRibMeta} onSaveCurrent={saveCurrentRibModel} onOpen={openRibModel} onRename={renameRibModel} onCopy={copyRibModel} onDelete={deleteRibModel} />
+          </LibrarySection>
         </aside>
         </div>
       </div>
@@ -5408,7 +5536,7 @@ export default function DatasheetConstructor() {
     <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onLanguageChange={changeLanguage} isAdmin={user?.role === "admin"} />
     <ScreenPen open={penOpen} onClose={() => setPenOpen(false)} />
     <BendDialog open={bendOpen && !!figures[activeIndex]} onOpenChange={setBendOpen} figure={figures[activeIndex] || null} onChange={(patch) => updateActiveData((prev) => ({ ...prev, ...patch }))} />
-    <RibFormDialog workPlane={workPlane} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
+    <RibFormDialog workPlane={workPlane} previousCount={previousRibCount} resume={!!ribDialog.resume} focusKey={ribDialog.focusKey || null} direct={!!ribDialog.direct} lastMeta={lastRibMeta} sheetRegions={ribSheetRegions} readOnly={drawMode} drawPending={drawMode && drawChangedSinceSync()} onApplyDrawing={applyDrawingToModel} onSaveModel={saveRibModel} onPen={() => setPenOpen((v) => !v)} penActive={penOpen} open={ribDialog.open} initial={ribDialog.initial} onOpenChange={(open) => setRibDialog((d) => ({ ...d, open }))} onCreate={addRibFigures} />
     {isMobile && <AiAssistant openRef={aiOpenRef} getContext={getAiContext} onApply={applyAiActions} onUndo={undoAiActions} />}
     </>
   );
