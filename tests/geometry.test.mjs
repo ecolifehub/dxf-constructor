@@ -2407,17 +2407,25 @@ test('«Лишние узлы»: окружность из двух неравн
   assert.ok(Math.abs(Math.hypot(out[1].x - out[0].x, out[1].y - out[0].y) - 200) < 1e-6);
 });
 
-test('smoothPoints: цепочка коротких дуг (импорт сплайна) сглаживается в несколько дуг', () => {
+test('smoothPoints: цепочка коротких дуг (импорт сплайна) сглаживается в несколько дуг без изломов', () => {
   const { smoothPoints } = g.closeSmooth;
-  // Четверть окружности R100 из 40 коротких дуг с «шумом» центров, затем прямые.
+  // Кривая Безье, разбитая на 60 коротких дуг (как сплайн из CAD), затем прямые.
+  const bz = (t) => ({ x: (1 - t) ** 3 * 0 + 3 * (1 - t) ** 2 * t * 60 + 3 * (1 - t) * t * t * 100 + t ** 3 * 100, y: 3 * (1 - t) ** 2 * t * 0 + 3 * (1 - t) * t * t * 40 + t ** 3 * 100 });
   const pts = [];
-  for (let i = 0; i < 40; i++) {
-    const t = (Math.PI / 2) * (i / 40), w = 0.02 * Math.sin(i * 1.7);
-    pts.push({ x: (100 + w) * Math.cos(t), y: (100 + w) * Math.sin(t), bulge: Math.tan(((Math.PI / 2) / 40) / 4) * (1 + 0.3 * Math.sin(i)) });
+  for (let i = 0; i < 60; i++) {
+    const a = bz(i / 60), m = bz((i + 0.5) / 60), b = bz((i + 1) / 60);
+    // bulge дуги через три точки
+    const ang = Math.atan2(b.y - a.y, b.x - a.x) - Math.atan2(m.y - a.y, m.x - a.x);
+    pts.push({ ...a, bulge: Math.tan(Math.atan2(Math.sin(ang), Math.cos(ang)) / 1) });
   }
-  pts.push({ x: 0, y: 100 }, { x: -50, y: 100 }, { x: -50, y: 0 });
+  pts.push(bz(1), { x: 0, y: 100 });
   const out = smoothPoints(pts, true, 0.05);
-  assert.ok(out.length < 12, `узлов осталось ${out.length}`);
+  assert.ok(out.length < 20, `узлов осталось ${out.length}`);
+  // На стыках дуг кривой нет изломов (G1), кроме двух углов прямоугольной части.
+  const dirIn = (i) => { const a = out[(i - 1 + out.length) % out.length], b = out[i]; return Math.atan2(b.y - a.y, b.x - a.x) + 2 * Math.atan(a.bulge || 0); };
+  const dirOut = (i) => { const a = out[i], b = out[(i + 1) % out.length]; return Math.atan2(b.y - a.y, b.x - a.x) - 2 * Math.atan(a.bulge || 0); };
+  const kinks = out.map((_, i) => { const d = dirOut(i) - dirIn(i); return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI; }).filter((d) => d > 1);
+  assert.ok(kinks.length <= 3, `изломы: ${kinks.map((k) => k.toFixed(1)).join(', ')}`);
   // Длинные дуги не трогаются.
   const big = [{ x: 0, y: 0, bulge: 0.5 }, { x: 100, y: 0 }, { x: 100, y: 100 }];
   assert.ok(smoothPoints(big, true, 0.05).some((p) => p.x === 0 && p.y === 0 && p.bulge === 0.5));

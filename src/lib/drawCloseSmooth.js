@@ -4,7 +4,7 @@
 //  - прогоны мелких отрезков, лежащих на окружности, становятся одной дугой —
 //    закругление цельное, без зазоров и множества точек.
 // Точки: { x, y, bulge? } — bulge на начальной точке отрезка, как в DXF.
-import { fitCurve } from "./fitCurve";
+import { fitBiarcs } from "./fitBiarc";
 import { arcFromBulge, circleContour } from "./contourArcs";
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -138,6 +138,14 @@ export function simplifyPoints(points, closed, tol = 0.05) {
 // Сглаживание: прямые прогоны из многих точек → несколько дуг (точность tol,
 // мм), острые углы остаются. Большие готовые дуги (bulge) не трогаются, мелкие
 // и пологие подгоняются заново вместе с соседями.
+// Плавная подгонка для «Сгладить»: биарки без изломов на стыках; после
+// подгонки лишние точки на прямых убираются.
+function smoothFit(points, { tol, closed = false }) {
+  const dense = points.map((p) => ({ x: p.x, y: p.y }));
+  // Соседние дуги почти одной окружности (так выходит биарка на дуге) — одна дуга.
+  return mergeSameArcs(cleanPoints(fitBiarcs(dense, { tol, closed }), closed), closed, Math.max(tol, 0.02));
+}
+
 // Дуги короче этого (хорда, мм) сглаживание переделывает вместе с соседями.
 const SHORT_ARC_MM = 3;
 // …и пологие дуги меньше 10° — их подгонка заново даёт ту же дугу в пределах точности.
@@ -145,7 +153,7 @@ const SHORT_ARC_RAD = (10 * Math.PI) / 180;
 
 export function smoothPoints(points, closed, tol = 0.05) {
   let pts = cleanPoints(points, closed);
-  if (!pts.some((p) => p.bulge)) return mergeSameArcs(fitCurve(pts, { tol, closed }), closed);
+  if (!pts.some((p) => p.bulge)) return mergeSameArcs(smoothFit(pts, { tol, closed }), closed);
   // Замкнутый контур начинаем сразу после дуги — прямые прогоны не рвутся на шве.
   if (closed) {
     const k = pts.findIndex((p) => p.bulge);
@@ -156,7 +164,7 @@ export function smoothPoints(points, closed, tol = 0.05) {
   const flush = (endPoint) => {
     if (run.length) {
       const seq = endPoint ? [...run, pt(endPoint)] : run;
-      const fitted = seq.length >= 3 ? fitCurve(seq, { tol }) : seq;
+      const fitted = seq.length >= 3 ? smoothFit(seq, { tol }) : seq;
       out.push(...(endPoint ? fitted.slice(0, -1) : fitted));
     }
     run = [];
@@ -180,7 +188,7 @@ export function smoothPoints(points, closed, tol = 0.05) {
     } else run.push(p);
   });
   // Все дуги оказались короткими — весь контур сглаживается заново.
-  if (!out.length) return mergeSameArcs(fitCurve(run, { tol, closed }), closed);
+  if (!out.length) return mergeSameArcs(smoothFit(run, { tol, closed }), closed);
   flush(closed ? out[0] : null);
   return mergeSameArcs(out, closed);
 }
