@@ -4,7 +4,7 @@
 //  - прогоны мелких отрезков, лежащих на окружности, становятся одной дугой —
 //    закругление цельное, без зазоров и множества точек.
 // Точки: { x, y, bulge? } — bulge на начальной точке отрезка, как в DXF.
-import { fitCurve } from "./fitCurve";
+import { fitBiarcs } from "./fitBiarc";
 import { arcFromBulge, circleContour } from "./contourArcs";
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -86,14 +86,25 @@ function cleanPoints(points, closed) {
   if (closed && pts.length > 2 && dist(pts[0], pts.at(-1)) < 0.01) pts.pop();
   const n = pts.length;
   if (n < 3) return pts;
-  const keep = pts.filter((p, i) => {
-    if (!closed && (i === 0 || i === n - 1)) return true;
-    const a = pts[(i - 1 + n) % n], c = pts[(i + 1) % n];
-    if (a.bulge || p.bulge) return true;
-    const cross = (p.x - a.x) * (c.y - a.y) - (p.y - a.y) * (c.x - a.x);
+  // Точка посреди прямой убирается, только если вся выброшенная цепочка
+  // (от последней оставленной точки) лежит на прямой — иначе плотная плавная
+  // кривая, где каждая точка почти на прямой с соседями, схлопнулась бы в отрезок.
+  const onChord = (a, c, q) => {
     const len = dist(a, c);
-    return !(len > 0 && Math.abs(cross) / len < 0.005 && (p.x - a.x) * (c.x - p.x) + (p.y - a.y) * (c.y - p.y) > 0);
-  });
+    if (!(len > 0)) return false;
+    const cross = (q.x - a.x) * (c.y - a.y) - (q.y - a.y) * (c.x - a.x);
+    return Math.abs(cross) / len < 0.005 && (q.x - a.x) * (c.x - q.x) + (q.y - a.y) * (c.y - q.y) >= 0;
+  };
+  const keep = [];
+  let skipped = [];
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    const a = keep.at(-1);
+    const c = i < n - 1 ? pts[i + 1] : closed ? (keep[0] || pts[0]) : null;
+    const removable = a && c && (closed || i < n - 1) && !a.bulge && !p.bulge && onChord(a, c, p) && skipped.every((q) => onChord(a, c, q));
+    if (removable) skipped.push(p);
+    else { keep.push(p); skipped = []; }
+  }
   return keep.length >= (closed ? 3 : 2) ? keep : pts;
 }
 
@@ -136,10 +147,24 @@ export function simplifyPoints(points, closed, tol = 0.05) {
 }
 
 // Сглаживание: прямые прогоны из многих точек → несколько дуг (точность tol,
-// мм), острые углы остаются. Готовые дуги (bulge) не трогаются.
+// мм), острые углы остаются. Большие готовые дуги (bulge) не трогаются, мелкие
+// и пологие подгоняются заново вместе с соседями.
+// Плавная подгонка для «Сгладить»: биарки без изломов на стыках; после
+// подгонки лишние точки на прямых убираются.
+function smoothFit(points, { tol, closed = false }) {
+  const dense = points.map((p) => ({ x: p.x, y: p.y }));
+  // Соседние дуги почти одной окружности (так выходит биарка на дуге) — одна дуга.
+  return mergeSameArcs(cleanPoints(fitBiarcs(dense, { tol, closed }), closed), closed, Math.max(tol, 0.02));
+}
+
+// Дуги короче этого (хорда, мм) сглаживание переделывает вместе с соседями.
+const SHORT_ARC_MM = 3;
+// …и пологие дуги меньше 10° — их подгонка заново даёт ту же дугу в пределах точности.
+const SHORT_ARC_RAD = (10 * Math.PI) / 180;
+
 export function smoothPoints(points, closed, tol = 0.05) {
   let pts = cleanPoints(points, closed);
-  if (!pts.some((p) => p.bulge)) return mergeSameArcs(fitCurve(pts, { tol, closed }), closed);
+  if (!pts.some((p) => p.bulge)) return mergeSameArcs(smoothFit(pts, { tol, closed }), closed);
   // Замкнутый контур начинаем сразу после дуги — прямые прогоны не рвутся на шве.
   if (closed) {
     const k = pts.findIndex((p) => p.bulge);
@@ -150,18 +175,32 @@ export function smoothPoints(points, closed, tol = 0.05) {
   const flush = (endPoint) => {
     if (run.length) {
       const seq = endPoint ? [...run, pt(endPoint)] : run;
-      const fitted = seq.length >= 3 ? fitCurve(seq, { tol }) : seq;
+      const fitted = seq.length >= 3 ? smoothFit(seq, { tol }) : seq;
       out.push(...(endPoint ? fitted.slice(0, -1) : fitted));
     }
     run = [];
   };
-  for (const p of pts) {
-    if (p.bulge) {
+  const n = pts.length;
+  pts.forEach((p, i) => {
+    const next = i < n - 1 ? pts[i + 1] : closed ? pts[0] : null;
+    const arc = p.bulge && next ? arcFromBulge(p, next, p.bulge) : null;
+    // Короткие дуги (цепочки из импорта, сплайны) сглаживаются вместе с
+    // соседними отрезками: дуга раскладывается в точки и идёт в общий прогон.
+    if (arc && (dist(p, next) < SHORT_ARC_MM || Math.abs(arc.sweep) < SHORT_ARC_RAD)) {
+      const k = Math.max(2, Math.ceil(Math.abs(arc.sweep) / ((5 * Math.PI) / 180)));
+      run.push(pt(p));
+      for (let j = 1; j < k; j++) {
+        const t = arc.start + (arc.sweep * j) / k;
+        run.push({ x: arc.cx + arc.r * Math.cos(t), y: arc.cy + arc.r * Math.sin(t) });
+      }
+    } else if (p.bulge) {
       flush(p);
       out.push(p);
     } else run.push(p);
-  }
-  flush(closed ? out[0] || null : null);
+  });
+  // Все дуги оказались короткими — весь контур сглаживается заново.
+  if (!out.length) return mergeSameArcs(smoothFit(run, { tol, closed }), closed);
+  flush(closed ? out[0] : null);
   return mergeSameArcs(out, closed);
 }
 

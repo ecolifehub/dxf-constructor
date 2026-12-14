@@ -459,9 +459,17 @@ export function copyObjectsWithStep(objects, ids, dx, dy, count = 1) {
   const n = Math.max(1, Math.min(500, Math.round(Number(count) || 1)));
   const out = [];
   for (let k = 1; k <= n; k++) {
+    // Копия группы — тоже группа, но своя: оригинал и копия не связаны.
+    const regroup = new Map();
+    const tag = Math.random().toString(36).slice(2, 7);
     for (const o of src) {
       seq += 1;
-      out.push({ ...o, id: `o${seq}_${Math.random().toString(36).slice(2, 7)}`, points: shiftObjectPoints(o.points, k * dx, k * dy), hidden: false });
+      const copy = { ...o, id: `o${seq}_${Math.random().toString(36).slice(2, 7)}`, points: shiftObjectPoints(o.points, k * dx, k * dy), hidden: false };
+      if (o.group) {
+        if (!regroup.has(o.group)) regroup.set(o.group, `g${seq}_${tag}`);
+        copy.group = regroup.get(o.group);
+      }
+      out.push(copy);
     }
   }
   return out;

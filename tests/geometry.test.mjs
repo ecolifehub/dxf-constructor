@@ -2384,3 +2384,62 @@ test('«Объединить» keepInner: içəridəki kontur kəsik kimi qalır
   const c2 = { id: 'c2', closed: true, points: g.circleContour(450, 0, 100) };
   assert.equal(g.unionDrawObjects([ell, c2], ['e', 'c2'], { keepInner: true }).created.length, 1);
 });
+
+test('«Рисование»: qrupun surəti öz qrupunda, orijinala bağlı deyil', () => {
+  const a = { id: 'a', closed: true, group: 'g1', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }] };
+  const b = { id: 'b', closed: true, group: 'g1', points: g.circleContour(5, 5, 2) };
+  const c = { id: 'c', closed: true, points: g.circleContour(50, 50, 2) };
+  const out = g.copyObjectsWithStep([a, b, c], ['a', 'b', 'c'], 100, 0, 2);
+  assert.equal(out.length, 6);
+  const k1 = out.slice(0, 3), k2 = out.slice(3);
+  assert.ok(k1[0].group && k1[0].group === k1[1].group && k1[0].group !== 'g1');
+  assert.ok(k2[0].group && k2[0].group !== k1[0].group);
+  assert.equal(k1[2].group, undefined);
+});
+
+test('«Лишние узлы»: окружность из двух неравных дуг (2 узла) → цельная окружность', () => {
+  const ang = (d) => (d * Math.PI) / 180;
+  const P = (d) => ({ x: 100 * Math.cos(ang(d)), y: 100 * Math.sin(ang(d)) });
+  const pts = [{ ...P(-60), bulge: Math.tan(ang(220) / 4) }, { ...P(160), bulge: Math.tan(ang(140) / 4) }];
+  const out = g.closeSmooth.simplifyPoints(pts, true);
+  assert.equal(out.length, 2);
+  assert.ok(out.every((p) => Math.abs(Math.abs(p.bulge) - 1) < 1e-6));
+  assert.ok(Math.abs(Math.hypot(out[1].x - out[0].x, out[1].y - out[0].y) - 200) < 1e-6);
+});
+
+test('smoothPoints: цепочка коротких дуг (импорт сплайна) сглаживается в несколько дуг без изломов', () => {
+  const { smoothPoints } = g.closeSmooth;
+  // Кривая Безье, разбитая на 60 коротких дуг (как сплайн из CAD), затем прямые.
+  const bz = (t) => ({ x: (1 - t) ** 3 * 0 + 3 * (1 - t) ** 2 * t * 60 + 3 * (1 - t) * t * t * 100 + t ** 3 * 100, y: 3 * (1 - t) ** 2 * t * 0 + 3 * (1 - t) * t * t * 40 + t ** 3 * 100 });
+  const pts = [];
+  for (let i = 0; i < 60; i++) {
+    const a = bz(i / 60), m = bz((i + 0.5) / 60), b = bz((i + 1) / 60);
+    // bulge дуги через три точки
+    const ang = Math.atan2(b.y - a.y, b.x - a.x) - Math.atan2(m.y - a.y, m.x - a.x);
+    pts.push({ ...a, bulge: Math.tan(Math.atan2(Math.sin(ang), Math.cos(ang)) / 1) });
+  }
+  pts.push(bz(1), { x: 0, y: 100 });
+  const out = smoothPoints(pts, true, 0.05);
+  assert.ok(out.length < 20, `узлов осталось ${out.length}`);
+  // На стыках дуг кривой нет изломов (G1), кроме двух углов прямоугольной части.
+  const dirIn = (i) => { const a = out[(i - 1 + out.length) % out.length], b = out[i]; return Math.atan2(b.y - a.y, b.x - a.x) + 2 * Math.atan(a.bulge || 0); };
+  const dirOut = (i) => { const a = out[i], b = out[(i + 1) % out.length]; return Math.atan2(b.y - a.y, b.x - a.x) - 2 * Math.atan(a.bulge || 0); };
+  const kinks = out.map((_, i) => { const d = dirOut(i) - dirIn(i); return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI; }).filter((d) => d > 1);
+  assert.ok(kinks.length <= 3, `изломы: ${kinks.map((k) => k.toFixed(1)).join(', ')}`);
+  // Длинные дуги не трогаются.
+  const big = [{ x: 0, y: 0, bulge: 0.5 }, { x: 100, y: 0 }, { x: 100, y: 100 }];
+  assert.ok(smoothPoints(big, true, 0.05).some((p) => p.x === 0 && p.y === 0 && p.bulge === 0.5));
+});
+
+test('Сгладить / Лишние узлы: плотная плавная кривая не схлопывается в отрезок', () => {
+  const { smoothPoints, simplifyPoints } = g.closeSmooth;
+  const pts = Array.from({ length: 301 }, (_, i) => ({ x: i / 300 * 30, y: 6 * Math.sin(i / 300 * Math.PI * 1.5) }));
+  const sm = smoothPoints(pts, false, 0.05);
+  assert.ok(sm.length > 4 && sm.length < 30, `узлов ${sm.length}`);
+  assert.ok(sm.some((p) => Math.abs(p.bulge || 0) > 0.01), 'есть дуги');
+  // «Лишние узлы» не меняют форму: середина кривой на месте.
+  const si = simplifyPoints(pts, false);
+  assert.ok(si.length > 20, `точек ${si.length}`);
+  // Прямая с лишними точками — по-прежнему две точки.
+  assert.equal(simplifyPoints([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }], false).length, 2);
+});

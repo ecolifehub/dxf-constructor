@@ -719,9 +719,9 @@ export default function DatasheetConstructor() {
     const pg = f.data.custom_contour?.polygons || [];
     return pg.length > 1 || (!!f.data.combined && pg.some((p) => (p.holes || []).length));
   };
-  const canUngroup = splitUngroup || selectedFigureIndices.some((i) => figures[i]?.group || multiPart(figures[i])) || holesUngroup;
-  const canGroupAny = canGroup || holesGroup;
-  const groupSelected = () => {
+  const figCanUngroup = splitUngroup || selectedFigureIndices.some((i) => figures[i]?.group || multiPart(figures[i])) || holesUngroup;
+  const figCanGroupAny = canGroup || holesGroup;
+  const figGroupSelected = () => {
     if (selectedFigureIndices.length < 2) { if (holesGroup) setHolesFree(false); return; }
     const g = `g${Date.now().toString(36)}`;
     const ids = new Set(selectedFigureIdList);
@@ -750,7 +750,7 @@ export default function DatasheetConstructor() {
     if (ai >= 0) setActiveIndex(ai);
     notify(toBack ? tr("На задний план: {0}", ids.size) : tr("На передний план: {0}", ids.size), "success");
   };
-  const ungroupSelected = () => {
+  const figUngroupSelected = () => {
     const multi = selectedFigureIndices.map((i) => figures[i]).filter(multiPart);
     if (multi.length && !selectedFigureIndices.some((i) => figures[i]?.group)) {
       const ids = new Set(multi.map((f) => f.id));
@@ -789,7 +789,33 @@ export default function DatasheetConstructor() {
     notify(tr("Группа разгруппирована"), "success");
   };
   const groupKeyRef = useRef(null);
-  groupKeyRef.current = (shift) => { if (drawMode) return; if (shift) { if (canUngroup) ungroupSelected(); } else if (canGroupAny) groupSelected(); };
+  // «Рисование»: группы контуров (o.group). Группировать — вместе выделяются,
+  // двигаются и копируются; Разгруппировать — каждый контур свободен.
+  const drawSelObjs = drawMode ? drawObjects.filter((o) => drawSelectedIds.includes(o.id)) : [];
+  const drawCanGroup = drawSelObjs.length > 1 && !(drawSelObjs[0].group && drawSelObjs.every((o) => o.group === drawSelObjs[0].group));
+  const drawCanUngroup = drawSelObjs.some((o) => o.group);
+  const drawGroupSelected = () => {
+    if (!drawCanGroup) return;
+    const g = `d${Date.now().toString(36)}`;
+    const ids = new Set(drawSelectedIds);
+    setDrawObjects((prev) => prev.map((o) => (ids.has(o.id) ? { ...o, group: g } : o)));
+    notify(tr("Сгруппировано контуров: {0}", ids.size), "success");
+  };
+  const drawUngroupSelected = () => {
+    const groups = new Set(drawSelObjs.map((o) => o.group).filter(Boolean));
+    if (!groups.size) return;
+    setDrawObjects((prev) => prev.map((o) => {
+      if (!o.group || !groups.has(o.group)) return o;
+      const { group: _g, ...rest } = o;
+      return rest;
+    }));
+    notify(tr("Группа разгруппирована"), "success");
+  };
+  const canGroupAny = drawMode ? drawCanGroup : figCanGroupAny;
+  const canUngroup = drawMode ? drawCanUngroup : figCanUngroup;
+  const groupSelected = drawMode ? drawGroupSelected : figGroupSelected;
+  const ungroupSelected = drawMode ? drawUngroupSelected : figUngroupSelected;
+  groupKeyRef.current = (shift) => { if (shift) { if (canUngroup) ungroupSelected(); } else if (canGroupAny) groupSelected(); };
   // Детали деления → отдельные фигуры (на месте фигуры, все выделены).
   const detachPieces = (pieces) => {
     const src = figures[activeIndex];
@@ -1446,7 +1472,9 @@ export default function DatasheetConstructor() {
       // В шаблон идёт всё выделенное, и незамкнутые линии тоже.
       const closed = pool.filter((o) => !o.hidden && (o.points || []).length >= 2);
       if (!closed.length) throw new Error(tr("Нет объектов для шаблона."));
-      return { dxf: buildDrawDxf(closed), name: closed.length === 1 && closed[0].name ? closed[0].name : sheets.find((x) => x.id === currentSheetId)?.name };
+      // Закреплённые надписи в габарите выделенных контуров идут в шаблон и в «Рисовании».
+      const tTexts = templateTexts(closed, (t, p, inBox) => t.figId != null && inBox(p));
+      return { dxf: buildDrawDxf(closed), texts: tTexts, name: closed.length === 1 && closed[0].name ? closed[0].name : sheets.find((x) => x.id === currentSheetId)?.name };
     }
     const figs = isEmptyProject ? [] : selectedFigureIndices.map((i) => figures[i]).filter(Boolean);
     if (!figs.length) throw new Error(tr("Выделите фигуры, которые нужно сохранить в шаблон."));
@@ -2227,7 +2255,11 @@ export default function DatasheetConstructor() {
     if (hit?.kind === "hole") { setCtxMenu({ x, y, mm, hole: hit }); return; }
     let hasSel;
     if (drawMode) {
-      if (hit?.kind === "object" && !drawSelectedIds.includes(hit.id)) setDrawSelectedIds([hit.id]);
+      if (hit?.kind === "object" && !drawSelectedIds.includes(hit.id)) {
+        // Правый щелчок по контуру группы выделяет всю группу.
+        const g = drawObjects.find((o) => o.id === hit.id)?.group;
+        setDrawSelectedIds(g ? drawObjects.filter((o) => o.group === g).map((o) => o.id) : [hit.id]);
+      }
       hasSel = !!hit || drawSelectedIds.length > 0;
     } else {
       if (hit?.kind === "figure") pickFigure(hit.index, selectedFigureIdList.includes(figures[hit.index]?.id) ? "keep" : "single");
@@ -3121,7 +3153,7 @@ export default function DatasheetConstructor() {
         // Отверстия фигур переходят в рисунок отдельными объектами (круг —
         // окружностью, квадрат/шестигранник — контуром): их можно выделять,
         // двигать и поворачивать, как любой объект.
-        const holeObjs = figures.flatMap((f) => {
+        const holesOf = (f) => {
           const es = f.exportState || {};
           if (es.split && (es.cutLines || []).length) return [];
           let hs = [];
@@ -3132,9 +3164,17 @@ export default function DatasheetConstructor() {
           return hs.filter((h) => h.r > 0).map((h) => makeDrawObject(
             (holeShapeOf(h.shape) === "circle" ? holeCircleContour(h.cx, h.cy, h.r) : holeOutline(h)).map(tp),
             { closed: true, color: f.color || null }));
-        });
+        };
+        // «Рисование» — только контуры, без тел. Контуры каждой фигуры (с её
+        // отверстиями) приходят сгруппированными, сгруппированные фигуры — одной
+        // группой; «Разгруппировать» освобождает каждый контур.
+        const perFig = figures.map((f) => ({ key: f.group ? `fg_${f.group}` : `f_${f.id}`, objs: [...figuresToObjects([f]), ...holesOf(f)] }));
+        const counts = new Map();
+        for (const p of perFig) counts.set(p.key, (counts.get(p.key) || 0) + p.objs.length);
+        const stamp = Date.now().toString(36);
+        const figObjs = perFig.flatMap((p) => (counts.get(p.key) > 1 ? p.objs.map((o) => ({ ...o, group: `${p.key}_${stamp}` })) : p.objs));
         // Незамкнутые линии листа (импорт, шаблоны) не теряются при перестройке.
-        const objects = [...figuresToObjects(figures), ...holeObjs, ...gapObjects(rawDrawObjects.filter((o) => !o.closed && !o.ellipse))];
+        const objects = [...figObjs, ...gapObjects(rawDrawObjects.filter((o) => !o.closed && !o.ellipse))];
         drawSourceRef.current = { figures, objects };
         setDrawObjects(objects);
         setMeasurements([]);
@@ -4236,21 +4276,71 @@ export default function DatasheetConstructor() {
   }, [drawObjects, drawSelectedIds]);
 
   // «Убрать лишние узлы»: выделенные объекты (без выделения — все), форма та же.
-  const handleSimplify = useCallback(() => {
-    const ids = drawSelectedIds.length ? new Set(drawSelectedIds) : null;
+  // Объекты для «Лишних узлов»: выделенные контуры, в «2D модель» — контуры
+  // выделенных фигур.
+  const simplifyTargets = useCallback(() => {
+    if (drawSelectedIds.length) return drawSelectedIds;
+    if (linked && selectedFigureIdList.length) {
+      const set = new Set(selectedFigureIdList);
+      return drawObjects.filter((o) => set.has(o.figId)).map((o) => o.id);
+    }
+    return [];
+  }, [drawSelectedIds, linked, selectedFigureIdList, drawObjects]);
+
+  const handleSimplify = useCallback((targetIds) => {
+    const ids = new Set(targetIds || []);
+    if (!ids.size) { notify(tr("Сначала выберите объект."), "info"); return; }
+    // Узлы для счёта: у цельной окружности их нет.
+    const nodes = (pts) => (getFullCircle(pts) ? 0 : pts.length);
     let before = 0, after = 0;
     const next = drawObjects.map((o) => {
-      if ((ids && !ids.has(o.id)) || o.ellipse || o.hidden || (o.points || []).length < 3) return o;
-      const pts = simplifyPoints(o.points, o.closed);
-      if (!pts || pts.length >= o.points.length) return o;
-      before += o.points.length; after += pts.length;
-      return { ...o, points: pts };
+      if (!ids.has(o.id) || o.ellipse || o.hidden || (o.points || []).length < 2) return o;
+      if (getFullCircle(o.points)) return o;
+      let src = o.points, closed = !!o.closed;
+      // Незамкнутый контур, концы которого совпадают, — на деле замкнутый.
+      if (!closed && src.length > 2) {
+        const f = src[0], l = src[src.length - 1];
+        if (Math.hypot(f.x - l.x, f.y - l.y) < 0.05) { src = src.slice(0, -1); closed = true; }
+      }
+      const pts = simplifyPoints(src, closed);
+      if (!pts || nodes(pts) >= nodes(o.points)) return o;
+      before += nodes(o.points); after += nodes(pts);
+      return { ...o, points: pts, closed };
     });
     if (!before) { notify(tr("Лишних узлов нет."), "info"); return; }
     setDrawObjects(next);
     setDrawSelectedVertex(null);
     notify(tr("Убрано узлов: {0} (было {1}, стало {2}).", before - after, before, after), "success");
-  }, [drawObjects, drawSelectedIds]);
+  }, [drawObjects]);
+
+  // «Лишние узлы» — как команда CAD: кнопка включает команду, объекты
+  // выбираются (или уже выбраны), Enter — выполнить, Esc — отмена.
+  const [simplifyArmed, setSimplifyArmed] = useState(false);
+  const simplifyCount = simplifyArmed ? simplifyTargets().length : 0;
+  const armSimplify = useCallback(() => {
+    // Фокус с кнопки снимаем — иначе Enter снова нажал бы её.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setSimplifyArmed((v) => !v);
+    if (drawMode || linked) { setDrawTool("select"); setDrawSelectedVertex(null); }
+  }, [drawMode, linked]);
+  const runSimplify = useCallback(() => {
+    const ids = simplifyTargets();
+    if (!ids.length) { notify(tr("Сначала выберите объект."), "info"); return; }
+    handleSimplify(ids);
+    setSimplifyArmed(false);
+  }, [simplifyTargets, handleSimplify]);
+  useEffect(() => { if (!drawMode && !linked) setSimplifyArmed(false); }, [drawMode, linked]);
+  useEffect(() => {
+    if (!simplifyArmed) return undefined;
+    const onKey = (e) => {
+      const t = e.target;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); runSimplify(); }
+      else if (e.key === "Escape") setSimplifyArmed(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [simplifyArmed, runSimplify]);
 
   const handleDeleteVertex = () => {
     if (drawSelectedVertex == null || !drawSelectedId) return;
@@ -4549,6 +4639,18 @@ export default function DatasheetConstructor() {
   const drawToolsBlock = (mobile) => (
             <>
               {!mobile && (drawMode || linked) && <ToolHint tool={drawTool} />}
+              {simplifyArmed && (drawMode || linked) && (
+                <div className="fixed left-1/2 top-24 z-40 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-orange-300 bg-white/95 px-3 py-2 text-sm shadow-lg" data-simplify-bar>
+                  <span>
+                    <b>{tr("Лишние узлы")}:</b>{" "}
+                    {simplifyCount
+                      ? tr("выбрано объектов: {0} — нажмите Enter", simplifyCount)
+                      : tr("выберите объекты и нажмите Enter")}
+                  </span>
+                  <Button size="sm" className="h-7" disabled={!simplifyCount} onClick={runSimplify}>{tr("Применить (Enter)")}</Button>
+                  <Button size="sm" variant="ghost" className="h-7" onClick={() => setSimplifyArmed(false)}>{tr("Отмена (Esc)")}</Button>
+                </div>
+              )}
               <ContourDrawToolbar
                 drawTool={drawMode ? drawTool : linked ? (drawTool || "select") : (dxfDrawTool || "select")}
                 onToolChange={drawMode ? handleSelectTool : dxfToolChange}
@@ -4562,7 +4664,7 @@ export default function DatasheetConstructor() {
                 onReverse={drawMode ? undefined : handleReverseAction}
                 figColor={activeFigure?.color ?? null}
                 onFigColor={drawMode ? undefined : colorSelectedFigures}
-                onGroupToggle={drawMode ? undefined : () => (canGroupAny ? groupSelected() : canUngroup ? ungroupSelected() : null)}
+                onGroupToggle={() => (canGroupAny ? groupSelected() : canUngroup ? ungroupSelected() : null)}
                 onCopyPanel={isMobile ? undefined : () => toggleFigPanel("copy")}
                 onFigurePanel={drawMode ? undefined : (k) => (isMobile ? (setNestOpen(false), setPropsOpen(false), setCutPanelOpen(true)) : toggleFigPanel(k))}
                 onClear={clearDrawObjects}
@@ -4591,7 +4693,8 @@ export default function DatasheetConstructor() {
                 onToolLayers={setToolLayers}
                 onPaintSelected={handlePaintSelected}
                 onCloseSmooth={handleCloseSmooth}
-                onSimplify={handleSimplify}
+                onSimplify={armSimplify}
+                simplifyActive={simplifyArmed}
                 closeCount={drawSelectedIds.length}
                 openCount={drawObjects.filter((o) => !o.closed).length}
                 onUndo={undoDraw}
@@ -4752,6 +4855,7 @@ export default function DatasheetConstructor() {
               underlayObjects={underlayObjects}
               drawSelectedId={drawSelectedId}
               drawSelectedIds={drawSelectedIds}
+              edgePickOnly={drawMode}
               onSelectObject={selectDrawObject}
               onEditObject={updateDrawObject}
               onMoveObjects={moveDrawObjects}
@@ -5221,6 +5325,7 @@ export default function DatasheetConstructor() {
               underlayObjects={underlayObjects}
               drawSelectedId={drawSelectedId}
               drawSelectedIds={drawSelectedIds}
+              edgePickOnly={drawMode}
               onSelectObject={selectDrawObject}
               onEditObject={updateDrawObject}
               onMoveObjects={moveDrawObjects}
@@ -5278,10 +5383,8 @@ export default function DatasheetConstructor() {
               },
               { label: tr("На задний план"), icon: SendToBack, disabled: !ctxMenu?.hasSel, onClick: () => orderSelected(true) },
               { label: tr("На передний план"), icon: BringToFront, disabled: !ctxMenu?.hasSel, onClick: () => orderSelected(false) },
-              ...(!drawMode ? [
-                { label: tr("Группировать"), icon: Group, hint: "Ctrl+G", disabled: !canGroupAny, onClick: groupSelected },
-                { label: tr("Разгруппировать"), icon: Ungroup, hint: "Ctrl+Shift+G", disabled: !canUngroup, onClick: ungroupSelected },
-              ] : []),
+              { label: tr("Группировать"), icon: Group, hint: "Ctrl+G", disabled: !canGroupAny, onClick: groupSelected },
+              { label: tr("Разгруппировать"), icon: Ungroup, hint: "Ctrl+Shift+G", disabled: !canUngroup, onClick: ungroupSelected },
             ]}
           />
           <BackgroundImagePanel

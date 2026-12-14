@@ -50,6 +50,9 @@ function rotateFigureSet(figs, cx, cy, a, update) {
   }
 }
 
+// Наибольшая высота подписи размера на экране, px.
+const LABEL_MAX_PX = 26;
+
 const screenSized = (mesh, px, r0) => {
   mesh.userData.px = px;
   mesh.userData.r0 = r0;
@@ -156,7 +159,9 @@ function distToEdge(p, a, b) {
   return best;
 }
 
+// Ортогональный вид (2D, рисунок) можно увеличивать сильнее — до долей миллиметра.
 const MAX_ZOOM_IN = 200;
+const MAX_ZOOM_IN_2D = 5000;
 const MAX_ZOOM_OUT = 8;
 
 const VIEW_ANGLES = {
@@ -414,6 +419,7 @@ export default function ModelViewer3D({
   underlayObjects = null,
   drawSelectedId = null,
   drawSelectedIds = [],
+  edgePickOnly = false,
   onSelectObject = () => {},
   onEditObject = () => {},
   onMoveObjects = null,
@@ -641,6 +647,7 @@ export default function ModelViewer3D({
   stateRef.current.drawObjects = drawObjects;
   stateRef.current.drawSelectedId = drawSelectedId;
   stateRef.current.drawSelectedIds = drawSelectedIds;
+  stateRef.current.edgePickOnly = edgePickOnly;
   stateRef.current.drawSelected = (drawObjects || []).find((o) => o.id === drawSelectedId) || null;
   stateRef.current.onSelectObject = onSelectObject;
   stateRef.current.onCreateObject = onCreateObject;
@@ -1077,6 +1084,14 @@ export default function ModelViewer3D({
           if (ng) {
             const k = stateRef.current.commonScale || 1, yy = (stateRef.current.topY || 0) + 2;
             for (const m of ng.children) if (m.userData.mm) m.position.set(m.userData.mm.x * k, yy, m.userData.mm.y * k);
+          }
+          // Подписи размеров (дуга, прямоугольник, измерения): не крупнее
+          // LABEL_MAX_PX на экране — при сильном увеличении не закрывают чертёж.
+          if (og) for (const m of og.children) {
+            const cfg = m.isSprite && m.userData && m.userData.label;
+            if (!cfg || !(m.scale.y > 0)) continue;
+            const hh = Math.min(cfg.height, LABEL_MAX_PX / pxPerUnit);
+            if (Math.abs(m.scale.y - hh) > hh * 1e-3) m.scale.set((m.scale.x / m.scale.y) * hh, hh, 1);
           }
           for (const m of [...(og ? og.children : []), ...(ng ? ng.children : [])]) {
             if (!m.userData || !m.userData.px) continue;
@@ -1548,6 +1563,8 @@ export default function ModelViewer3D({
         }
       }
       if (best && bestD <= tol) return best;
+      // «Рисование»: тел нет, только контуры — объект берётся только за линию.
+      if (stateRef.current.edgePickOnly) return null;
       // Клик внутри замкнутого контура: из содержащих берём самый маленький.
       let inside = null, insideLen = Infinity;
       for (const o of objs) {
@@ -1893,21 +1910,25 @@ export default function ModelViewer3D({
             return;
           }
           deselectBg();
+          // Группа (контуры одной фигуры и т.п.) выделяется и тянется целиком.
+          const allObjs = stateRef.current.drawObjects || [];
+          const hitObj = allObjs.find((o) => o.id === hit.id);
+          const gids = hitObj?.group ? allObjs.filter((o) => o.group === hitObj.group).map((o) => o.id) : [hit.id];
           // Несколько выделенных объектов тянутся вместе; с Alt — копия на новом
           // месте (оригиналы остаются). Клик без протяжки выделяет один объект.
           const sel = stateRef.current.drawSelectedIds || [];
           const inSel = sel.includes(hit.id);
-          if (!additive && (e.altKey || (inSel && sel.length > 1))) {
-            const ids = inSel ? sel : [hit.id];
+          if (!additive && (e.altKey || (inSel && sel.length > 1) || gids.length > 1)) {
+            const ids = inSel ? [...new Set([...sel, ...gids])] : gids;
             if (!inSel) {
               clearDrawOffset();
-              stateRef.current.onSelectObject?.(hit.id, false);
+              stateRef.current.onSelectObject?.(gids.length > 1 ? gids : hit.id, false);
               stateRef.current.onSelectVertex?.(null);
             }
             const objs = (stateRef.current.drawObjects || []).filter((o) => ids.includes(o.id) && (o.points || []).length >= 2);
             if (objs.length && stateRef.current.onMoveObjects) {
               stateRef.current.groupDrag = {
-                ids: objs.map((o) => o.id), objs, hitId: hit.id, copy: !!e.altKey,
+                ids: objs.map((o) => o.id), objs, hitId: hit.id, clickIds: gids.length > 1 ? gids : null, copy: !!e.altKey,
                 startMm: { x: mm.x, y: mm.y }, startClient: { x: e.clientX, y: e.clientY }, active: false, dx: 0, dy: 0,
               };
               return;
@@ -1918,7 +1939,11 @@ export default function ModelViewer3D({
           const wasSelected = !additive && hit.id === stateRef.current.drawSelectedId;
           if (!wasSelected) {
             clearDrawOffset();
-            stateRef.current.onSelectObject?.(hit.id, additive);
+            if (additive && gids.length > 1) {
+              // Ctrl+клик по группе: добавить её целиком или целиком убрать.
+              if (gids.every((x) => sel.includes(x))) gids.forEach((x) => stateRef.current.onSelectObject?.(x, true));
+              else stateRef.current.onSelectObject?.(gids, true);
+            } else stateRef.current.onSelectObject?.(hit.id, additive);
             stateRef.current.onSelectVertex?.(null);
           }
           const grabbed = !additive ? (stateRef.current.drawObjects || []).find((o) => o.id === hit.id) : null;
@@ -2623,9 +2648,11 @@ export default function ModelViewer3D({
             y0: Math.min(bs.startMm.y, end.y), y1: Math.max(bs.startMm.y, end.y),
           };
           const crossing = e.clientX < bs.startClient.x;
-          const ids = (stateRef.current.drawObjects || [])
-            .filter((o) => !o.hidden && objectInBox(objectPolyline(o), rect, crossing, !!o.closed))
-            .map((o) => o.id);
+          const all = stateRef.current.drawObjects || [];
+          const boxed = all.filter((o) => !o.hidden && objectInBox(objectPolyline(o), rect, crossing, !!o.closed));
+          // Задетый объект группы приводит с собой всю группу.
+          const grp = new Set(boxed.map((o) => o.group).filter(Boolean));
+          const ids = [...new Set([...boxed.map((o) => o.id), ...all.filter((o) => o.group && grp.has(o.group)).map((o) => o.id)])];
           if (ids.length) {
             stateRef.current.onSelectObject?.(ids, bs.additive);
             stateRef.current.onSelectVertex?.(null);
@@ -2690,8 +2717,8 @@ export default function ModelViewer3D({
           if (g.copy || e.altKey) stateRef.current.onCopyObjects?.(g.ids, g.dx, g.dy, 1);
           else stateRef.current.onMoveObjects?.(g.ids, g.dx, g.dy);
         } else if (!g.active) {
-          // Простой клик по одному из выделенных — выделить только его.
-          stateRef.current.onSelectObject?.(g.hitId, false);
+          // Простой клик по одному из выделенных — выделить только его (или его группу).
+          stateRef.current.onSelectObject?.(g.clickIds || g.hitId, false);
         }
         return;
       }
@@ -2800,7 +2827,7 @@ export default function ModelViewer3D({
       const zoomKey = camera.isOrthographicCamera ? "orthoHalfH" : "orbitRadius";
       const current = stateRef.current[zoomKey] || (camera.isOrthographicCamera ? 200 : 600);
       const fit = stateRef.current.fitZoom || current;
-      stateRef.current[zoomKey] = Math.max(fit / MAX_ZOOM_IN, Math.min(fit * MAX_ZOOM_OUT, current * factor));
+      stateRef.current[zoomKey] = Math.max(fit / (camera.isOrthographicCamera ? MAX_ZOOM_IN_2D : MAX_ZOOM_IN), Math.min(fit * MAX_ZOOM_OUT, current * factor));
       stateRef.current.userView = true;
       applyCamera();
       // Keep the point under the cursor fixed: after zoom the same screen point
@@ -2860,7 +2887,7 @@ export default function ModelViewer3D({
       const zoomKey = camera.isOrthographicCamera ? "orthoHalfH" : "orbitRadius";
       const current = stateRef.current[zoomKey] || (camera.isOrthographicCamera ? 200 : 600);
       const fit = stateRef.current.fitZoom || current;
-      stateRef.current[zoomKey] = Math.max(fit / MAX_ZOOM_IN, Math.min(fit * MAX_ZOOM_OUT, current * (pinch.d / now.d)));
+      stateRef.current[zoomKey] = Math.max(fit / (camera.isOrthographicCamera ? MAX_ZOOM_IN_2D : MAX_ZOOM_IN), Math.min(fit * MAX_ZOOM_OUT, current * (pinch.d / now.d)));
       stateRef.current.userView = true;
       applyCamera();
       // Точка листа под серединой пальцев остаётся под ней (и при сдвиге двумя пальцами).
@@ -4070,7 +4097,7 @@ export default function ModelViewer3D({
         line.computeLineDistances();
         overlayGroup.add(line);
         for (const v of [a, b]) {
-          const dot = new THREE.Mesh(dotGeom, sel ? selDotMat : dotMat);
+          const dot = screenSized(new THREE.Mesh(dotGeom, sel ? selDotMat : dotMat), 4, Math.max(h * 0.16, 1));
           dot.position.copy(v);
           overlayGroup.add(dot);
         }
