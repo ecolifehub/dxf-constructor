@@ -4165,13 +4165,22 @@ export default function DatasheetConstructor() {
   // «Убрать лишние узлы»: выделенные объекты (без выделения — все), форма та же.
   const handleSimplify = useCallback(() => {
     const ids = drawSelectedIds.length ? new Set(drawSelectedIds) : null;
+    // Узлы для счёта: у цельной окружности их нет.
+    const nodes = (pts) => (getFullCircle(pts) ? 0 : pts.length);
     let before = 0, after = 0;
     const next = drawObjects.map((o) => {
-      if ((ids && !ids.has(o.id)) || o.ellipse || o.hidden || (o.points || []).length < 3) return o;
-      const pts = simplifyPoints(o.points, o.closed);
-      if (!pts || pts.length >= o.points.length) return o;
-      before += o.points.length; after += pts.length;
-      return { ...o, points: pts };
+      if ((ids && !ids.has(o.id)) || o.ellipse || o.hidden || (o.points || []).length < 2) return o;
+      if (getFullCircle(o.points)) return o;
+      let src = o.points, closed = !!o.closed;
+      // Незамкнутый контур, концы которого совпадают, — на деле замкнутый.
+      if (!closed && src.length > 2) {
+        const f = src[0], l = src[src.length - 1];
+        if (Math.hypot(f.x - l.x, f.y - l.y) < 0.05) { src = src.slice(0, -1); closed = true; }
+      }
+      const pts = simplifyPoints(src, closed);
+      if (!pts || nodes(pts) >= nodes(o.points)) return o;
+      before += nodes(o.points); after += nodes(pts);
+      return { ...o, points: pts, closed };
     });
     if (!before) { notify(tr("Лишних узлов нет."), "info"); return; }
     setDrawObjects(next);

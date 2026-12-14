@@ -2396,3 +2396,13 @@ test('«Рисование»: qrupun surəti öz qrupunda, orijinala bağlı dey
   assert.ok(k2[0].group && k2[0].group !== k1[0].group);
   assert.equal(k1[2].group, undefined);
 });
+
+test('«Лишние узлы»: окружность из двух неравных дуг (2 узла) → цельная окружность', () => {
+  const ang = (d) => (d * Math.PI) / 180;
+  const P = (d) => ({ x: 100 * Math.cos(ang(d)), y: 100 * Math.sin(ang(d)) });
+  const pts = [{ ...P(-60), bulge: Math.tan(ang(220) / 4) }, { ...P(160), bulge: Math.tan(ang(140) / 4) }];
+  const out = g.closeSmooth.simplifyPoints(pts, true);
+  assert.equal(out.length, 2);
+  assert.ok(out.every((p) => Math.abs(Math.abs(p.bulge) - 1) < 1e-6));
+  assert.ok(Math.abs(Math.hypot(out[1].x - out[0].x, out[1].y - out[0].y) - 200) < 1e-6);
+});
