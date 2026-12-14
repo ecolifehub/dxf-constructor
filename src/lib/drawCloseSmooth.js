@@ -86,14 +86,25 @@ function cleanPoints(points, closed) {
   if (closed && pts.length > 2 && dist(pts[0], pts.at(-1)) < 0.01) pts.pop();
   const n = pts.length;
   if (n < 3) return pts;
-  const keep = pts.filter((p, i) => {
-    if (!closed && (i === 0 || i === n - 1)) return true;
-    const a = pts[(i - 1 + n) % n], c = pts[(i + 1) % n];
-    if (a.bulge || p.bulge) return true;
-    const cross = (p.x - a.x) * (c.y - a.y) - (p.y - a.y) * (c.x - a.x);
+  // Точка посреди прямой убирается, только если вся выброшенная цепочка
+  // (от последней оставленной точки) лежит на прямой — иначе плотная плавная
+  // кривая, где каждая точка почти на прямой с соседями, схлопнулась бы в отрезок.
+  const onChord = (a, c, q) => {
     const len = dist(a, c);
-    return !(len > 0 && Math.abs(cross) / len < 0.005 && (p.x - a.x) * (c.x - p.x) + (p.y - a.y) * (c.y - p.y) > 0);
-  });
+    if (!(len > 0)) return false;
+    const cross = (q.x - a.x) * (c.y - a.y) - (q.y - a.y) * (c.x - a.x);
+    return Math.abs(cross) / len < 0.005 && (q.x - a.x) * (c.x - q.x) + (q.y - a.y) * (c.y - q.y) >= 0;
+  };
+  const keep = [];
+  let skipped = [];
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    const a = keep.at(-1);
+    const c = i < n - 1 ? pts[i + 1] : closed ? (keep[0] || pts[0]) : null;
+    const removable = a && c && (closed || i < n - 1) && !a.bulge && !p.bulge && onChord(a, c, p) && skipped.every((q) => onChord(a, c, q));
+    if (removable) skipped.push(p);
+    else { keep.push(p); skipped = []; }
+  }
   return keep.length >= (closed ? 3 : 2) ? keep : pts;
 }
 

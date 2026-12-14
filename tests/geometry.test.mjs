@@ -2430,3 +2430,16 @@ test('smoothPoints: цепочка коротких дуг (импорт спл�
   const big = [{ x: 0, y: 0, bulge: 0.5 }, { x: 100, y: 0 }, { x: 100, y: 100 }];
   assert.ok(smoothPoints(big, true, 0.05).some((p) => p.x === 0 && p.y === 0 && p.bulge === 0.5));
 });
+
+test('Сгладить / Лишние узлы: плотная плавная кривая не схлопывается в отрезок', () => {
+  const { smoothPoints, simplifyPoints } = g.closeSmooth;
+  const pts = Array.from({ length: 301 }, (_, i) => ({ x: i / 300 * 30, y: 6 * Math.sin(i / 300 * Math.PI * 1.5) }));
+  const sm = smoothPoints(pts, false, 0.05);
+  assert.ok(sm.length > 4 && sm.length < 30, `узлов ${sm.length}`);
+  assert.ok(sm.some((p) => Math.abs(p.bulge || 0) > 0.01), 'есть дуги');
+  // «Лишние узлы» не меняют форму: середина кривой на месте.
+  const si = simplifyPoints(pts, false);
+  assert.ok(si.length > 100, `точек ${si.length}`);
+  // Прямая с лишними точками — по-прежнему две точки.
+  assert.equal(simplifyPoints([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }], false).length, 2);
+});
