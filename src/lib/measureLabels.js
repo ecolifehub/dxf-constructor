@@ -97,7 +97,8 @@ function midpointOf(path) {
 }
 
 // Надписи размеров видимых объектов. offsetMm отводит надпись от линии, чтобы
-// она не закрывала саму геометрию.
+// она не закрывала саму геометрию. ax/ay — точка привязки на контуре (середина
+// ребра, вершина угла, точка окружности): отодвинутая надпись соединяется с ней выноской.
 export function dimensionLabels(objects = [], offsetMm = 3, minLen = 0.5) {
   const out = [];
   for (const o of objects) {
@@ -106,14 +107,14 @@ export function dimensionLabels(objects = [], offsetMm = 3, minLen = 0.5) {
     if (o.ellipse) {
       const a = ellipseAxes(pts);
       if (!a) continue;
-      out.push({ key: `${o.id}:rx`, text: `Rx ${fmtMm(a.rx)}`, x: a.cx + a.U.x / 2, y: a.cy + a.U.y / 2 });
-      out.push({ key: `${o.id}:ry`, text: `Ry ${fmtMm(a.ry)}`, x: a.cx + a.V.x / 2, y: a.cy + a.V.y / 2 });
+      out.push({ key: `${o.id}:rx`, text: `Rx ${fmtMm(a.rx)}`, x: a.cx + a.U.x / 2, y: a.cy + a.U.y / 2, ax: a.cx + a.U.x, ay: a.cy + a.U.y });
+      out.push({ key: `${o.id}:ry`, text: `Ry ${fmtMm(a.ry)}`, x: a.cx + a.V.x / 2, y: a.cy + a.V.y / 2, ax: a.cx + a.V.x, ay: a.cy + a.V.y });
       continue;
     }
     if (pts.length < 2) continue;
     const full = getFullCircle(pts);
     if (full) {
-      out.push({ key: `${o.id}:dia`, text: `⌀ ${fmtMm(full.r * 2)}`, x: full.cx + full.r / 2, y: full.cy });
+      out.push({ key: `${o.id}:dia`, text: `⌀ ${fmtMm(full.r * 2)}`, x: full.cx + full.r / 2, y: full.cy, ax: full.cx + full.r, ay: full.cy });
       continue;
     }
     const n = pts.length;
@@ -130,14 +131,14 @@ export function dimensionLabels(objects = [], offsetMm = 3, minLen = 0.5) {
       const nx = o.closed ? mid.x - cx : -mid.dir.y;
       const ny = o.closed ? mid.y - cy : mid.dir.x;
       const nl = Math.hypot(nx, ny) || 1;
-      out.push({ key: `${o.id}:s${i}`, text: fmtMm(len), x: mid.x + (nx / nl) * offsetMm, y: mid.y + (ny / nl) * offsetMm });
+      out.push({ key: `${o.id}:s${i}`, text: fmtMm(len), x: mid.x + (nx / nl) * offsetMm, y: mid.y + (ny / nl) * offsetMm, ax: mid.x, ay: mid.y });
       // Дуга: радиус — на середине дуги, со стороны центра.
       const arc = arcFromBulge(pts[i], pts[(i + 1) % n], pts[i].bulge);
       if (arc) {
         const dx = arc.cx - mid.x, dy = arc.cy - mid.y;
         const dl = Math.hypot(dx, dy) || 1;
         const step = Math.min(offsetMm * 3.5, arc.r * 0.6);
-        out.push({ key: `${o.id}:r${i}`, text: `R ${fmtMm(arc.r)}`, x: mid.x + (dx / dl) * step, y: mid.y + (dy / dl) * step });
+        out.push({ key: `${o.id}:r${i}`, text: `R ${fmtMm(arc.r)}`, x: mid.x + (dx / dl) * step, y: mid.y + (dy / dl) * step, ax: mid.x, ay: mid.y });
       }
     }
     for (const a of vertexAngles(o)) {
@@ -149,7 +150,7 @@ export function dimensionLabels(objects = [], offsetMm = 3, minLen = 0.5) {
     // Угол — внутри угла по биссектрисе; на коротких рёбрах ближе к вершине,
     // чтобы надписи соседних углов не налезали друг на друга.
     const d = Math.min(l.offset * 3, l.room * 0.3);
-    return { key: l.key, text: l.text, x: l.x + l.bx * d, y: l.y + l.by * d, angle: true };
+    return { key: l.key, text: l.text, x: l.x + l.bx * d, y: l.y + l.by * d, ax: l.x, ay: l.y, angle: true };
   });
 }
 

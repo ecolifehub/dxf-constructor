@@ -2216,6 +2216,14 @@ export default function ModelViewer3D({
           stateRef.current.labelOffsets[d.key] = off;
           const pos = stateRef.current.mmToScene(d.base.x + off.dx, d.base.y + off.dy);
           d.sprite.position.set(pos.x, d.sprite.position.y, pos.z);
+          const ld = d.sprite.userData.leader;
+          if (ld) {
+            ld.line.geometry.setFromPoints([
+              new THREE.Vector3(ld.anchor.x, ld.y, ld.anchor.z), new THREE.Vector3(pos.x, ld.y, pos.z),
+            ]);
+            ld.line.computeLineDistances();
+            ld.line.visible = true; ld.dot.visible = true;
+          }
         }
         return;
       }
@@ -4086,6 +4094,11 @@ export default function ModelViewer3D({
       const labels = [];
       // Надпись ставится со своим смещением: сдвинутое мышью значение остаётся
       // на месте и после пересборки оверлея.
+      // Выноска: надпись размера привязана к своему ребру/вершине — если её
+      // отвели от места, от точки привязки к ней идёт пунктир с точкой (как у текста).
+      const leaderMat = new THREE.LineDashedMaterial({ color: 0x64748b, dashSize: h * 0.3, gapSize: h * 0.2, depthTest: false, depthWrite: false });
+      const leaderDot = new THREE.MeshBasicMaterial({ color: 0x64748b, depthTest: false, depthWrite: false });
+      const leaderDotGeom = new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2);
       const addLabel = (key, base, text, opts, y) => {
         const off = offsets[key] || { dx: 0, dy: 0 };
         const pos = mmToScene(base.x + off.dx, base.y + off.dy);
@@ -4096,6 +4109,21 @@ export default function ModelViewer3D({
         sprite.position.set(pos.x, y, pos.z);
         overlayGroup.add(sprite);
         labels.push(sprite);
+        if (Number.isFinite(base.ax) && Number.isFinite(base.ay)) {
+          const anchor = mmToScene(base.ax, base.ay);
+          const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(anchor.x, y - 0.05, anchor.z), new THREE.Vector3(pos.x, y - 0.05, pos.z),
+          ]), leaderMat);
+          line.computeLineDistances();
+          line.renderOrder = 40;
+          const dot = screenSized(new THREE.Mesh(leaderDotGeom, leaderDot), 3, Math.max(h * 0.12, 0.5));
+          dot.position.set(anchor.x, y - 0.05, anchor.z);
+          dot.renderOrder = 40;
+          overlayGroup.add(line, dot);
+          sprite.userData.leader = { line, dot, anchor, y: y - 0.05 };
+          const moved = Math.hypot(off.dx, off.dy) > 0.01;
+          line.visible = moved; dot.visible = moved;
+        }
         return sprite;
       };
       const dotGeom = measurements.length ? new THREE.SphereGeometry(Math.max(h * 0.16, 1), 10, 10) : null;
