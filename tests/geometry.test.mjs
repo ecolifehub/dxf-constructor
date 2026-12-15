@@ -2443,3 +2443,21 @@ test('Сгладить / Лишние узлы: плотная плавная к
   // Прямая с лишними точками — по-прежнему две точки.
   assert.equal(simplifyPoints([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }], false).length, 2);
 });
+
+test('deşiklər «В углах»: qövs-halqanın künclərində deşik ryad üzərindədir, pünktirdə «quyruq» yoxdur', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'circle');
+  const { data } = g.buildShape(spec, { d: 1000 }, { fill: false, w: 350, trunc: true, part: '2/3' });
+  const p = g.holeParams({ addHoles: true, holeMode: 'count', holeCount: 8, edgeOffset: 100, diameter: 64, holeShape: 'hex', holeCorners: true, holeSide: 'both' });
+  const holes = g.generateHoles(data, p);
+  assert.equal(holes.length, 8);
+  // Halqa R500/R150: ryadlar R400 və R250.
+  for (const h of holes) {
+    const r = Math.hypot(h.cx, h.cy);
+    assert.ok(Math.abs(r - 400) < 0.5 || Math.abs(r - 250) < 0.5, `r=${r}`);
+  }
+  // Pünktirin bütün nöqtələri mərkəzdən 250..400 arasında (quyruq çıxmır).
+  for (const gd of g.holeGuides(data, p)) for (const q of gd.pts) {
+    const r = Math.hypot(q.x, q.y);
+    assert.ok(r > 249 && r < 401, `guide r=${r}`);
+  }
+});
