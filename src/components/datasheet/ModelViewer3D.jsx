@@ -1879,7 +1879,7 @@ export default function ModelViewer3D({
           st1.offsetPreview = createOffsetPreview(st1.overlayGroup, {
             count: from.length,
             closed,
-            arrows: asContour && from.length > 2 ? 8 : 1,
+            arrows: 0,
           });
           renderOffsetCopy(0);
           return;
@@ -4143,7 +4143,7 @@ export default function ModelViewer3D({
       stateRef.current.offsetPreview = createOffsetPreview(overlayGroup, {
         count: ob.closed ? baseCount : 2,
         closed: !!ob.closed,
-        arrows: ob.closed ? 8 : 1,
+        arrows: 0,
       });
       renderOffsetCopy(stateRef.current.offsetValue || 0);
     }
