@@ -2494,3 +2494,60 @@ test('«2D модель» Объединить: fiqurlar üzrə — çərçivə 
   const r2 = g.unionDrawObjects(o2, o2.map((o) => o.id), { keepInner: true, groupBy: (o) => o.figId });
   assert.equal(r2.created.length, 2);
 });
+
+test('«Рисование» ↔ модель: dəyirmi künclər qövs qalır, keçidlərdə düyün artmır', () => {
+  const makeFigure = (data) => ({ id: 'f' + Math.random(), data });
+  const rect = [{ x: 0, y: 0 }, { x: 3180, y: 0 }, { x: 3180, y: 780 }, { x: 0, y: 780 }];
+  let objs = [g.makeDrawObject(g.shapes.filletAll(rect, true, 140), { closed: true })];
+  const first = objs[0].points.length;
+  for (let round = 0; round < 4; round++) {
+    const { figures } = g.drawingToFigures(objs, { baseData: {}, makeFigure });
+    assert.equal(figures.length, 1);
+    const outer = figures[0].data.custom_contour.polygons[0].outer;
+    assert.equal(outer.length, first, 'kontur qövslərlə, nöqtələrə bölünmür');
+    const radii = outer.filter((p) => p.bulge).map((p, i) => {
+      const q = outer[(outer.indexOf(p) + 1) % outer.length];
+      return g.arcFromBulge(p, q, p.bulge).r;
+    });
+    assert.equal(radii.length, 4);
+    for (const r of radii) assert.ok(Math.abs(r - 140) < 0.02, `R ${r}`);
+    objs = g.figuresToObjects(figures);
+    assert.equal(objs[0].points.length, first);
+  }
+  // Dairə də bütöv qalır.
+  const circ = [g.makeDrawObject(g.circleContour(0, 0, 300), { closed: true })];
+  const c2 = g.drawingToFigures(circ, { baseData: {}, makeFigure }).figures[0].data.custom_contour.polygons[0].outer;
+  assert.equal(c2.length, 2);
+});
+
+test('«Лишние узлы»: bir qövsün müxtəlif radiuslu hissələri (R140,7, R143,9…) yenə bir qövs olur', () => {
+  const { simplifyPoints } = g.closeSmooth;
+  // Kvadratın küncləri R140 — hər künc 8 hissəyə bölünüb, hissələrin radiusu 137…143.
+  const R = 140, pts = [];
+  const corners = [[1000, 0, -90], [1000, 600, 0], [0, 600, 90], [0, 0, 180]];
+  let seed = 1;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5;
+  for (const [cx, cy, a0] of corners) {
+    for (let k = 0; k < 8; k++) {
+      const t0 = ((a0 + k * 11.25) * Math.PI) / 180, t1 = ((a0 + (k + 1) * 11.25) * Math.PI) / 180;
+      const p = { x: cx + R * Math.cos(t0), y: cy + R * Math.sin(t0) };
+      const q = { x: cx + R * Math.cos(t1), y: cy + R * Math.sin(t1) };
+      const r = R + rnd() * 6;
+      const chord = Math.hypot(q.x - p.x, q.y - p.y);
+      pts.push({ x: p.x, y: p.y, bulge: Math.tan(Math.asin(chord / (2 * r)) / 2) });
+      if (k === 7) pts.push({ x: q.x, y: q.y });
+    }
+  }
+  const out = simplifyPoints(pts, true);
+  const arcs = out.filter((p) => p.bulge);
+  assert.equal(arcs.length, 4, `4 qövs (alındı ${arcs.length})`);
+  assert.equal(out.length, 8, 'hər künc: qövs + düz xətt');
+  for (let i = 0; i < out.length; i++) {
+    if (!out[i].bulge) continue;
+    const a = g.arcFromBulge(out[i], out[(i + 1) % out.length], out[i].bulge);
+    assert.ok(Math.abs(a.r - R) < 0.2, `R ${a.r}`);
+  }
+  // Həqiqi fərqli dairələr birləşmir (R100 və R300 qonşu qövslər).
+  const two = [{ x: 0, y: 0, bulge: Math.tan(Math.PI / 8) }, { x: 100, y: 100, bulge: Math.tan(Math.PI / 16) }, { x: 400, y: 200 }];
+  assert.equal(simplifyPoints(two, false).filter((p) => p.bulge).length, 2);
+});
