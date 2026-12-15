@@ -3991,7 +3991,7 @@ export default function ModelViewer3D({
       const handles = [];
       // В «2D модель» узлы не показываются (там фигуры, а не контуры) — только
       // инструментом «Вершины», где за них тянут.
-      const showVerts = !figureHoles || tool === "vertex";
+      const showVerts = !figureHoles || drawTool === "vertex";
       for (let i = 0; showVerts && i < selVerts.length; i++) {
         const pos = mmToScene(selVerts[i].x, selVerts[i].y);
         const m = screenSized(new THREE.Mesh(handleGeom, i === drawSelectedVertex ? dragMat : handleMat), 4, 3);
