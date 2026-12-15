@@ -1000,11 +1000,15 @@ export default function ModelViewer3D({
     stateRef.current.polar = effectiveViewAngle === "top" ? 0 : Math.atan2(Math.hypot(basePos[0], basePos[2]), basePos[1]) * 180 / Math.PI;
     stateRef.current.customView = false;
     viewChangeRef.current?.(false);
+    const curAspect = () => (mount.clientWidth || W) / (mount.clientHeight || H);
     const applyCamera = () => {
       const { azimuth, polar, orbitCenter, orbitRadius, orthoHalfH } = stateRef.current;
       const center = orbitCenter || new THREE.Vector3(0, 0, 0);
       if (camera.isOrthographicCamera) {
-        const aspect = W / H;
+        // Пропорции — по текущему размеру сцены, а не по размеру при создании:
+        // иначе после изменения окна/панелей любое приближение растягивало вид
+        // (круг выглядел эллипсом).
+        const aspect = curAspect();
         const halfH = orthoHalfH || 200;
         camera.left = -halfH * aspect;
         camera.right = halfH * aspect;
@@ -1050,7 +1054,7 @@ export default function ModelViewer3D({
       const cz = (box.min.z + box.max.z) / 2;
       const bw = Math.max(box.max.x - box.min.x, 1);
       const bh = Math.max(box.max.z - box.min.z, 1);
-      const fitZoom = camera.isOrthographicCamera ? Math.max(bh, bw / (W / H)) / 2 * 1.15 : Math.max(bw, bh) * 2.2 + 120;
+      const fitZoom = camera.isOrthographicCamera ? Math.max(bh, bw / curAspect()) / 2 * 1.15 : Math.max(bw, bh) * 2.2 + 120;
       const ratio = st.viewScale && st.commonScale ? st.commonScale / st.viewScale : 1;
       st.viewScale = st.commonScale;
       st.fitZoom = fitZoom;
