@@ -445,6 +445,7 @@ export default function ModelViewer3D({
   onHideDim = null,
   figureHoles = false,
   hiddenDims = [],
+  dimOnlyIds = null,
   drawShapeOptions = { from: "corner", sides: 6 },
   // «2D модель»: фигура протяжкой сразу становится новой фигурой листа.
   dxfShapeTool = null,
@@ -4157,7 +4158,8 @@ export default function ModelViewer3D({
       }
       if (showDims) {
         const dimOffsetMm = Math.max((h / (commonScale || 1)) * 0.7, 2);
-        for (const l of dimensionLabels(drawObjects, dimOffsetMm)) {
+        const dimObjs = dimOnlyIds ? drawObjects.filter((o) => dimOnlyIds.includes(o.id)) : drawObjects;
+        for (const l of dimensionLabels(dimObjs, dimOffsetMm)) {
           if (hiddenDims.includes(l.key)) continue;
           // Углы — мельче и другим цветом, чтобы отличались от длин.
           const style = l.angle ? { height: h * 0.7, color: "#7c3aed", border: "#ddd6fe" } : { height: h * 0.85, color: "#334155", border: "#cbd5e1" };
@@ -4237,7 +4239,7 @@ export default function ModelViewer3D({
     stateRef.current.lastBox = overallBox.clone();
     if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox, !!stateRef.current.userView);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, holeRowHighlight, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.showCenter, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, showUnderlay, JSON.stringify(hasUnderlay ? underlayObjects : null), holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), figureHoles, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, holeRowHighlight, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.showCenter, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, showUnderlay, JSON.stringify(hasUnderlay ? underlayObjects : null), holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), JSON.stringify(dimOnlyIds), figureHoles, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
