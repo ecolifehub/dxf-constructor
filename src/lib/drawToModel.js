@@ -5,6 +5,7 @@
 import { objectPolyline } from "./drawObjects";
 import { pointInPolygon } from "./dxfSplit";
 import { splitAtIntersections } from "./drawTrim";
+import { arcFromBulge, circleContour } from "./contourArcs";
 
 const signedArea = (pts) => {
   let a = 0;
@@ -157,11 +158,72 @@ export function drawRegions(objects = []) {
 
 const round = (v) => Math.round(v * 100) / 100;
 
+// Окружности дуг (bulge) исходных объектов рисунка.
+function arcCircles(objects) {
+  const out = [];
+  for (const o of objects) {
+    if (!o || o.ellipse) continue;
+    const pts = o.points || [];
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      if (!Number(pts[i].bulge) || (!o.closed && i === n - 1)) continue;
+      const arc = arcFromBulge(pts[i], pts[(i + 1) % n], pts[i].bulge);
+      if (arc && !out.some((c) => Math.hypot(c.cx - arc.cx, c.cy - arc.cy) < 1e-6 && Math.abs(c.r - arc.r) < 1e-6)) out.push({ cx: arc.cx, cy: arc.cy, r: arc.r });
+    }
+  }
+  return out;
+}
+
+const sweepOf = (c, a, b) => {
+  let d = Math.atan2(b.y - c.cy, b.x - c.cx) - Math.atan2(a.y - c.cy, a.x - c.cx);
+  while (d <= -Math.PI) d += Math.PI * 2;
+  while (d > Math.PI) d -= Math.PI * 2;
+  return d;
+};
+
+// Ломаная области → контур с дугами: подряд идущие отрезки, лежащие на одной
+// окружности исходной дуги, снова становятся одной дугой (bulge). Иначе каждый
+// переход «Рисование» ↔ модель дробил бы дугу на точки, а обратно она собиралась
+// бы кусками с разными радиусами.
+export function restoreArcs(ring, circles) {
+  const n = ring.length;
+  if (!circles.length || n < 3) return ring.map((p) => ({ x: p.x, y: p.y }));
+  const owner = ring.map((a, i) => {
+    const b = ring[(i + 1) % n];
+    for (const c of circles) {
+      const tol = c.r * 1e-6 + 1e-6;
+      if (Math.abs(Math.hypot(a.x - c.cx, a.y - c.cy) - c.r) > tol) continue;
+      if (Math.abs(Math.hypot(b.x - c.cx, b.y - c.cy) - c.r) > tol) continue;
+      if (Math.abs(sweepOf(c, a, b)) <= Math.PI / 6) return c;
+    }
+    return null;
+  });
+  if (owner.every((c) => !c)) return ring.map((p) => ({ x: p.x, y: p.y }));
+  if (owner.every((c) => c && c === owner[0])) return circleContour(owner[0].cx, owner[0].cy, owner[0].r);
+  const start = Math.max(0, owner.findIndex((c, i) => c !== owner[(i - 1 + n) % n]));
+  const out = [];
+  for (let k = 0; k < n;) {
+    const i = (start + k) % n;
+    const c = owner[i];
+    if (!c) { out.push({ x: ring[i].x, y: ring[i].y }); k += 1; continue; }
+    let sweep = 0, len = 0;
+    while (k + len < n && owner[(start + k + len) % n] === c) {
+      const j = (start + k + len) % n;
+      sweep += sweepOf(c, ring[j], ring[(j + 1) % n]);
+      len += 1;
+    }
+    out.push({ x: ring[i].x, y: ring[i].y, bulge: Math.tan(sweep / 4) });
+    k += len;
+  }
+  return out;
+}
+
 // Рисунок → фигуры модели. Настройки профиля (W, H, L, цвет и т.д.) берутся
 // у base (первая фигура модели). Каждая фигура хранит контур вокруг своего
 // центра, а положение — в transform, поэтому в рисунке она встаёт на то же место.
 export function drawingToFigures(objects = [], { baseData = {}, baseColor = null, makeFigure }) {
-  const regions = drawRegions(objects);
+  const circles = arcCircles(objects);
+  const regions = drawRegions(objects).map((r) => ({ ...r, outer: restoreArcs(r.outer, circles), holes: r.holes.map((h) => restoreArcs(h, circles)) }));
   const figures = regions.map((r) => {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const p of r.outer) {
@@ -171,7 +233,7 @@ export function drawingToFigures(objects = [], { baseData = {}, baseColor = null
       if (p.y > maxY) maxY = p.y;
     }
     const cx = round((minX + maxX) / 2), cy = round((minY + maxY) / 2);
-    const shift = (pts) => pts.map((p) => ({ x: round(p.x - cx), y: round(p.y - cy) }));
+    const shift = (pts) => pts.map((p) => ({ x: round(p.x - cx), y: round(p.y - cy), ...(Number(p.bulge) ? { bulge: p.bulge } : {}) }));
     const figure = makeFigure({
       ...baseData,
       construction_type: "custom",

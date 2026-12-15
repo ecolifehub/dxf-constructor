@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Link2, Unlink2, Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderClosed, FolderPlus, Shapes, X, Type, Waypoints, Highlighter } from "lucide-react";
+import { Link2, Unlink2, Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderPlus, Shapes, X, Type, Waypoints, Highlighter } from "lucide-react";
 import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { useAccountState } from "@/hooks/use-account-state";
@@ -40,6 +40,18 @@ function ToolButton({ icon: Icon, name, label, onClick, disabled, active, noTip 
 }
 
 // Значки, которых нет в наборе lucide: эллипс и скругление угла.
+// Папка группы инструментов — цветная, как в Windows (жёлтая папка с вкладкой).
+function WinFolderIcon({ className }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path d="M2 6.2C2 5.5 2.6 5 3.3 5h5.6c.4 0 .8.2 1 .5L11.2 7H20.7c.7 0 1.3.6 1.3 1.3V9H2V6.2Z" fill="#E0A21B" />
+      <path d="M2 8.6c0-.7.6-1.2 1.3-1.2h17.4c.7 0 1.3.5 1.3 1.2v9.6c0 .7-.6 1.3-1.3 1.3H3.3c-.7 0-1.3-.6-1.3-1.3V8.6Z" fill="#FFC83D" />
+      <path d="M2 10.2h20v.8H2z" fill="#FFD970" />
+      <path d="M3.3 19.5h17.4c.7 0 1.3-.6 1.3-1.3v-.6H2v.6c0 .7.6 1.3 1.3 1.3Z" fill="#E9AE24" />
+    </svg>
+  );
+}
+
 function EllipseIcon({ className }) {
   return (
     <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -433,7 +445,7 @@ function ToolGroupButton({ group, active, open, onToggle, onClose, boundRef, chi
   }, [open, onClose]);
   return (
     <div ref={ref} className="relative flex w-full flex-col items-center">
-      <ToolButton icon={FolderClosed} name={group.name || tr("Группа")} label={tr("Группа «{0}»: {1}", group.name || tr("Группа"), group.titles)} active={active || open} noTip={open} onClick={onToggle} />
+      <ToolButton icon={WinFolderIcon} name={group.name || tr("Группа")} label={tr("Группа «{0}»: {1}", group.name || tr("Группа"), group.titles)} active={active || open} noTip={open} onClick={onToggle} />
       {open && (
         <div ref={flyRef} style={{ top: shift }} className="absolute left-full z-50 ml-2 flex w-[160px] flex-col items-center gap-1.5 rounded-lg border border-zinc-300 bg-white p-2 shadow-lg">
           <div className="w-full truncate pb-1 text-[11px] font-semibold text-zinc-700">{group.name}</div>
@@ -480,7 +492,7 @@ function GroupsPanel({ tools, groups, onChange, onClose, boundRef }) {
         <div className="space-y-1">
           {groups.map((g) => (
             <div key={g.id} className={`flex items-center gap-1 rounded border px-1.5 py-1 ${editId === g.id ? "border-blue-400 bg-blue-50" : "border-zinc-200"}`}>
-              <FolderClosed className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+              <WinFolderIcon className="h-3.5 w-3.5 shrink-0" />
               <button type="button" onClick={() => startEdit(g)} className="min-w-0 flex-1 truncate text-left hover:underline" title={tr("Изменить")}>
                 {g.name} <span className="text-zinc-400">· {g.tools.length}</span>
               </button>

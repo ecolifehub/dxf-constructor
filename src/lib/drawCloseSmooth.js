@@ -136,6 +136,68 @@ export function mergeSameArcs(points, closed, tol = 0.02) {
   return out;
 }
 
+// Окружность через три точки (null — точки на одной прямой).
+function circle3(a, b, c) {
+  const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+  if (Math.abs(d) < 1e-12) return null;
+  const a2 = a.x * a.x + a.y * a.y, b2 = b.x * b.x + b.y * b.y, c2 = c.x * c.x + c.y * c.y;
+  const cx = (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d;
+  const cy = (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d;
+  return { cx, cy, r: Math.hypot(a.x - cx, a.y - cy) };
+}
+
+// Дуга, раздробленная на куски с чуть разными радиусами (после переходов
+// «Рисование» ↔ модель или импорта сплайна), — снова одна дуга: подряд идущие
+// дуги одного направления заменяются одной, если её отклонение от всех узлов и
+// середин кусков не больше tol (мм).
+export function mergeNearArcs(points, closed, tol = 0.1) {
+  const n = points.length;
+  if (n < 3) return points;
+  const count = closed ? n : n - 1;
+  const P = (i) => points[((i % n) + n) % n];
+  const arcs = Array.from({ length: count }, (_, i) => (Number(points[i].bulge) ? arcFromBulge(points[i], P(i + 1), points[i].bulge) : null));
+  const arcMid = (a) => {
+    const t = a.start + a.sweep / 2;
+    return { x: a.cx + a.r * Math.cos(t), y: a.cy + a.r * Math.sin(t) };
+  };
+  // Проверка цепочки дуг i..j (включительно): одна дуга от P(i) до P(j+1).
+  const fit = (i, j) => {
+    let sweep = 0;
+    for (let k = i; k <= j; k++) {
+      const a = arcs[k];
+      if (!a || Math.sign(a.sweep) !== Math.sign(arcs[i].sweep)) return null;
+      sweep += a.sweep;
+    }
+    if (Math.abs(sweep) >= (340 * Math.PI) / 180) return null;
+    const A = P(i), B = P(j + 1);
+    const mids = [];
+    for (let k = i; k <= j; k++) { if (k > i) mids.push(P(k)); mids.push(arcMid(arcs[k])); }
+    const M = mids[Math.floor(mids.length / 2)];
+    const c = circle3(A, M, B);
+    if (!c) return null;
+    if (mids.some((q) => Math.abs(Math.hypot(q.x - c.cx, q.y - c.cy) - c.r) > tol)) return null;
+    let d = Math.atan2(B.y - c.cy, B.x - c.cx) - Math.atan2(A.y - c.cy, A.x - c.cx);
+    if (sweep > 0) { while (d <= 0) d += 2 * Math.PI; } else { while (d >= 0) d -= 2 * Math.PI; }
+    if (Math.abs(d - sweep) > 0.2) return null;
+    return Math.tan(d / 4);
+  };
+  const out = [];
+  let i = 0;
+  while (i < count) {
+    if (!arcs[i]) { out.push(points[i]); i++; continue; }
+    let j = i, bulge = points[i].bulge;
+    while (j + 1 < count) {
+      const b = fit(i, j + 1);
+      if (b == null) break;
+      j += 1; bulge = b;
+    }
+    out.push(j > i ? { ...points[i], bulge: Math.round(bulge * 1e9) / 1e9 } : points[i]);
+    i = j + 1;
+  }
+  if (!closed) out.push(points[n - 1]);
+  return out;
+}
+
 // «Убрать лишние узлы»: форма не меняется — совпадающие точки и вершины посреди
 // прямой убираются, соседние дуги одной окружности сливаются (замкнутый контур
 // из таких дуг — цельная окружность без узлов). tol — допуск совпадения центра и
@@ -143,7 +205,10 @@ export function mergeSameArcs(points, closed, tol = 0.02) {
 export function simplifyPoints(points, closed, tol = 0.05) {
   if (!points || points.length < 2) return points;
   const pts = cleanPoints(points, closed);
-  return mergeSameArcs(pts, closed, tol);
+  // Сначала дуги одной окружности, затем раздробленные дуги с почти одинаковой
+  // кривизной (отклонение ≤ 0,1 мм), затем ещё раз — шов замкнутого контура.
+  const merged = mergeNearArcs(mergeSameArcs(pts, closed, tol), closed, 0.1);
+  return mergeSameArcs(merged, closed, tol);
 }
 
 // Сглаживание: прямые прогоны из многих точек → несколько дуг (точность tol,
