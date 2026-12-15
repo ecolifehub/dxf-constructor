@@ -3989,7 +3989,10 @@ export default function ModelViewer3D({
       const handleMat = new THREE.MeshBasicMaterial({ color: 0xea580c });
       const dragMat = new THREE.MeshBasicMaterial({ color: 0x2563eb });
       const handles = [];
-      for (let i = 0; i < selVerts.length; i++) {
+      // В «2D модель» узлы не показываются (там фигуры, а не контуры) — только
+      // инструментом «Вершины», где за них тянут.
+      const showVerts = !figureHoles || tool === "vertex";
+      for (let i = 0; showVerts && i < selVerts.length; i++) {
         const pos = mmToScene(selVerts[i].x, selVerts[i].y);
         const m = screenSized(new THREE.Mesh(handleGeom, i === drawSelectedVertex ? dragMat : handleMat), 4, 3);
         m.position.set(pos.x, topY + 0.6, pos.z);
