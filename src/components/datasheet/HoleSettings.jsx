@@ -4,7 +4,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
-import { bandHalfWidth, isRoundFigure, overlappingHoles, generateHoles, holeEditsKey, holeParams } from "@/lib/dxfHoles";
+import { bandHalfWidth, isRoundFigure, overlappingHoles, generateHoles, holeEditsKey, holeParams, truncCutSegments } from "@/lib/dxfHoles";
 import { chamferIssues } from "@/lib/holeChamfer";
 import { figureThickness } from "@/lib/thickness";
 
@@ -355,9 +355,9 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
             />
           </div>
           <p className="text-[11px] leading-snug text-muted-foreground">
-            {split
+            {split || truncCutSegments(data).length
               ? tr("По 2 отверстия у концов каждого реза (квадрат и шестигранник — стороной вдоль реза); отверстия ближе зазора к резу убираются.")
-              : tr("Работает при «Разделить на части».")}
+              : tr("Работает при «Разделить на части» и у усечённого круга (прямые края — резы).")}
           </p>
         </div>
       )}

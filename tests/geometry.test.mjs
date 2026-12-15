@@ -26,7 +26,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
-      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, truncCutSegments, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
@@ -2460,4 +2460,19 @@ test('deşiklər «В углах»: qövs-halqanın künclərində deşik ryad �
     const r = Math.hypot(q.x, q.y);
     assert.ok(r > 249 && r < 401, `guide r=${r}`);
   }
+});
+
+test('«У линий реза» kəsik dairədə: düz kənarlar kəsim xəttidir', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'circle');
+  const { data } = g.buildShape(spec, { d: 1000 }, { fill: false, w: 350, trunc: true, part: '2/3' });
+  assert.equal(g.truncCutSegments(data).length, 2);
+  // Yalnız «У линий реза»: hər düz kənarda 2 deşik.
+  const h = g.generateHoles(data, g.holeParams({ optimizeHoles: true, optAddInset: 60, optEdgeMargin: 3, optDiameter: 30 }));
+  assert.equal(h.length, 4);
+  // Söndürüləndə — heç nə; tam dairədə kəsim xətti yoxdur.
+  assert.equal(g.holeParams({ optimizeHoles: false }), null);
+  const full = g.buildShape(spec, { d: 1000 }, { fill: false, w: 350 }).data;
+  assert.equal(g.truncCutSegments(full).length, 0);
+  // Söndürülmüş «У линий реза» ручные правки açarını dəyişmir.
+  assert.ok(!('cutOpts' in g.holeParams({ addHoles: true, edgeOffset: 10, step: 50, diameter: 8 })));
 });
