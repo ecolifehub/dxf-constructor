@@ -4205,13 +4205,17 @@ export default function DatasheetConstructor() {
       // другого остаётся вырезом общей фигуры.
       let ids = drawSelectedIds;
       if (!drawMode) {
-        const closedSel = drawObjects.filter((o) => ids.includes(o.id) && (o.closed || o.ellipse));
-        if (closedSel.length < 2 && selectedFigureIdList.length > 1) {
-          const figSet = new Set(selectedFigureIdList);
-          ids = drawObjects.filter((o) => o.figId != null && figSet.has(o.figId)).map((o) => o.id);
+        // В «2D модель» объединяются фигуры целиком (все их контуры), а не
+        // отдельные контуры: у рамки внешний и внутренний — одна фигура.
+        const figSet = new Set(selectedFigureIdList);
+        for (const o of drawObjects) if (ids.includes(o.id) && o.figId != null) figSet.add(o.figId);
+        if (figSet.size < 2) {
+          notify(tr("Для объединения выделите минимум две фигуры (Ctrl+щелчок или рамкой)."), "info");
+          return;
         }
+        ids = drawObjects.filter((o) => o.figId != null && figSet.has(o.figId)).map((o) => o.id);
       }
-      const result = unionDrawObjects(drawObjects, ids, { keepInner: true });
+      const result = unionDrawObjects(drawObjects, ids, drawMode ? { keepInner: true } : { keepInner: true, groupBy: (o) => o.figId });
       if (!result) {
         notify(tr("Для объединения выделите минимум два замкнутых контура"), "info");
         return;

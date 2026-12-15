@@ -979,6 +979,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Для объединения выделите минимум две фигуры (Ctrl+щелчок или рамкой).": "Birləşdirmək üçün ən azı iki fiqur seçin (Ctrl+klik və ya çərçivə ilə).",
+  "Работает при «Разделить на части» и у усечённого круга (прямые края — резы).": "«Hissələrə böl» ilə və kəsik dairədə işləyir (düz kənarlar — kəsim xətləri).",
   "Сначала выберите объект.": "Əvvəlcə obyekti seçin.",
   "выбрано объектов: {0} — нажмите Enter": "seçilmiş obyekt: {0} — Enter basın",
   "выберите объекты и нажмите Enter": "obyektləri seçin və Enter basın",

@@ -3,6 +3,7 @@ import { buildSnakePath, computeTruncationAngle, ellipsePolygon, ovoidPolygon } 
 import { customContourHoles, offsetRing } from '@/lib/customContourHoles';
 import { detectCircle, tessellateContour } from '@/lib/contourArcs';
 import { fitCurve } from '@/lib/fitCurve';
+import { getSplittablePolygon, optimizePieceHoles } from '@/lib/dxfSplit';
 // Густая ломаная по кривой → дуги (bulge), отклонение ≤ 0,01 мм.
 const arcFit = (pts, closed) => { const f = fitCurve(pts, { tol: 0.01, cornerDeg: 20, closed }); return f.length >= 2 ? f : pts; };
 const eggSteps = (w0, h0) => Math.min(6000, Math.max(720, Math.ceil((Math.PI * (w0 + h0)) / 2)));
@@ -304,7 +305,9 @@ function holesAlongPolyline(pts, step, closed, count = 0, shift = 0, shiftDeg = 
 // holeSide: "both" (стандарт) | "outer" | "inner"; holeMode: "step" | "count";
 // holeRows — дополнительные ряды, отступ от внешнего края.
 export function holeParams(es) {
-  if (!es?.addHoles) return null;
+  // «У линий реза» без отверстий вдоль контура — только для резов усечённой
+  // фигуры (её прямые края); у разделённой фигуры этим займётся раскрой.
+  if (!es?.addHoles) return es?.optimizeHoles ? { edgeOffset: 0, step: 0, diameter: 0, count: 0, rows: [], cutOnly: true, cutOpts: cutHoleOpts(es) } : null;
   const n = (v) => Number(v) || 0;
   const cnt = (mode, c) => (mode === "count" ? Math.max(0, Math.round(n(c))) : 0);
   return {
@@ -322,7 +325,38 @@ export function holeParams(es) {
     })),
     // «Двигать по контуру» (по умолчанию): отверстие скользит по линии своего ряда.
     edits: es.holeEdits ? { ...es.holeEdits, along: es.holeAlong !== false } : null,
+    // Только когда включено: иначе ключ ручных правок (holeEditsKey) не меняется.
+    ...(es.optimizeHoles ? { cutOpts: cutHoleOpts(es) } : {}),
   };
+}
+
+// Прямые края усечённого круга (сектор, дуга-кольцо) — это линии реза:
+// фигура — часть целого круга. «У линий реза» работает и без «Разделить».
+export function truncCutSegments(data) {
+  if (!data) return [];
+  const src = data.shape_src;
+  if (data.construction_type === "custom" && src && src.id === "circle" && src.opts && src.opts.trunc) {
+    const out = [];
+    for (const reg of data.custom_contour?.polygons || []) {
+      const o = reg.outer || [];
+      for (let i = 0; i < o.length; i++) {
+        const a = o[i], b = o[(i + 1) % o.length];
+        if (Math.abs(Number(a.bulge) || 0) > 1e-9) continue;
+        if (Math.hypot(b.x - a.x, b.y - a.y) > 1) out.push({ p1: { x: a.x, y: a.y }, p2: { x: b.x, y: b.y } });
+      }
+    }
+    return out;
+  }
+  if ((data.construction_type === "circle" || data.construction_type === "ring") && data.circle_truncated) {
+    const th = computeTruncationAngle(data);
+    if (!(th > 0.001 && th < 2 * Math.PI - 0.001)) return [];
+    const R = num(data.ring_radius_mm), w = num(data.width_mm), Ri = w > 0 && w < R ? R - w : 0;
+    return [1, -1].map((sg) => {
+      const c = Math.cos(th / 2), s2 = sg * Math.sin(th / 2);
+      return { p1: { x: Ri * c, y: Ri * s2 }, p2: { x: R * c, y: R * s2 } };
+    });
+  }
+  return [];
 }
 
 // Тип отверстия: круг (по умолчанию), квадрат (сторона = Ø) или шестигранник
@@ -466,7 +500,7 @@ export function generateHoles(data, params) {
   // Отверстия, которые наложились бы на уже поставленные (в углах, на стыке
   // контура, между рядами), не ставятся. keepOverlaps — без этой чистки (для
   // подсчёта, сколько убрано).
-  const raw = [...shaped(params, 0)];
+  const raw = params.cutOnly ? [] : [...shaped(params, 0)];
   (params.rows || []).forEach((row, ri) => raw.push(...shaped(row, ri + 1)));
   let holes = raw;
   if (!params.keepOverlaps && raw.length > 1) {
@@ -485,6 +519,12 @@ export function generateHoles(data, params) {
       });
       holes = raw.filter((_, i) => !drop.has(i));
     }
+  }
+  // «У линий реза» у усечённой фигуры: её прямые края — резы.
+  if (params.cutOpts) {
+    const segs = truncCutSegments(data);
+    const piece = segs.length ? getSplittablePolygon(data) : null;
+    if (piece) holes = optimizePieceHoles(piece, holes, segs, params.cutOpts);
   }
   // Ручные сдвиги отдельных отверстий: { key, count, moves: { номер: { dx, dy } } }.
   // Квадрат и шестигранник смотрят вдоль контура: сторона параллельна
@@ -700,7 +740,7 @@ export function projectOnHoleRow(data, params, h, p) {
 }
 
 export function holeGuides(data, params) {
-  if (!params) return [];
+  if (!params || params.cutOnly) return [];
   const out = [];
   [params, ...(params.rows || [])].forEach((p) => {
     if (!rowFilled(p)) return;

@@ -26,7 +26,7 @@ await build({
       export { buildSplitPieces } from '@/lib/dxfSplit';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
-      export { generateHoles, holeParams, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, truncCutSegments, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
@@ -2460,4 +2460,37 @@ test('deşiklər «В углах»: qövs-halqanın künclərində deşik ryad �
     const r = Math.hypot(q.x, q.y);
     assert.ok(r > 249 && r < 401, `guide r=${r}`);
   }
+});
+
+test('«У линий реза» kəsik dairədə: düz kənarlar kəsim xəttidir', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'circle');
+  const { data } = g.buildShape(spec, { d: 1000 }, { fill: false, w: 350, trunc: true, part: '2/3' });
+  assert.equal(g.truncCutSegments(data).length, 2);
+  // Yalnız «У линий реза»: hər düz kənarda 2 deşik.
+  const h = g.generateHoles(data, g.holeParams({ optimizeHoles: true, optAddInset: 60, optEdgeMargin: 3, optDiameter: 30 }));
+  assert.equal(h.length, 4);
+  // Söndürüləndə — heç nə; tam dairədə kəsim xətti yoxdur.
+  assert.equal(g.holeParams({ optimizeHoles: false }), null);
+  const full = g.buildShape(spec, { d: 1000 }, { fill: false, w: 350 }).data;
+  assert.equal(g.truncCutSegments(full).length, 0);
+  // Söndürülmüş «У линий реза» ручные правки açarını dəyişmir.
+  assert.ok(!('cutOpts' in g.holeParams({ addHoles: true, edgeOffset: 10, step: 50, diameter: 8 })));
+});
+
+test('«2D модель» Объединить: fiqurlar üzrə — çərçivə + kəsişən düzbucaqlı bir fiqur olur', () => {
+  const mk = (pts, figId) => ({ id: `${figId}-${Math.random()}`, closed: true, figId, points: pts });
+  const R = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+  // Çərçivə: xarici 1000×300, daxili 900×200 (fiqur A); şaquli düzbucaqlı 200×800 (fiqur B).
+  const objs = [mk(R(-500, -150, 500, 150), 'A'), mk(R(-450, -100, 450, 100), 'A'), mk(R(-100, -400, 100, 400), 'B')];
+  // Yalnız çərçivənin iki konturu — fiqur bir, birləşmə yoxdur.
+  assert.equal(g.unionDrawObjects(objs, [objs[0].id, objs[1].id], { keepInner: true, groupBy: (o) => o.figId }), null);
+  const res = g.unionDrawObjects(objs, objs.map((o) => o.id), { keepInner: true, groupBy: (o) => o.figId });
+  assert.ok(res);
+  // Xarici xaç + iki kəsik (çərçivənin daxili hissəsi düzbucaqlı ilə iki yerə bölünür).
+  assert.equal(res.created.length, 3);
+  // Bütün fiqur içində dairə — kəsik olur.
+  const C = [{ x: -20, y: 0, bulge: 1 }, { x: 20, y: 0, bulge: 1 }];
+  const o2 = [mk(R(-500, -400, 500, 400), 'P'), mk(C, 'Q')];
+  const r2 = g.unionDrawObjects(o2, o2.map((o) => o.id), { keepInner: true, groupBy: (o) => o.figId });
+  assert.equal(r2.created.length, 2);
 });

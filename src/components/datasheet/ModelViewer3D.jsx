@@ -757,9 +757,24 @@ export default function ModelViewer3D({
     } else {
       // Стрелки по контуру показывают, куда ставится копия.
       const last = base.closed ? from.length : from.length - 1;
+      // Стрелка — от точки контура к ближайшей точке копии (по нормали):
+      // число точек у копии другое, по номеру они не совпадают.
+      const nearest = (p) => {
+        let best = denseCand[0], bd = Infinity;
+        const m = denseCand.length, segs = base.closed ? m : m - 1;
+        for (let j = 0; j < segs; j++) {
+          const a = denseCand[j], b = denseCand[(j + 1) % m];
+          const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1e-12;
+          const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
+          const q = { x: a.x + dx * t, y: a.y + dy * t };
+          const d = (q.x - p.x) ** 2 + (q.y - p.y) ** 2;
+          if (d < bd) { bd = d; best = q; }
+        }
+        return best;
+      };
       for (let i = 0; i < n; i++) {
         const k = Math.min(from.length - 1, Math.round((i * last) / (base.closed ? n : n - 1)));
-        arrows.push({ from: toScene(from[k]), to: toScene(denseCand[k] || denseCand[denseCand.length - 1]) });
+        arrows.push({ from: toScene(from[k]), to: toScene(nearest(from[k])) });
       }
     }
     updateOffsetPreview(preview, {
@@ -1864,7 +1879,7 @@ export default function ModelViewer3D({
           st1.offsetPreview = createOffsetPreview(st1.overlayGroup, {
             count: from.length,
             closed,
-            arrows: asContour && from.length > 2 ? 8 : 1,
+            arrows: 0,
           });
           renderOffsetCopy(0);
           return;
@@ -3974,7 +3989,10 @@ export default function ModelViewer3D({
       const handleMat = new THREE.MeshBasicMaterial({ color: 0xea580c });
       const dragMat = new THREE.MeshBasicMaterial({ color: 0x2563eb });
       const handles = [];
-      for (let i = 0; i < selVerts.length; i++) {
+      // В «2D модель» узлы не показываются (там фигуры, а не контуры) — только
+      // инструментом «Вершины», где за них тянут.
+      const showVerts = !figureHoles || drawTool === "vertex";
+      for (let i = 0; showVerts && i < selVerts.length; i++) {
         const pos = mmToScene(selVerts[i].x, selVerts[i].y);
         const m = screenSized(new THREE.Mesh(handleGeom, i === drawSelectedVertex ? dragMat : handleMat), 4, 3);
         m.position.set(pos.x, topY + 0.6, pos.z);
@@ -4125,7 +4143,7 @@ export default function ModelViewer3D({
       stateRef.current.offsetPreview = createOffsetPreview(overlayGroup, {
         count: ob.closed ? baseCount : 2,
         closed: !!ob.closed,
-        arrows: ob.closed ? 8 : 1,
+        arrows: 0,
       });
       renderOffsetCopy(stateRef.current.offsetValue || 0);
     }

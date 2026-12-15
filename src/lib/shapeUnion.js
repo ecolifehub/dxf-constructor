@@ -109,10 +109,11 @@ export function rebuildArcs(ring, circles) {
 // или null, если объединять нечего (нужно хотя бы два замкнутых контура).
 // keepInner: контур, целиком лежащий внутри другого выделенного (не пересекая его),
 // не поглощается, а остаётся внутренним контуром — вырезом детали (как «Combine»).
-export function unionDrawObjects(objects = [], ids = [], { keepInner = false } = {}) {
+export function unionDrawObjects(objects = [], ids = [], { keepInner = false, groupBy = null } = {}) {
   const pool = objects.filter((o) => !o.hidden && (o.closed || o.ellipse) && (o.points || []).length >= 2);
   const targets = ids.length ? pool.filter((o) => ids.includes(o.id)) : pool;
   if (targets.length < 2) return null;
+  if (groupBy) return unionGrouped(objects, targets, groupBy, keepInner);
   const rings = targets.map((o) => objectRing(o));
   const inner = new Set();
   if (keepInner) {
@@ -127,6 +128,37 @@ export function unionDrawObjects(objects = [], ids = [], { keepInner = false } =
   const color = targets[0].color || null;
   const made = merged.flatMap((r) => [r.outer, ...r.holes]).map((ring) => makeDrawObject(rebuildArcs(ring, circles), { closed: true, color }));
   for (const o of targets) if (inner.has(o.id)) made.push(makeDrawObject(o.points, { closed: true, color: o.color || color, ellipse: !!o.ellipse }));
+  const used = new Set(targets.map((o) => o.id));
+  const first = objects.findIndex((o) => used.has(o.id));
+  const rest = objects.filter((o) => !used.has(o.id));
+  rest.splice(Math.min(first, rest.length), 0, ...made);
+  return { objects: rest, created: made.map((o) => o.id), count: merged.length };
+}
+
+// «2D модель»: объединяются фигуры, а не отдельные контуры. Контуры одной
+// фигуры — её области (рамка: внешний + вырез). Фигура, целиком лежащая в
+// материале другой, становится её вырезом (keepInner), остальные сливаются.
+function unionGrouped(objects, targets, groupBy, keepInner) {
+  const keys = [...new Set(targets.map(groupBy))];
+  if (keys.length < 2) return null;
+  const groups = keys.map((k) => ringsToRegions(targets.filter((o) => groupBy(o) === k).map(objectRing)));
+  const inMaterial = (ring, regs) => regs.some((r) => ring.every((p) => contains(p, r.outer)) && !r.holes.some((h) => ring.some((p) => contains(p, h))));
+  const insider = groups.map((regs, i) => keepInner && regs.length > 0
+    && groups.some((other, j) => j !== i && regs.every((r) => inMaterial(r.outer, other))));
+  const merged = unionRegions(groups.filter((_, i) => !insider[i]).flat());
+  groups.forEach((regs, i) => {
+    if (!insider[i]) return;
+    for (const r of regs) {
+      const host = merged.find((m) => r.outer.every((p) => contains(p, m.outer)));
+      if (host) host.holes.push(normalizeRing(r.outer, false));
+      // Вырезы вложенной фигуры — снова материал (островки).
+      for (const h of r.holes) merged.push({ outer: normalizeRing(h, true), holes: [] });
+    }
+  });
+  const circles = sourceCircles(targets.filter((o) => !o.ellipse).map((o) => o.points));
+  const color = targets[0].color || null;
+  const made = merged.flatMap((r) => [r.outer, ...r.holes]).map((ring) => makeDrawObject(rebuildArcs(ring, circles), { closed: true, color }));
+  if (!made.length) return null;
   const used = new Set(targets.map((o) => o.id));
   const first = objects.findIndex((o) => used.has(o.id));
   const rest = objects.filter((o) => !used.has(o.id));

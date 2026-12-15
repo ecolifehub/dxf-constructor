@@ -80,8 +80,16 @@ export function createOffsetPreview(parent, { count = 2, closed = true, arrows =
 export function updateOffsetPreview(preview, { points = [], arrows = [], handles = [] } = {}) {
   if (!preview) return;
   if (points.length >= 2) {
-    preview.line.geometry.setFromPoints(points);
-    preview.line.geometry.attributes.position.needsUpdate = true;
+    // setFromPoints не растит буфер: при другом числе точек (дуги копии —
+    // другой радиус, другая плотность) линия обрезалась бы и петляла.
+    const pos = preview.line.geometry.getAttribute("position");
+    if (!pos || pos.count !== points.length) {
+      preview.line.geometry.dispose();
+      preview.line.geometry = new THREE.BufferGeometry().setFromPoints(points);
+    } else {
+      preview.line.geometry.setFromPoints(points);
+      pos.needsUpdate = true;
+    }
   }
   for (let i = 0; i < preview.arrows.length; i++) {
     const a = preview.arrows[i];
