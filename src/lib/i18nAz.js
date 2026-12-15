@@ -979,6 +979,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Центрировать (X = 0, Y = 0)": "Mərkəzlə (X = 0, Y = 0)",
+  "Поставить центр в начало координат листа: X = 0, Y = 0": "Mərkəzi vərəqin koordinat başlanğıcına qoy: X = 0, Y = 0",
   "Листов в них: {0}. Книги удалятся для всех пользователей и 30 дней будут лежать в «Корзине» — оттуда их можно восстановить.": "Onlarda vərəq: {0}. Kitablar bütün istifadəçilər üçün silinəcək və 30 gün «Səbət»də qalacaq — oradan bərpa etmək olar.",
   "Листов в книге: {0}. Книга удалится для всех пользователей и 30 дней будет лежать в «Корзине» — оттуда её можно восстановить.": "Kitabda vərəq: {0}. Kitab bütün istifadəçilər üçün silinəcək və 30 gün «Səbət»də qalacaq — oradan bərpa etmək olar.",
   "Корзина": "Səbət",

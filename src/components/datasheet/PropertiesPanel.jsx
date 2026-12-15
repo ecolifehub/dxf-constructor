@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ChevronDown, GripHorizontal, Info, Link2, Unlink2, X } from "lucide-react";
+import { ChevronDown, Crosshair, GripHorizontal, Info, Link2, Unlink2, X } from "lucide-react";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { evalNumber } from "@/lib/calc";
 import { summarizeAngles } from "@/lib/objectInfo";
@@ -183,6 +183,15 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
             <Grid>
               <NumField stack label={tr("Центр X")} value={info.cx} signed onCommit={(v) => onMove(v - info.cx, 0)} />
               <NumField stack label={tr("Центр Y")} value={info.cy} signed onCommit={(v) => onMove(0, v - info.cy)} />
+              <button
+                type="button"
+                onClick={() => onMove(-info.cx, -info.cy)}
+                disabled={Math.abs(info.cx) < 1e-6 && Math.abs(info.cy) < 1e-6}
+                title={tr("Поставить центр в начало координат листа: X = 0, Y = 0")}
+                className="col-span-2 flex items-center justify-center gap-1.5 rounded border border-zinc-300 bg-white px-2 py-1 text-[11px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+              >
+                <Crosshair className="h-3.5 w-3.5" />{tr("Центрировать (X = 0, Y = 0)")}
+              </button>
               {round && onRound ? (
                 // Круг / кольцо: радиусы вместо ширины и высоты (внутренний 0 — сплошной круг).
                 <>
