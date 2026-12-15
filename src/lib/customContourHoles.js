@@ -124,7 +124,103 @@ export function offsetRing(ring, off) {
     const c = Math.max(0.2, b.x * n1.x + b.y * n1.y);
     out.push({ x: p1.x + (b.x * off) / c, y: p1.y + (b.y * off) / c });
   }
-  return out;
+  return off > 0 ? dropLoops(out, ring, off) : out;
+}
+
+// Сдвинутый контур у угла «дуга — прямая» даёт «хвост»: сдвинутая дуга заходит
+// ближе отступа к прямой (и наоборот). Такие точки убираются, а разрыв
+// закрывается пересечением соседних участков — ряд идёт точно по отступу,
+// как CAD-смещение.
+function dropLoops(pts, ring, off) {
+  const n = pts.length, m = ring.length;
+  if (n < 4 || n * m > 6e6) return pts;
+  const lim = off * 0.98 - 1e-6;
+  const ok = pts.map((p) => {
+    for (let k = 0; k < m; k++) if (segmentDistance(p, ring[k], ring[(k + 1) % m]) < lim) return false;
+    return true;
+  });
+  if (ok.every(Boolean)) return pts;
+  const first = ok.indexOf(true);
+  if (first < 0) return [];
+  const out = [];
+  for (let s = 0; s < n; s++) {
+    const i = (first + s) % n;
+    if (ok[i]) { out.push(pts[i]); continue; }
+    // Участок плохих точек i..j-1: между хорошими A (= pts[i-1]) и B (= pts[j]).
+    let j = i;
+    while (!ok[j % n]) { j++; s++; }
+    s--;
+    const A = pts[(i - 1 + n) % n], A0 = pts[(i - 2 + n) % n];
+    const B = pts[j % n], B1 = pts[(j + 1) % n];
+    const X = lineCross(A0, A, B, B1);
+    if (X && Math.hypot(X.x - A.x, X.y - A.y) < 4 * off + 1 && Math.hypot(X.x - B.x, X.y - B.y) < 4 * off + 1) out.push(X);
+  }
+  return out.length >= 3 ? out : pts;
+}
+
+// Пересечение прямых (a0→a) и (b0→b).
+function lineCross(a0, a, b0, b) {
+  const r1 = { x: a.x - a0.x, y: a.y - a0.y }, r2 = { x: b.x - b0.x, y: b.y - b0.y };
+  const den = r1.x * r2.y - r1.y * r2.x;
+  if (Math.abs(den) < 1e-12) return null;
+  const t = ((b0.x - a0.x) * r2.y - (b0.y - a0.y) * r2.x) / den;
+  return { x: a0.x + r1.x * t, y: a0.y + r1.y * t };
+}
+
+// Смещённый в материал (влево) элемент контура: прямая или окружность.
+function offsetElem(g, off) {
+  if (!g.th) {
+    const nl = left(g.d);
+    return { line: true, p: { x: g.a.x + nl.x * off, y: g.a.y + nl.y * off }, d: g.d };
+  }
+  const R = g.c / 2 / Math.sin(Math.abs(g.th) / 2);
+  const h = Math.sqrt(Math.max(0, R * R - (g.c / 2) ** 2));
+  const nl = left(g.d), sg = g.th > 0 ? 1 : -1;
+  // Центр: у малой дуги — с той стороны, куда она поворачивает; у большой — с другой.
+  const side = Math.abs(g.th) > Math.PI ? -sg : sg;
+  const C = { x: (g.a.x + g.b.x) / 2 + nl.x * h * side, y: (g.a.y + g.b.y) / 2 + nl.y * h * side };
+  return { line: false, C, R: R - sg * off };
+}
+
+// Точки пересечения двух смещённых элементов.
+function elemCross(e1, e2) {
+  if (e1.line && e2.line) {
+    const den = e1.d.x * e2.d.y - e1.d.y * e2.d.x;
+    if (Math.abs(den) < 1e-12) return [];
+    const t = ((e2.p.x - e1.p.x) * e2.d.y - (e2.p.y - e1.p.y) * e2.d.x) / den;
+    return [{ x: e1.p.x + e1.d.x * t, y: e1.p.y + e1.d.y * t }];
+  }
+  if (!e1.line && e2.line) return elemCross(e2, e1);
+  if (e1.line) {
+    if (!(e2.R > 0)) return [];
+    const fx = e1.p.x - e2.C.x, fy = e1.p.y - e2.C.y;
+    const b = fx * e1.d.x + fy * e1.d.y, c = fx * fx + fy * fy - e2.R * e2.R, D = b * b - c;
+    if (D < 0) return [];
+    const q = Math.sqrt(D);
+    return [-b - q, -b + q].map((t) => ({ x: e1.p.x + e1.d.x * t, y: e1.p.y + e1.d.y * t }));
+  }
+  if (!(e1.R > 0 && e2.R > 0)) return [];
+  const dx = e2.C.x - e1.C.x, dy = e2.C.y - e1.C.y, d = Math.hypot(dx, dy);
+  if (d < 1e-9 || d > e1.R + e2.R || d < Math.abs(e1.R - e2.R)) return [];
+  const a = (e1.R * e1.R - e2.R * e2.R + d * d) / (2 * d), h = Math.sqrt(Math.max(0, e1.R * e1.R - a * a));
+  const mx = e1.C.x + (dx * a) / d, my = e1.C.y + (dy * a) / d;
+  return [{ x: mx - (dy * h) / d, y: my + (dx * h) / d }, { x: mx + (dy * h) / d, y: my - (dx * h) / d }];
+}
+
+// Длина по элементу от его начала до проекции точки P (может быть < 0).
+function alongElem(g, P, fromEnd) {
+  if (!g.th) {
+    const base = fromEnd ? g.b : g.a;
+    return (fromEnd ? -1 : 1) * ((P.x - base.x) * g.d.x + (P.y - base.y) * g.d.y);
+  }
+  const e = offsetElem(g, 0);
+  const base = fromEnd ? g.b : g.a;
+  const a0 = Math.atan2(base.y - e.C.y, base.x - e.C.x), a1 = Math.atan2(P.y - e.C.y, P.x - e.C.x);
+  let da = a1 - a0;
+  while (da > Math.PI) da -= 2 * Math.PI;
+  while (da < -Math.PI) da += 2 * Math.PI;
+  const sg = g.th > 0 ? 1 : -1;
+  return (fromEnd ? -1 : 1) * da * sg * e.R;
 }
 
 // Положение (длина по обходу) точки контура, ближайшей к середине низа габарита.
@@ -197,9 +293,18 @@ function cornerRing(raw, off, step, count, accept) {
       const nIn = left(prev.t1), nOut = left(g.t0);
       const bis = unit({ x: nIn.x + nOut.x, y: nIn.y + nOut.y });
       const cosH = Math.max(0.05, nIn.x * bis.x + nIn.y * bis.y);
-      const P = { x: g.a.x + bis.x * off / cosH, y: g.a.y + bis.y * off / cosH };
-      const v = { x: P.x - g.a.x, y: P.y - g.a.y };
-      corners.push({ s: startS[i], P, dIn: -(v.x * prev.t1.x + v.y * prev.t1.y), dOut: v.x * g.t0.x + v.y * g.t0.y });
+      const P0 = { x: g.a.x + bis.x * off / cosH, y: g.a.y + bis.y * off / cosH };
+      // Точно: пересечение смещённых элементов (у дуги — концентрическая
+      // окружность), иначе у угла «дуга — прямая» отверстие уходит с ряда.
+      let P = P0;
+      if (prev.th || g.th) {
+        let bd = Infinity;
+        for (const X of elemCross(offsetElem(prev, off), offsetElem(g, off))) {
+          const dd = Math.hypot(X.x - P0.x, X.y - P0.y);
+          if (dd < bd && dd < 2 * off + 1) { bd = dd; P = X; }
+        }
+      }
+      corners.push({ s: startS[i], P, dIn: alongElem(prev, P, true), dOut: alongElem(g, P, false) });
     }
   });
   segs.forEach((g, i) => {
