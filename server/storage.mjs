@@ -2,7 +2,10 @@
 // bütün işçilər eyni siyahını görür, brauzer keşi təmizlənəndə heç nə itmir.
 // db — D1 bazası (prepare().bind().run()/all()/first()); testlərdə eyni API-li yaddaş bazası.
 
-export const ENTITIES = ['Datasheet', 'Layout', 'EmailRecipient', 'Preset', 'DxfTemplate', 'UserPref', 'RibModel', 'RibMesh'];
+export const ENTITIES = ['Datasheet', 'Layout', 'EmailRecipient', 'Preset', 'DxfTemplate', 'UserPref', 'RibModel', 'RibMesh', 'BookTrash'];
+// Silinən kitab (Datasheet) 30 gün səbətdə qalır: BookTrash { id, item, name, sheets, deleted_at, deleted_by }.
+export const TRASH_DAYS = 30;
+const TRASH_MS = TRASH_DAYS * 24 * 3600 * 1000;
 // D1-də bir sətir ≤ 2 MB ola bilər: böyük obyekt (məs. şəkilli kitab) hissələrə
 // bölünüb entity_chunks cədvəlində saxlanır. Yuxarı hədd — Worker sorğusunun
 // həddindən bir az az (Cloudflare: 100 MB).
@@ -101,6 +104,23 @@ export function createStorage(db) {
     }
     const now = new Date().toISOString();
 
+    if (!id && method === 'GET' && entity === 'BookTrash') {
+      // Səbətin siyahısı yüngüldür (kitabın özü yox), 30 gündən köhnələr silinir.
+      const items = await list(entity);
+      const keep = [];
+      for (const t of items) {
+        if (Date.parse(t.deleted_at || t.updated_date || 0) < Date.now() - TRASH_MS) {
+          await runAll([
+            db.prepare('DELETE FROM entity_chunks WHERE entity = ? AND id = ?').bind(entity, t.id),
+            db.prepare('DELETE FROM entities WHERE entity = ? AND id = ?').bind(entity, t.id),
+          ]);
+        } else {
+          const { item, ...rest } = t;
+          keep.push(rest);
+        }
+      }
+      return json(200, keep);
+    }
     if (!id && method === 'GET') return json(200, await list(entity));
     if (!id && method === 'POST') {
       const itemId = input.id && ID.test(String(input.id)) ? String(input.id) : newId(entity);
@@ -121,6 +141,16 @@ export function createStorage(db) {
       return put(entity, { ...current, ...input, id, created_date: current.created_date, updated_date: now });
     }
     if (id && method === 'DELETE') {
+      if (entity === 'Datasheet') {
+        // Kitab birdəfəlik silinmir — əvvəl səbətə düşür (30 gün).
+        const current = await get(entity, id).catch(() => null);
+        if (current) {
+          const name = current.model || current.name || id;
+          const sheets = Array.isArray(current.book?.sheets) ? current.book.sheets.length : 0;
+          const saved = await put('BookTrash', { id, item: current, name, sheets, is_book: !!current.book, deleted_at: now, deleted_by: user.username, created_date: now, updated_date: now });
+          if (saved.status !== 200) return saved;
+        }
+      }
       await runAll([
         db.prepare('DELETE FROM entity_chunks WHERE entity = ? AND id = ?').bind(entity, id),
         db.prepare('DELETE FROM entities WHERE entity = ? AND id = ?').bind(entity, id),

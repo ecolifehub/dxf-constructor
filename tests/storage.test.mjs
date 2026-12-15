@@ -116,6 +116,11 @@ test('saxlama: böyük kitab hissələrlə saxlanır və bütöv qayıdır, sili
   assert.equal((await call(api, 'GET', `/api/entities/Datasheet/${created.id}`)).body.blob, 'kiçik');
   await call(api, 'PUT', `/api/entities/Datasheet/${created.id}`, { blob });
   await call(api, 'DELETE', `/api/entities/Datasheet/${created.id}`);
+  // Kitabın hissələri silinir, yalnız səbətdəki surət qalır.
+  assert.ok([...db.chunks.values()].every((c) => c.entity === 'BookTrash'));
+  assert.deepEqual([...db.rows.values()].map((r) => r.entity), ['BookTrash']);
+  assert.equal((await call(api, 'GET', `/api/entities/BookTrash/${created.id}`)).body.item.blob, blob);
+  await call(api, 'DELETE', `/api/entities/BookTrash/${created.id}`);
   assert.equal(db.chunks.size, 0);
   assert.equal(db.rows.size, 0);
 });
@@ -184,4 +189,30 @@ test('e-poçt: boş başlıq susmaya görə, xlsx/json əlavələr və sətir so
   assert.ok(sent[0].html.includes('white-space:pre-wrap'));
   assert.ok(sent[0].text.startsWith('bir\niki'));
   assert.equal(sent[0].attachments.length, 2);
+});
+
+test('saxlama: silinən kitab 30 gün səbətdə qalır və bərpa olunur', async () => {
+  const db = fakeD1();
+  const api = createStorage(db);
+  const made = (await call(api, 'POST', '/api/entities/Datasheet', { model: 'Polarus', book: { sheets: [{}, {}] } })).body;
+  assert.equal((await call(api, 'DELETE', `/api/entities/Datasheet/${made.id}`)).status, 200);
+  assert.equal((await call(api, 'GET', '/api/entities/Datasheet')).body.length, 0);
+  const trash = (await call(api, 'GET', '/api/entities/BookTrash')).body;
+  assert.equal(trash.length, 1);
+  assert.equal(trash[0].name, 'Polarus');
+  assert.equal(trash[0].sheets, 2);
+  assert.equal(trash[0].item, undefined, 'siyahıda kitabın özü yoxdur');
+  const full = (await call(api, 'GET', `/api/entities/BookTrash/${made.id}`)).body;
+  assert.equal(full.item.model, 'Polarus');
+  // Bərpa: kitab öz id-si ilə qayıdır, səbətdən silinir (səbət silinməsi yenidən səbətə düşmür).
+  await call(api, 'POST', '/api/entities/Datasheet', full.item);
+  await call(api, 'DELETE', `/api/entities/BookTrash/${made.id}`);
+  const books = (await call(api, 'GET', '/api/entities/Datasheet')).body;
+  assert.equal(books.length, 1);
+  assert.equal(books[0].id, made.id);
+  assert.equal((await call(api, 'GET', '/api/entities/BookTrash')).body.length, 0);
+  // 30 gündən köhnə səbət yazısı siyahı açılanda silinir.
+  await call(api, 'POST', '/api/entities/BookTrash', { id: 'old1', name: 'X', deleted_at: new Date(Date.now() - 31 * 86400000).toISOString() });
+  assert.equal((await call(api, 'GET', '/api/entities/BookTrash')).body.length, 0);
+  assert.equal((await call(api, 'GET', '/api/entities/BookTrash/old1')).status, 404);
 });

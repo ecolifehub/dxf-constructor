@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/lib/AuthContext";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
+import BookTrash from "@/components/datasheet/BookTrash";
 import { Button } from "@/components/ui/button";
 import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter, Layers, Box } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
@@ -1292,6 +1293,7 @@ export default function DatasheetConstructor() {
     if (item && item.id != null) setTemplates((prev) => [item, ...prev.filter((x) => x.id !== item.id)]);
   }, []);
   const patchTemplate = useCallback((id, patch) => setTemplates((prev) => prev.map((x) => (x.id === id ? { ...x, ...patch } : x))), []);
+  const [trashKey, setTrashKey] = useState(0);
   const dropTemplate = useCallback((id) => setTemplates((prev) => prev.filter((x) => x.id !== id)), []);
 
   const loadLayouts = useCallback(async () => {
@@ -2657,7 +2659,7 @@ export default function DatasheetConstructor() {
     const ok = await confirmDialog({
       title: tr("Удалить книги: {0}?", list.length),
       description: [
-        tr("Листов в них: {0}. Книги удалятся для всех пользователей, вернуть их будет нельзя.", sheetsCount),
+        tr("Листов в них: {0}. Книги удалятся для всех пользователей и 30 дней будут лежать в «Корзине» — оттуда их можно восстановить.", sheetsCount),
         openCount ? tr("Открытых внизу: {0} — их вкладки тоже закроются.", openCount) : "",
       ].filter(Boolean).join(" "),
       confirmText: tr("Удалить книги"),
@@ -2681,6 +2683,7 @@ export default function DatasheetConstructor() {
       removeSheetsRef.current(sheetsRef.current.filter((x) => x.bookId === tab.id).map((x) => x.id), { dropBook: tab.id });
     }
     dropTemplate(t.id);
+    setTrashKey((k) => k + 1);
   };
 
   const handleDelete = async (t) => {
@@ -2691,7 +2694,7 @@ export default function DatasheetConstructor() {
       ? {
         title: tr("Удалить книгу «{0}»?", t.model || t.name),
         description: [
-          tr("Листов в книге: {0}. Книга удалится для всех пользователей, вернуть её будет нельзя.", (t.book.sheets || []).length),
+          tr("Листов в книге: {0}. Книга удалится для всех пользователей и 30 дней будет лежать в «Корзине» — оттуда её можно восстановить.", (t.book.sheets || []).length),
           openBookTab ? tr("Книга открыта внизу — её вкладки тоже закроются.") : "",
         ].filter(Boolean).join(" "),
         confirmText: tr("Удалить книгу"),
@@ -5495,6 +5498,7 @@ export default function DatasheetConstructor() {
             <BuiltinTemplateList {...builtinProps} onLoad={handleLoadBuiltin} />
           </LibrarySection>
           <LibrarySection id="templates" title={tr("Книги")} count={bookTemplates.length}>
+            <BookTrash refreshKey={trashKey} onRestored={(item) => putTemplate(item)} />
             <TemplateList
               templates={bookTemplates}
               loading={loading}
