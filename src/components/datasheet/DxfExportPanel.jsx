@@ -1373,7 +1373,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                       >
                         <div className="flex items-center gap-1">
                           <span className="flex-1 truncate text-muted-foreground">
-                            {l.symVertex ? tr("Симметрия") : SIDE_LABELS[l.side]} · {lineMove(l) >= 0 ? "+" : ""}{lineMove(l)} · ∠{Math.round((Number(l.angle) || 0) * 10) / 10}° · L {lineLen(l)} {tr("мм")}
+                            {l.symVertex ? tr("Симметрия") : SIDE_LABELS[l.side]} · {lineMove(l) >= 0 ? "+" : ""}{lineMove(l)} · ∠{l.symVertex ? (() => { const g = lineSeg(l); return Math.round(Math.atan2(g.p1.y - g.p2.y, g.p1.x - g.p2.x) * 1800 / Math.PI) / 10; })() : Math.round((Number(l.angle) || 0) * 10) / 10}° · L {lineLen(l)} {tr("мм")}
                           </span>
                           <Button size="icon" variant="ghost" className="h-5 w-5 shrink-0" title={tr("Удалить разделитель")} onClick={(e) => { e.stopPropagation(); removeLine(l.id); }}>
                             <Trash2 className="w-3 h-3 text-red-500" />
