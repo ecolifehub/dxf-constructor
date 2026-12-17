@@ -99,8 +99,36 @@ function midpointOf(path) {
 // Надписи размеров видимых объектов. offsetMm отводит надпись от линии, чтобы
 // она не закрывала саму геометрию. ax/ay — точка привязки на контуре (середина
 // ребра, вершина угла, точка окружности): отодвинутая надпись соединяется с ней выноской.
+// Контур одного объекта ломаной (дуги разбиты) — для проверки вложенности.
+function objectRing(o) {
+  const pts = (o && o.points) || [];
+  const ring = [];
+  for (let i = 0; i < pts.length; i++) ring.push(...edgePathPoints(pts[i], pts[(i + 1) % pts.length]).slice(0, -1));
+  return ring;
+}
+function inRing(p, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
 export function dimensionLabels(objects = [], offsetMm = 3, minLen = 0.5) {
   const out = [];
+  // Вложенные контуры (внутренний контур рамки, вырез): их подписи — внутрь,
+  // а радиусы внешнего — наружу, чтобы подписи двух контуров не налезали.
+  const closed = objects.filter((o) => o && !o.hidden && o.closed && !o.ellipse && (o.points || []).length >= 2);
+  const rings = new Map(closed.map((o) => [o, objectRing(o)]));
+  const nested = new Set(), parents = new Set();
+  for (const o of closed) {
+    const p0 = (o.points || [])[0];
+    for (const q of closed) {
+      if (q === o || !p0) continue;
+      if (inRing(p0, rings.get(q))) { nested.add(o); parents.add(q); break; }
+    }
+  }
   for (const o of objects) {
     if (!o || o.hidden) continue;
     const pts = o.points || [];
@@ -130,13 +158,13 @@ export function dimensionLabels(objects = [], offsetMm = 3, minLen = 0.5) {
       // У замкнутого контура надпись уходит наружу от центра, у отрезка — вбок.
       const nx = o.closed ? mid.x - cx : -mid.dir.y;
       const ny = o.closed ? mid.y - cy : mid.dir.x;
-      const nl = Math.hypot(nx, ny) || 1;
+      const nl = (Math.hypot(nx, ny) || 1) * (nested.has(o) ? -1 : 1);
       out.push({ key: `${o.id}:s${i}`, text: fmtMm(len), x: mid.x + (nx / nl) * offsetMm, y: mid.y + (ny / nl) * offsetMm, ax: mid.x, ay: mid.y });
       // Дуга: радиус — на середине дуги, со стороны центра.
       const arc = arcFromBulge(pts[i], pts[(i + 1) % n], pts[i].bulge);
       if (arc) {
         const dx = arc.cx - mid.x, dy = arc.cy - mid.y;
-        const dl = Math.hypot(dx, dy) || 1;
+        const dl = (Math.hypot(dx, dy) || 1) * (parents.has(o) && !nested.has(o) ? -1 : 1);
         const step = Math.min(offsetMm * 3.5, arc.r * 0.6);
         out.push({ key: `${o.id}:r${i}`, text: `R ${fmtMm(arc.r)}`, x: mid.x + (dx / dl) * step, y: mid.y + (dy / dl) * step, ax: mid.x, ay: mid.y });
       }

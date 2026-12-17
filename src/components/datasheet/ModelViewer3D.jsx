@@ -53,6 +53,52 @@ function rotateFigureSet(figs, cx, cy, a, update) {
 // Наибольшая высота подписи размера на экране, px.
 const LABEL_MAX_PX = 26;
 
+// Раскладка подписей размеров: надписи не налезают друг на друга. Подпись,
+// которой мешают, отходит от своей точки привязки в свободное место (по
+// направлению «точка привязки → надпись», затем вбок), выноска-пунктир
+// показывает, к чему она относится. Сдвинутые мышью и измерения стоят на месте.
+// Считается в экранном масштабе: пересчёт только при смене увеличения/набора.
+function layoutDimLabels(st, pxPerUnit, rect) {
+  const sprites = (st.labelSprites || []).filter((sp) => sp.userData && sp.userData.home && sp.parent);
+  if (!sprites.length) return;
+  const key = `${Math.round(pxPerUnit * 1000)}|${sprites.length}|${Math.round(rect.width)}x${Math.round(rect.height)}`;
+  if (st.labelLayoutKey === key) return;
+  st.labelLayoutKey = key;
+  const pad = 3 / pxPerUnit;
+  const k = st.commonScale || 1;
+  const placed = [];
+  const box = (sp, x, z) => ({ x0: x - sp.scale.x / 2 - pad, x1: x + sp.scale.x / 2 + pad, z0: z - sp.scale.y / 2 - pad, z1: z + sp.scale.y / 2 + pad });
+  const hit = (b) => placed.some((q) => b.x0 < q.x1 && b.x1 > q.x0 && b.z0 < q.z1 && b.z1 > q.z0);
+  const fixed = sprites.filter((sp) => sp.userData.userMoved || !sp.userData.leader);
+  const free = sprites.filter((sp) => !(sp.userData.userMoved || !sp.userData.leader));
+  for (const sp of fixed) placed.push(box(sp, sp.position.x, sp.position.z));
+  for (const sp of free) {
+    const h = sp.userData.home, ld = sp.userData.leader;
+    let dx = h.x - ld.anchor.x, dz = h.z - ld.anchor.z;
+    let dl = Math.hypot(dx, dz);
+    if (dl < 1e-9) { dx = 0; dz = -1; dl = 1; }
+    dx /= dl; dz /= dl;
+    const step = sp.scale.y * 1.15;
+    const cands = [[0, 0]];
+    for (let n = 1; n <= 14; n++) {
+      cands.push([dx * step * n, dz * step * n]);
+      for (const s of [1, -1]) cands.push([dx * step * n - dz * s * step * n * 0.8, dz * step * n + dx * s * step * n * 0.8]);
+    }
+    let pick = cands[0];
+    for (const c of cands) { if (!hit(box(sp, h.x + c[0], h.z + c[1]))) { pick = c; break; } }
+    const x = h.x + pick[0], z = h.z + pick[1];
+    sp.position.set(x, sp.position.y, z);
+    const toMm = st.sceneToMm;
+    if (toMm) { const p1 = toMm(x, z), p0 = toMm(h.x, h.z); sp.userData.auto = { dx: p1.x - p0.x, dy: p1.y - p0.y }; }
+    else sp.userData.auto = { dx: pick[0] / k, dy: pick[1] / k };
+    placed.push(box(sp, x, z));
+    const shown = Math.hypot(pick[0], pick[1]) > 1e-9;
+    ld.line.geometry.setFromPoints([new THREE.Vector3(ld.anchor.x, ld.y, ld.anchor.z), new THREE.Vector3(x, ld.y, z)]);
+    ld.line.computeLineDistances();
+    ld.line.visible = shown; ld.dot.visible = shown;
+  }
+}
+
 const screenSized = (mesh, px, r0) => {
   mesh.userData.px = px;
   mesh.userData.r0 = r0;
@@ -1113,6 +1159,7 @@ export default function ModelViewer3D({
             const hh = Math.min(cfg.height, LABEL_MAX_PX / pxPerUnit);
             if (Math.abs(m.scale.y - hh) > hh * 1e-3) m.scale.set((m.scale.x / m.scale.y) * hh, hh, 1);
           }
+          if (og && !stateRef.current.draggingLabel) layoutDimLabels(stateRef.current, pxPerUnit, rect);
           for (const m of [...(og ? og.children : []), ...(ng ? ng.children : [])]) {
             if (!m.userData || !m.userData.px) continue;
             m.scale.setScalar(m.userData.px / pxPerUnit / m.userData.r0);
@@ -1720,7 +1767,11 @@ export default function ModelViewer3D({
             key,
             base: hitLabel.userData.labelBase,
             startMm: mm,
-            startOffset: { ...((stateRef.current.labelOffsets || {})[key] || { dx: 0, dy: 0 }) },
+            startOffset: (() => {
+              const o = (stateRef.current.labelOffsets || {})[key] || { dx: 0, dy: 0 };
+              const a = hitLabel.userData.auto || { dx: 0, dy: 0 };
+              return { dx: o.dx + a.dx, dy: o.dy + a.dy };
+            })(),
           };
           return;
         }
@@ -4128,7 +4179,11 @@ export default function ModelViewer3D({
           sprite.userData.leader = { line, dot, anchor, y: y - 0.05 };
           const moved = Math.hypot(off.dx, off.dy) > 0.01;
           line.visible = moved; dot.visible = moved;
+          sprite.userData.userMoved = moved;
         }
+        // Исходное место — от него раскладка отодвигает надписи, чтобы не налезали.
+        sprite.userData.home = { x: pos.x, z: pos.z };
+        sprite.userData.auto = { dx: 0, dy: 0 };
         return sprite;
       };
       const dotGeom = measurements.length ? new THREE.SphereGeometry(Math.max(h * 0.16, 1), 10, 10) : null;
@@ -4167,6 +4222,7 @@ export default function ModelViewer3D({
         }
       }
       stateRef.current.labelSprites = labels;
+      stateRef.current.labelLayoutKey = null;
     }
 
     // Превью копии живёт в оверлее — при пересборке создаём его заново,

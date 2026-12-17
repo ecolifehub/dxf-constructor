@@ -2551,3 +2551,14 @@ test('«Лишние узлы»: bir qövsün müxtəlif radiuslu hissələri (R
   const two = [{ x: 0, y: 0, bulge: Math.tan(Math.PI / 8) }, { x: 100, y: 100, bulge: Math.tan(Math.PI / 16) }, { x: 400, y: 200 }];
   assert.equal(simplifyPoints(two, false).filter((p) => p.bulge).length, 2);
 });
+
+test('Размеры: подписи вложенного контура — внутрь, не налезают на внешний', () => {
+  const rr = (w, h, id) => ({ id, closed: true, points: [{ x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 }, { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 }] });
+  const L = g.dimensionLabels([rr(3000, 600, 'o'), rr(2900, 500, 'i')], 10);
+  const o = L.find((l) => l.key === 'o:s0'), i = L.find((l) => l.key === 'i:s0');
+  assert.ok(o.y < o.ay, 'внешний — наружу');
+  assert.ok(i.y > i.ay, 'внутренний — внутрь');
+  // Одиночный контур — как раньше, наружу.
+  const one = g.dimensionLabels([rr(3000, 600, 'a')], 10).find((l) => l.key === 'a:s0');
+  assert.ok(one.y < one.ay);
+});
