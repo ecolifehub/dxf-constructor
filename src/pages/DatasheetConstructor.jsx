@@ -545,6 +545,9 @@ export default function DatasheetConstructor() {
   const [hiddenDims, setHiddenDims] = useState([]);
   const lastEditAtRef = useRef(0);
   const [showDims, setShowDims] = useState(false);
+  // «Размеры»: все контуры сразу или только выделенные щелчком.
+  const [dimsMode, setDimsMode] = useStoredState("dxf.dimsMode", "all", (v) => v === "all" || v === "click");
+  const dimIdsRef = useRef(null);
   // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
   // Несколько картинок на листе; выделена одна — её правит панель справа внизу.
   const [bgImages, setBgImages] = useState(() => carry?.bgImages || []);
@@ -2728,7 +2731,8 @@ export default function DatasheetConstructor() {
   // (координаты плана). Для одной фигуры — в её собственные координаты.
   const pdfMeasureOpts = useCallback((fig = null) => {
     let list = measurements.map((m) => ({ p1: m.p1, p2: m.p2 }));
-    let labels = showDims && (drawMode || linked) ? dimensionLabels(drawObjects, 3).filter((l) => !hiddenDims.includes(l.key)) : [];
+    const dimSrc = dimIdsRef.current ? drawObjects.filter((o) => dimIdsRef.current.includes(o.id)) : drawObjects;
+    let labels = showDims && (drawMode || linked) ? dimensionLabels(dimSrc, 3).filter((l) => !hiddenDims.includes(l.key)) : [];
     if (fig) {
       const t = fig.transform || {};
       const a = (-(Number(t.angle) || 0) * Math.PI) / 180;
@@ -4293,6 +4297,13 @@ export default function DatasheetConstructor() {
     }
     return [];
   }, [drawSelectedIds, linked, selectedFigureIdList, drawObjects]);
+  // «По клику»: только выделенные контуры. Активная фигура в 2D выделена всегда,
+  // поэтому берём выделение контуров (оранжевое) или несколько выделенных фигур.
+  const dimOnlyIds = showDims && dimsMode === "click"
+    ? (drawSelectedIds.length ? drawSelectedIds
+      : linked && figSelIds.length > 1 ? drawObjects.filter((o) => figSelIds.includes(o.figId)).map((o) => o.id) : [])
+    : null;
+  dimIdsRef.current = dimOnlyIds;
 
   const handleSimplify = useCallback((targetIds) => {
     const ids = new Set(targetIds || []);
@@ -4658,6 +4669,18 @@ export default function DatasheetConstructor() {
                   <Button size="sm" variant="ghost" className="h-7" onClick={() => setSimplifyArmed(false)}>{tr("Отмена (Esc)")}</Button>
                 </div>
               )}
+              {showDims && (drawMode || linked) && !simplifyArmed && (
+                <div className="fixed left-1/2 top-24 z-40 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-zinc-300 bg-white/95 px-3 py-1.5 text-sm shadow-lg" data-dims-bar>
+                  <b>{tr("Размеры")}:</b>
+                  <div className="flex overflow-hidden rounded-md border border-zinc-300">
+                    {[["all", tr("Все")], ["click", tr("По клику")]].map(([k, l]) => (
+                      <button key={k} type="button" onClick={() => setDimsMode(k)} className={`px-2.5 py-1 text-xs ${dimsMode === k ? "bg-zinc-900 text-white" : "bg-white text-zinc-700 hover:bg-zinc-50"}`}>{l}</button>
+                    ))}
+                  </div>
+                  {dimsMode === "click" && <span className="text-xs text-zinc-500">{dimOnlyIds && dimOnlyIds.length ? tr("размеры выделенного контура") : tr("щёлкните по контуру — появятся его размеры")}</span>}
+                  <Button size="sm" variant="ghost" className="h-7" onClick={() => setShowDims(false)}>{tr("Скрыть")}</Button>
+                </div>
+              )}
               <ContourDrawToolbar
                 drawTool={drawMode ? drawTool : linked ? (drawTool || "select") : (dxfDrawTool || "select")}
                 onToolChange={drawMode ? handleSelectTool : dxfToolChange}
@@ -4892,6 +4915,7 @@ export default function DatasheetConstructor() {
               onSelectMeasure={setSelMeasureId}
               onHideDim={(k) => setHiddenDims((h) => (h.includes(k) ? h : [...h, k]))}
               hiddenDims={hiddenDims}
+              dimOnlyIds={dimOnlyIds}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
               onEditDimension={handleEditDimensionLabel}
@@ -5362,6 +5386,7 @@ export default function DatasheetConstructor() {
               onSelectMeasure={setSelMeasureId}
               onHideDim={(k) => setHiddenDims((h) => (h.includes(k) ? h : [...h, k]))}
               hiddenDims={hiddenDims}
+              dimOnlyIds={dimOnlyIds}
               drawShapeOptions={drawShapeOptions}
               onFilletAt={handleFilletAt}
               onEditDimension={handleEditDimensionLabel}
