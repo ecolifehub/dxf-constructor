@@ -4139,7 +4139,14 @@ export default function ModelViewer3D({
       // Отрезок рисунка так же активен, как линия реза: показатели угла и длины
       // показываются рядом с его серединой. Выбранная линия реза (её значок
       // поставлен выше) не сбрасывается — иначе в «2D модель» нет её ∠/L/X.
-      if (!stateRef.current.cutHandle) stateRef.current.handlePos = null;
+      if (!stateRef.current.cutHandle) {
+        stateRef.current.handlePos = null;
+        const cl = selectedLineIndex != null ? vizCutLines?.[selectedLineIndex] : null;
+        if (cl?.p1 && cl?.p2) {
+          const pos = mmToScene((cl.p1.x + cl.p2.x) / 2, (cl.p1.y + cl.p2.y) / 2);
+          stateRef.current.handlePos = new THREE.Vector3(pos.x, topY + 1, pos.z);
+        }
+      }
       if (selObj && !selObj.ellipse && !selObj.closed && (selObj.points || []).length === 2 && !Number(selObj.points[0].bulge)) {
         const midX = (selObj.points[0].x + selObj.points[1].x) / 2;
         const midY = (selObj.points[0].y + selObj.points[1].y) / 2;
