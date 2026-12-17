@@ -2562,3 +2562,14 @@ test('Размеры: подписи вложенного контура — в�
   const one = g.dimensionLabels([rr(3000, 600, 'a')], 10).find((l) => l.key === 'a:s0');
   assert.ok(one.y < one.ay);
 });
+
+test('Размеры: длина дуги с «S», габариты у непрямоугольного изделия', () => {
+  const slot = { id: 's', closed: true, points: [{ x: -300, y: -100 }, { x: 300, y: -100, bulge: 1 }, { x: 300, y: 100 }, { x: -300, y: 100, bulge: 1 }] };
+  const t = g.dimensionLabels([slot]).map((l) => l.text);
+  assert.ok(t.some((x) => /^S 314\.[12]$/.test(x)), t.join(','));
+  assert.ok(t.includes('600.0'));
+  assert.ok(t.includes('↔ 800.0') && t.includes('↕ 200.0'), t.join(','));
+  // Прямоугольник — без габаритов.
+  const rect = { id: 'r', closed: true, points: [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 200 }, { x: 0, y: 200 }] };
+  assert.ok(!g.dimensionLabels([rect]).some((l) => l.overall));
+});

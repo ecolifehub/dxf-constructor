@@ -545,8 +545,8 @@ export default function DatasheetConstructor() {
   const [hiddenDims, setHiddenDims] = useState([]);
   const lastEditAtRef = useRef(0);
   const [showDims, setShowDims] = useState(false);
-  // «Размеры»: все контуры сразу или только выделенные щелчком.
-  const [dimsMode, setDimsMode] = useStoredState("dxf.dimsMode", "all", (v) => v === "all" || v === "click");
+  // «Размеры»: по умолчанию — только выделенный контур; «Все» — все контуры сразу.
+  const [dimsMode, setDimsMode] = useStoredState("dxf.dimsMode2", "click", (v) => v === "all" || v === "click");
   const dimIdsRef = useRef(null);
   // Картинка-подложка вкладки (src/lib/bgImage.js), её выделение и масштаб по двум точкам.
   // Несколько картинок на листе; выделена одна — её правит панель справа внизу.

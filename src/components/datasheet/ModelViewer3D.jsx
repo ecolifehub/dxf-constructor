@@ -4217,7 +4217,7 @@ export default function ModelViewer3D({
         for (const l of dimensionLabels(dimObjs, dimOffsetMm)) {
           if (hiddenDims.includes(l.key)) continue;
           // Углы — мельче и другим цветом, чтобы отличались от длин.
-          const style = l.angle ? { height: h * 0.7, color: "#7c3aed", border: "#ddd6fe" } : { height: h * 0.85, color: "#334155", border: "#cbd5e1" };
+          const style = l.angle ? { height: h * 0.7, color: "#7c3aed", border: "#ddd6fe" } : l.overall ? { height: h * 0.85, color: "#0369a1", border: "#bae6fd" } : { height: h * 0.85, color: "#334155", border: "#cbd5e1" };
           addLabel(l.key, l, l.text, style, topY + 0.8);
         }
       }
