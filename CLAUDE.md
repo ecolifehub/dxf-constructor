@@ -12,7 +12,7 @@
 2. PR açılanda və ya yenilənəndə GitHub Actions (`.github/workflows/deploy.yml`) testləri işlədir və **sınaq saytını** yeniləyir:
    https://ecolife-dxf-test.ecolife-lighting.workers.dev/dxf/
 3. Sınaq saytında özün yoxla (Playwright ilə), sonra istifadəçiyə linki və nəyin dəyişdiyini təqdim et.
-4. **Canlı sayta yalnız istifadəçi «начинай слияние» deyəndə** göndərilir (2026-12-17-dən; əvvəl «deploy et» idi, o da qəbul olunur): PR `main`-ə merge olunur, workflow canlı saytı avtomatik yeniləyir. Bu sözü deməyibsə, PR merge edilmir.
+4. **Canlı sayta yalnız istifadəçi «начинай слияние» deyəndə** göndərilir (2026-12-17-dən; mesaj yalnız «начинай» və ya yalnız «слияние» sözündən ibarətdirsə — eyni əmr; başqa tapşırığın içindəki «начинай» əmr deyil; əvvəl «deploy et» idi, o da qəbul olunur): PR `main`-ə merge olunur, workflow canlı saytı avtomatik yeniləyir. Bu sözü deməyibsə, PR merge edilmir.
 5. Merge-dən sonra canlı saytın açıldığını yoxla (`https://ecolife.az/dxf/login`, `https://dxf.ecolife.az/dxf/login`).
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
