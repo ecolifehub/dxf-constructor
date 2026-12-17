@@ -4148,8 +4148,30 @@ export default function ModelViewer3D({
       }
     }
 
+    // «2D модель»: разделители — тонкие линии с двумя активными концами,
+    // выбранный — оранжевый. Детали не закрашиваются.
+    if (hideModel && activeParent && !drawMode && vizCutLines && vizCutLines.length) {
+      const y = (stateRef.current.topY || 0) + 0.8;
+      const endGeom = new THREE.SphereGeometry(2.5, 12, 12);
+      vizCutLines.forEach((cl, i) => {
+        if (!cl?.p1 || !cl?.p2) return;
+        const sel = i === selectedLineIndex;
+        const color = sel ? 0xf59e0b : 0x2563eb;
+        const p1 = mmToScene(cl.p1.x, cl.p1.y), p2 = mmToScene(cl.p2.x, cl.p2.y);
+        const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(p1.x, y, p1.z), new THREE.Vector3(p2.x, y, p2.z)]), new THREE.LineBasicMaterial({ color }));
+        ln.renderOrder = 20;
+        overlayGroup.add(ln);
+        for (const p of [p1, p2]) {
+          const m = screenSized(new THREE.Mesh(endGeom, new THREE.MeshBasicMaterial({ color })), sel ? 5 : 4, 2.5);
+          m.position.set(p.x, y, p.z);
+          m.renderOrder = 21;
+          overlayGroup.add(m);
+        }
+      });
+    }
+
     // «2D модель»: выбранная линия реза (её значок рисуется только в 3D) —
-    // показатели ∠ / L / X у её середины.
+    // показатели ∠ / перемещение / L у её середины.
     if (hideModel && !stateRef.current.handlePos && selectedLineIndex != null) {
       const cl = vizCutLines?.[selectedLineIndex];
       if (cl?.p1 && cl?.p2) {

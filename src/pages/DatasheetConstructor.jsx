@@ -103,7 +103,7 @@ import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
-import { packRibs, RIB_FORMS } from "@/lib/ribForm";
+import { packRibs, RIB_FORMS, labelSpot } from "@/lib/ribForm";
 import { encodeMesh } from "@/lib/meshSlice";
 import { getMesh } from "@/lib/meshStore";
 import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
@@ -821,7 +821,9 @@ export default function DatasheetConstructor() {
   const ungroupSelected = drawMode ? drawUngroupSelected : figUngroupSelected;
   groupKeyRef.current = (shift) => { if (shift) { if (canUngroup) ungroupSelected(); } else if (canGroupAny) groupSelected(); };
   // Детали деления → отдельные фигуры (на месте фигуры, все выделены).
-  const detachPieces = (pieces) => {
+  // numbers — номер каждой детали (против часовой стрелки) или null: номер
+  // ставится надписью листа, закреплённой на детали (в экспорт не идёт).
+  const detachPieces = (pieces, numbers = null) => {
     const src = figures[activeIndex];
     if (!src) return;
     const list = piecesToFigures(pieces, src.transform);
@@ -843,6 +845,21 @@ export default function DatasheetConstructor() {
     });
     setActiveIndex(Math.max(0, figures.findIndex((f) => f.id === src.id)));
     setFigSelIds(made.map((f) => f.id));
+    if (numbers && list.length === pieces.length) {
+      const ang = ((Number(src.transform?.angle) || 0) * Math.PI) / 180;
+      const cos = Math.cos(ang), sin = Math.sin(ang);
+      const ox = Number(src.transform?.offsetX) || 0, oy = Number(src.transform?.offsetY) || 0;
+      const toSheet = (p) => ({ x: p.x * cos - p.y * sin + ox, y: p.x * sin + p.y * cos + oy });
+      const labels = made.map((nf, i) => {
+        if (!numbers[i]) return null;
+        const c = { x: Number(nf.transform.offsetX) || 0, y: Number(nf.transform.offsetY) || 0 };
+        const loc = (pts) => pts.map((p) => { const q = toSheet(p); return { x: q.x - c.x, y: q.y - c.y }; });
+        const spot = labelSpot({ outer: loc(pieces[i].points || []), holes: (pieces[i].innerHoles || []).map(loc) });
+        const p = figureToPlan(nf.transform, spot.x, spot.y);
+        return { id: makeTextId(), text: String(numbers[i]), x: p.x, y: p.y, size: clampTextSize(Math.min(40, Math.max(6, Math.floor(spot.clearance * 1.2)))), figId: nf.id, lx: spot.x, ly: spot.y };
+      }).filter(Boolean);
+      setTexts((prev) => [...prev.filter((t) => t.figId !== src.id), ...labels]);
+    }
     notify(tr("Детали стали отдельными фигурами: {0}. Сгруппировать — Ctrl+G, отменить — Ctrl+Z.", made.length), "success");
   };
   const pickFigures = (indices, additive) => {
@@ -4647,6 +4664,12 @@ export default function DatasheetConstructor() {
         }}
         holes={one ? { es, data: one.data, enabled: !!es.addHoles, edgeOffset: es.edgeOffset, step: es.step, diameter: es.diameter, mode: es.holeMode || "step", holeCount: es.holeCount ?? 8, side: es.holeSide || "both", corners: !!es.holeCorners, from: es.holeFrom === "center" ? "center" : "edge", rows: (es.holeRows || []).length, count: es.addHoles ? (computeFigureExport(one.data, es).holes || []).length : 0 } : null}
         onHoles={(patch) => oneIdx >= 0 && updateFigureExportState(oneIdx, patch)}
+        splits={one && es.split ? { lines: es.cutLines || [], show: es.showCuts !== false } : null}
+        onSplits={(patch) => {
+          if (oneIdx < 0) return;
+          const cur = es.cutLines || [];
+          updateFigureExportState(oneIdx, patch.cutLines ? { ...patch, cutLinesPast: [...(es.cutLinesPast || []), cur], cutLinesFuture: [] } : patch);
+        }}
         onClose={close}
       />
     );

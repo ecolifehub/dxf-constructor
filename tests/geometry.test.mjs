@@ -2573,3 +2573,29 @@ test('Размеры: длина дуги с «S», габариты у непр
   const rect = { id: 'r', closed: true, points: [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 200 }, { x: 0, y: 200 }] };
   assert.ok(!g.dimensionLabels([rect]).some((l) => l.overall));
 });
+
+test('Разделитель: повторное деление частей не теряет материал (стадион-рамка, 4 луча → ещё 2)', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const data = g.buildShape(spec, { length: 3300, height: 900 }, { round: true, radius: 450, fill: false, w: 60 }).data;
+  const area = (pts) => Math.abs(pts.reduce((a, p, i) => { const q = pts[(i + 1) % pts.length]; return a + p.x * q.y - q.x * p.y; }, 0) / 2);
+  const mat = (pcs) => pcs.reduce((a, p) => a + area(p.points) - (p.innerHoles || []).reduce((b, h) => b + area(h), 0), 0);
+  const rays = [0, 90, 180, 270].map((d) => { const a = (d * Math.PI) / 180; return { p1: { x: 0, y: 0 }, p2: { x: Math.cos(a) * 3000, y: Math.sin(a) * 3000 } }; });
+  const pieces = g.buildSplitPieces(data, rays, [], 0, null, null);
+  assert.equal(pieces.length, 4);
+  const total = mat(pieces);
+  assert.ok(total > 0);
+  // Каждая часть — отдельная фигура; её ещё раз делим пополам: сумма та же.
+  const figs = g.piecesToFigures(pieces, null);
+  let again = 0;
+  for (const f of figs) {
+    const d2 = { construction_type: 'custom', custom_contour: f.contour, filled: true };
+    const pts = f.contour.polygons[0].outer;
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const cut = [{ p1: { x: cx, y: Math.min(...ys) - 50 }, p2: { x: cx, y: Math.max(...ys) + 50 } }];
+    const pc2 = g.buildSplitPieces(d2, cut, [], 0, null, null);
+    assert.ok(pc2 && pc2.length >= 1);
+    again += mat(pc2);
+  }
+  assert.ok(Math.abs(again - total) / total < 0.01, `${again} vs ${total}`);
+});

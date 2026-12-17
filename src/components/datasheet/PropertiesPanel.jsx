@@ -4,6 +4,7 @@ import { useStoredState } from "@/hooks/use-stored-state";
 import { evalNumber } from "@/lib/calc";
 import { summarizeAngles } from "@/lib/objectInfo";
 import HoleSettings from "./HoleSettings";
+import { lineMoveOf, lineLenOf, shiftForMove } from "./DxfExportPanel";
 import { tr } from "@/lib/i18n";
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? (Math.round(v * 10 ** d) / 10 ** d).toLocaleString("ru-RU") : "—");
@@ -66,7 +67,7 @@ const Row = ({ label, children }) => (
 // «Свойства»: всё о выделенном (фигура или объекты рисунка) и правка
 // положения, размера, поворота; у фигуры — название и отверстия вдоль контура.
 // rotation === null — у объектов рисунка нет своего угла: поле «Повернуть на».
-export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, arc = null, onFillet, fill, onFill, shape, onShape, holes, onHoles, thickness, onThickness, group = null, onClose, compact = false }) {
+export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, arc = null, onFillet, fill, onFill, shape, onShape, holes, onHoles, splits = null, onSplits, thickness, onThickness, group = null, onClose, compact = false }) {
   const [nameText, setNameText] = useState(name || "");
   useEffect(() => { setNameText(name || ""); }, [name]);
   // Панель перетаскивается за заголовок; место запоминается (null — справа сверху).
@@ -286,6 +287,39 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                     <span className="text-zinc-500">{tr("Включить")}</span>
                     <input type="checkbox" checked={!!holes.enabled} onChange={(e) => onHoles({ addHoles: e.target.checked })} />
                   </label>}
+            </Group>
+          )}
+          {splits && splits.lines.length > 0 && !group && (
+            <Group id="splits" title={`${tr("Разделители")} · ${splits.lines.length}`} open={!closed.splits} onToggle={toggle}>
+              <label className="flex items-center gap-2 text-zinc-600">
+                <input type="checkbox" checked={splits.show} onChange={(e) => onSplits({ showCuts: e.target.checked })} />
+                <span>{tr("Показать разделители")}</span>
+              </label>
+              {splits.lines.map((l, i) => {
+                const edit = (patch) => onSplits({ cutLines: splits.lines.map((x) => (x.id === l.id ? { ...x, ...patch } : x)) });
+                const sym = !!l.symVertex;
+                const len = lineLenOf(l);
+                return (
+                  <div key={l.id} className="rounded border border-zinc-200 p-1.5">
+                    <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-500">
+                      <span>{i + 1}. {sym ? tr("Симметрия") : tr({ center: "Центр", top: "Верх", bottom: "Низ", right: "Правый", left: "Левый" }[l.side] || "Центр")}</span>
+                      <button type="button" className="text-red-500 hover:text-red-700" title={tr("Удалить разделитель")} onClick={() => onSplits({ cutLines: splits.lines.filter((x) => x.id !== l.id) })}>✕</button>
+                    </div>
+                    {sym ? (
+                      <div className="text-[10px] text-zinc-400">{tr("Луч от центра · ∠{0}°", Math.round((Number(l.angle) || 0) * 10) / 10)}</div>
+                    ) : (
+                      <Grid>
+                        <NumField stack signed label={tr("Перемещение")} value={lineMoveOf(l)} onCommit={(v) => edit({ shiftInput: shiftForMove(l.side, v) })} />
+                        <NumField stack signed label={tr("Угол")} unit="°" value={Math.round((Number(l.angle) || 0) * 100) / 100} onCommit={(v) => edit({ angle: v })} />
+                        <NumField stack label={tr("Длина")} value={len} onCommit={(v) => {
+                          const c = ((Number(evalNumber(l.end1)) || 0) + (Number(evalNumber(l.end2)) || 0)) / 2;
+                          edit({ end1: String(Math.round((c - v / 2) * 100) / 100), end2: String(Math.round((c + v / 2) * 100) / 100) });
+                        }} />
+                      </Grid>
+                    )}
+                  </div>
+                );
+              })}
             </Group>
           )}
         </div>
