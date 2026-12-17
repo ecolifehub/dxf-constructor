@@ -556,6 +556,8 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       selectedLineIndex: cutLines.findIndex((l) => l.id === selectedLineId),
       selectedLineAngle: selLine ? selLine.angle : null,
       selectedLineLength: selLine ? Math.round(Math.abs(evalExpr(selLine.end2) - evalExpr(selLine.end1)) * 100) / 100 : null,
+      // Положение линии от центра фигуры: X — у вертикальной, Y — у горизонтальной.
+      selectedLinePos: selLine ? { axis: selLine.axis === "y" ? "Y" : "X", value: Math.round((lineValue(selLine) - (selLine.axis === "y" ? midY : midX)) * 100) / 100 } : null,
       selectedPieceIndex: interactionMode !== "select" ? selectedPieceIndex : null,
       interactionMode,
       pieceTransforms,
@@ -565,7 +567,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       selectedHole: selH,
       holeGuides: es.holeGuide !== false ? holeGuides(data, params) : [],
     });
-  }, [es.holeGuide, selHole, params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
+  }, [es.holeGuide, selHole, params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode, lineValue, midX, midY]);
 
   const togglePiece = (i) => {
     setSelectedPieces((prev) =>
@@ -757,6 +759,12 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     interactionRef.current.addFreeCopy = () => addFreeCopy?.();
     interactionRef.current.updateAngle = (newAngle) => {
       if (selectedLineId) updateLine(selectedLineId, { angle: Math.round(newAngle * 100) / 100 });
+    };
+    interactionRef.current.updateLinePos = (mm) => {
+      const l = cutLines.find((x) => x.id === selectedLineId);
+      if (!l) return;
+      const v = (l.axis === "y" ? midY : midX) + (Number(mm) || 0);
+      updateLine(l.id, { shiftInput: String(Math.round(shiftFromValue(l, v) * 100) / 100) });
     };
     interactionRef.current.updateLineLength = (mm) => {
       const len = Math.max(1, Number(mm) || 0);

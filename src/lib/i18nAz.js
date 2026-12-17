@@ -979,6 +979,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Положение линии от центра фигуры, мм: + вправо/вверх, − влево/вниз": "Xəttin fiqurun mərkəzindən yeri, mm: + sağa/yuxarı, − sola/aşağı",
   "По клику": "Kliklə",
   "размеры выделенного контура": "seçilmiş konturun ölçüləri",
   "щёлкните по контуру — появятся его размеры": "kontura klikləyin — ölçüləri görünəcək",

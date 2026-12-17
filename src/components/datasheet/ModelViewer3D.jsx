@@ -442,6 +442,7 @@ export default function ModelViewer3D({
   holeRowHighlight = null,
   selectedLineAngle = null,
   selectedLineLength = null,
+  selectedLinePos = null,
   selectedPieceIndex = null,
   selectedPieceAngle = null,
   interactionMode = "select",
@@ -4489,6 +4490,7 @@ export default function ModelViewer3D({
         selectedPieceAngle={selectedPieceAngle}
         selectedLineAngle={selectedLineAngle}
         selectedLineLength={selectedLineLength}
+        selectedLinePos={selectedLinePos}
         interactionRef={interactionRef}
         drawSeg={drawSeg}
         setDrawSeg={setDrawSeg}

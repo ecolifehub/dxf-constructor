@@ -4857,6 +4857,7 @@ export default function DatasheetConstructor() {
               holeRowHighlight={figPanel === "holes" || figPanel === "all" ? (Number(activeFigure?.exportState?.holeTab) || 0) : null}
               selectedLineAngle={vizData.selectedLineAngle}
               selectedLineLength={vizData.selectedLineLength}
+              selectedLinePos={vizData.selectedLinePos}
               selectedPieceIndex={vizData.selectedPieceIndex}
               selectedPieceAngle={vizData.selectedPieceAngle}
               interactionMode={vizData.interactionMode}
@@ -5328,6 +5329,7 @@ export default function DatasheetConstructor() {
               holeRowHighlight={figPanel === "holes" || figPanel === "all" ? (Number(activeFigure?.exportState?.holeTab) || 0) : null}
               selectedLineAngle={vizData.selectedLineAngle}
               selectedLineLength={vizData.selectedLineLength}
+              selectedLinePos={vizData.selectedLinePos}
               selectedPieceIndex={vizData.selectedPieceIndex}
               selectedPieceAngle={vizData.selectedPieceAngle}
               interactionMode={vizData.interactionMode}
