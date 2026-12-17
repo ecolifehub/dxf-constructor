@@ -4768,6 +4768,11 @@ export default function DatasheetConstructor() {
                 <Button className="mt-2 w-full gap-1.5" size="sm" onClick={() => handleViewMode("draw")}>
                   <Pencil className="h-3.5 w-3.5" /> {tr("Нарисовать контур")}
                 </Button>
+                {!isMobile && (
+                  <Button variant="outline" className="mt-2 w-full gap-1.5" size="sm" onClick={() => setRibDialog({ open: true, initial: null, resume: false, focusKey: null })}>
+                    <Layers className="h-3.5 w-3.5" /> {tr("3D конструктор")}
+                  </Button>
+                )}
               </div>
             </div>
           );
