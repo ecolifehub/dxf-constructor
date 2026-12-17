@@ -3536,6 +3536,7 @@ export default function ModelViewer3D({
     const viewAngle = hideModel ? "top" : (aData?.view_angle || "iso");
     const showHoles = viewAngle === "iso" || viewAngle === "iso2d" || viewAngle === "top";
     const showSplit = viewAngle === "top";
+    stateRef.current.cutHandle = false;
     const hasHoles = vizHoles && vizHoles.length > 0;
     const hasCuts = vizCutLines && vizCutLines.length > 0;
     const hasPieces = vizPieces && vizPieces.length > 0;
@@ -3635,7 +3636,9 @@ export default function ModelViewer3D({
           const s2 = screenSized(new THREE.Mesh(endGeom, endMat), 3.5, 2.5); s2.position.set(p2.x, topY + 0.5, p2.z); overlayGroup.add(s2);
         }
         stateRef.current.handlePos = null;
+        stateRef.current.cutHandle = false;
         if (selectedLineIndex != null && vizCutLines[selectedLineIndex]) {
+          stateRef.current.cutHandle = true;
           const cl = vizCutLines[selectedLineIndex];
           const midXmm = (cl.p1.x + cl.p2.x) / 2;
           const midYmm = (cl.p1.y + cl.p2.y) / 2;
@@ -4134,8 +4137,9 @@ export default function ModelViewer3D({
       }
 
       // Отрезок рисунка так же активен, как линия реза: показатели угла и длины
-      // показываются рядом с его серединой.
-      stateRef.current.handlePos = null;
+      // показываются рядом с его серединой. Выбранная линия реза (её значок
+      // поставлен выше) не сбрасывается — иначе в «2D модель» нет её ∠/L/X.
+      if (!stateRef.current.cutHandle) stateRef.current.handlePos = null;
       if (selObj && !selObj.ellipse && !selObj.closed && (selObj.points || []).length === 2 && !Number(selObj.points[0].bulge)) {
         const midX = (selObj.points[0].x + selObj.points[1].x) / 2;
         const midY = (selObj.points[0].y + selObj.points[1].y) / 2;
