@@ -5098,21 +5098,22 @@ export default function DatasheetConstructor() {
               onEditDimension={handleEditDimensionLabel}
             />
           )}
-          {/* Телефон: окно одного инструмента (отверстия / шип-паз / деление) или «Свойства». */}
-          {isMobile && !activeTab && ["holes", "joint", "split"].includes(mPanel) && (
-            <div className="absolute inset-x-2 bottom-2 z-30 flex max-h-[75%] flex-col rounded-lg border border-zinc-200 bg-white text-sm shadow-xl [&_input]:text-base" onPointerDown={(e) => e.stopPropagation()}>
-              <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
-                <span className="flex-1 font-semibold">{tr(FIG_PANEL_TITLES[mPanel])}</span>
-                <button type="button" onClick={() => setMPanel(null)} className="rounded p-1 text-zinc-400 active:bg-zinc-100" aria-label={tr("Закрыть")}><X className="h-5 w-5" /></button>
-              </div>
-              <div className="space-y-3 overflow-auto px-3 py-2">
-                {!figures[activeIndex] || isEmptyFigures([figures[activeIndex]]) ? <p className="text-xs text-zinc-500">{tr("Выделите фигуру на листе.")}</p> : null}
-                {slotDivs([mPanel])}
-              </div>
-            </div>
-          )}
           {isMobile && !activeTab && mPanel === "props" && propsPanel}
         </main>
+        {/* Телефон: окно инструмента (отверстия / шип-паз / деление) — под листом,
+            а не поверх: лист сжимается и фигура остаётся видна. */}
+        {isMobile && !activeTab && ["holes", "joint", "split"].includes(mPanel) && (
+          <div className="relative z-30 flex max-h-[52dvh] shrink-0 flex-col border-t border-zinc-200 bg-white text-sm shadow-[0_-4px_12px_rgba(0,0,0,0.06)] [&_input]:text-base" onPointerDown={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-1.5">
+              <span className="flex-1 font-semibold">{tr(FIG_PANEL_TITLES[mPanel])}</span>
+              <button type="button" onClick={() => setMPanel(null)} className="rounded p-1 text-zinc-400 active:bg-zinc-100" aria-label={tr("Закрыть")}><X className="h-5 w-5" /></button>
+            </div>
+            <div className="space-y-3 overflow-auto overscroll-contain px-3" data-mobile-tool-scroll>
+              {!figures[activeIndex] || isEmptyFigures([figures[activeIndex]]) ? <p className="text-xs text-zinc-500">{tr("Выделите фигуру на листе.")}</p> : null}
+              {slotDivs([mPanel])}
+            </div>
+          </div>
+        )}
         <MobileToolBar
           panel={mPanel}
           onPanel={(k) => setMPanel((cur) => (cur === k ? null : k))}

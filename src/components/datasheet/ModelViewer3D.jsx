@@ -3014,6 +3014,10 @@ export default function ModelViewer3D({
         camera.right = halfH * aspect;
         camera.updateProjectionMatrix();
       }
+      // Вид не трогали руками — после изменения размера (окно инструмента на
+      // телефоне сжало лист) всё снова целиком на экране.
+      const st = stateRef.current;
+      if (!st.userView && !st.customView && st.lastBox) st.fitCamera?.(st.lastBox);
     };
     window.addEventListener("resize", onResize);
     // Ширину сцены меняет не только окно, но и перетаскивание боковой панели.
