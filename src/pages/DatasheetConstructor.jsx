@@ -104,6 +104,7 @@ import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
 import { packRibs, RIB_FORMS, spreadLabelSpots } from "@/lib/ribForm";
+import { jointLabelSpots, pieceNumberText } from "@/lib/jointLabels";
 import { encodeMesh } from "@/lib/meshSlice";
 import { getMesh } from "@/lib/meshStore";
 import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
@@ -864,17 +865,31 @@ export default function DatasheetConstructor() {
       const toSheet = (p) => ({ x: p.x * cos - p.y * sin + ox, y: p.x * sin + p.y * cos + oy });
       const sheetOf = (pts) => (pts || []).map(toSheet);
       const spots = spreadLabelSpots(pieces.map((p) => ({ outer: sheetOf(p.points), holes: (p.innerHoles || []).map(sheetOf) })), numOpts.edge ?? 10, numOpts.scale ?? 1);
+      // Номер у стыка (на отступе «от края» от линии реза), а не где попало.
+      const zero = numOpts.zero || [];
+      if (zero.some(Boolean) && numOpts.cuts?.length) {
+        const zs = zero.map((z) => (z ? sheetOf(z.points) : []));
+        const all = zs.flat();
+        const center = all.length ? { x: (Math.min(...all.map((p) => p.x)) + Math.max(...all.map((p) => p.x))) / 2, y: (Math.min(...all.map((p) => p.y)) + Math.max(...all.map((p) => p.y))) / 2 } : null;
+        const at = jointLabelSpots(zero.map((z, i) => (z ? { outer: zs[i], holes: (z.innerHoles || []).map(sheetOf), text: pieceNumberText(numbers[i]), size: spots[i].size } : { outer: [] })),
+          numOpts.cuts.map((c) => ({ p1: toSheet(c.p1), p2: toSheet(c.p2) })), { edge: numOpts.edge ?? 10, center, tol: numOpts.jointTol ?? 0.6 });
+        at.forEach((q, i) => {
+          if (!q || !zero[i]) return;
+          const dx = zero[i].dx * cos - zero[i].dy * sin, dy = zero[i].dx * sin + zero[i].dy * cos;
+          spots[i] = { ...spots[i], x: q.x + dx, y: q.y + dy, size: q.size };
+        });
+      }
       const labels = made.map((nf, i) => {
         if (!numbers[i]) return null;
         const c = { x: Number(nf.transform.offsetX) || 0, y: Number(nf.transform.offsetY) || 0 };
         const spot = { x: spots[i].x - c.x, y: spots[i].y - c.y };
         const p = figureToPlan(nf.transform, spot.x, spot.y);
-        return { id: makeTextId(), text: String(numbers[i]), x: p.x, y: p.y, size: clampTextSize(spots[i].size), figId: nf.id, lx: spot.x, ly: spot.y };
+        return { id: makeTextId(), text: pieceNumberText(numbers[i]), x: p.x, y: p.y, size: clampTextSize(spots[i].size), figId: nf.id, lx: spot.x, ly: spot.y };
       }).filter(Boolean);
       // Номера прежних попыток (их детали уже отменены) убираются — иначе
       // старый номер остаётся висеть поверх новой детали.
       const live = new Set(figures.map((f) => f.id));
-      setTexts((prev) => [...prev.filter((t) => t.figId !== src.id && !(t.figId && !live.has(t.figId) && /^\d+$/.test(String(t.text || '').trim()))), ...labels]);
+      setTexts((prev) => [...prev.filter((t) => t.figId !== src.id && !(t.figId && !live.has(t.figId) && /^\d+\.?$/.test(String(t.text || '').trim()))), ...labels]);
     }
     notify(tr("Детали стали отдельными фигурами: {0}. Сгруппировать — Ctrl+G, отменить — Ctrl+Z.", made.length), "success");
   };
@@ -2845,7 +2860,7 @@ export default function DatasheetConstructor() {
         if (!withNums) return null;
         const byId = new Map(list.map((f) => [f.id, f]));
         return texts
-          .filter((t) => t.figId != null && byId.has(t.figId) && /^\d+$/.test(String(t.text || "").trim()))
+          .filter((t) => t.figId != null && byId.has(t.figId) && /^\d+\.?$/.test(String(t.text || "").trim()))
           .map((t) => {
             const p = local ? { x: Number(t.lx) || 0, y: Number(t.ly) || 0 } : figureToPlan(byId.get(t.figId).transform, Number(t.lx) || 0, Number(t.ly) || 0);
             return { text: String(t.text).trim(), x: p.x, y: p.y, size: t.size };

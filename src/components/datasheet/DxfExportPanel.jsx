@@ -877,7 +877,27 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       numbers = list.map(() => 0);
       order.forEach((idx, k) => { numbers[idx] = k + 1; });
     }
-    onDetachPieces(list, numbers, { edge: Math.max(0, Number(evalExpr(es.numEdge ?? 10)) || 0), scale: Math.max(0.1, (Number(evalExpr(es.numScale ?? 100)) || 100) / 100) });
+    // Номер — у стыка детали: те же детали без отступа (стыки лежат на линиях
+    // реза) и сдвиг каждой детали отступом.
+    let zero = null;
+    if (numbers) {
+      const hidden = es.hiddenPieces || [];
+      const idx = transformedPieces.map((_, i) => i).filter((i) => !(i < piecesPreview.length && hidden.includes(i)));
+      const z0 = buildSplitPieces(data, segments, generateHoles(data, params), 0, {
+        enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkip,
+      }, cutHoleOpts(es)) || [];
+      const cen = (pts) => ({ x: pts.reduce((a, q) => a + q.x, 0) / (pts.length || 1), y: pts.reduce((a, q) => a + q.y, 0) / (pts.length || 1) });
+      zero = idx.map((i, k) => {
+        const z = i < piecesPreview.length ? z0[i] : null;
+        if (!z?.points?.length || !list[k]?.points?.length) return null;
+        const a = cen(list[k].points), b = cen(z.points);
+        return { points: z.points, innerHoles: z.innerHoles || [], dx: a.x - b.x, dy: a.y - b.y };
+      });
+    }
+    onDetachPieces(list, numbers, {
+      edge: Math.max(0, Number(evalExpr(es.numEdge ?? 10)) || 0), scale: Math.max(0.1, (Number(evalExpr(es.numScale ?? 100)) || 100) / 100),
+      zero, cuts: segments, jointTol: (jointEnabled ? Number(jointSize) || 0 : 0) + 0.6,
+    });
   };
 
   const exportHoles = useMemo(() => generateHoles(data, params), [data, params]);

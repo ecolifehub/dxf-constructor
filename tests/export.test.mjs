@@ -390,3 +390,12 @@ test('номера деталей: DXF — слой NUMBERS, открытые п
   const plt = buildPltMulti([fig], [], 0, { numbers: [{ text: '8', x: 50, y: 30, size: 20 }] });
   assert.ok(plt.includes('SP2'));
 });
+
+test('Трафарет: «9.» — точка отдельным кольцом справа от девятки', () => {
+  const a = stencilTextPaths('9', 0, 0, 100), b = stencilTextPaths('9.', 0, 0, 100);
+  assert.equal(b.length, a.length + 1);
+  const dot = b[b.length - 1];
+  const maxX9 = Math.max(...b.slice(0, -1).flat().map((p) => p.x));
+  assert.ok(Math.min(...dot.map((p) => p.x)) > maxX9, 'точка правее цифры');
+  assert.ok(Math.max(...dot.map((p) => p.y)) < -30, 'точка внизу');
+});

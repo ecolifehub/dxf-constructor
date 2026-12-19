@@ -26,6 +26,7 @@ await build({
       export { buildSplitPieces, getSplittablePolygon, optimizePieceHoles, cutHoleMinInset } from '@/lib/dxfSplit';
       export { gridCuts, roundCuts, contourArcs } from '@/lib/roundSplit';
       export { spreadLabelSpots } from '@/lib/ribForm';
+      export { jointLabelSpots, pieceJoints, pieceNumberText } from '@/lib/jointLabels';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
       export { generateHoles, holeParams, truncCutSegments, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
@@ -2887,4 +2888,28 @@ test('У линий реза: отступ меньше радиуса + заз�
   // Достаточный отступ — как задан.
   const h2 = g.optimizePieceHoles(piece, [], [seg], { enabled: true, addInset: 12, edgeMargin: 3, holeDiameter: 10 });
   assert.ok(h2.length >= 1 && h2.every((h) => Math.abs(100 - h.cx - 12) < 1e-6));
+});
+
+test('Номер детали — у стыка, отступ от линии реза; к 9 — точка', () => {
+  // Рамка 1000×300, W 60, разрезана по центру: две П-образные детали.
+  const ring = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+  const left = { outer: [{ x: -500, y: -150 }, { x: 0, y: -150 }, { x: 0, y: -90 }, { x: -440, y: -90 }, { x: -440, y: 90 }, { x: 0, y: 90 }, { x: 0, y: 150 }, { x: -500, y: 150 }] };
+  const cuts = [{ p1: { x: 0, y: -160 }, p2: { x: 0, y: 160 } }];
+  // У рамки разрез даёт два стыка (верхняя и нижняя полоса), через вырез — нет.
+  const js = g.pieceJoints(left.outer, cuts);
+  assert.equal(js.length, 2);
+  assert.ok(js.every((j) => Math.abs(j.len - 60) < 1e-6));
+  // Номер — в материале полосы у стыка, на 10 мм от линии реза.
+  const sp = g.jointLabelSpots([{ ...left, text: '1', size: 20 }], cuts, { edge: 10 })[0];
+  assert.ok(sp && Math.abs(Math.abs(sp.y) - 120) < 1e-6, JSON.stringify(sp));
+  assert.ok(Math.abs(-sp.x - (10 + 0.3 * sp.size)) < 0.05, JSON.stringify(sp));
+  // Сплошная полоса 1000×100, разрез x = 0: номер в 10 мм от стыка.
+  const bar = ring(-500, -50, 0, 50);
+  const s2 = g.jointLabelSpots([{ outer: bar, text: '2', size: 20 }], cuts, { edge: 10 })[0];
+  assert.ok(s2 && Math.abs(s2.y) < 1e-6, JSON.stringify(s2));
+  const half = 0.3 * s2.size; // половина ширины одной цифры
+  assert.ok(Math.abs(-s2.x - (10 + half)) < 0.05, JSON.stringify(s2));
+  assert.equal(g.pieceNumberText(9), '9.');
+  assert.equal(g.pieceNumberText(19), '19.');
+  assert.equal(g.pieceNumberText(6), '6');
 });
