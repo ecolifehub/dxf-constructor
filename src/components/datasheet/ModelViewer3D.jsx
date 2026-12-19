@@ -1868,6 +1868,18 @@ export default function ModelViewer3D({
         // Смещение с копированием: 1 клик — отрезок, 2 клика — весь контур.
         // Оригинал остаётся на месте, рядом строится копия (превью + стрелки).
         if (tool === "edge") {
+          // «Новая фигура»: щелчок только выделяет контур (с его группой) —
+          // фигура строится кнопкой «Создать фигуру».
+          if (stateRef.current.drawOffsetScope === "figure") {
+            const hit = pickObjectAtMm(mm, pickTolMm(e, mm));
+            const allObjs = stateRef.current.drawObjects || [];
+            const hitObj = hit && allObjs.find((o) => o.id === hit.id);
+            if (!hitObj) { stateRef.current.onSelectObject?.(null); return; }
+            const gids = hitObj.group ? allObjs.filter((o) => o.group === hitObj.group).map((o) => o.id) : [hitObj.id];
+            stateRef.current.onSelectObject?.(gids.length > 1 ? gids : hitObj.id, !!(e.ctrlKey || e.metaKey));
+            stateRef.current.onSelectVertex?.(null);
+            return;
+          }
           // Незавершённое смещение (протянуто, но не подтверждено) создаётся
           // перед новым щелчком — набранное значение не теряется.
           if (stateRef.current.offsetCand && Math.abs(stateRef.current.offsetValue || 0) >= 0.5 && !stateRef.current.offsetDrag) {

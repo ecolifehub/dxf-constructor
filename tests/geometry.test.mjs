@@ -17,7 +17,7 @@ await build({
       export { circleContour } from '@/lib/contourArcs';
       export * as ell from '@/lib/drawEllipse';
       export { symmetricCuts, splitObjectsWithLines } from '@/lib/drawDividers';
-      export { objectPolyline, figuresToObjects, offsetObjectPoints, moveObjects, copyObjectsWithStep } from '@/lib/drawObjects';
+      export { objectPolyline, figuresToObjects, offsetObjectPoints, moveObjects, copyObjectsWithStep, offsetRegionObjects, objectBounds } from '@/lib/drawObjects';
       export { drawingToFigures, drawRegions } from '@/lib/drawToModel';
       export { dimensionLabels, vertexAngles } from '@/lib/measureLabels';
       export * as shapes from '@/lib/drawShapes';
@@ -2842,4 +2842,19 @@ test('Смещение контура с шипом/пазом: дуги кон�
       assert.ok(Math.abs(lo - Math.abs(d)) < 0.05, `${name} ${d}: ${lo}`);
     }
   }
+});
+
+test('Смещение → новая фигура: наружу — внешний больше, вырез меньше; внутрь — наоборот', () => {
+  const rect = (w, h) => g.makeDrawObject([{ x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 }, { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 }], { closed: true });
+  const size = (o) => { const b = g.objectBounds(o); return [Math.round((b.maxX - b.minX) * 100) / 100, Math.round((b.maxY - b.minY) * 100) / 100]; };
+  const frame = [rect(400, 300), rect(300, 200)];
+  const out = g.offsetRegionObjects(frame, 10, true).map(size).sort((a, b) => b[0] - a[0]);
+  assert.deepEqual(out, [[420, 320], [280, 180]]);
+  const inn = g.offsetRegionObjects(frame, 10, false).map(size).sort((a, b) => b[0] - a[0]);
+  assert.deepEqual(inn, [[380, 280], [320, 220]]);
+  // Кольцо: вырез Ø100 при «наружу» 60 мм схлопывается — остаётся сплошной диск.
+  const ring = [circle(0, 0, 150), circle(0, 0, 50)];
+  const disc = g.offsetRegionObjects(ring, 60, true);
+  assert.equal(disc.length, 1);
+  assert.deepEqual(size(disc[0]), [420, 420]);
 });

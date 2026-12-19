@@ -44,7 +44,7 @@ import MobilePlaneSize from '@/components/datasheet/MobilePlaneSize';
 import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle, edgePathPoints } from '@/lib/contourArcs';
-import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea, isCircleObject } from '@/lib/drawObjects';
+import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea, isCircleObject, offsetRegionObjects } from '@/lib/drawObjects';
 import { editDimension, filletAll, unfilletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
@@ -4233,6 +4233,50 @@ export default function DatasheetConstructor() {
     setDrawOffsetScope(scope);
   }, []);
 
+  // «Смещение → новая фигура»: копия выделенного со смещёнными контурами рядом
+  // с оригиналом. «Наружу» — внешний контур больше на d, вырез меньше; «Внутрь» — наоборот.
+  const offsetAsFigure = ({ d, dir }) => {
+    const dist = Math.abs(Number(d) || 0);
+    if (!(dist > 0)) { notify(tr("Задайте величину смещения, мм."), "info"); return; }
+    const grow = dir !== "in";
+    const tag = `${grow ? "+" : "−"}${dist}`;
+    if (drawMode) {
+      const sel = drawObjects.filter((o) => drawSelectedIds.includes(o.id) && !o.hidden);
+      if (!sel.length) { notify(tr("Выделите контур (или группу контуров), от которого строить новую фигуру."), "info"); return; }
+      const off = offsetRegionObjects(sel, dist, grow);
+      if (!off.length) { notify(tr("Смещение на {0} мм не помещается в контуры — уменьшите значение.", dist), "info"); return; }
+      const group = `g${Date.now().toString(36)}`;
+      const made = off.map((o) => makeDrawObject(o.points, { closed: true, color: o.color, ellipse: !!o.ellipse, group }));
+      const box = made.map(objectBounds).reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), maxX: Math.max(a.maxX, b.maxX), minY: Math.min(a.minY, b.minY), maxY: Math.max(a.maxY, b.maxY) }));
+      const { dx, dy } = placeNear(drawObjects.filter((o) => !o.hidden).map(objectBounds), box, workPlane, null);
+      const placed = copyObjectsWithStep(made, made.map((o) => o.id), dx, dy, 1).map((o) => ({ ...o, group }));
+      setDrawObjects((prev) => [...prev, ...placed]);
+      setDrawSelectedIds(placed.map((o) => o.id));
+      setDrawSelectedVertex(null);
+      return;
+    }
+    // В «2D модель» с правкой контуров выделены контуры — берём их фигуры.
+    const linkFig = new Set((linkObjects || []).filter((o) => drawSelectedIds.includes(o.id)).map((o) => o.figId));
+    const srcFigs = figures.filter((f) => (selectedFigureIdList.includes(f.id) || linkFig.has(f.id)) && !isEmptyFigures([f]));
+    if (!srcFigs.length) { notify(tr("Выделите фигуру, от которой строить новую."), "info"); return; }
+    const made = [];
+    for (const f of srcFigs) {
+      const off = offsetRegionObjects(figureLinkObjects([f]), dist, grow);
+      const cf = off.length ? figureAsCustom(f, undefined, off) : null;
+      if (!cf) continue;
+      const nm = String(f.data?.model || f.data?.name || tr("Фигура")).replace(/(\s[+−]\d+(?:[.,]\d+)?)+$/, "");
+      const base = makeFigure({ ...plainData(cf.data), model: `${nm} ${tag}`, name: `${nm} ${tag}` });
+      made.push({ ...base, transform: cf.transform, color: f.color || null });
+    }
+    if (!made.length) { notify(tr("Смещение на {0} мм не помещается в контуры — уменьшите значение.", dist), "info"); return; }
+    const own = unionBounds(made.map(figureBounds));
+    const { dx, dy } = placeNear(figures.map(figureBounds).filter(Boolean), own, workPlane, null);
+    const placed = made.map((f) => ({ ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } }));
+    setFigures((prev) => [...prev, ...placed]);
+    setActiveIndex(figures.length + placed.length - 1);
+    setFigSelIds(placed.length > 1 ? placed.map((f) => f.id) : []);
+  };
+
   const setMeasuresUndoable = useCallback((next) => {
     measureAtRef.current.push({ at: Date.now(), prev: measurementsRef.current });
     setMeasurements(next);
@@ -4829,6 +4873,7 @@ export default function DatasheetConstructor() {
                 scaleCount={scaleIds.length}
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
+                onOffsetFigure={offsetAsFigure}
                 onUnion={handleUnionObjects}
                 onRemoveOverlaps={handleRemoveOverlaps}
                 paintTool={paintTool}
@@ -5023,6 +5068,7 @@ export default function DatasheetConstructor() {
               onToolChange={handleSelectTool}
               drawOffsetScope={drawOffsetScope}
               onOffsetScopeChange={changeOffsetScope}
+              onOffsetFigure={offsetAsFigure}
               measurements={measurements}
               showDims={showDims}
               onAddMeasurement={addMeasurement}
@@ -5495,6 +5541,7 @@ export default function DatasheetConstructor() {
               onToolChange={handleSelectTool}
               drawOffsetScope={drawOffsetScope}
               onOffsetScopeChange={changeOffsetScope}
+              onOffsetFigure={offsetAsFigure}
               measurements={measurements}
               showDims={showDims}
               onAddMeasurement={addMeasurement}

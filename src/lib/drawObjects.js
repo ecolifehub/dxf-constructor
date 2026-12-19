@@ -549,3 +549,42 @@ export function copyObjectsWithStep(objects, ids, dx, dy, count = 1) {
   }
   return out;
 }
+
+// «Смещение → новая фигура»: все замкнутые контуры фигуры/группы смещаются
+// относительно материала. grow (наружу) — материал растёт: внешний контур
+// больше на d, вырез меньше на d; иначе (внутрь) — наоборот. Контур, который
+// при этом исчезает (вырез схлопнулся, деталь тоньше 2d), не попадает в
+// результат. Возвращает новые объекты (точки — с дугами).
+export function offsetRegionObjects(objects = [], d = 0, grow = true) {
+  const list = objects.filter((o) => o && (o.closed || o.ellipse) && !o.hidden && (o.points || []).length >= 2);
+  const polys = list.map((o) => objectPolyline({ ...o, closed: true }));
+  const areaOf = (p) => Math.abs(signedArea(p)) / 2;
+  const inside = (pt, poly) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < ((b.x - a.x) * (pt.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+    }
+    return c;
+  };
+  // Глубина вложенности: чётная — внешний контур, нечётная — вырез.
+  const depth = polys.map((p, i) => polys.filter((q, j) => j !== i && q.length >= 3 && areaOf(q) > areaOf(p) && inside(p[0], q)).length);
+  const out = [];
+  const dropped = new Set();
+  // Сначала большие: если исчез внешний контур — его вырезы тоже не нужны.
+  const order = list.map((_, i) => i).sort((a, b) => areaOf(polys[b]) - areaOf(polys[a]));
+  for (const i of order) {
+    const o = list[i];
+    const parentGone = [...dropped].some((k) => areaOf(polys[k]) > areaOf(polys[i]) && inside(polys[i][0], polys[k]));
+    if (parentGone) { dropped.add(i); continue; }
+    const hole = depth[i] % 2 === 1;
+    const delta = grow !== hole ? Math.abs(d) : -Math.abs(d);
+    const full = !o.ellipse ? getFullCircle(o.points) : null;
+    let pts = null;
+    if (full) pts = full.r + delta > 1e-3 ? circleContour(full.cx, full.cy, full.r + delta) : null;
+    else pts = offsetObjectPoints({ ...o, closed: true }, delta, "contour");
+    if (!pts || pts.length < 2) { dropped.add(i); continue; }
+    out.push({ ...o, points: pts });
+  }
+  return out;
+}
