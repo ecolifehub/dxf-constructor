@@ -1962,21 +1962,22 @@ export default function DatasheetConstructor() {
       let jobFigures = base;
       let moved = null;
       if (nestClean && !nestArea && !Object.values(roles).includes("target")) {
-        // Столбиком справа от листа, сверху вниз, с промежутком 50 мм.
+        // Все фигуры листа — одним переносом за правый край листа (как
+        // перетаскивание выделения): взаимное расположение сохраняется.
         const w = Number(workPlane?.width) || 0, h = Number(workPlane?.height) || 0;
-        const x0 = w / 2 + 100;
-        let y = h / 2;
         moved = {};
+        const pick = [];
+        let minX = Infinity, maxY = -Infinity;
         for (const f of base) {
           if (f.nestingGroup || f.nestFrame || f.loose || figureOffPlane(f, workPlane)) continue;
           let pts = [];
           try { pts = figureRegions(f).flatMap((rg) => rg.outer); } catch { pts = []; }
           if (!pts.length) continue;
-          const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
-          const minX = Math.min(...xs), maxY = Math.max(...ys), minY = Math.min(...ys);
-          moved[f.id] = { dx: x0 - minX, dy: y - maxY };
-          y -= (maxY - minY) + 50;
+          pick.push(f.id);
+          for (const p of pts) { if (p.x < minX) minX = p.x; if (p.y > maxY) maxY = p.y; }
         }
+        const dx = w / 2 + 100 - minX, dy = h / 2 - maxY;
+        for (const id of pick) moved[id] = { dx, dy };
         const shiftFig = (f) => (moved[f.id] ? { ...f, transform: { ...(f.transform || {}), offsetX: (Number(f.transform?.offsetX) || 0) + moved[f.id].dx, offsetY: (Number(f.transform?.offsetY) || 0) + moved[f.id].dy } } : f);
         jobFigures = base.map(shiftFig);
         moved.shiftFig = shiftFig;
