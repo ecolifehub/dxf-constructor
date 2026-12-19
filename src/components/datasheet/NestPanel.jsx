@@ -14,7 +14,7 @@ const BRIDGE_MODES = [
   ["all", "Все + рамка", "Все детали (внутри основы, если она выбрана) и рамка вокруг них с отступом, как зазор: детали держатся и за рамку"],
 ];
 
-export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean, numbers = true, onNumbers }) {
+export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, onStop, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean, numbers = true, onNumbers }) {
   const sources = items.filter((it) => roles[it.id] === "source");
   const targets = items.filter((it) => roles[it.id] === "target");
   const rows = items; // уже по площади, большие сверху
@@ -154,12 +154,21 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
           const blocked = busy || !sources.length;
           const label = !sources.length ? tr("Отметьте, что раскладывать") : null;
           const where = targets.length ? String(targets.length) : area ? tr("область") : tr("рабочая плоскость");
+          // Идёт раскладка (в фоновом потоке) — можно остановить.
+          const stop = busy && onStop ? (
+            <Button variant="outline" className="w-full gap-1.5" onClick={onStop} title={tr("Прервать расчёт раскладки")}>
+              {tr("Остановить")}
+            </Button>
+          ) : null;
           if (!session) {
             return (
-              <Button className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("continue")}>
-                {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                {busy ? tr("Раскладка…") : label || tr("Заполнить ({0} → {1})", sources.length, where)}
-              </Button>
+              <>
+                <Button className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("continue")}>
+                  {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {busy ? tr("Раскладка…") : label || tr("Заполнить ({0} → {1})", sources.length, where)}
+                </Button>
+                {stop}
+              </>
             );
           }
           // После раскладки: продолжить в свободное место или пересчитать всё заново.
@@ -173,6 +182,7 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
               <Button variant="outline" className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("redo")} title={tr("Разложенное этой панелью убирается, всё раскладывается заново с текущими значениями")}>
                 {tr("Пересчитать всё заново")}
               </Button>
+              {stop}
             </>
           );
         })()}

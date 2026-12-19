@@ -30,7 +30,8 @@ import { createReverseContour, figureOffPlane, figureOnPlane } from '@/lib/rever
 import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDialog';
 import NestPanel from '@/components/datasheet/NestPanel';
 import CutToolsPanel from '@/components/datasheet/CutToolsPanel';
-import { applyBridgeFlags, figureCenter, modelNestJob, nestCapacities, nestMarksFor } from '@/lib/nestFill';
+import { applyBridgeFlags, figureCenter, nestMarksFor } from '@/lib/nestFill';
+import { runNestTask, cancelNestTask } from '@/lib/nestRunner';
 import { figureRegions } from '@/lib/reverseContour';
 import { NEST_WARN_COUNT } from '@/lib/autoNest';
 import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
@@ -1914,28 +1915,37 @@ export default function DatasheetConstructor() {
   const [nestCapsBusy, setNestCapsBusy] = useState(false);
   const nestCapsKey = nestOpen ? JSON.stringify([nestRoles, nestCounts, nestGap, nestSession?.placedBy || null, figures.map((f) => [f.id, f.transform?.offsetX, f.transform?.offsetY, f.transform?.angle]), nestItems.map((it) => it.id), workPlane, nestArea]) : "";
   useEffect(() => {
-    if (!nestOpen) { setNestCaps({}); return undefined; }
+    if (!nestOpen) { setNestCaps({}); setNestCapsBusy(false); return undefined; }
+    // Пока идёт раскладка, «Влезет» не считается (не мешает ей).
+    if (nestBusy) return undefined;
     const ids = nestItems.filter((it) => nestRoles[it.id] !== "target").map((it) => it.id).slice(0, 10);
     if (!ids.length) { setNestCaps({}); return undefined; }
     setNestCapsBusy(true);
+    let task = null, alive = true;
+    // Считается в фоновом потоке; новая правка прерывает прежний расчёт.
     const timer = setTimeout(() => {
-      try {
-        const done = nestSession?.placedBy || {};
-        const counts = {};
-        for (const [k, v] of Object.entries(nestCounts)) {
-          const n = evalNumber(v);
-          if (Number(n) > 0) { const left = Math.floor(n) - (done[k] || 0); if (left > 0) counts[k] = left; }
-        }
-        setNestCaps(nestCapacities(figures, nestRoles, counts, evalNumber(nestGap), ids, nestArea ? { ...workPlane, area: nestArea } : workPlane));
-      } catch {
-        setNestCaps({});
-      } finally {
-        setNestCapsBusy(false);
+      const done = nestSession?.placedBy || {};
+      const counts = {};
+      for (const [k, v] of Object.entries(nestCounts)) {
+        const n = evalNumber(v);
+        if (Number(n) > 0) { const left = Math.floor(n) - (done[k] || 0); if (left > 0) counts[k] = left; }
       }
-    }, 500);
-    return () => clearTimeout(timer);
+      task = runNestTask("caps", [figures, nestRoles, counts, evalNumber(nestGap), ids, nestArea ? { ...workPlane, area: nestArea } : workPlane]);
+      task.promise
+        .then((caps) => { if (alive) setNestCaps(caps || {}); }, () => { if (alive) setNestCaps({}); })
+        .finally(() => { if (alive) setNestCapsBusy(false); });
+    }, 600);
+    return () => { alive = false; clearTimeout(timer); task?.cancel(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nestCapsKey]);
+  }, [nestCapsKey, nestBusy]);
+  // Раскладку можно прервать (кнопка «Остановить»).
+  const nestTaskRef = useRef(null);
+  const stopNest = () => {
+    nestTaskRef.current?.cancel();
+    nestTaskRef.current = null;
+    setNestBusy(false);
+    notify(tr("Раскладка остановлена."), "info");
+  };
   // mode: "continue" — разложенное остаётся препятствием, новое ложится в
   // свободное место; "redo" — копии этой панели убираются и всё (с новыми
   // значениями) раскладывается заново.
@@ -1982,7 +1992,12 @@ export default function DatasheetConstructor() {
         jobFigures = base.map(shiftFig);
         moved.shiftFig = shiftFig;
       }
-      const res = modelNestJob(jobFigures, roles, counts, evalNumber(nestGap), nestArea ? { ...workPlane, area: nestArea } : workPlane);
+      cancelNestTask("caps");
+      const task = runNestTask("nest", [jobFigures, roles, counts, evalNumber(nestGap), nestArea ? { ...workPlane, area: nestArea } : workPlane]);
+      nestTaskRef.current = task;
+      const res = await task.promise;
+      if (nestTaskRef.current !== task) return;
+      nestTaskRef.current = null;
       const total = res.results.length;
       if (!total) throw new Error(Object.values(roles).includes("target") ? tr("Выбранные макеты не помещаются в доступную область основы.") : nestArea ? tr("Выбранные макеты не помещаются в обведённую область.") : tr("Выбранные макеты не помещаются в свободное место рабочей плоскости."));
       const group = `nest-${Date.now()}`;
@@ -2167,7 +2182,7 @@ export default function DatasheetConstructor() {
       gap={nestGap} onGap={setNestGap}
       bridges={nestBridges} onBridges={setNestBridges}
       bridgeItems={nestBridgeItems} onBridgeItem={(id, on) => setNestBridgeItems((prev) => ({ ...prev, [id]: on }))}
-      busy={nestBusy} error={nestError} onRun={runNest} session={nestSession}
+      busy={nestBusy} error={nestError} onRun={runNest} onStop={stopNest} session={nestSession}
       caps={nestCaps} capsBusy={nestCapsBusy} onClose={() => setNestOpen(false)}
       area={nestArea} areaPick={nestAreaPick}
       clean={nestClean} onClean={setNestClean}

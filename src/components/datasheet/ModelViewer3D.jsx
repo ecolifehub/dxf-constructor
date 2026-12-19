@@ -4284,7 +4284,6 @@ export default function ModelViewer3D({
         let regions = [];
         try { regions = figureRegions(f); } catch { regions = []; }
         if (!regions.length) continue;
-        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
         for (const r of regions) {
           const shape = new THREE.Shape(r.outer.map((p) => new THREE.Vector2(p.x, p.y)));
           shape.holes = (r.holes || []).map((h) => new THREE.Path(h.map((p) => new THREE.Vector2(p.x, p.y))));
@@ -4299,15 +4298,7 @@ export default function ModelViewer3D({
             ln.renderOrder = 31;
             overlayGroup.add(ln);
           }
-          for (const p of r.outer) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
         }
-        // Рамка с запасом — заметна и у маленькой детали.
-        const pad = Math.max(Math.max(x1 - x0, y1 - y0) * 0.15, 20);
-        const frame = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([
-          { x: x0 - pad, y: y0 - pad }, { x: x1 + pad, y: y0 - pad }, { x: x1 + pad, y: y1 + pad }, { x: x0 - pad, y: y1 + pad },
-        ].map(toV)), lineMat);
-        frame.renderOrder = 31;
-        overlayGroup.add(frame);
       }
     }
 
