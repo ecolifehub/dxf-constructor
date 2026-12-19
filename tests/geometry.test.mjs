@@ -23,7 +23,8 @@ await build({
       export * as shapes from '@/lib/drawShapes';
       export * as align from '@/lib/drawAlign';
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
-      export { buildSplitPieces } from '@/lib/dxfSplit';
+      export { buildSplitPieces, getSplittablePolygon } from '@/lib/dxfSplit';
+      export { gridCuts, roundCuts, contourArcs } from '@/lib/roundSplit';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
       export { generateHoles, holeParams, truncCutSegments, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
@@ -2620,4 +2621,55 @@ test('Разделитель: отступ — ровно g поперёк ка�
   assert.ok(L.length && M.length && R.length);
   assert.ok(Math.abs(gapOf(topBand(L[0]).length ? L[0] : L[0], M[0]) - 20) < 0.3, `L-M ${gapOf(L[0], M[0])}`);
   assert.ok(Math.abs(gapOf(M[0], R[0]) - 20) < 0.3, `M-R ${gapOf(M[0], R[0])}`);
+});
+
+test('Разделить: N ≠ 2/4 — равные части вертикальными линиями; «Скругления» — рез на прямой у дуг', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const cent = (pts) => ({ x: pts.reduce((a, p) => a + p.x, 0) / pts.length, y: pts.reduce((a, p) => a + p.y, 0) / pts.length });
+  const bb = (pts) => ({ minX: Math.min(...pts.map((p) => p.x)), maxX: Math.max(...pts.map((p) => p.x)) });
+  // 3 равные части прямоугольника 900×300: ширины по 300.
+  const rect = g.buildShape(spec, { length: 900, height: 300 }, {}).data;
+  const sh = g.getSplittablePolygon(rect);
+  const cuts = g.gridCuts(sh.outer, 3).map((c) => ({ p1: c.a, p2: c.b }));
+  assert.equal(cuts.length, 2);
+  assert.ok(cuts.every((c) => Math.abs(c.p1.x - c.p2.x) < 1e-6), 'вертикальные');
+  const pcs = g.buildSplitPieces(rect, cuts, [], 0, null, null);
+  assert.equal(pcs.length, 3);
+  for (const p of pcs) { const b = bb(p.points); assert.ok(Math.abs(b.maxX - b.minX - 300) < 0.5, `ширина ${b.maxX - b.minX}`); }
+  // Высокая фигура — горизонтальные линии.
+  const tall = g.getSplittablePolygon(g.buildShape(spec, { length: 300, height: 900 }, {}).data);
+  assert.ok(g.gridCuts(tall.outer, 5).every((c) => Math.abs(c.a.y - c.b.y) < 1e-6));
+  // Рамка-стадион 3300×900, W 60: резы в 100 мм от точек сопряжения — 4 реза, 4 части.
+  const frame = g.buildShape(spec, { length: 3300, height: 900 }, { round: true, radius: 450, fill: false, w: 60 }).data;
+  const fs = g.getSplittablePolygon(frame);
+  const arcs = g.contourArcs(fs.outer).arcs;
+  assert.equal(arcs.length, 2, `дуг ${arcs.length}`);
+  const rc = g.roundCuts(fs.outer, fs.holes, 100);
+  assert.equal(rc.length, 4);
+  for (const c of rc) assert.ok(Math.abs(Math.abs(c.a.x) - 1100) < 2 && Math.abs(c.a.x - c.b.x) < 1e-6, `рез x=${c.a.x}`);
+  const fp = g.buildSplitPieces(frame, rc.map((c) => ({ p1: c.a, p2: c.b })), [], 0, null, null);
+  assert.equal(fp.length, 4);
+  // Торцевые части: дуга + 100 мм прямой с каждой стороны.
+  const ends = fp.filter((p) => Math.abs(cent(p.points).x) > 1100);
+  assert.equal(ends.length, 2);
+  for (const p of ends) { const b = bb(p.points); assert.ok(Math.abs(b.maxX - b.minX - 550) < 2, `торец ${b.maxX - b.minX}`); }
+  // Прямоугольник со скруглёнными углами R100 (рамка): 4 дуги, 8 резов, 8 частей.
+  const rr = g.buildShape(spec, { length: 1000, height: 600 }, { round: true, radius: 100, fill: false, w: 50 }).data;
+  const rs = g.getSplittablePolygon(rr);
+  assert.equal(g.contourArcs(rs.outer).arcs.length, 4);
+  const rrc = g.roundCuts(rs.outer, rs.holes, 50);
+  assert.equal(rrc.length, 8);
+  assert.equal(g.buildSplitPieces(rr, rrc.map((c) => ({ p1: c.a, p2: c.b })), [], 0, null, null).length, 8);
+  // Круг — дуг-«скруглений» нет; острый прямоугольник — тоже.
+  assert.equal(g.roundCuts(rect && g.getSplittablePolygon(rect).outer, [], 50).length, 0);
+});
+
+test('«Скругления»: сплошной прямоугольник R100 — резы сверху и снизу сливаются, 4 части', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const d = g.buildShape(spec, { length: 800, height: 400 }, { round: true, radius: 100 }).data;
+  const sh = g.getSplittablePolygon(d);
+  const rc = g.roundCuts(sh.outer, sh.holes, 50);
+  assert.equal(rc.length, 4, `резов ${rc.length}`);
+  const pcs = g.buildSplitPieces(d, rc.map((c) => ({ p1: c.a, p2: c.b })), [], 0, null, null);
+  assert.ok(pcs.length >= 3, `частей ${pcs.length}`);
 });
