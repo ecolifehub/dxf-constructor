@@ -987,6 +987,15 @@ test('doldurma (nestRegions): iki maket iki əsasa, saylar və həddsiz', () => 
   assert.ok(res.placements.some((p) => p.targetKey === 'T2'), 'ikinci əsas da dolur');
 });
 
+test('doldurma: «Пропорционально» — eyni detallar yeri bərabər bölür', () => {
+  const sq = (w, h) => [{ outer: [{ x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 }, { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 }], holes: [] }];
+  const items = ['a', 'b', 'c', 'd'].map((key) => ({ key, regions: sq(100, 100), count: null }));
+  const plain = g.nest.nestRegions(items, [{ key: 'T', regions: sq(800, 400) }], 0);
+  assert.equal(plain.counts.a, 32, 'adi rejimdə birinci hamısını tutur');
+  const even = g.nest.nestRegions(items, [{ key: 'T', regions: sq(800, 400) }], 0, { even: true });
+  for (const k of ['a', 'b', 'c', 'd']) assert.equal(even.counts[k], 8, `${k}: ${even.counts[k]}`);
+});
+
 test('doldurma: düzgün altıbucaqlı pətək kimi düzülür, dairələr şahmat', () => {
   const ngon = (n, r, rot = 0) => [{ outer: Array.from({ length: n }, (_, i) => ({ x: r * Math.cos(rot + (2 * Math.PI * i) / n), y: r * Math.sin(rot + (2 * Math.PI * i) / n) })), holes: [] }];
   const sq = (w, h) => [{ outer: [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }], holes: [] }];

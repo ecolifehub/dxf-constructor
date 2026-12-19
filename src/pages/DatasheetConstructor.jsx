@@ -1793,6 +1793,11 @@ export default function DatasheetConstructor() {
   // (образцы, в выгрузку не попадают), заполняется весь лист.
   const [nestClean, setNestClean] = useStoredState("dxf.nestClean", false, (v) => typeof v === "boolean");
   const [nestNumbers, setNestNumbers] = useStoredState("dxf.nestNumbers", true, (v) => typeof v === "boolean");
+  // Количество: "manual" — как в столбце «Кол-во»; "each" — каждого по N;
+  // "even" — пропорционально (по очереди, всё место поровну).
+  // «Влезет» считается только по галочке (расчёт тяжёлый, нужен не всегда).
+  const [nestCapsOn, setNestCapsOn] = useStoredState("dxf.nestCapsOn", false, (v) => typeof v === "boolean");
+  const [nestQty, setNestQty] = useStoredState("dxf.nestQty", { mode: "manual", each: "" }, (v) => v && typeof v === "object" && ["manual", "each", "even"].includes(v.mode));
   // Раскладки, сделанные с этой открытой панелью: группы копий и сколько
   // разложено — для «Продолжить» / «Пересчитать всё».
   const [nestSession, setNestSession] = useState(null);
@@ -1915,7 +1920,7 @@ export default function DatasheetConstructor() {
   const [nestCapsBusy, setNestCapsBusy] = useState(false);
   const nestCapsKey = nestOpen ? JSON.stringify([nestRoles, nestCounts, nestGap, nestSession?.placedBy || null, figures.map((f) => [f.id, f.transform?.offsetX, f.transform?.offsetY, f.transform?.angle]), nestItems.map((it) => it.id), workPlane, nestArea]) : "";
   useEffect(() => {
-    if (!nestOpen) { setNestCaps({}); setNestCapsBusy(false); return undefined; }
+    if (!nestOpen || !nestCapsOn) { setNestCaps({}); setNestCapsBusy(false); return undefined; }
     // Пока идёт раскладка, «Влезет» не считается (не мешает ей).
     if (nestBusy) return undefined;
     const ids = nestItems.filter((it) => nestRoles[it.id] !== "target").map((it) => it.id).slice(0, 10);
@@ -1937,7 +1942,7 @@ export default function DatasheetConstructor() {
     }, 600);
     return () => { alive = false; clearTimeout(timer); task?.cancel(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nestCapsKey, nestBusy]);
+  }, [nestCapsKey, nestBusy, nestCapsOn]);
   // Раскладку можно прервать (кнопка «Остановить»).
   const nestTaskRef = useRef(null);
   const stopNest = () => {
@@ -1955,6 +1960,11 @@ export default function DatasheetConstructor() {
     try {
       await new Promise((resolve) => setTimeout(resolve, 30));
       const counts = Object.fromEntries(Object.entries(nestCounts).map(([k, v]) => [k, evalNumber(v)]));
+      if (nestQty.mode === "each") {
+        const n = evalNumber(nestQty.each);
+        if (!(Number(n) > 0)) throw new Error(tr("Укажите, сколько раскладывать каждой детали."));
+        for (const [id, role] of Object.entries(nestRoles)) if (role === "source") counts[id] = n;
+      }
       // «Пересчитать всё заново»: убираются все разложенные копии листа.
       const redoGroups = mode === "redo" ? new Set([...(nestSession?.groups || []), ...figures.filter((f) => f.nestingGroup).map((f) => f.nestingGroup)]) : null;
       const base = redoGroups ? figures.filter((f) => !redoGroups.has(f.nestingGroup)) : figures;
@@ -1993,7 +2003,7 @@ export default function DatasheetConstructor() {
         moved.shiftFig = shiftFig;
       }
       cancelNestTask("caps");
-      const task = runNestTask("nest", [jobFigures, roles, counts, evalNumber(nestGap), nestArea ? { ...workPlane, area: nestArea } : workPlane]);
+      const task = runNestTask("nest", [jobFigures, roles, counts, evalNumber(nestGap), nestArea ? { ...workPlane, area: nestArea } : workPlane, { even: nestQty.mode === "even" }]);
       nestTaskRef.current = task;
       const res = await task.promise;
       if (nestTaskRef.current !== task) return;
@@ -2187,6 +2197,8 @@ export default function DatasheetConstructor() {
       area={nestArea} areaPick={nestAreaPick}
       clean={nestClean} onClean={setNestClean}
       numbers={nestNumbers} onNumbers={setNestNumbers}
+      capsOn={nestCapsOn} onCapsOn={setNestCapsOn}
+      qty={nestQty} onQty={(patch) => setNestQty((prev) => ({ ...prev, ...patch }))}
       onAreaPick={() => setNestAreaPick((v) => !v)}
       onAreaClear={() => setNestArea(null)}
     />

@@ -413,7 +413,11 @@ const regionsArea = (regions) => regions.reduce((s, r) => s + ringArea(r.outer) 
 // крупные/мелкие первыми),
 // берётся тот, где занято больше площади.
 // → { placements: [{ itemKey, targetKey, x, y, angle }], counts: { key: n } }
-export function nestRegions(items, targets, gap = 2) {
+// opts.even — «Пропорционально»: детали кладутся по очереди, по одной
+// (1-я, 2-я, …, снова 1-я), пока ни одна не помещается, — всё место делится
+// между ними поровну, а не заполняется первой.
+export function nestRegions(items, targets, gap = 2, opts = {}) {
+  const even = !!opts.even && items.length > 1;
   const clearance = Math.max(0, Number(gap) || 0);
   const list = items.filter((it) => it.regions && it.regions.length).map((it) => ({ ...it, area: regionsArea(it.regions), limit: Number(it.count) > 0 ? Math.floor(Number(it.count)) : Infinity }));
   const bases = targets.filter((t) => t.regions && t.regions.length);
@@ -423,7 +427,7 @@ export function nestRegions(items, targets, gap = 2) {
   for (const angles of [[0, 90], [0], [90]]) {
     // Решётка (соты, шахматка) — если хоть одна деталь от неё выигрывает.
     const nLat = Math.max(0, ...list.map((it) => latticeCount(it.regions, angles, clearance)));
-    for (const mode of [...Array.from({ length: nLat }, (_, k) => k), false]) {
+    for (const mode of [...(even ? [] : Array.from({ length: nLat }, (_, k) => k)), false]) {
       // Одна деталь — порядок не важен (вдвое меньше вариантов).
       for (const order of list.length > 1 ? ["big", "small"] : ["big"]) variants.push({ angles, order, lattice: mode });
     }
@@ -436,8 +440,29 @@ export function nestRegions(items, targets, gap = 2) {
     let area = 0;
     let box = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
     const order = [...list].sort((a, b) => (v.order === "big" ? b.area - a.area : a.area - b.area));
+    const take = (it, t, got) => {
+      area += got.length * it.area;
+      for (const g of got) box = { minX: Math.min(box.minX, g.bounds.minX), maxX: Math.max(box.maxX, g.bounds.maxX), minY: Math.min(box.minY, g.bounds.minY), maxY: Math.max(box.maxY, g.bounds.maxY) };
+      for (const g of got) placements.push({ itemKey: it.key, targetKey: t.key, x: Math.round(g.x * 100) / 100, y: Math.round(g.y * 100) / 100, angle: g.angle });
+    };
     for (const t of bases) {
       const placed = makePlaced(cell);
+      if (even) {
+        const dead = new Set();
+        for (let more = true; more;) {
+          more = false;
+          for (const it of order) {
+            const limit = left.get(it.key);
+            if (!(limit > 0) || dead.has(it.key)) continue;
+            const got = packInto(it.regions, t.regions, clearance, v.angles, placed, 1, preps.get(t.key), false);
+            if (!got.length) { dead.add(it.key); continue; }
+            more = true;
+            left.set(it.key, limit - got.length);
+            take(it, t, got);
+          }
+        }
+        continue;
+      }
       for (const it of order) {
         const limit = left.get(it.key);
         if (!(limit > 0)) continue;
@@ -448,9 +473,7 @@ export function nestRegions(items, targets, gap = 2) {
         // перевёрнутые уголки заходят навстречу, как при ручной раскладке.
         if (v.lattice !== false && limit - got.length > 0) got.push(...packInto(it.regions, t.regions, clearance, [...v.angles, ...v.angles.map((a) => a + 180)], placed, limit - got.length, preps.get(t.key), false));
         left.set(it.key, limit - got.length);
-        area += got.length * it.area;
-        for (const g of got) box = { minX: Math.min(box.minX, g.bounds.minX), maxX: Math.max(box.maxX, g.bounds.maxX), minY: Math.min(box.minY, g.bounds.minY), maxY: Math.max(box.maxY, g.bounds.maxY) };
-        for (const g of got) placements.push({ itemKey: it.key, targetKey: t.key, x: Math.round(g.x * 100) / 100, y: Math.round(g.y * 100) / 100, angle: g.angle });
+        take(it, t, got);
       }
     }
     // Больше площади — лучше; при равной — компактнее (меньше общий габарит).

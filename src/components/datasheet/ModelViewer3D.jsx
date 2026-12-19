@@ -4369,7 +4369,15 @@ export default function ModelViewer3D({
         <PlaneHeads heads={planeHeads} collapsed={collapsedPlanes} stateRef={stateRef} onMinimize={onPlaneMinimize} onOpen={onPlaneOpen} onClose={onPlaneClose} onRestore={onPlaneRestore} onReturnToModel={onReturnToModel} />
       )}
       {onTextsChange && (
-        <SheetTexts texts={texts || []} onChange={onTextsChange} figures={figures} stateRef={stateRef} placing={textPlacing} onPlaced={onTextPlaced} />
+        (() => {
+          // Надпись закреплена на фигуре, которой нет (отменена раскладка,
+          // удалена фигура), — не показывается; вернётся с фигурой (Ctrl+Y).
+          const ids = new Set((figures || []).map((f) => f.id));
+          const orphan = (t) => t.figId != null && !ids.has(t.figId);
+          const all = texts || [];
+          const shown = all.filter((t) => !orphan(t));
+          return <SheetTexts texts={shown} onChange={(next) => onTextsChange([...next, ...all.filter(orphan)])} figures={figures} stateRef={stateRef} placing={textPlacing} onPlaced={onTextPlaced} />;
+        })()
       )}
       {orthoMode && (
         <div className={`absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-700 text-[11px] font-medium pointer-events-none`}>
