@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { symmetryRays } from "@/lib/symSplit";
+import { gridCuts, roundCuts, contourArcs, sharpCorners } from "@/lib/roundSplit";
 import { createPortal } from "react-dom";
 import { notify } from "@/lib/dialogs";
 import { Wrench, Trash2, Scissors, Undo2, Redo2, Group, Ungroup } from "lucide-react";
@@ -18,6 +19,9 @@ import { CalcInput } from "@/components/ui/calc-input";
 import { evalNumber } from "@/lib/calc";
 
 let lineSeq = 0;
+// «Не создавать разделители сами» после «Применить», «Очистить» и отмены —
+// общий для всех фигур (после «Применить» активной становится новая деталь).
+const autoHold = { on: false };
 
 export const DEFAULT_EXPORT_STATE = {
   addHoles: false,
@@ -112,7 +116,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   const jointSize = es.jointSize;
   const useLayoutForExport = es.useLayoutForExport;
   const symMode = es.symMode;
-  const splitMode = es.splitMode === "free" ? "free" : "sym";
+  const splitMode = ["free", "round"].includes(es.splitMode) ? es.splitMode : "sym";
   // Отступ (разнос частей) — только если включён.
   const gapEff = es.gapOn ? Math.max(0, Number(gap) || 0) : 0;
 
@@ -776,23 +780,37 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     };
   }, [makeLineThrough, midX, midY]);
 
-  // ── Симметрия: «Количество» частей, линии к серединам сторон («По центру»)
-  // или к вершинам («С углов»). Если число совпадает с осями симметрии —
-  // по ним; иначе веер из центра с равным шагом.
+  // ── Симметрия: «Количество» частей. 4 — лучи из центра к серединам сторон
+  // («По центру») или к вершинам («С углов»); иное число — равные части
+  // вертикальными / горизонтальными линиями вдоль длинной стороны. Круг,
+  // кольцо, эллипс — всегда веер лучей из центра.
+  // ── «Скругления»: рез поперёк прямой у каждой дуги, оставляя «Прямой
+  // участок» от точки сопряжения.
   const outerPts = splittable?.outer || [];
-  const roundish = ["circle", "ring", "ellipse", "ovoid"].includes(data.construction_type) || outerPts.length >= 24;
-  const hasCorners = outerPts.length >= 3 && !roundish;
+  const arcInfo = useMemo(() => contourArcs(outerPts), [outerPts]);
+  const roundish = ["circle", "ring", "ellipse", "ovoid"].includes(data.construction_type) || !!arcInfo.full;
+  const hasCorners = !roundish && sharpCorners(outerPts) >= 3;
+  const raysOf = useCallback((variant) => (hasCorners ? symmetryRays(outerPts, variant).rays || [] : []), [outerPts, hasCorners]);
   const symModeEff = hasCorners && symMode === "vertices" ? "vertices" : "midpoints";
-  const symRays = useMemo(() => (hasCorners ? symmetryRays(outerPts, symModeEff).rays || [] : []), [outerPts, hasCorners, symModeEff]);
-  const symCount = Math.max(2, Math.min(36, Number(es.symCount) || (symRays.length >= 2 ? symRays.length : Number(es.symSegments) || 4)));
-  const symLinesFor = useCallback(() => {
+  const symRays = useMemo(() => raysOf(symModeEff), [raysOf, symModeEff]);
+  const clampCount = (v) => Math.max(2, Math.min(36, Math.round(Number(v) || 2)));
+  const symCount = clampCount(Number(es.symCount) || (symRays.length >= 2 ? symRays.length : 4));
+  const gridMode = (n) => !roundish && n !== 4;
+  // Направление слева направо (снизу вверх): угол показывается 0°, а не 180°.
+  const segLines = useCallback((segs) => segs.map((c) => {
+    const [p, q] = c.b.x < c.a.x - 1e-6 || (Math.abs(c.b.x - c.a.x) <= 1e-6 && c.b.y < c.a.y) ? [c.b, c.a] : [c.a, c.b];
+    return { id: ++lineSeq, ...makeLineFromTo(p.x, p.y, q.x, q.y) };
+  }), [makeLineFromTo]);
+  const symLinesFor = useCallback((count = symCount, variant = symModeEff) => {
     if (outerPts.length < 3) return [];
+    if (gridMode(count)) return segLines(gridCuts(outerPts, count));
     const n = outerPts.length;
     const ccx = outerPts.reduce((sum, p) => sum + p.x, 0) / n;
     const ccy = outerPts.reduce((sum, p) => sum + p.y, 0) / n;
+    const rays = raysOf(hasCorners && variant === "vertices" ? "vertices" : "midpoints");
     const out = [];
-    if (symRays.length === symCount) {
-      for (const ray of symRays) {
+    if (rays.length === count) {
+      for (const ray of rays) {
         const v = ray.vertex, cc = ray.centroid;
         const dirX = v.x - cc.x, dirY = v.y - cc.y;
         const dist = Math.hypot(dirX, dirY) || 1;
@@ -802,36 +820,55 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       }
       return out;
     }
-    // Веер: первый луч — к первой вершине / середине первой стороны.
+    // Веер: первый луч — к первой вершине / середине первой стороны, иначе вправо.
     let a0 = 0;
-    if (symRays.length) a0 = Math.atan2(symRays[0].vertex.y - symRays[0].centroid.y, symRays[0].vertex.x - symRays[0].centroid.x);
+    if (rays.length) a0 = Math.atan2(rays[0].vertex.y - rays[0].centroid.y, rays[0].vertex.x - rays[0].centroid.x);
     else if (hasCorners) a0 = Math.atan2(outerPts[0].y - ccy, outerPts[0].x - ccx);
     const rr = Math.max(geomW, geomH) * 0.75;
-    for (let i = 0; i < symCount; i++) {
-      const a = a0 + (2 * Math.PI * i) / symCount;
+    for (let i = 0; i < count; i++) {
+      const a = a0 + (2 * Math.PI * i) / count;
       const far = { x: ccx + Math.cos(a) * rr, y: ccy + Math.sin(a) * rr };
       out.push({ id: ++lineSeq, ...makeLineFromTo(ccx, ccy, far.x, far.y), symVertex: far, symCentroid: { x: ccx, y: ccy } });
     }
     return out;
-  }, [outerPts, symRays, symCount, hasCorners, geomW, geomH, makeLineFromTo]);
+  }, [outerPts, raysOf, symCount, symModeEff, hasCorners, roundish, geomW, geomH, makeLineFromTo, segLines]); // eslint-disable-line react-hooks/exhaustive-deps
+  const roundStraight = Math.max(0, Number(es.roundStraight) || 0);
+  const roundLinesFor = useCallback((straight = roundStraight) => (
+    splittable ? segLines(roundCuts(outerPts, splittable.holes || [], straight)) : []
+  ), [splittable, outerPts, roundStraight, segLines]);
+  const hasRoundings = (arcInfo.arcs || []).length > 0;
+  const autoLinesFor = (mode, p = {}) => (mode === "round" ? roundLinesFor(p.straight ?? roundStraight) : symLinesFor(p.count ?? symCount, p.variant ?? symModeEff));
 
-  // Режим «Симметрия»: разделители пересчитываются сами при смене количества,
-  // варианта или фигуры (пока окно открыто). Сохранённые линии при первом
-  // открытии не затираются.
+  // Разделители «Симметрии» и «Скруглений» строятся из опций: любое изменение
+  // опции сразу пересчитывает их (даже то же значение — заново). Сами
+  // появляются и на фигуре без разделителей, и если фигура изменила размер.
+  // После «Применить», «Очистить» и отмены — не появляются сами, пока не
+  // изменить опцию (holdAuto).
   const panelOpen = !!slots.split;
-  const symKey = `${figureId}|${symCount}|${symModeEff}|${outerPts.length}|${Math.round(geomW)}x${Math.round(geomH)}`;
-  const symKeyRef = useRef({});
-  useEffect(() => {
-    if (!panelOpen || !split || splitMode !== "sym" || !splittable) return;
-    const last = symKeyRef.current[figureId];
-    symKeyRef.current[figureId] = symKey;
-    if (last === symKey) return;
-    if (last === undefined && cutLines.length) return;
-    const lines = symLinesFor();
-    if (!lines.length) return;
-    set({ split: true, cutLines: lines, cutLinesPast: [...(es.cutLinesPast || []), cutLines], cutLinesFuture: [] });
+  const autoMode = splitMode === "sym" || splitMode === "round";
+  useEffect(() => { if (!panelOpen) autoHold.on = false; }, [panelOpen]);
+  const regen = (patch = {}) => {
+    autoHold.on = false;
+    const mode = patch.splitMode ?? splitMode;
+    const lines = mode === "free" ? cutLines : autoLinesFor(mode, { count: patch.symCount, variant: patch.symMode ? (hasCorners && patch.symMode === "vertices" ? "vertices" : "midpoints") : undefined, straight: patch.roundStraight });
+    lastKindRef.current = "lines";
+    set({ ...patch, split: true, cutLines: lines, cutLinesPast: [...(es.cutLinesPast || []), cutLines], cutLinesFuture: [] });
+    autoKeyRef.current[figureId] = geomKey;
     setSelectedLineId(null);
-  }, [panelOpen, split, splitMode, symKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
+  const geomKey = `${outerPts.length}|${Math.round(geomW)}x${Math.round(geomH)}`;
+  const autoKeyRef = useRef({});
+  useEffect(() => {
+    if (!panelOpen || !autoMode || !splittable) return;
+    const last = autoKeyRef.current[figureId];
+    autoKeyRef.current[figureId] = geomKey;
+    if (autoHold.on) return;
+    if (cutLines.length && (last === undefined || last === geomKey)) return;
+    const lines = autoLinesFor(splitMode);
+    if (!lines.length) return;
+    set({ split: true, cutLines: lines, cutLinesPast: cutLines.length ? [...(es.cutLinesPast || []), cutLines] : (es.cutLinesPast || []), cutLinesFuture: [] });
+    setSelectedLineId(null);
+  }, [panelOpen, autoMode, splitMode, figureId, geomKey, cutLines.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // «Применить»: части — отдельные фигуры (с отступом, шип-пазом, отверстиями).
   // Нумерация — против часовой стрелки, первая — деталь у начала фигуры.
@@ -861,6 +898,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       numbers = list.map(() => 0);
       order.forEach((idx, k) => { numbers[idx] = k + 1; });
     }
+    autoHold.on = true;
     onDetachPieces(list, numbers);
   };
 
@@ -896,6 +934,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   useEffect(() => () => onHistoryState?.({ canUndo: false, canRedo: false }), [onHistoryState]);
   if (interactionRef) {
     interactionRef.current.undo = () => {
+      autoHold.on = true;
       if (lastKindRef.current === "lines" && canUndoLines) undoCutLines();
       else if (canUndoPieces) undoPieceTransforms();
       else if (canUndoLines) undoCutLines();
@@ -903,6 +942,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       return true;
     };
     interactionRef.current.redo = () => {
+      autoHold.on = true;
       if (lastKindRef.current === "lines" && canRedoLines) redoCutLines();
       else if (canRedoPieces) redoPieceTransforms();
       else if (canRedoLines) redoCutLines();
@@ -912,7 +952,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     interactionRef.current.setDir = (axis, sign) => setDir?.(axis, sign);
     interactionRef.current.addLine = (axis, side) => addLine?.(axis, side);
     interactionRef.current.applySymmetric = () => { const lines = symLinesFor(); if (lines.length) { set({ split: true }); commitCutLines(lines); } };
-    interactionRef.current.clearCutLines = () => { commitCutLines?.([]); setSelectedLineId?.(null); };
+    interactionRef.current.clearCutLines = () => { autoHold.on = true; commitCutLines?.([]); setSelectedLineId?.(null); };
     interactionRef.current.addFreeCopy = () => addFreeCopy?.();
     interactionRef.current.updateAngle = (newAngle) => {
       if (selectedLineId) updateLine(selectedLineId, { angle: Math.round(newAngle * 100) / 100 });
@@ -1359,44 +1399,50 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                   value={splitMode}
                   onChange={(e) => {
                     const v = e.target.value;
-                    if (v === "sym") {
-                      const lines = symLinesFor();
-                      set({ splitMode: v, split: true, cutLines: lines, cutLinesPast: [...(es.cutLinesPast || []), cutLines], cutLinesFuture: [] });
-                      symKeyRef.current[figureId] = symKey;
-                    } else set({ splitMode: v, split: true });
-                    setSelectedLineId(null);
+                    if (v === "free") { autoHold.on = false; set({ splitMode: v, split: true }); setSelectedLineId(null); }
+                    else regen({ splitMode: v });
                   }}
                 >
                   <option value="sym">{tr("Симметрия")}</option>
                   <option value="free">{tr("Свободный")}</option>
+                  <option value="round">{tr("Скругления")}</option>
                 </select>
               </div>
 
-              {splitMode === "sym" ? (
-                <div className="space-y-1.5">
+              {splitMode === "round" ? (
+                <div key="round" className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Label className="text-xs text-muted-foreground whitespace-nowrap" title={tr("Сколько прямого участка оставить у скругления от точки сопряжения")}>{tr("Прямой участок")}</Label>
+                    <CalcInput className="h-8 w-20 text-xs" value={roundStraight} onChange={(e) => regen({ roundStraight: Math.max(0, Number(e.target.value) || 0) })} />
+                    <span className="text-[10px] text-muted-foreground">{tr("мм")}</span>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">{hasRoundings ? tr("Скруглений: {0} — каждое отделяется резом на прямой.", arcInfo.arcs.length) : tr("У фигуры нет скруглений на прямых.")}</p>
+                </div>
+              ) : splitMode === "sym" ? (
+                <div key="sym" className="space-y-1.5">
                   <div className="flex items-center gap-2">
                     <Label className="text-xs text-muted-foreground whitespace-nowrap">{tr("Количество")}</Label>
                     <CalcInput
                       className="h-8 w-16 text-xs"
                       value={symCount}
-                      onChange={(e) => set({ symCount: Math.max(2, Math.min(36, Math.round(Number(e.target.value) || 2))), split: true })}
+                      onChange={(e) => regen({ symCount: clampCount(e.target.value) })}
                     />
                     <div className="flex flex-1 overflow-hidden rounded-md border border-zinc-200">
                       {[["midpoints", tr("По центру")], ["vertices", tr("С углов")]].map(([v, l]) => (
                         <button
                           key={v}
                           type="button"
-                          disabled={v === "vertices" && !hasCorners}
-                          title={v === "vertices" && !hasCorners ? tr("У фигуры нет углов — делится по центру") : v === "vertices" ? tr("Линии идут к вершинам") : tr("Линии идут к серединам сторон")}
-                          onClick={() => set({ symMode: v, split: true })}
-                          className={`flex-1 h-8 text-[11px] ${symModeEff === v ? "bg-blue-100 text-blue-700" : "bg-white text-zinc-600 hover:bg-zinc-50"} disabled:opacity-40`}
+                          disabled={!hasCorners || gridMode(symCount)}
+                          title={gridMode(symCount) ? tr("Не 4 части — равные части вертикальными или горизонтальными линиями") : !hasCorners ? tr("У фигуры нет углов — лучи из центра") : v === "vertices" ? tr("Линии идут к вершинам") : tr("Линии идут к серединам сторон")}
+                          onClick={() => regen({ symMode: v })}
+                          className={`flex-1 h-8 text-[11px] ${symModeEff === v && hasCorners && !gridMode(symCount) ? "bg-blue-100 text-blue-700" : "bg-white text-zinc-600 hover:bg-zinc-50"} disabled:opacity-40`}
                         >{l}</button>
                       ))}
                     </div>
                   </div>
                 </div>
               ) : (
-                <div className="flex items-center gap-1.5">
+                <div key="free" className="flex items-center gap-1.5">
                   <select
                     className="h-8 rounded-md border border-zinc-200 bg-white px-1.5 text-xs"
                     value={es.freeStart || "center"}
@@ -1470,13 +1516,13 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
               <div className="flex items-center gap-1">
                 <span className="text-[10px] text-muted-foreground">{tr("Разделителей: {0} · Деталей: {1}", cutLines.length, Math.max(1, piecesPreview.length))}</span>
                 <div className="ml-auto flex gap-1">
-                  <Button type="button" size="sm" variant="outline" className="h-7 w-7 p-0" disabled={!cutLines.length} onClick={() => { commitCutLines([]); setSelectedLineId(null); }} title={tr("Убрать все разделители")}>
+                  <Button type="button" size="sm" variant="outline" className="h-7 w-7 p-0" disabled={!cutLines.length} onClick={() => { autoHold.on = true; commitCutLines([]); setSelectedLineId(null); }} title={tr("Убрать все разделители")}>
                     <Trash2 className="w-3.5 h-3.5" />
                   </Button>
-                  <Button type="button" size="sm" variant="outline" className="h-7 w-7 p-0" disabled={!(es.cutLinesPast || []).length} onClick={undoCutLines} title={tr("Отменить")}>
+                  <Button type="button" size="sm" variant="outline" className="h-7 w-7 p-0" disabled={!(es.cutLinesPast || []).length} onClick={() => { autoHold.on = true; undoCutLines(); }} title={tr("Отменить")}>
                     <Undo2 className="w-3.5 h-3.5" />
                   </Button>
-                  <Button type="button" size="sm" variant="outline" className="h-7 w-7 p-0" disabled={!(es.cutLinesFuture || []).length} onClick={redoCutLines} title={tr("Вернуть")}>
+                  <Button type="button" size="sm" variant="outline" className="h-7 w-7 p-0" disabled={!(es.cutLinesFuture || []).length} onClick={() => { autoHold.on = true; redoCutLines(); }} title={tr("Вернуть")}>
                     <Redo2 className="w-3.5 h-3.5" />
                   </Button>
                 </div>
@@ -1496,7 +1542,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 <p className="text-[10px] text-amber-700">
                   {cutLines.length
                     ? tr("Разделитель не режет фигуру — измените перемещение (от края — внутрь).")
-                    : splitMode === "free" ? tr("Выберите начало и перемещение — разделитель появится на фигуре.") : tr("Задайте количество частей.")}
+                    : splitMode === "free" ? tr("Выберите начало и перемещение — разделитель появится на фигуре.")
+                      : splitMode === "round" && !hasRoundings ? tr("У фигуры нет скруглений на прямых.")
+                        : <>{tr("Разделителей нет.")} <button type="button" className="underline text-blue-600" onClick={() => regen({})}>{tr("Создать заново")}</button></>}
                 </p>
               )}
             </>
