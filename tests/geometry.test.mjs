@@ -2673,3 +2673,22 @@ test('«Скругления»: сплошной прямоугольник R100
   const pcs = g.buildSplitPieces(d, rc.map((c) => ({ p1: c.a, p2: c.b })), [], 0, null, null);
   assert.ok(pcs.length >= 3, `частей ${pcs.length}`);
 });
+
+test('Разделить: список копится — крест из центра + «Скругления» на рамке R100 дают 12 частей', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const d = g.buildShape(spec, { length: 1000, height: 600 }, { round: true, radius: 100, fill: false, w: 50 }).data;
+  const sh = g.getSplittablePolygon(d);
+  const cross = [0, 90, 180, 270].map((deg) => { const a = (deg * Math.PI) / 180; return { p1: { x: 0, y: 0 }, p2: { x: Math.cos(a) * 900, y: Math.sin(a) * 900 } }; });
+  const rc = g.roundCuts(sh.outer, sh.holes, 50).map((c) => ({ p1: c.a, p2: c.b }));
+  const pcs = g.buildSplitPieces(d, [...cross, ...rc], [], 0, null, null);
+  assert.equal(pcs.length, 12, `частей ${pcs.length}`);
+});
+
+test('Разделить: разделитель поверх существующего на той же прямой не уменьшает число частей', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const d = g.buildShape(spec, { length: 1000, height: 400 }, {}).data;
+  const a = [{ p1: { x: 0, y: -300 }, p2: { x: 0, y: 300 } }];
+  const n1 = g.buildSplitPieces(d, a, [], 0, null, null).length;
+  const n2 = g.buildSplitPieces(d, [...a, { p1: { x: 0, y: -250 }, p2: { x: 0, y: 260 } }], [], 0, null, null).length;
+  assert.equal(n1, 2); assert.equal(n2, 2);
+});

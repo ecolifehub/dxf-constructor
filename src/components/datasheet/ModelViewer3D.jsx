@@ -1501,7 +1501,7 @@ export default function ModelViewer3D({
     const splitActive = () => {
       const cl = stateRef.current.vizCutLines;
       const pc = stateRef.current.vizPieces;
-      return (cl && cl.length > 0) || (pc && pc.length > 0);
+      return (cl && cl.some((c) => !c.pending)) || (pc && pc.length > 0);
     };
 
     // Точность попадания в пикселях экрана, а не от габарита чертежа: на любом
@@ -3624,7 +3624,7 @@ export default function ModelViewer3D({
         const endMat = new THREE.MeshBasicMaterial({ color: 0x2563eb });
         const endGeom = new THREE.SphereGeometry(2.5, 12, 12);
         for (const cl of vizCutLines) {
-          if (!cl.p1 || !cl.p2) continue;
+          if (!cl.p1 || !cl.p2 || cl.pending) continue;
           const p1 = mmToScene(cl.p1.x, cl.p1.y);
           const p2 = mmToScene(cl.p2.x, cl.p2.y);
           const geom = new THREE.BufferGeometry().setFromPoints([
@@ -4156,11 +4156,16 @@ export default function ModelViewer3D({
       vizCutLines.forEach((cl, i) => {
         if (!cl?.p1 || !cl?.p2) return;
         const sel = i === selectedLineIndex;
-        const color = sel ? 0xf59e0b : 0x2563eb;
+        const color = cl.pending ? 0x16a34a : sel ? 0xf59e0b : 0x2563eb;
         const p1 = mmToScene(cl.p1.x, cl.p1.y), p2 = mmToScene(cl.p2.x, cl.p2.y);
-        const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(p1.x, y, p1.z), new THREE.Vector3(p2.x, y, p2.z)]), new THREE.LineBasicMaterial({ color }));
+        const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(p1.x, y, p1.z), new THREE.Vector3(p2.x, y, p2.z)]), cl.pending
+          ? new THREE.LineDashedMaterial({ color, dashSize: 6, gapSize: 4 })
+          : new THREE.LineBasicMaterial({ color }));
+        if (cl.pending) ln.computeLineDistances();
         ln.renderOrder = 20;
         overlayGroup.add(ln);
+        // Новый (ещё не в списке) разделитель — пунктир без концов.
+        if (cl.pending) return;
         for (const p of [p1, p2]) {
           const m = screenSized(new THREE.Mesh(endGeom, new THREE.MeshBasicMaterial({ color })), sel ? 5 : 4, 2.5);
           m.position.set(p.x, y, p.z);

@@ -167,8 +167,11 @@ function extendToEnd(p, dir, polyEdges, cutSegs, selfIdx) {
 
 // Привязка концов отрезков реза к границе контура и другим резам (в пределах допуска),
 // а для непривязанных концов — продление вдоль линии реза до пересечения с контуром/резом.
-function snapSegments(segments, polyEdges, tol) {
+function snapSegments(segments, polyEdges, tol, shape = null) {
   const others = segments.slice();
+  // Конец вне материала (снаружи фигуры или в вырезе) привязывается только
+  // к контуру, не к соседним разделителям: иначе соседняя линия перекашивалась.
+  const inMaterial = (p) => !shape || (pointInPolygon(p, shape.outer) && !(shape.holes || []).some((h) => pointInPolygon(p, h)));
   const snapped = segments.map((s, si) => {
     const snap = (p) => {
       let best = null, bestD = tol;
@@ -176,6 +179,7 @@ function snapSegments(segments, polyEdges, tol) {
         const pr = projectOnSeg(p, e.a, e.b);
         if (pr.dist < bestD) { bestD = pr.dist; best = pr.point; }
       }
+      if (!inMaterial(p)) return best || p;
       for (let k = 0; k < others.length; k++) {
         if (k === si) continue;
         const pr = projectOnSeg(p, others[k].p1, others[k].p2);
@@ -208,10 +212,41 @@ function snapSegments(segments, polyEdges, tol) {
 // Разрезает контур (с отверстиями) конечными отрезками.
 // segments: [{ p1, p2 }] — концы линии реза.
 // Возвращает [{ outer, holes }].
+// Разделители на одной прямой, которые перекрываются (например, свободный
+// поверх реза «Скруглений»), — один отрезок: иначе граф реза ломается.
+export function mergeCollinear(segs) {
+  const out = [];
+  for (const s0 of segs) {
+    const seg = { ...s0, p1: { ...s0.p1 }, p2: { ...s0.p2 } };
+    let merged = true;
+    while (merged) {
+      merged = false;
+      for (let k = 0; k < out.length; k++) {
+        const o = out[k];
+        const ux = o.p2.x - o.p1.x, uy = o.p2.y - o.p1.y, L = Math.hypot(ux, uy) || 1;
+        const vx = seg.p2.x - seg.p1.x, vy = seg.p2.y - seg.p1.y, M = Math.hypot(vx, vy) || 1;
+        if (Math.abs(ux * vy - uy * vx) / (L * M) > 1e-4) continue;
+        const off = (q) => Math.abs(((q.x - o.p1.x) * uy - (q.y - o.p1.y) * ux) / L);
+        if (off(seg.p1) > 0.05 || off(seg.p2) > 0.05) continue;
+        const t = (q) => ((q.x - o.p1.x) * ux + (q.y - o.p1.y) * uy) / L;
+        const lo = Math.min(t(seg.p1), t(seg.p2)), hi = Math.max(t(seg.p1), t(seg.p2));
+        if (lo > L + 0.05 || hi < -0.05) continue;
+        const at = (v) => ({ x: o.p1.x + (ux / L) * v, y: o.p1.y + (uy / L) * v });
+        seg.p1 = at(Math.min(0, lo)); seg.p2 = at(Math.max(L, hi));
+        out.splice(k, 1);
+        merged = true;
+        break;
+      }
+    }
+    out.push(seg);
+  }
+  return out;
+}
+
 export function splitBySegments(shape, segments) {
   if (shape?.regions) return shape.regions.flatMap((region) => splitBySegments(region, segments));
   if (!shape || !shape.outer || shape.outer.length < 3) return [];
-  let segs = (segments || []).filter((s) => s && s.p1 && s.p2 && !ptEq(s.p1, s.p2));
+  let segs = mergeCollinear((segments || []).filter((s) => s && s.p1 && s.p2 && !ptEq(s.p1, s.p2)));
   if (!segs.length) return [{ outer: shape.outer, holes: shape.holes || [] }];
 
   // Допуск привязки — небольшой процент от габарита контура.
@@ -228,7 +263,7 @@ export function splitBySegments(shape, segments) {
   addPoly(shape.outer);
   (shape.holes || []).forEach(addPoly);
 
-  segs = snapSegments(segs, polyEdges, tol);
+  segs = snapSegments(segs, polyEdges, tol, shape);
 
   // 1. Все рёбра: граница контура + отрезки реза.
   const rawEdges = [];
