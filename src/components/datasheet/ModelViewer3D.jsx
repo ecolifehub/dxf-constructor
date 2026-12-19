@@ -442,6 +442,7 @@ export default function ModelViewer3D({
   holeRowHighlight = null,
   selectedLineAngle = null,
   selectedLineLength = null,
+  selectedLinePos = null,
   selectedPieceIndex = null,
   selectedPieceAngle = null,
   interactionMode = "select",
@@ -3535,6 +3536,7 @@ export default function ModelViewer3D({
     const viewAngle = hideModel ? "top" : (aData?.view_angle || "iso");
     const showHoles = viewAngle === "iso" || viewAngle === "iso2d" || viewAngle === "top";
     const showSplit = viewAngle === "top";
+    stateRef.current.cutHandle = false;
     const hasHoles = vizHoles && vizHoles.length > 0;
     const hasCuts = vizCutLines && vizCutLines.length > 0;
     const hasPieces = vizPieces && vizPieces.length > 0;
@@ -3634,7 +3636,9 @@ export default function ModelViewer3D({
           const s2 = screenSized(new THREE.Mesh(endGeom, endMat), 3.5, 2.5); s2.position.set(p2.x, topY + 0.5, p2.z); overlayGroup.add(s2);
         }
         stateRef.current.handlePos = null;
+        stateRef.current.cutHandle = false;
         if (selectedLineIndex != null && vizCutLines[selectedLineIndex]) {
+          stateRef.current.cutHandle = true;
           const cl = vizCutLines[selectedLineIndex];
           const midXmm = (cl.p1.x + cl.p2.x) / 2;
           const midYmm = (cl.p1.y + cl.p2.y) / 2;
@@ -4133,13 +4137,46 @@ export default function ModelViewer3D({
       }
 
       // Отрезок рисунка так же активен, как линия реза: показатели угла и длины
-      // показываются рядом с его серединой.
-      stateRef.current.handlePos = null;
+      // показываются рядом с его серединой. Выбранная линия реза (её значок
+      // поставлен выше) не сбрасывается — иначе в «2D модель» нет её ∠/L/X.
+      if (!stateRef.current.cutHandle) stateRef.current.handlePos = null;
       if (selObj && !selObj.ellipse && !selObj.closed && (selObj.points || []).length === 2 && !Number(selObj.points[0].bulge)) {
         const midX = (selObj.points[0].x + selObj.points[1].x) / 2;
         const midY = (selObj.points[0].y + selObj.points[1].y) / 2;
         const pos = mmToScene(midX, midY);
         stateRef.current.handlePos = new THREE.Vector3(pos.x, topY + 1, pos.z);
+      }
+    }
+
+    // «2D модель»: разделители — тонкие линии с двумя активными концами,
+    // выбранный — оранжевый. Детали не закрашиваются.
+    if (hideModel && activeParent && !drawMode && vizCutLines && vizCutLines.length) {
+      const y = (stateRef.current.topY || 0) + 0.8;
+      const endGeom = new THREE.SphereGeometry(2.5, 12, 12);
+      vizCutLines.forEach((cl, i) => {
+        if (!cl?.p1 || !cl?.p2) return;
+        const sel = i === selectedLineIndex;
+        const color = sel ? 0xf59e0b : 0x2563eb;
+        const p1 = mmToScene(cl.p1.x, cl.p1.y), p2 = mmToScene(cl.p2.x, cl.p2.y);
+        const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(p1.x, y, p1.z), new THREE.Vector3(p2.x, y, p2.z)]), new THREE.LineBasicMaterial({ color }));
+        ln.renderOrder = 20;
+        overlayGroup.add(ln);
+        for (const p of [p1, p2]) {
+          const m = screenSized(new THREE.Mesh(endGeom, new THREE.MeshBasicMaterial({ color })), sel ? 5 : 4, 2.5);
+          m.position.set(p.x, y, p.z);
+          m.renderOrder = 21;
+          overlayGroup.add(m);
+        }
+      });
+    }
+
+    // «2D модель»: выбранная линия реза (её значок рисуется только в 3D) —
+    // показатели ∠ / перемещение / L у её середины.
+    if (hideModel && !stateRef.current.handlePos && selectedLineIndex != null) {
+      const cl = vizCutLines?.[selectedLineIndex];
+      if (cl?.p1 && cl?.p2) {
+        const pos = mmToScene((cl.p1.x + cl.p2.x) / 2, (cl.p1.y + cl.p2.y) / 2);
+        stateRef.current.handlePos = new THREE.Vector3(pos.x, (stateRef.current.topY || 0) + 1, pos.z);
       }
     }
 
@@ -4217,7 +4254,7 @@ export default function ModelViewer3D({
         for (const l of dimensionLabels(dimObjs, dimOffsetMm)) {
           if (hiddenDims.includes(l.key)) continue;
           // Углы — мельче и другим цветом, чтобы отличались от длин.
-          const style = l.angle ? { height: h * 0.7, color: "#7c3aed", border: "#ddd6fe" } : { height: h * 0.85, color: "#334155", border: "#cbd5e1" };
+          const style = l.angle ? { height: h * 0.7, color: "#7c3aed", border: "#ddd6fe" } : l.overall ? { height: h * 0.85, color: "#0369a1", border: "#bae6fd" } : { height: h * 0.85, color: "#334155", border: "#cbd5e1" };
           addLabel(l.key, l, l.text, style, topY + 0.8);
         }
       }
@@ -4489,6 +4526,7 @@ export default function ModelViewer3D({
         selectedPieceAngle={selectedPieceAngle}
         selectedLineAngle={selectedLineAngle}
         selectedLineLength={selectedLineLength}
+        selectedLinePos={selectedLinePos}
         interactionRef={interactionRef}
         drawSeg={drawSeg}
         setDrawSeg={setDrawSeg}

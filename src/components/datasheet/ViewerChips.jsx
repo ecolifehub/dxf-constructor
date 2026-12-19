@@ -11,6 +11,7 @@ export default function ViewerChips({
   selectedPieceAngle,
   selectedLineAngle,
   selectedLineLength,
+  selectedLinePos,
   interactionRef,
   drawSeg,
   setDrawSeg,
@@ -61,6 +62,26 @@ export default function ViewerChips({
               className="w-14 h-7 text-xs text-center border-0 outline-none bg-transparent"
             />
             <span className="text-[10px] text-zinc-400">°</span>
+            {selectedLinePos != null && (
+              <>
+                <span
+                  className="text-[10px] text-amber-600 font-medium pl-1 ml-0.5 border-l border-zinc-200"
+                  title={tr("От края — внутрь фигуры, мм; от центра: + вправо/вверх, − влево/вниз")}
+                >{selectedLinePos.axis === "Y" ? "↕" : "↔"}</span>
+                <CalcInput
+                  as="input"
+                  value={selectedLinePos.value}
+                  title={tr("От края — внутрь фигуры, мм; от центра: + вправо/вверх, − влево/вниз")}
+                  onChange={(e) => interactionRef?.current?.updateLinePos?.(Number(e.target.value) || 0)}
+                  onWheel={(e) => {
+                    e.preventDefault();
+                    interactionRef?.current?.updateLinePos?.((selectedLinePos.value || 0) + wheelStep(e));
+                  }}
+                  className="w-16 h-7 text-xs text-center border-0 outline-none bg-transparent"
+                />
+                <span className="text-[10px] text-zinc-400">{tr("мм")}</span>
+              </>
+            )}
             {selectedLineLength != null && (
               <>
                 <span className="text-[10px] text-amber-600 font-medium pl-1 ml-0.5 border-l border-zinc-200">L</span>

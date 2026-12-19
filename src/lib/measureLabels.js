@@ -99,6 +99,18 @@ function midpointOf(path) {
 // Надписи размеров видимых объектов. offsetMm отводит надпись от линии, чтобы
 // она не закрывала саму геометрию. ax/ay — точка привязки на контуре (середина
 // ребра, вершина угла, точка окружности): отодвинутая надпись соединяется с ней выноской.
+// Прямоугольник: 4 прямых ребра под прямыми углами.
+function isPlainRect(pts) {
+  if (pts.length !== 4 || pts.some((p) => Math.abs(Number(p.bulge) || 0) > 1e-9)) return false;
+  for (let i = 0; i < 4; i++) {
+    const a = pts[(i + 3) % 4], b = pts[i], c = pts[(i + 1) % 4];
+    const ux = a.x - b.x, uy = a.y - b.y, vx = c.x - b.x, vy = c.y - b.y;
+    const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+    if (!(lu > 0 && lv > 0) || Math.abs(ux * vx + uy * vy) / (lu * lv) > 1e-3) return false;
+  }
+  return true;
+}
+
 // Контур одного объекта ломаной (дуги разбиты) — для проверки вложенности.
 function objectRing(o) {
   const pts = (o && o.points) || [];
@@ -159,7 +171,9 @@ export function dimensionLabels(objects = [], offsetMm = 3, minLen = 0.5) {
       const nx = o.closed ? mid.x - cx : -mid.dir.y;
       const ny = o.closed ? mid.y - cy : mid.dir.x;
       const nl = (Math.hypot(nx, ny) || 1) * (nested.has(o) ? -1 : 1);
-      out.push({ key: `${o.id}:s${i}`, text: fmtMm(len), x: mid.x + (nx / nl) * offsetMm, y: mid.y + (ny / nl) * offsetMm, ax: mid.x, ay: mid.y });
+      // Длина дуги — с буквой S, чтобы не путать с длиной прямой.
+      const isArc = Math.abs(Number(pts[i].bulge) || 0) > 1e-9;
+      out.push({ key: `${o.id}:s${i}`, text: isArc ? `S ${fmtMm(len)}` : fmtMm(len), x: mid.x + (nx / nl) * offsetMm, y: mid.y + (ny / nl) * offsetMm, ax: mid.x, ay: mid.y });
       // Дуга: радиус — на середине дуги, со стороны центра.
       const arc = arcFromBulge(pts[i], pts[(i + 1) % n], pts[i].bulge);
       if (arc) {
@@ -167,6 +181,17 @@ export function dimensionLabels(objects = [], offsetMm = 3, minLen = 0.5) {
         const dl = (Math.hypot(dx, dy) || 1) * (parents.has(o) && !nested.has(o) ? -1 : 1);
         const step = Math.min(offsetMm * 3.5, arc.r * 0.6);
         out.push({ key: `${o.id}:r${i}`, text: `R ${fmtMm(arc.r)}`, x: mid.x + (dx / dl) * step, y: mid.y + (dy / dl) * step, ax: mid.x, ay: mid.y });
+      }
+    }
+    // Непрямоугольное изделие — ещё и габариты (ширина снизу, высота справа).
+    if (o.closed && !nested.has(o) && !isPlainRect(pts)) {
+      const ring = rings.get(o) || objectRing(o);
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const p of ring) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+      if (x1 - x0 > minLen && y1 - y0 > minLen) {
+        const g = offsetMm * 4;
+        out.push({ key: `${o.id}:bw`, text: `↔ ${fmtMm(x1 - x0)}`, x: (x0 + x1) / 2, y: y0 - g, ax: (x0 + x1) / 2, ay: y0, overall: true });
+        out.push({ key: `${o.id}:bh`, text: `↕ ${fmtMm(y1 - y0)}`, x: x1 + g, y: (y0 + y1) / 2, ax: x1, ay: (y0 + y1) / 2, overall: true });
       }
     }
     for (const a of vertexAngles(o)) {
