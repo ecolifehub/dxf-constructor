@@ -842,7 +842,7 @@ export default function DatasheetConstructor() {
       const nf = makeFigure({ ...src.data, construction_type: "custom", custom_contour: it.contour, side_lengths: [], angles: [], filled: true, shape_src: undefined, bends: undefined, model: `${base} · ${i + 1}` });
       nf.transform = it.transform;
       nf.color = src.color ?? null;
-      nf.exportState = { ...DEFAULT_EXPORT_STATE, ...(it.drills && it.drills.length ? { fixedHoles: it.drills } : {}), ...(it.joints ? { pieceJoints: it.joints } : {}) };
+      nf.exportState = { ...DEFAULT_EXPORT_STATE, splitHold: true, ...(it.drills && it.drills.length ? { fixedHoles: it.drills } : {}), ...(it.joints ? { pieceJoints: it.joints } : {}) };
       return nf;
     });
     setFigures((prev) => {

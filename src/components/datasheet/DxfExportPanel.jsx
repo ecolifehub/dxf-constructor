@@ -19,10 +19,10 @@ import { CalcInput } from "@/components/ui/calc-input";
 import { evalNumber } from "@/lib/calc";
 
 let lineSeq = 0;
-// После «Создать детали» новые детали выделены, и окно сразу предложило бы
-// для них такие же разделители — «паразитные» линии. Они не показываются,
-// пока не поменяется режим или его параметры (подпись опций на момент деления).
-let pendingHold = null;
+// Опции режима деления: их изменение снова показывает новые разделители,
+// скрытые признаком фигуры es.splitHold (детали после «Создать детали»,
+// очищенный список) — признак хранится в фигуре, а не в памяти страницы.
+const SPLIT_OPT_KEYS = ["splitMode", "symCount", "symMode", "freeStart", "freeMove", "roundStraight"];
 
 export const DEFAULT_EXPORT_STATE = {
   addHoles: false,
@@ -107,7 +107,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   // toolsSlot: { split, joint, holes } — узлы окон панели инструментов.
   const slots = toolsSlot || {};
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
-  const set = useCallback((patch) => onChange?.(patch), [onChange]);
+  const set = useCallback((patch) => onChange?.(
+    es.splitHold && !("splitHold" in patch) && SPLIT_OPT_KEYS.some((k) => k in patch) ? { ...patch, splitHold: false } : patch,
+  ), [onChange, es.splitHold]);
 
   const diameter = es.diameter;
   const split = es.split;
@@ -782,14 +784,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   const hasRoundings = (arcInfo.arcs || []).length > 0;
   // Новые, которых ещё нет в списке (повторное «Применить» не дублирует).
   const optSig = `${splitMode}|${freeStart}|${freeMove}|${roundStraight}|${symCount}|${es.symMode || ""}`;
-  // У новых деталей свои настройки: подпись запоминается при первом показе
-  // детали (не исходной фигуры), снимается при любом изменении режима.
-  if (pendingHold && figureId !== pendingHold.from) {
-    if (pendingHold.sig == null) pendingHold.sig = optSig;
-    else if (pendingHold.sig !== optSig) pendingHold = null;
-  }
-  const held = !!pendingHold && figureId !== pendingHold.from && pendingHold.sig === optSig;
-  const [, setHoldTick] = useState(0);
+  // Детали после «Создать детали» и фигура с очищенным списком не предлагают
+  // новых разделителей, пока не изменить режим / параметры или не нажать кнопку.
+  const held = !!es.splitHold;
   const pendingNew = useMemo(() => held ? [] : pendingLines.filter((l) => {
     const sg = lineSeg(l);
     return !cutLines.some((e) => sameSeg(lineSeg(e), sg));
@@ -865,7 +862,6 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       numbers = list.map(() => 0);
       order.forEach((idx, k) => { numbers[idx] = k + 1; });
     }
-    pendingHold = { from: figureId, sig: null };
     onDetachPieces(list, numbers, { edge: Math.max(0, Number(evalExpr(es.numEdge ?? 10)) || 0), scale: Math.max(0.1, (Number(evalExpr(es.numScale ?? 100)) || 100) / 100) });
   };
 
@@ -1499,12 +1495,12 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 variant="outline"
                 className="w-full gap-1.5 border-blue-300 text-blue-700"
                 disabled={!pendingNew.length && !held}
-                onClick={held ? () => { pendingHold = null; setHoldTick((t) => t + 1); } : addPending}
+                onClick={held ? () => set({ splitHold: false }) : addPending}
                 title={tr("Добавить эти разделители в список. Потом можно добавить ещё из любого режима.")}
               >
-                {held ? tr("Показать разделители для детали") : <>+ {tr("Применить")}{pendingNew.length ? ` (${pendingNew.length})` : ""}</>}
+                {held ? tr("Предложить разделители") : <>+ {tr("Применить")}{pendingNew.length ? ` (${pendingNew.length})` : ""}</>}
               </Button>
-              {held && <p className="text-[10px] text-muted-foreground">{tr("Детали созданы. Чтобы делить дальше — измените режим или параметры.")}</p>}
+              {held && <p className="text-[10px] text-muted-foreground">{tr("Новые разделители скрыты. Чтобы делить дальше — измените режим или параметры или нажмите кнопку.")}</p>}
               {!pendingLines.length && (
                 <p className="text-[10px] text-amber-700">
                   {splitMode === "round" ? tr("У фигуры нет скруглений на прямых.") : tr("Разделитель не помещается на фигуре.")}
@@ -1556,7 +1552,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
               <div className="flex items-center gap-1">
                 <span className="text-[10px] text-muted-foreground">{tr("Разделителей: {0} · Деталей: {1}", cutLines.length, Math.max(1, piecesPreview.length))}</span>
                 <div className="ml-auto flex gap-1">
-                  <Button type="button" size="sm" variant="outline" className="h-7 w-7 p-0" disabled={!cutLines.length} onClick={() => { commitCutLines([]); setSelectedLineId(null); }} title={tr("Убрать все разделители")}>
+                  <Button type="button" size="sm" variant="outline" className="h-7 w-7 p-0" disabled={!cutLines.length} onClick={() => { commitCutLines([]); set({ splitHold: true }); setSelectedLineId(null); }} title={tr("Убрать все разделители")}>
                     <Trash2 className="w-3.5 h-3.5" />
                   </Button>
                   <Button type="button" size="sm" variant="outline" className="h-7 w-7 p-0" disabled={!(es.cutLinesPast || []).length} onClick={() => { undoCutLines(); }} title={tr("Отменить")}>
