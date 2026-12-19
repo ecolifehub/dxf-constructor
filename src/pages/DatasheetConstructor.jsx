@@ -30,7 +30,8 @@ import { createReverseContour, figureOffPlane, figureOnPlane } from '@/lib/rever
 import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDialog';
 import NestPanel from '@/components/datasheet/NestPanel';
 import CutToolsPanel from '@/components/datasheet/CutToolsPanel';
-import { applyBridgeFlags, figureCenter, modelNestJob, nestCapacities, nestMarksFor } from '@/lib/nestFill';
+import { applyBridgeFlags, figureCenter, nestMarksFor } from '@/lib/nestFill';
+import { runNestTask, cancelNestTask } from '@/lib/nestRunner';
 import { figureRegions } from '@/lib/reverseContour';
 import { NEST_WARN_COUNT } from '@/lib/autoNest';
 import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
@@ -104,6 +105,7 @@ import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
 import { packRibs, RIB_FORMS, spreadLabelSpots } from "@/lib/ribForm";
+import { jointLabelSpots, pieceNumberText } from "@/lib/jointLabels";
 import { encodeMesh } from "@/lib/meshSlice";
 import { getMesh } from "@/lib/meshStore";
 import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
@@ -864,17 +866,31 @@ export default function DatasheetConstructor() {
       const toSheet = (p) => ({ x: p.x * cos - p.y * sin + ox, y: p.x * sin + p.y * cos + oy });
       const sheetOf = (pts) => (pts || []).map(toSheet);
       const spots = spreadLabelSpots(pieces.map((p) => ({ outer: sheetOf(p.points), holes: (p.innerHoles || []).map(sheetOf) })), numOpts.edge ?? 10, numOpts.scale ?? 1);
+      // Номер у стыка (на отступе «от края» от линии реза), а не где попало.
+      const zero = numOpts.zero || [];
+      if (zero.some(Boolean) && numOpts.cuts?.length) {
+        const zs = zero.map((z) => (z ? sheetOf(z.points) : []));
+        const all = zs.flat();
+        const center = all.length ? { x: (Math.min(...all.map((p) => p.x)) + Math.max(...all.map((p) => p.x))) / 2, y: (Math.min(...all.map((p) => p.y)) + Math.max(...all.map((p) => p.y))) / 2 } : null;
+        const at = jointLabelSpots(zero.map((z, i) => (z ? { outer: zs[i], holes: (z.innerHoles || []).map(sheetOf), text: pieceNumberText(numbers[i]), size: spots[i].size } : { outer: [] })),
+          numOpts.cuts.map((c) => ({ p1: toSheet(c.p1), p2: toSheet(c.p2) })), { edge: numOpts.edge ?? 10, center, tol: numOpts.jointTol ?? 0.6 });
+        at.forEach((q, i) => {
+          if (!q || !zero[i]) return;
+          const dx = zero[i].dx * cos - zero[i].dy * sin, dy = zero[i].dx * sin + zero[i].dy * cos;
+          spots[i] = { ...spots[i], x: q.x + dx, y: q.y + dy, size: q.size };
+        });
+      }
       const labels = made.map((nf, i) => {
         if (!numbers[i]) return null;
         const c = { x: Number(nf.transform.offsetX) || 0, y: Number(nf.transform.offsetY) || 0 };
         const spot = { x: spots[i].x - c.x, y: spots[i].y - c.y };
         const p = figureToPlan(nf.transform, spot.x, spot.y);
-        return { id: makeTextId(), text: String(numbers[i]), x: p.x, y: p.y, size: clampTextSize(spots[i].size), figId: nf.id, lx: spot.x, ly: spot.y };
+        return { id: makeTextId(), text: pieceNumberText(numbers[i]), x: p.x, y: p.y, size: clampTextSize(spots[i].size), figId: nf.id, lx: spot.x, ly: spot.y };
       }).filter(Boolean);
       // Номера прежних попыток (их детали уже отменены) убираются — иначе
       // старый номер остаётся висеть поверх новой детали.
       const live = new Set(figures.map((f) => f.id));
-      setTexts((prev) => [...prev.filter((t) => t.figId !== src.id && !(t.figId && !live.has(t.figId) && /^\d+$/.test(String(t.text || '').trim()))), ...labels]);
+      setTexts((prev) => [...prev.filter((t) => t.figId !== src.id && !(t.figId && !live.has(t.figId) && /^\d+\.?$/.test(String(t.text || '').trim()))), ...labels]);
     }
     notify(tr("Детали стали отдельными фигурами: {0}. Сгруппировать — Ctrl+G, отменить — Ctrl+Z.", made.length), "success");
   };
@@ -1776,6 +1792,12 @@ export default function DatasheetConstructor() {
   // «На чистом листе»: перед раскладкой фигуры листа уходят за его правый край
   // (образцы, в выгрузку не попадают), заполняется весь лист.
   const [nestClean, setNestClean] = useStoredState("dxf.nestClean", false, (v) => typeof v === "boolean");
+  const [nestNumbers, setNestNumbers] = useStoredState("dxf.nestNumbers", true, (v) => typeof v === "boolean");
+  // Количество: "manual" — как в столбце «Кол-во»; "each" — каждого по N;
+  // "even" — пропорционально (по очереди, всё место поровну).
+  // «Влезет» считается только по галочке (расчёт тяжёлый, нужен не всегда).
+  const [nestCapsOn, setNestCapsOn] = useStoredState("dxf.nestCapsOn", false, (v) => typeof v === "boolean");
+  const [nestQty, setNestQty] = useStoredState("dxf.nestQty", { mode: "manual", each: "" }, (v) => v && typeof v === "object" && ["manual", "each", "even"].includes(v.mode));
   // Раскладки, сделанные с этой открытой панелью: группы копий и сколько
   // разложено — для «Продолжить» / «Пересчитать всё».
   const [nestSession, setNestSession] = useState(null);
@@ -1898,28 +1920,37 @@ export default function DatasheetConstructor() {
   const [nestCapsBusy, setNestCapsBusy] = useState(false);
   const nestCapsKey = nestOpen ? JSON.stringify([nestRoles, nestCounts, nestGap, nestSession?.placedBy || null, figures.map((f) => [f.id, f.transform?.offsetX, f.transform?.offsetY, f.transform?.angle]), nestItems.map((it) => it.id), workPlane, nestArea]) : "";
   useEffect(() => {
-    if (!nestOpen) { setNestCaps({}); return undefined; }
+    if (!nestOpen || !nestCapsOn) { setNestCaps({}); setNestCapsBusy(false); return undefined; }
+    // Пока идёт раскладка, «Влезет» не считается (не мешает ей).
+    if (nestBusy) return undefined;
     const ids = nestItems.filter((it) => nestRoles[it.id] !== "target").map((it) => it.id).slice(0, 10);
     if (!ids.length) { setNestCaps({}); return undefined; }
     setNestCapsBusy(true);
+    let task = null, alive = true;
+    // Считается в фоновом потоке; новая правка прерывает прежний расчёт.
     const timer = setTimeout(() => {
-      try {
-        const done = nestSession?.placedBy || {};
-        const counts = {};
-        for (const [k, v] of Object.entries(nestCounts)) {
-          const n = evalNumber(v);
-          if (Number(n) > 0) { const left = Math.floor(n) - (done[k] || 0); if (left > 0) counts[k] = left; }
-        }
-        setNestCaps(nestCapacities(figures, nestRoles, counts, evalNumber(nestGap), ids, nestArea ? { ...workPlane, area: nestArea } : workPlane));
-      } catch {
-        setNestCaps({});
-      } finally {
-        setNestCapsBusy(false);
+      const done = nestSession?.placedBy || {};
+      const counts = {};
+      for (const [k, v] of Object.entries(nestCounts)) {
+        const n = evalNumber(v);
+        if (Number(n) > 0) { const left = Math.floor(n) - (done[k] || 0); if (left > 0) counts[k] = left; }
       }
-    }, 500);
-    return () => clearTimeout(timer);
+      task = runNestTask("caps", [figures, nestRoles, counts, evalNumber(nestGap), ids, nestArea ? { ...workPlane, area: nestArea } : workPlane]);
+      task.promise
+        .then((caps) => { if (alive) setNestCaps(caps || {}); }, () => { if (alive) setNestCaps({}); })
+        .finally(() => { if (alive) setNestCapsBusy(false); });
+    }, 600);
+    return () => { alive = false; clearTimeout(timer); task?.cancel(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nestCapsKey]);
+  }, [nestCapsKey, nestBusy, nestCapsOn]);
+  // Раскладку можно прервать (кнопка «Остановить»).
+  const nestTaskRef = useRef(null);
+  const stopNest = () => {
+    nestTaskRef.current?.cancel();
+    nestTaskRef.current = null;
+    setNestBusy(false);
+    notify(tr("Раскладка остановлена."), "info");
+  };
   // mode: "continue" — разложенное остаётся препятствием, новое ложится в
   // свободное место; "redo" — копии этой панели убираются и всё (с новыми
   // значениями) раскладывается заново.
@@ -1929,6 +1960,11 @@ export default function DatasheetConstructor() {
     try {
       await new Promise((resolve) => setTimeout(resolve, 30));
       const counts = Object.fromEntries(Object.entries(nestCounts).map(([k, v]) => [k, evalNumber(v)]));
+      if (nestQty.mode === "each") {
+        const n = evalNumber(nestQty.each);
+        if (!(Number(n) > 0)) throw new Error(tr("Укажите, сколько раскладывать каждой детали."));
+        for (const [id, role] of Object.entries(nestRoles)) if (role === "source") counts[id] = n;
+      }
       // «Пересчитать всё заново»: убираются все разложенные копии листа.
       const redoGroups = mode === "redo" ? new Set([...(nestSession?.groups || []), ...figures.filter((f) => f.nestingGroup).map((f) => f.nestingGroup)]) : null;
       const base = redoGroups ? figures.filter((f) => !redoGroups.has(f.nestingGroup)) : figures;
@@ -1946,26 +1982,32 @@ export default function DatasheetConstructor() {
       let jobFigures = base;
       let moved = null;
       if (nestClean && !nestArea && !Object.values(roles).includes("target")) {
-        // Столбиком справа от листа, сверху вниз, с промежутком 50 мм.
+        // Все фигуры листа — одним переносом за правый край листа (как
+        // перетаскивание выделения): взаимное расположение сохраняется.
         const w = Number(workPlane?.width) || 0, h = Number(workPlane?.height) || 0;
-        const x0 = w / 2 + 100;
-        let y = h / 2;
         moved = {};
+        const pick = [];
+        let minX = Infinity, maxY = -Infinity;
         for (const f of base) {
           if (f.nestingGroup || f.nestFrame || f.loose || figureOffPlane(f, workPlane)) continue;
           let pts = [];
           try { pts = figureRegions(f).flatMap((rg) => rg.outer); } catch { pts = []; }
           if (!pts.length) continue;
-          const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
-          const minX = Math.min(...xs), maxY = Math.max(...ys), minY = Math.min(...ys);
-          moved[f.id] = { dx: x0 - minX, dy: y - maxY };
-          y -= (maxY - minY) + 50;
+          pick.push(f.id);
+          for (const p of pts) { if (p.x < minX) minX = p.x; if (p.y > maxY) maxY = p.y; }
         }
+        const dx = w / 2 + 100 - minX, dy = h / 2 - maxY;
+        for (const id of pick) moved[id] = { dx, dy };
         const shiftFig = (f) => (moved[f.id] ? { ...f, transform: { ...(f.transform || {}), offsetX: (Number(f.transform?.offsetX) || 0) + moved[f.id].dx, offsetY: (Number(f.transform?.offsetY) || 0) + moved[f.id].dy } } : f);
         jobFigures = base.map(shiftFig);
         moved.shiftFig = shiftFig;
       }
-      const res = modelNestJob(jobFigures, roles, counts, evalNumber(nestGap), nestArea ? { ...workPlane, area: nestArea } : workPlane);
+      cancelNestTask("caps");
+      const task = runNestTask("nest", [jobFigures, roles, counts, evalNumber(nestGap), nestArea ? { ...workPlane, area: nestArea } : workPlane, { even: nestQty.mode === "even" }]);
+      nestTaskRef.current = task;
+      const res = await task.promise;
+      if (nestTaskRef.current !== task) return;
+      nestTaskRef.current = null;
       const total = res.results.length;
       if (!total) throw new Error(Object.values(roles).includes("target") ? tr("Выбранные макеты не помещаются в доступную область основы.") : nestArea ? tr("Выбранные макеты не помещаются в обведённую область.") : tr("Выбранные макеты не помещаются в свободное место рабочей плоскости."));
       const group = `nest-${Date.now()}`;
@@ -1982,6 +2024,20 @@ export default function DatasheetConstructor() {
         return copy;
       });
       setFigures((prev) => applyBridgeFlags([...(redoGroups ? prev.filter((f) => !redoGroups.has(f.nestingGroup)) : prev).map((f) => (moved ? moved.shiftFig(f) : f)), ...copies], bridgeSettings()));
+      // Номера деталей — и на разложенных копиях: тот же номер, размер и место
+      // на детали (надпись закреплена на копии и поворачивается с ней).
+      const removedIds = new Set(redoGroups ? figures.filter((f) => redoGroups.has(f.nestingGroup)).map((f) => f.id) : []);
+      const isNum = (t) => /^\d+\.?$/.test(String(t.text || "").trim());
+      const srcNums = {};
+      if (nestNumbers) for (const t of texts) if (t.figId != null && isNum(t) && !srcNums[t.figId]) srcNums[t.figId] = t;
+      const copyNums = nestNumbers ? copies.map((c) => {
+        const t = srcNums[c.nestSourceId];
+        if (!t) return null;
+        const lx = Number(t.lx) || 0, ly = Number(t.ly) || 0;
+        const p = figureToPlan(c.transform, lx, ly);
+        return { id: makeTextId(), text: t.text, x: p.x, y: p.y, size: t.size, figId: c.id, lx, ly };
+      }).filter(Boolean) : [];
+      if (removedIds.size || copyNums.length) setTexts((prev) => [...prev.filter((t) => !removedIds.has(t.figId)), ...copyNums]);
       const byId = {};
       for (const r of res.results) byId[r.sourceId] = (byId[r.sourceId] || 0) + 1;
       setNestSession((prev) => {
@@ -2136,10 +2192,13 @@ export default function DatasheetConstructor() {
       gap={nestGap} onGap={setNestGap}
       bridges={nestBridges} onBridges={setNestBridges}
       bridgeItems={nestBridgeItems} onBridgeItem={(id, on) => setNestBridgeItems((prev) => ({ ...prev, [id]: on }))}
-      busy={nestBusy} error={nestError} onRun={runNest} session={nestSession}
+      busy={nestBusy} error={nestError} onRun={runNest} onStop={stopNest} session={nestSession}
       caps={nestCaps} capsBusy={nestCapsBusy} onClose={() => setNestOpen(false)}
       area={nestArea} areaPick={nestAreaPick}
       clean={nestClean} onClean={setNestClean}
+      numbers={nestNumbers} onNumbers={setNestNumbers}
+      capsOn={nestCapsOn} onCapsOn={setNestCapsOn}
+      qty={nestQty} onQty={(patch) => setNestQty((prev) => ({ ...prev, ...patch }))}
       onAreaPick={() => setNestAreaPick((v) => !v)}
       onAreaClear={() => setNestArea(null)}
     />
@@ -2845,7 +2904,7 @@ export default function DatasheetConstructor() {
         if (!withNums) return null;
         const byId = new Map(list.map((f) => [f.id, f]));
         return texts
-          .filter((t) => t.figId != null && byId.has(t.figId) && /^\d+$/.test(String(t.text || "").trim()))
+          .filter((t) => t.figId != null && byId.has(t.figId) && /^\d+\.?$/.test(String(t.text || "").trim()))
           .map((t) => {
             const p = local ? { x: Number(t.lx) || 0, y: Number(t.ly) || 0 } : figureToPlan(byId.get(t.figId).transform, Number(t.lx) || 0, Number(t.ly) || 0);
             return { text: String(t.text).trim(), x: p.x, y: p.y, size: t.size };

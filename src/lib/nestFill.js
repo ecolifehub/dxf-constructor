@@ -52,7 +52,7 @@ function nestBases(figures, targets, plane) {
 // Модель: фигуры. roles { id: "source" | "target" }, counts { id: n }.
 // plane — рабочая плоскость (если «Куда» не выбрано).
 // → { results: [{ sourceId, targetId, transform }], counts }
-export function modelNestJob(allFigures, roles, counts, gap, plane = null) {
+export function modelNestJob(allFigures, roles, counts, gap, plane = null, opts = {}) {
   const figures = allFigures.filter((f) => !f.nestFrame);
   const sources = figures.filter((f) => roles[f.id] === "source");
   const targets = figures.filter((f) => roles[f.id] === "target");
@@ -66,7 +66,7 @@ export function modelNestJob(allFigures, roles, counts, gap, plane = null) {
   }));
   const bases = nestBases(figures, targets, plane);
   if (!bases.length) return { counts: {}, results: [] };
-  const res = nestRegions(items, bases, gap);
+  const res = nestRegions(items, bases, gap, opts);
   return {
     counts: res.counts,
     results: res.placements.map((p) => ({ sourceId: p.itemKey, targetId: p.targetKey, transform: { offsetX: p.x, offsetY: p.y, angle: (((baseAngle.get(p.itemKey) || 0) + p.angle) % 360 + 360) % 360 } })),

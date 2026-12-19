@@ -3,7 +3,14 @@ import { contains, segmentDistance } from '@/lib/polygonRegion';
 import { tr } from "@/lib/i18n";
 
 const EPS = 1e-6;
-const edges = (ring) => ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length] }));
+// Рёбра, габарит и внутренняя точка контура считаются один раз на контур
+// (контуры не меняются после создания): проверки соседей вызываются тысячи раз.
+const edgeCache = new WeakMap();
+const edges = (ring) => {
+  let e = edgeCache.get(ring);
+  if (!e) { e = ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length] })); edgeCache.set(ring, e); }
+  return e;
+};
 const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 const intersects = (e1, e2) => cross(e1.a, e1.b, e2.a) * cross(e1.a, e1.b, e2.b) < -EPS && cross(e2.a, e2.b, e1.a) * cross(e2.a, e2.b, e1.b) < -EPS;
 const onRing = (p, ring) => edges(ring).some((e) => segmentDistance(p, e.a, e.b) <= EPS);
@@ -13,11 +20,32 @@ const rotate = (p, angle) => {
   return { x: p.x * cos - p.y * sin, y: p.x * sin + p.y * cos };
 };
 const transformed = (regions, angle, x = 0, y = 0) => regions.map((r) => ({ outer: r.outer.map((p) => { const q = rotate(p, angle); return { x: q.x + x, y: q.y + y }; }) }));
-const bounds = (regions) => {
-  const points = regions.flatMap((r) => r.outer);
-  return points.reduce((b, p) => ({ minX: Math.min(b.minX, p.x), maxX: Math.max(b.maxX, p.x), minY: Math.min(b.minY, p.y), maxY: Math.max(b.maxY, p.y) }), { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity });
+const boxCache = new WeakMap();
+const ringBox = (ring) => {
+  let b = boxCache.get(ring);
+  if (b) return b;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of ring) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  b = { minX, maxX, minY, maxY };
+  boxCache.set(ring, b);
+  return b;
 };
-const ringBox = (ring) => ring.reduce((b, p) => ({ minX: Math.min(b.minX, p.x), maxX: Math.max(b.maxX, p.x), minY: Math.min(b.minY, p.y), maxY: Math.max(b.maxY, p.y) }), { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity });
+const bounds = (regions) => {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const r of regions) {
+    const b = ringBox(r.outer);
+    if (b.minX < minX) minX = b.minX;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxY > maxY) maxY = b.maxY;
+  }
+  return { minX, maxX, minY, maxY };
+};
 const inBox = (p, b) => p.x >= b.minX - EPS && p.x <= b.maxX + EPS && p.y >= b.minY - EPS && p.y <= b.maxY + EPS;
 
 // Основа, подготовленная к быстрым проверкам: у вырезов (в т.ч. уже
@@ -111,7 +139,13 @@ function makePlaced(cell) {
 // Точка заведомо внутри контура. Среднее вершин у невыпуклых деталей
 // (уголок, Г-профиль) лежит снаружи — тогда сосед, проходящий через этот
 // пустой угол, ошибочно считался наложением, и плотная раскладка терялась.
+const centerCache = new WeakMap();
 function center(ring) {
+  let c = centerCache.get(ring);
+  if (!c) { c = centerOf(ring); centerCache.set(ring, c); }
+  return c;
+}
+function centerOf(ring) {
   const avg = { x: ring.reduce((t, p) => t + p.x, 0) / ring.length, y: ring.reduce((t, p) => t + p.y, 0) / ring.length };
   if (contains(avg, ring) && !onRing(avg, ring)) return avg;
   let y0 = Infinity, y1 = -Infinity;
@@ -169,9 +203,22 @@ const shiftRing = (ring, dx, dy) => ring.map((p) => ({ x: p.x + dx, y: p.y + dy 
 // кругов): ряд с шагом dx, следующий ряд сдвинут на sx и поднят на dy.
 // Ищется решётка с наименьшей площадью на деталь dx·dy.
 const latticeCache = new WeakMap();
+// Решётка зависит только от формы: та же деталь в новом запуске (новые
+// массивы точек) берёт готовую — поиск решётки самый дорогой шаг.
+const latticeByShape = new Map();
+const shapeKey = (source) => source.map((r) => r.outer.map((p) => `${Math.round(p.x * 100)},${Math.round(p.y * 100)}`).join(";")).join("|");
 function latticeFor(source, angle, gap) {
   let byKey = latticeCache.get(source);
-  if (!byKey) latticeCache.set(source, (byKey = new Map()));
+  if (!byKey) {
+    const sk = shapeKey(source);
+    byKey = latticeByShape.get(sk);
+    if (!byKey) {
+      byKey = new Map();
+      if (latticeByShape.size > 300) latticeByShape.delete(latticeByShape.keys().next().value);
+      latticeByShape.set(sk, byKey);
+    }
+    latticeCache.set(source, byKey);
+  }
   const key = `${angle}|${gap}`;
   if (byKey.has(key)) return byKey.get(key);
   const rings = transformed(source, angle).map((r) => r.outer);
@@ -366,7 +413,11 @@ const regionsArea = (regions) => regions.reduce((s, r) => s + ringArea(r.outer) 
 // крупные/мелкие первыми),
 // берётся тот, где занято больше площади.
 // → { placements: [{ itemKey, targetKey, x, y, angle }], counts: { key: n } }
-export function nestRegions(items, targets, gap = 2) {
+// opts.even — «Пропорционально»: детали кладутся по очереди, по одной
+// (1-я, 2-я, …, снова 1-я), пока ни одна не помещается, — всё место делится
+// между ними поровну, а не заполняется первой.
+export function nestRegions(items, targets, gap = 2, opts = {}) {
+  const even = !!opts.even && items.length > 1;
   const clearance = Math.max(0, Number(gap) || 0);
   const list = items.filter((it) => it.regions && it.regions.length).map((it) => ({ ...it, area: regionsArea(it.regions), limit: Number(it.count) > 0 ? Math.floor(Number(it.count)) : Infinity }));
   const bases = targets.filter((t) => t.regions && t.regions.length);
@@ -376,8 +427,9 @@ export function nestRegions(items, targets, gap = 2) {
   for (const angles of [[0, 90], [0], [90]]) {
     // Решётка (соты, шахматка) — если хоть одна деталь от неё выигрывает.
     const nLat = Math.max(0, ...list.map((it) => latticeCount(it.regions, angles, clearance)));
-    for (const mode of [...Array.from({ length: nLat }, (_, k) => k), false]) {
-      for (const order of ["big", "small"]) variants.push({ angles, order, lattice: mode });
+    for (const mode of [...(even ? [] : Array.from({ length: nLat }, (_, k) => k)), false]) {
+      // Одна деталь — порядок не важен (вдвое меньше вариантов).
+      for (const order of list.length > 1 ? ["big", "small"] : ["big"]) variants.push({ angles, order, lattice: mode });
     }
   }
   const preps = new Map(bases.map((t) => [t.key, prepTarget(t.regions)]));
@@ -388,8 +440,29 @@ export function nestRegions(items, targets, gap = 2) {
     let area = 0;
     let box = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
     const order = [...list].sort((a, b) => (v.order === "big" ? b.area - a.area : a.area - b.area));
+    const take = (it, t, got) => {
+      area += got.length * it.area;
+      for (const g of got) box = { minX: Math.min(box.minX, g.bounds.minX), maxX: Math.max(box.maxX, g.bounds.maxX), minY: Math.min(box.minY, g.bounds.minY), maxY: Math.max(box.maxY, g.bounds.maxY) };
+      for (const g of got) placements.push({ itemKey: it.key, targetKey: t.key, x: Math.round(g.x * 100) / 100, y: Math.round(g.y * 100) / 100, angle: g.angle });
+    };
     for (const t of bases) {
       const placed = makePlaced(cell);
+      if (even) {
+        const dead = new Set();
+        for (let more = true; more;) {
+          more = false;
+          for (const it of order) {
+            const limit = left.get(it.key);
+            if (!(limit > 0) || dead.has(it.key)) continue;
+            const got = packInto(it.regions, t.regions, clearance, v.angles, placed, 1, preps.get(t.key), false);
+            if (!got.length) { dead.add(it.key); continue; }
+            more = true;
+            left.set(it.key, limit - got.length);
+            take(it, t, got);
+          }
+        }
+        continue;
+      }
       for (const it of order) {
         const limit = left.get(it.key);
         if (!(limit > 0)) continue;
@@ -400,9 +473,7 @@ export function nestRegions(items, targets, gap = 2) {
         // перевёрнутые уголки заходят навстречу, как при ручной раскладке.
         if (v.lattice !== false && limit - got.length > 0) got.push(...packInto(it.regions, t.regions, clearance, [...v.angles, ...v.angles.map((a) => a + 180)], placed, limit - got.length, preps.get(t.key), false));
         left.set(it.key, limit - got.length);
-        area += got.length * it.area;
-        for (const g of got) box = { minX: Math.min(box.minX, g.bounds.minX), maxX: Math.max(box.maxX, g.bounds.maxX), minY: Math.min(box.minY, g.bounds.minY), maxY: Math.max(box.maxY, g.bounds.maxY) };
-        for (const g of got) placements.push({ itemKey: it.key, targetKey: t.key, x: Math.round(g.x * 100) / 100, y: Math.round(g.y * 100) / 100, angle: g.angle });
+        take(it, t, got);
       }
     }
     // Больше площади — лучше; при равной — компактнее (меньше общий габарит).

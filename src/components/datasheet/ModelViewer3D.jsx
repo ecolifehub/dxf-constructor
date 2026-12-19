@@ -4284,7 +4284,6 @@ export default function ModelViewer3D({
         let regions = [];
         try { regions = figureRegions(f); } catch { regions = []; }
         if (!regions.length) continue;
-        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
         for (const r of regions) {
           const shape = new THREE.Shape(r.outer.map((p) => new THREE.Vector2(p.x, p.y)));
           shape.holes = (r.holes || []).map((h) => new THREE.Path(h.map((p) => new THREE.Vector2(p.x, p.y))));
@@ -4299,15 +4298,7 @@ export default function ModelViewer3D({
             ln.renderOrder = 31;
             overlayGroup.add(ln);
           }
-          for (const p of r.outer) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
         }
-        // Рамка с запасом — заметна и у маленькой детали.
-        const pad = Math.max(Math.max(x1 - x0, y1 - y0) * 0.15, 20);
-        const frame = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([
-          { x: x0 - pad, y: y0 - pad }, { x: x1 + pad, y: y0 - pad }, { x: x1 + pad, y: y1 + pad }, { x: x0 - pad, y: y1 + pad },
-        ].map(toV)), lineMat);
-        frame.renderOrder = 31;
-        overlayGroup.add(frame);
       }
     }
 
@@ -4378,7 +4369,15 @@ export default function ModelViewer3D({
         <PlaneHeads heads={planeHeads} collapsed={collapsedPlanes} stateRef={stateRef} onMinimize={onPlaneMinimize} onOpen={onPlaneOpen} onClose={onPlaneClose} onRestore={onPlaneRestore} onReturnToModel={onReturnToModel} />
       )}
       {onTextsChange && (
-        <SheetTexts texts={texts || []} onChange={onTextsChange} figures={figures} stateRef={stateRef} placing={textPlacing} onPlaced={onTextPlaced} />
+        (() => {
+          // Надпись закреплена на фигуре, которой нет (отменена раскладка,
+          // удалена фигура), — не показывается; вернётся с фигурой (Ctrl+Y).
+          const ids = new Set((figures || []).map((f) => f.id));
+          const orphan = (t) => t.figId != null && !ids.has(t.figId);
+          const all = texts || [];
+          const shown = all.filter((t) => !orphan(t));
+          return <SheetTexts texts={shown} onChange={(next) => onTextsChange([...next, ...all.filter(orphan)])} figures={figures} stateRef={stateRef} placing={textPlacing} onPlaced={onTextPlaced} />;
+        })()
       )}
       {orthoMode && (
         <div className={`absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-700 text-[11px] font-medium pointer-events-none`}>

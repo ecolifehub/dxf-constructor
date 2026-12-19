@@ -68,21 +68,26 @@ const GLYPHS = {
   8: () => [...brokenLoop(0.3, 0.75, 0.24, 0.25, [90, 270]), ...brokenLoop(0.3, 0.25, 0.29, 0.25, [90, 270])],
   // 9 — 6, повёрнутая на 180°.
   9: () => six().map((p) => p.map((q) => ({ x: GLYPH_W - q.x, y: 1 - q.y }))),
+  // Точка (9. — отличить от 6): маленькое кольцо у нижней линии.
+  ".": () => [arc(0.08, 0.08, 0.06, 0.06, 0, 360)],
 };
+// Ширина знака (точка узкая).
+const glyphW = (c) => (c === "." ? 0.16 : GLYPH_W);
 
 // Линии текста из цифр высотой height с центром в (cx, cy). Не цифры
 // пропускаются (кроме пробела — он даёт промежуток).
 export function stencilTextPaths(text, cx, cy, height) {
   const chars = String(text ?? "").trim().split("").filter((c) => GLYPHS[c] || c === " ");
   if (!chars.length || !(height > 0)) return [];
-  const adv = GLYPH_W + STEP;
-  const width = chars.length * adv - STEP;
-  const x0 = cx - (width * height) / 2, y0 = cy - height / 2;
+  const offs = [];
+  let w = 0;
+  chars.forEach((c, i) => { if (i) w += c === "." ? 0.06 : STEP; offs.push(w); w += glyphW(c); });
+  const x0 = cx - (w * height) / 2, y0 = cy - height / 2;
   const out = [];
   chars.forEach((c, i) => {
     if (!GLYPHS[c]) return;
     for (const path of GLYPHS[c]()) {
-      out.push(path.map((p) => ({ x: x0 + (i * adv + p.x) * height, y: y0 + p.y * height })));
+      out.push(path.map((p) => ({ x: x0 + (offs[i] + p.x) * height, y: y0 + p.y * height })));
     }
   });
   return out;
