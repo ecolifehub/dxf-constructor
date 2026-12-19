@@ -841,7 +841,7 @@ export default function DatasheetConstructor() {
       const nf = makeFigure({ ...src.data, construction_type: "custom", custom_contour: it.contour, side_lengths: [], angles: [], filled: true, shape_src: undefined, bends: undefined, model: `${base} · ${i + 1}` });
       nf.transform = it.transform;
       nf.color = src.color ?? null;
-      nf.exportState = { ...DEFAULT_EXPORT_STATE, ...(it.drills && it.drills.length ? { fixedHoles: it.drills } : {}) };
+      nf.exportState = { ...DEFAULT_EXPORT_STATE, ...(it.drills && it.drills.length ? { fixedHoles: it.drills } : {}), ...(it.joints ? { pieceJoints: it.joints } : {}) };
       return nf;
     });
     setFigures((prev) => {
@@ -1074,6 +1074,20 @@ export default function DatasheetConstructor() {
       if (i === activeIndex) continue;
       updateFigureExportState(i, shared.cutLines ? { ...shared, cutLines: adaptCutLines(shared.cutLines, fromSize, figureSize(figures[i])) } : shared);
     }
+  };
+
+  // «Шип-паз» отдельной детали: вариант соединений (none / papa / mama / all)
+  // из запомненных при делении контуров — у всех выделенных деталей.
+  const setPieceJointMode = (mode) => {
+    const ids = new Set(selectedFigureIdList);
+    setFigures((prev) => prev.map((f) => {
+      const pj = f.exportState?.pieceJoints;
+      if (!ids.has(f.id) || !pj || !pj.outers?.[mode]) return f;
+      const polys = f.data?.custom_contour?.polygons || [];
+      if (!polys.length) return f;
+      const nextPolys = polys.map((pg, k) => (k === 0 ? { ...pg, outer: pj.outers[mode] } : pg));
+      return { ...f, data: { ...f.data, custom_contour: { ...f.data.custom_contour, polygons: nextPolys } }, exportState: { ...f.exportState, pieceJoints: { ...pj, mode } } };
+    }));
   };
 
   // Yeni fiqur mövcudların üstünə yox, yanındakı boş yerə düşür.
@@ -2071,13 +2085,13 @@ export default function DatasheetConstructor() {
   );
   // Телефон — плавающая панель со всем сразу.
   const cutPanel = isMobile && cutPanelOpen && !drawMode ? (
-    <CutToolsPanel {...cutToolsProps(false)}>{slotDivs(["split", "holes", "chamfer"])}</CutToolsPanel>
+    <CutToolsPanel {...cutToolsProps(false)}>{slotDivs(["split", "joint", "holes", "chamfer"])}</CutToolsPanel>
   ) : null;
   const FIG_PANEL_TITLES = { split: "Разделить на части", joint: "Шип-паз", holes: "Отверстия", chamfer: "Фаска отверстий", cut: "Инструменты и порядок резки", all: "Инструменты", copy: "Копировать" };
   const FIG_PANEL_ICONS = { split: Scissors, joint: Puzzle, holes: CircleDot, chamfer: Disc, cut: Flame, all: Paintbrush, copy: Copy };
   const figPanelEl = !isMobile && figPanel && (!drawMode || figPanel === "copy") ? (() => {
     const Icon = FIG_PANEL_ICONS[figPanel];
-    const kinds = figPanel === "all" ? ["split", "holes", "chamfer"] : [figPanel];
+    const kinds = figPanel === "all" ? ["split", "joint", "holes", "chamfer"] : [figPanel];
     const pos = figPanelPos;
     return createPortal(
       <div
@@ -5555,6 +5569,7 @@ export default function DatasheetConstructor() {
               onChange={updateSelectedExportState}
                 multiCount={selectedFigureIndices.length > 1 ? selectedFigureIndices.length : 0}
                 noTarget={nothingSelected}
+                onPieceJointMode={setPieceJointMode}
                 selection={modelSelection}
                 onDetachPieces={detachPieces}
                 detachRef={detachRef}

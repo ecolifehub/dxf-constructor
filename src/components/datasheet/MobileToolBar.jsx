@@ -1,5 +1,5 @@
 import React from "react";
-import { Shapes, CircleDot, Scissors, Info, Eraser } from "lucide-react";
+import { Shapes, CircleDot, Puzzle, Scissors, Info, Eraser } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import StartShapes from "./StartShapes";
 import { tr } from "@/lib/i18n";
@@ -40,6 +40,7 @@ export default function MobileToolBar({ panel, onPanel, onAddShape, onClear }) {
         </PopoverContent>
       </Popover>
       <Tool icon={CircleDot} label={tr("Отверстия")} active={panel === "holes"} onClick={() => onPanel("holes")} />
+      <Tool icon={Puzzle} label={tr("Шип-паз")} active={panel === "joint"} onClick={() => onPanel("joint")} />
       <Tool icon={Scissors} label={tr("Разделить")} active={panel === "split"} onClick={() => onPanel("split")} />
       <Tool icon={Info} label={tr("Свойства")} active={panel === "props"} onClick={() => onPanel("props")} />
       <Tool icon={Eraser} label={tr("Очистить")} danger onClick={onClear} />

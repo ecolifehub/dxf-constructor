@@ -2762,3 +2762,26 @@ test('Отверстия «От края» 0: центр на контуре —
   const n = g.buildShape(spec, { length: 1000, height: 400 }, { fill: false, w: 3 }).data;
   assert.equal(g.generateHoles(n, g.holeParams({ addHoles: true, edgeOffset: 0, holeMode: 'count', holeCount: 20, diameter: 8, holeSide: 'outer' })).length, 0);
 });
+
+test('Шип-паз: ayrıca detal öz variantlarını saxlayır (ata/ana/hamısı/heç biri)', () => {
+  const data = { construction_type: 'custom', filled: true, custom_contour: { polygons: [{ outer: [{ x: -500, y: -150 }, { x: 500, y: -150 }, { x: 500, y: 150 }, { x: -500, y: 150 }], holes: [] }] } };
+  const segs = [{ p1: { x: 0, y: -200 }, p2: { x: 0, y: 200 } }];
+  const pieces = g.buildSplitPieces(data, segs, [], 20, { enabled: true, size: 30, ratio: 0.5, count: 1 }, null);
+  assert.equal(pieces.length, 2);
+  for (const p of pieces) {
+    assert.ok(p.jointVariants, 'variantlar var');
+    assert.equal(p.jointMode, 'none');
+    assert.deepEqual(p.points, p.jointVariants.none);
+    // «Без шипов» — sadə düzbucaqlı (4 nöqtə), «Папа и мама» — gic/yuva ilə daha çox nöqtə.
+    assert.ok(p.jointVariants.all.length < p.jointVariants.none.length);
+  }
+  const figs = g.piecesToFigures(pieces, null);
+  for (const f of figs) {
+    assert.ok(f.joints && f.joints.outers.none && f.joints.outers.papa && f.joints.outers.mama && f.joints.outers.all);
+    assert.equal(f.joints.mode, 'none');
+    assert.deepEqual(f.contour.polygons[0].outer, f.joints.outers.none);
+  }
+  // Variantsız bölmə — joints yoxdur.
+  const plain = g.piecesToFigures(g.buildSplitPieces(data, segs, [], 0, null, null), null);
+  assert.ok(plain.every((f) => !f.joints));
+});

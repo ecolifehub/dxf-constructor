@@ -103,7 +103,7 @@ const SIDE_LABELS = {
   top: tr("Сверху"), bottom: tr("Снизу"),
 };
 
-export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, noTarget = false, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null, detachRef = null, onDetachAvail = null, holesLocked = false }) {
+export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, noTarget = false, onPieceJointMode = null, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null, detachRef = null, onDetachAvail = null, holesLocked = false }) {
   // toolsSlot: { split, joint, holes } — узлы окон панели инструментов.
   const slots = toolsSlot || {};
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
@@ -1616,6 +1616,35 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           )}
         </div>,
         slots.split,
+      )}
+      {slots.joint && createPortal(
+        <div className="space-y-2 text-sm">
+          {noTarget ? (
+            <div className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
+              {tr("Фигура не выбрана. Щёлкните по детали (несколько — с Ctrl или рамкой).")}
+            </div>
+          ) : es.pieceJoints && es.pieceJoints.outers ? (() => {
+            const cur = es.pieceJoints.mode || "none";
+            const opts = [["none", "Папа и мама"], ["papa", "Без папы"], ["mama", "Без мамы"], ["all", "Без шипов"]];
+            return (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium">{multiCount > 1 ? tr("Соединения выделенных деталей: {0}", multiCount) : tr("Соединения детали")}</div>
+                <div className="grid grid-cols-2 gap-1">
+                  {opts.map(([v, label]) => (
+                    <button
+                      key={v} type="button" onClick={() => onPieceJointMode?.(v)}
+                      className={`rounded border px-1.5 py-1 text-[11px] ${cur === v ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50"}`}
+                    >{tr(label)}</button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-muted-foreground">{tr("Папа — выступ (шип), мама — паз. Вернуть — «Папа и мама».")}</p>
+              </div>
+            );
+          })() : (
+            <p className="text-xs text-muted-foreground">{tr("У этой фигуры нет шип-паз. Шип-паз задаётся в окне «Разделить» перед «Создать детали»; потом здесь у отдельной детали можно убрать папу или маму.")}</p>
+          )}
+        </div>,
+        slots.joint,
       )}
       {slots.holes && createPortal(
         <div className="text-sm">

@@ -675,6 +675,12 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
       ? optimizePieceHoles(p, baseHoles, segs, optimizeOpts)
       : baseHoles;
     const points = jointR > 0 ? applyJointsToPieceOuter(p.outer, segs, jointR, { ratio: jointRatio, count: jointOpts && jointOpts.count, skip: jointOpts && jointOpts.skip && jointOpts.skip[pieceIndex] }) : p.outer;
+    // Все варианты соединений детали — чтобы у отдельной детали потом убрать
+    // папу или маму («Шип-паз» для отдельной фигуры).
+    const jointVariants = jointR > 0
+      ? Object.fromEntries(["none", "papa", "mama", "all"].map((k) => [k, k === "all" ? p.outer : applyJointsToPieceOuter(p.outer, segs, jointR, { ratio: jointRatio, count: jointOpts && jointOpts.count, skip: k === "none" ? null : k })]))
+      : null;
+    const jointMode = jointR > 0 ? (jointOpts && jointOpts.skip && jointOpts.skip[pieceIndex]) || "none" : null;
     // Соединения меняют край у реза: отверстие не должно оказаться снаружи
     // или задевать край (стенка не тоньше 0,5 мм).
     const safeHoles = points === p.outer ? finalHoles : finalHoles.filter((h) =>
@@ -683,6 +689,7 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
       points,
       innerHoles: p.holes,
       holes: safeHoles,
+      ...(jointVariants ? { jointVariants, jointMode } : {}),
     };
   });
   const g = num(gap);
@@ -698,6 +705,7 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
     const dx = shifts[i].x, dy = shifts[i].y;
     return {
       points: w.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+      ...(w.jointVariants ? { jointVariants: Object.fromEntries(Object.entries(w.jointVariants).map(([k, pts]) => [k, pts.map((p) => ({ x: p.x + dx, y: p.y + dy }))])), jointMode: w.jointMode } : {}),
       innerHoles: (w.innerHoles || []).map((h) => h.map((p) => ({ x: p.x + dx, y: p.y + dy }))),
       holes: w.holes.map((h) => ({ ...h, cx: h.cx + dx, cy: h.cy + dy })),
       dx, dy,

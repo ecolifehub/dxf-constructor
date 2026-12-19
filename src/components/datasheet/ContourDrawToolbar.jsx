@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Link2, Unlink2, Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderPlus, Shapes, X, Type, Waypoints, Highlighter } from "lucide-react";
+import { Link2, Unlink2, Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderPlus, Shapes, X, Type, Waypoints, Highlighter } from "lucide-react";
 import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { useAccountState } from "@/hooks/use-account-state";
@@ -785,6 +785,15 @@ export default function ContourDrawToolbar({
         active={drawTool === "split" || figurePanel === "split"}
         onClick={() => onToolChange?.("split")}
       />
+      </React.Fragment>) },
+    { id: "joint", name: tr("Шип-паз"), on: !!onFigurePanel, el: (<React.Fragment key="joint">
+          <ToolButton
+            icon={Puzzle}
+            name={tr("Шип-паз")}
+            label={tr("Шип-паз (мама/папа) между разделёнными деталями")}
+            active={figurePanel === "joint"}
+            onClick={() => onFigurePanel("joint")}
+          />
       </React.Fragment>) },
     { id: "holes", name: tr("Отверстия"), on: !!onFigurePanel, el: (<React.Fragment key="holes">
           <ToolButton

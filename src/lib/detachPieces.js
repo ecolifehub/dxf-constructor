@@ -48,7 +48,12 @@ export function piecesToFigures(pieces = [], transform = null, opts = {}) {
         ? holeOutline(h).map((p) => sheetPt(p, transform)).map((p) => ({ x: round(p.x - cx), y: round(p.y - cy) }))
         : circleRing(round(drills[i].x - cx), round(drills[i].y - cy), Number(h.r)))),
     ];
-    out.push({ contour: { polygons: [{ outer: loc(outer0), holes }] }, transform: { offsetX: cx, offsetY: cy, angle: 0 }, ...(drillList ? { drills: drillList } : {}) });
+    // Варианты контура с разными соединениями шип-паз (папа/мама) — для
+    // «Шип-паз» отдельной детали.
+    const joints = pc.jointVariants
+      ? { mode: pc.jointMode || "none", outers: Object.fromEntries(Object.entries(pc.jointVariants).map(([k, pts]) => [k, loc(pts.map((p) => sheetPt(p, transform)))])) }
+      : null;
+    out.push({ contour: { polygons: [{ outer: loc(outer0), holes }] }, transform: { offsetX: cx, offsetY: cy, angle: 0 }, ...(drillList ? { drills: drillList } : {}), ...(joints ? { joints } : {}) });
   }
   return out;
 }
