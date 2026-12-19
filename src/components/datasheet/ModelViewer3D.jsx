@@ -3714,7 +3714,9 @@ export default function ModelViewer3D({
         const isActive = fi === activeIndex;
         if (hideModel && dxfScope === "active" && !isActive) continue;
         const es = fig.exportState || {};
-        const split = isActive ? hasPieces : !!(es.split && es.cutLines && es.cutLines.length);
+        // В «2D модель» размеченную фигуру рисуют её детали (с отверстиями у
+        // линий реза) — отверстия целой фигуры поверх не повторяем.
+        const split = isActive && dxfScope !== "all" ? hasPieces : !!(es.split && es.cutLines && es.cutLines.length);
         if (split && (hideModel || showSplit)) continue;
         const holes = isActive ? vizHoles : generateHoles(fig.data, holeParams(es));
         if (!holes || !holes.length) continue;
@@ -3876,7 +3878,7 @@ export default function ModelViewer3D({
       };
       stateRef.current.figRotateHandle = null;
       if (dxfScope === "all") {
-        const drawPiecesFor = (fig, figMmToScene, figColor, selIndices) => {
+        const drawPiecesFor = (fig, figMmToScene, figColor) => {
           const es = fig.exportState || {};
           if (!es.split || !es.cutLines || !es.cutLines.length) return false;
           const rawPieces = computeFigurePieces(fig.data, es);
@@ -3891,47 +3893,25 @@ export default function ModelViewer3D({
               pieces.push(transformPiece(rawPieces[ct.copyOf], ct));
             }
           }
-          const fillMat = new THREE.MeshBasicMaterial({ color: figColor, transparent: true, opacity: 0.15, side: THREE.DoubleSide });
-          const selFillMat = new THREE.MeshBasicMaterial({ color: 0x16a34a, transparent: true, opacity: 0.25, side: THREE.DoubleSide });
           const lineMat = new THREE.LineBasicMaterial({ color: figColor });
-          const selLineMat = new THREE.LineBasicMaterial({ color: 0x16a34a });
           for (let i = 0; i < pieces.length; i++) {
             const p = pieces[i];
             const pts = p.points || p.outer;
             if (!pts || pts.length < 3) continue;
             if (i < rawPieces.length && figHidden.has(i)) continue;
-            const isSel = selIndices && selIndices.includes(i);
-            const shape = new THREE.Shape();
-            for (let j = 0; j < pts.length; j++) {
-              const pos = figMmToScene(pts[j].x, pts[j].y);
-              if (j === 0) shape.moveTo(pos.x, -pos.z);
-              else shape.lineTo(pos.x, -pos.z);
-            }
-            shape.closePath();
-            if (p.innerHoles) {
-              for (const hole of p.innerHoles) {
-                if (!hole || hole.length < 3) continue;
-                const path = new THREE.Path();
-                for (let j = 0; j < hole.length; j++) {
-                  const pos = figMmToScene(hole[j].x, hole[j].y);
-                  if (j === 0) path.moveTo(pos.x, -pos.z);
-                  else path.lineTo(pos.x, -pos.z);
-                }
-                path.closePath();
-                shape.holes.push(path);
-              }
-            }
-            const geom = new THREE.ShapeGeometry(shape);
-            const mesh = new THREE.Mesh(geom, isSel ? selFillMat : fillMat);
-            mesh.rotation.x = -Math.PI / 2;
-            mesh.position.y = topY;
-            overlayGroup.add(mesh);
+            // Пока фигура размечена (детали ещё не созданы) — только контуры
+            // деталей с шипами и отверстиями, без заливки и отступов.
             const linePts = [];
             for (let j = 0; j < pts.length; j++) {
               const pos = figMmToScene(pts[j].x, pts[j].y);
-              linePts.push(new THREE.Vector3(pos.x, topY + (isSel ? 0.6 : 0), pos.z));
+              linePts.push(new THREE.Vector3(pos.x, topY, pos.z));
             }
-            overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(linePts), isSel ? selLineMat : lineMat));
+            overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(linePts), lineMat));
+            for (const hole of p.innerHoles || []) {
+              if (!hole || hole.length < 3) continue;
+              const hp = hole.map((q) => { const pos = figMmToScene(q.x, q.y); return new THREE.Vector3(pos.x, topY, pos.z); });
+              overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(hp), lineMat));
+            }
             // holes (drilling)
             if (p.holes && p.holes.length) {
               for (const h of p.holes) overlayGroup.add(holeRing(h, figMmToScene, topY + 0.5));
@@ -3949,9 +3929,8 @@ export default function ModelViewer3D({
           const outer = fc != null ? fc : (sameTone || isActive ? 0x2563eb : 0x334155);
           const inner = fc != null ? fc : (sameTone || isActive ? 0x2563eb : 0x94a3b8);
           const figMmToScene = makeMmToScene(fig, layoutOffsets[fi]);
-          const selIndices = isActive ? vizSelectedPieces : null;
           const outerTool = figureTool(fig.data, "outer");
-          const hasSplitPieces = drawPiecesFor(fig, figMmToScene, outerTool ? parseInt(cutTool(outerTool).hex.slice(1), 16) : outer, selIndices);
+          const hasSplitPieces = drawPiecesFor(fig, figMmToScene, outerTool ? parseInt(cutTool(outerTool).hex.slice(1), 16) : outer);
           if (!hasSplitPieces) {
             drawContoursFor(fig, figMmToScene, outer, inner);
           }
