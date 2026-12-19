@@ -979,6 +979,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Нумеровать разложенные детали": "Düzülmüş detalları nömrələ",
+  "Разложенные копии получают номер своей детали (тот же размер и место на детали)": "Düzülmüş surətlər öz detalının nömrəsini alır (eyni ölçü və detalda eyni yer)",
   "Такой разделитель уже в списке (выделен). Измените «Перемещение» или «Начало», чтобы добавить новый.": "Belə bölücü artıq siyahıdadır (seçildi). Yenisini əlavə etmək üçün «Перемещение» və ya «Начало»-nu dəyişin.",
   "Такой разделитель уже в списке — измените «Перемещение» или «Начало».": "Belə bölücü artıq siyahıdadır — «Перемещение» və ya «Начало»-nu dəyişin.",
   "Номера деталей (трафарет)": "Detal nömrələri (trafaret)",

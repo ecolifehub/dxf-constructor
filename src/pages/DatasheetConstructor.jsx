@@ -1791,6 +1791,7 @@ export default function DatasheetConstructor() {
   // «На чистом листе»: перед раскладкой фигуры листа уходят за его правый край
   // (образцы, в выгрузку не попадают), заполняется весь лист.
   const [nestClean, setNestClean] = useStoredState("dxf.nestClean", false, (v) => typeof v === "boolean");
+  const [nestNumbers, setNestNumbers] = useStoredState("dxf.nestNumbers", true, (v) => typeof v === "boolean");
   // Раскладки, сделанные с этой открытой панелью: группы копий и сколько
   // разложено — для «Продолжить» / «Пересчитать всё».
   const [nestSession, setNestSession] = useState(null);
@@ -1997,6 +1998,20 @@ export default function DatasheetConstructor() {
         return copy;
       });
       setFigures((prev) => applyBridgeFlags([...(redoGroups ? prev.filter((f) => !redoGroups.has(f.nestingGroup)) : prev).map((f) => (moved ? moved.shiftFig(f) : f)), ...copies], bridgeSettings()));
+      // Номера деталей — и на разложенных копиях: тот же номер, размер и место
+      // на детали (надпись закреплена на копии и поворачивается с ней).
+      const removedIds = new Set(redoGroups ? figures.filter((f) => redoGroups.has(f.nestingGroup)).map((f) => f.id) : []);
+      const isNum = (t) => /^\d+\.?$/.test(String(t.text || "").trim());
+      const srcNums = {};
+      if (nestNumbers) for (const t of texts) if (t.figId != null && isNum(t) && !srcNums[t.figId]) srcNums[t.figId] = t;
+      const copyNums = nestNumbers ? copies.map((c) => {
+        const t = srcNums[c.nestSourceId];
+        if (!t) return null;
+        const lx = Number(t.lx) || 0, ly = Number(t.ly) || 0;
+        const p = figureToPlan(c.transform, lx, ly);
+        return { id: makeTextId(), text: t.text, x: p.x, y: p.y, size: t.size, figId: c.id, lx, ly };
+      }).filter(Boolean) : [];
+      if (removedIds.size || copyNums.length) setTexts((prev) => [...prev.filter((t) => !removedIds.has(t.figId)), ...copyNums]);
       const byId = {};
       for (const r of res.results) byId[r.sourceId] = (byId[r.sourceId] || 0) + 1;
       setNestSession((prev) => {
@@ -2155,6 +2170,7 @@ export default function DatasheetConstructor() {
       caps={nestCaps} capsBusy={nestCapsBusy} onClose={() => setNestOpen(false)}
       area={nestArea} areaPick={nestAreaPick}
       clean={nestClean} onClean={setNestClean}
+      numbers={nestNumbers} onNumbers={setNestNumbers}
       onAreaPick={() => setNestAreaPick((v) => !v)}
       onAreaClear={() => setNestArea(null)}
     />

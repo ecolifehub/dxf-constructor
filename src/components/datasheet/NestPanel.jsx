@@ -14,7 +14,7 @@ const BRIDGE_MODES = [
   ["all", "Все + рамка", "Все детали (внутри основы, если она выбрана) и рамка вокруг них с отступом, как зазор: детали держатся и за рамку"],
 ];
 
-export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean }) {
+export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean, numbers = true, onNumbers }) {
   const sources = items.filter((it) => roles[it.id] === "source");
   const targets = items.filter((it) => roles[it.id] === "target");
   const rows = items; // уже по площади, большие сверху
@@ -70,6 +70,12 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
           <label className="flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-[11px] cursor-pointer" title={tr("Фигуры листа переносятся за его правый край и служат образцами; лист заполняется с нуля")}>
             <input type="checkbox" checked={clean} onChange={(e) => onClean(e.target.checked)} />
             {tr("На чистом листе — фигуры за край листа, заполнить весь лист")}
+          </label>
+        )}
+        {onNumbers && (
+          <label className="flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-[11px] cursor-pointer" title={tr("Разложенные копии получают номер своей детали (тот же размер и место на детали)")}>
+            <input type="checkbox" checked={numbers} onChange={(e) => onNumbers(e.target.checked)} />
+            {tr("Нумеровать разложенные детали")}
           </label>
         )}
         <div className="flex justify-end gap-1.5 px-2 text-[10px] text-zinc-400">
