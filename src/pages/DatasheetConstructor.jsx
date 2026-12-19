@@ -7,7 +7,7 @@ import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import BookTrash from "@/components/datasheet/BookTrash";
 import { Button } from "@/components/ui/button";
-import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, LayoutGrid, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter, Layers, Box } from "lucide-react";
+import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter, Layers, Box } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -1742,6 +1742,9 @@ export default function DatasheetConstructor() {
   // Перемычки на разложенных деталях (при зазоре > 0): количество и ширина, мм.
   const [nestBridges, setNestBridges] = useStoredState("dxf.nestBridges2", { count: "1", width: "0.5" }, (v) => v && typeof v === "object");
   const [nestBusy, setNestBusy] = useState(false);
+  // «На чистом листе»: перед раскладкой фигуры листа уходят за его правый край
+  // (образцы, в выгрузку не попадают), заполняется весь лист.
+  const [nestClean, setNestClean] = useStoredState("dxf.nestClean", false, (v) => typeof v === "boolean");
   // Раскладки, сделанные с этой открытой панелью: группы копий и сколько
   // разложено — для «Продолжить» / «Пересчитать всё».
   const [nestSession, setNestSession] = useState(null);
@@ -1909,7 +1912,29 @@ export default function DatasheetConstructor() {
         if (left > 0) counts[id] = left; else delete roles[id];
       }
       if (!Object.values(roles).includes("source")) throw new Error(tr("Заданное количество уже разложено — увеличьте его, добавьте модель или нажмите «Пересчитать всё заново»."));
-      const res = modelNestJob(base, roles, counts, evalNumber(nestGap), nestArea ? { ...workPlane, area: nestArea } : workPlane);
+      let jobFigures = base;
+      let moved = null;
+      if (nestClean && !nestArea && !Object.values(roles).includes("target")) {
+        // Столбиком справа от листа, сверху вниз, с промежутком 50 мм.
+        const w = Number(workPlane?.width) || 0, h = Number(workPlane?.height) || 0;
+        const x0 = w / 2 + 100;
+        let y = h / 2;
+        moved = {};
+        for (const f of base) {
+          if (f.nestingGroup || f.nestFrame || f.loose || figureOffPlane(f, workPlane)) continue;
+          let pts = [];
+          try { pts = figureRegions(f).flatMap((rg) => rg.outer); } catch { pts = []; }
+          if (!pts.length) continue;
+          const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+          const minX = Math.min(...xs), maxY = Math.max(...ys), minY = Math.min(...ys);
+          moved[f.id] = { dx: x0 - minX, dy: y - maxY };
+          y -= (maxY - minY) + 50;
+        }
+        const shiftFig = (f) => (moved[f.id] ? { ...f, transform: { ...(f.transform || {}), offsetX: (Number(f.transform?.offsetX) || 0) + moved[f.id].dx, offsetY: (Number(f.transform?.offsetY) || 0) + moved[f.id].dy } } : f);
+        jobFigures = base.map(shiftFig);
+        moved.shiftFig = shiftFig;
+      }
+      const res = modelNestJob(jobFigures, roles, counts, evalNumber(nestGap), nestArea ? { ...workPlane, area: nestArea } : workPlane);
       const total = res.results.length;
       if (!total) throw new Error(Object.values(roles).includes("target") ? tr("Выбранные макеты не помещаются в доступную область основы.") : nestArea ? tr("Выбранные макеты не помещаются в обведённую область.") : tr("Выбранные макеты не помещаются в свободное место рабочей плоскости."));
       const group = `nest-${Date.now()}`;
@@ -1925,7 +1950,7 @@ export default function DatasheetConstructor() {
         copy.nestingTargetId = targetId;
         return copy;
       });
-      setFigures((prev) => applyBridgeFlags([...(redoGroups ? prev.filter((f) => !redoGroups.has(f.nestingGroup)) : prev), ...copies], bridgeSettings()));
+      setFigures((prev) => applyBridgeFlags([...(redoGroups ? prev.filter((f) => !redoGroups.has(f.nestingGroup)) : prev).map((f) => (moved ? moved.shiftFig(f) : f)), ...copies], bridgeSettings()));
       const byId = {};
       for (const r of res.results) byId[r.sourceId] = (byId[r.sourceId] || 0) + 1;
       setNestSession((prev) => {
@@ -2083,6 +2108,7 @@ export default function DatasheetConstructor() {
       busy={nestBusy} error={nestError} onRun={runNest} session={nestSession}
       caps={nestCaps} capsBusy={nestCapsBusy} onClose={() => setNestOpen(false)}
       area={nestArea} areaPick={nestAreaPick}
+      clean={nestClean} onClean={setNestClean}
       onAreaPick={() => setNestAreaPick((v) => !v)}
       onAreaClear={() => setNestArea(null)}
     />
@@ -4715,6 +4741,8 @@ export default function DatasheetConstructor() {
                 copyActive={figPanel === "copy"}
                 groupState={canGroupAny ? "group" : canUngroup ? "ungroup" : null}
                 onReverse={drawMode ? undefined : handleReverseAction}
+                nestActive={nestOpen}
+                onNest={drawMode || isMobile ? undefined : () => { if (nestButtonDisabled && !nestOpen) return; setCutPanelOpen(false); setFigPanel(null); setPropsOpen(false); if (nestOpen) setNestOpen(false); else openNest(); }}
                 figColor={activeFigure?.color ?? null}
                 onFigColor={drawMode ? undefined : colorSelectedFigures}
                 onGroupToggle={() => (canGroupAny ? groupSelected() : canUngroup ? ungroupSelected() : null)}
@@ -5045,7 +5073,7 @@ export default function DatasheetConstructor() {
           </DropdownMenu>
           <WorkPlaneSize plane={workPlane} onChange={setWorkPlane} compact workspaces={{ list: wsList, onSize: setWsSize, activeId: activeWsId, onSwitch: (id) => enterWorkspace(id), onAdd: addWorkspace, onRename: renameWorkspace, onDelete: deleteWorkspace, selected: drawMode ? 0 : selectedFigureIndices.filter((i) => figures[i] && !isEmptyFigures([figures[i]])).length, onTransfer: (id) => transferFigures(id) }} />
           {viewMode === "model" && <ViewAngleSelect value={data.view_angle} customView={customView} onChange={selectViewAngle} />}
-          {!drawMode && <Button variant={nestOpen ? "default" : "outline"} className="gap-1.5" disabled={nestButtonDisabled} onClick={() => { setCutPanelOpen(false); setFigPanel(null); if (nestOpen) setNestOpen(false); else openNest(); }} title={tr("Заполнить: разложить макеты в основы")}><LayoutGrid className="w-4 h-4" />{tr("Заполнить")}</Button>}
+
           {!drawMode && <Button variant={figPanel === "all" ? "default" : "outline"} className="gap-1.5" onClick={() => toggleFigPanel("all")} title={tr("Отверстия, деление, шип-паз, инструменты станка и порядок резки")}><Paintbrush className="w-4 h-4" />{tr("Инструменты")}</Button>}
           {!drawMode && <Button variant="outline" className="gap-1.5" disabled={!figures[activeIndex]} onClick={() => setBendOpen(true)} title={tr("Гибка (3D): линии гиба и согнутая деталь")}><FoldVertical className="w-4 h-4" />{tr("Гибка")}</Button>}
           <Button variant={penOpen ? "default" : "outline"} size="icon" onClick={() => setPenOpen((v) => !v)} title={tr("Перо: обвести место на экране для скриншота (Esc — закрыть)")}><Highlighter className="w-4 h-4" /></Button>

@@ -593,6 +593,9 @@ export default function ContourDrawToolbar({
   groupState = null,
   onGroupToggle,
   onReverse,
+  // «Заполнить»: панель раскладки (модель).
+  onNest,
+  nestActive = false,
   figColor,
   onFigColor,
   // Фигуры из меню «+ Фигура» (с размерами): (data, name) → на лист.
@@ -857,6 +860,17 @@ export default function ContourDrawToolbar({
           name={tr("Реверс")}
           label={tr("Реверс (негатив): свободное место листа вокруг фигур становится фигурой")}
           onClick={onReverse}
+        />
+      )}
+      </React.Fragment>) },
+    { id: "nest", name: tr("Заполнить"), on: !!onNest, el: (<React.Fragment key="nest">
+      {onNest && (
+        <ToolButton
+          icon={LayoutGrid}
+          name={tr("Заполнить")}
+          label={tr("Заполнить: разложить детали в основу, область или на лист")}
+          active={nestActive}
+          onClick={onNest}
         />
       )}
       </React.Fragment>) },
