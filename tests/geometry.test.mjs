@@ -2858,3 +2858,18 @@ test('Смещение → новая фигура: наружу — внешн�
   assert.equal(disc.length, 1);
   assert.deepEqual(size(disc[0]), [420, 420]);
 });
+
+test('«2D модель»: контуры фигуры — одна группа, копия контуров — новая фигура', () => {
+  const f = { id: 7, data: { construction_type: 'circle', ring_radius_mm: 400, width_mm: 100, filled: false }, transform: { offsetX: 0, offsetY: 0, angle: 0 } };
+  const objs = g.link.figureLinkObjects([f]);
+  assert.equal(objs.length, 2);
+  assert.ok(objs[0].group && objs.every((o) => o.group === objs[0].group));
+  const copies = g.copyObjectsWithStep(objs, objs.map((o) => o.id), 1000, 0, 1);
+  assert.ok(copies.every((o) => o.figId == null && o.group && o.group !== objs[0].group));
+  let id = 100;
+  const res = g.link.syncLinkedFigures([f], objs, [...objs, ...copies], { newFigure: (c) => ({ id: ++id, data: { construction_type: 'custom', custom_contour: c.custom_contour }, transform: c.transform }) });
+  assert.equal(res.figures.length, 2);
+  // Новая фигура — кольцо с вырезом (один регион).
+  assert.equal(res.figures[1].data.custom_contour.polygons.length, 1);
+  assert.equal(res.figures[1].data.custom_contour.polygons[0].holes.length, 1);
+});

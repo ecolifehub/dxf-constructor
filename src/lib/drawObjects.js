@@ -540,6 +540,8 @@ export function copyObjectsWithStep(objects, ids, dx, dy, count = 1) {
     for (const o of src) {
       seq += 1;
       const copy = { ...o, id: `o${seq}_${Math.random().toString(36).slice(2, 7)}`, points: shiftObjectPoints(o.points, k * dx, k * dy), hidden: false };
+      // Копия контуров фигуры («2D модель») — новая фигура, не часть исходной.
+      delete copy.figId;
       if (o.group) {
         if (!regroup.has(o.group)) regroup.set(o.group, `g${seq}_${tag}`);
         copy.group = regroup.get(o.group);

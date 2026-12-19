@@ -33,7 +33,13 @@ function closeBand(objs) {
 
 export function figureLinkObjects(figures = []) {
   // Правка контуров — по исходному контуру (выемки отверстий на краю не запекаются).
-  return figures.flatMap((f) => closeBand(figuresToObjects([f.data && f.data.edge_notches ? { ...f, data: plainData(f.data) } : f])).map((o) => ({ ...o, figId: f.id })));
+  // Контуры одной фигуры — одна группа: фигура выделяется и двигается целиком
+  // (вырез не утаскивается отдельно); узлы правятся своими инструментами.
+  return figures.flatMap((f) => {
+    const objs = closeBand(figuresToObjects([f.data && f.data.edge_notches ? { ...f, data: plainData(f.data) } : f]));
+    const group = objs.length > 1 ? `lf${f.id}` : undefined;
+    return objs.map((o) => ({ ...o, figId: f.id, ...(group ? { group } : {}) }));
+  });
 }
 
 // Точки объекта для контура фигуры: эллипс — ломаной, остальное — как есть
