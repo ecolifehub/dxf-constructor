@@ -979,6 +979,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Детали: {0}": "Detallar: {0}",
+  "Создать детали": "Detalları yarat",
   "Куда: весь лист (фигуры уйдут за его край)": "Hara: bütün vərəq (fiqurlar onun kənarına keçəcək)",
   "Фигуры листа переносятся за его правый край и служат образцами; лист заполняется с нуля": "Vərəqin fiqurları sağ kənarından kənara keçirilir və nümunə olur; vərəq sıfırdan doldurulur",
   "На чистом листе — фигуры за край листа, заполнить весь лист": "Təmiz vərəqdə — fiqurlar vərəqin kənarına, bütün vərəqi doldur",

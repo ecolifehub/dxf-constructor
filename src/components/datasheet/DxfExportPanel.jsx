@@ -775,6 +775,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     return !cutLines.some((e) => sameSeg(lineSeg(e), sg));
   }), [pendingLines, cutLines, lineSeg]); // eslint-disable-line react-hooks/exhaustive-deps
   const panelOpen = !!slots.split;
+  // «Разделить на детали» → шаг с отступом и нумерацией → «Создать детали».
+  const [creating, setCreating] = useState(false);
+  useEffect(() => { setCreating(false); }, [figureId, panelOpen]);
   const addPending = () => {
     if (!pendingNew.length) { notify(tr("Эти разделители уже в списке."), "info"); return; }
     lastKindRef.current = "lines";
@@ -792,7 +795,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     // закрашиваются и не разносятся (они появятся после «Применить»).
     const linesArr = [
       ...((split && splittable && cutLines.length && es.showCuts !== false) ? cutLines.map(lineSeg) : []),
-      // Новые (ещё не в списке) — пунктиром, только пока окно открыто.
+      // Новые (ещё не в списке) — такие же разделители, пока окно открыто.
       ...(panelOpen && splittable ? pendingNew.map((l) => ({ ...lineSeg(l), pending: true })) : []),
     ];
     const piecesArr = [];
@@ -1473,28 +1476,41 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 border-t border-zinc-200 pt-2" title={tr("На сколько развести детали после разделения")}>
-                <label className="flex items-center gap-1.5 text-xs cursor-pointer">
-                  <Checkbox checked={!!es.gapOn} onCheckedChange={(v) => set({ gapOn: v === true })} />
-                  {tr("Отступ между деталями")}
-                </label>
-                <CalcInput className="h-7 w-16 text-xs" disabled={!es.gapOn} value={gap} onChange={(e) => set({ gap: e.target.value })} />
-                <span className="text-[10px] text-muted-foreground">{tr("мм")}</span>
-                <label className="ml-auto flex items-center gap-1.5 text-xs cursor-pointer" title={tr("Номера деталей против часовой стрелки, от начала фигуры")}>
-                  <Checkbox checked={!!es.splitNumbers} onCheckedChange={(v) => set({ splitNumbers: v === true })} />
-                  {tr("Нумерация")}
-                </label>
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                className="w-full gap-1.5"
-                disabled={!(piecesPreview.length > 1 && onDetachPieces)}
-                onClick={applySplit}
-                title={tr("Разрезать по всем разделителям из списка: каждая часть станет отдельной фигурой. Отменить — Ctrl+Z.")}
-              >
-                <Scissors className="h-3.5 w-3.5" /> {tr("Разделить на детали")}
-              </Button>
+              {/* Отступ и нумерация задаются только при создании деталей. */}
+              {creating && piecesPreview.length > 1 ? (
+                <div className="space-y-2 rounded-md border border-zinc-300 bg-zinc-50 p-2">
+                  <div className="text-[11px] font-medium text-zinc-700">{tr("Детали: {0}", piecesPreview.length)}</div>
+                  <div className="flex items-center gap-2" title={tr("На сколько развести детали после разделения")}>
+                    <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                      <Checkbox checked={!!es.gapOn} onCheckedChange={(v) => set({ gapOn: v === true })} />
+                      {tr("Отступ между деталями")}
+                    </label>
+                    <CalcInput className="h-7 w-16 text-xs" disabled={!es.gapOn} value={gap} onChange={(e) => set({ gap: e.target.value })} />
+                    <span className="text-[10px] text-muted-foreground">{tr("мм")}</span>
+                  </div>
+                  <label className="flex items-center gap-1.5 text-xs cursor-pointer" title={tr("Номера деталей против часовой стрелки, от начала фигуры")}>
+                    <Checkbox checked={!!es.splitNumbers} onCheckedChange={(v) => set({ splitNumbers: v === true })} />
+                    {tr("Нумерация")}
+                  </label>
+                  <div className="flex gap-1.5">
+                    <Button type="button" size="sm" className="flex-1 gap-1.5" onClick={() => { setCreating(false); applySplit(); }}>
+                      <Scissors className="h-3.5 w-3.5" /> {tr("Создать детали")}
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" onClick={() => setCreating(false)}>{tr("Отмена")}</Button>
+                  </div>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="w-full gap-1.5"
+                  disabled={!(piecesPreview.length > 1 && onDetachPieces)}
+                  onClick={() => setCreating(true)}
+                  title={tr("Разрезать по всем разделителям из списка: каждая часть станет отдельной фигурой. Отменить — Ctrl+Z.")}
+                >
+                  <Scissors className="h-3.5 w-3.5" /> {tr("Разделить на детали")}
+                </Button>
+              )}
               {piecesPreview.length < 2 && (
                 <p className="text-[10px] text-amber-700">
                   {cutLines.length
