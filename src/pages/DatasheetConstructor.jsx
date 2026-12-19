@@ -44,7 +44,7 @@ import MobilePlaneSize from '@/components/datasheet/MobilePlaneSize';
 import LayoutThumbnail from '@/components/datasheet/LayoutThumbnail';
 import { getSplittablePolygon, pointInPolygon } from '@/lib/dxfSplit';
 import { getFullCircle, edgePathPoints } from '@/lib/contourArcs';
-import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea, isCircleObject } from '@/lib/drawObjects';
+import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, objectBounds, splitObjectAtVertex, objectPolyline, objectArea, isCircleObject, offsetRegionObjects } from '@/lib/drawObjects';
 import { editDimension, filletAll, unfilletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
@@ -108,7 +108,8 @@ import { encodeMesh } from "@/lib/meshSlice";
 import { getMesh } from "@/lib/meshStore";
 import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
-import { getPreviewData, holeOutline, holeShapeOf } from "@/lib/dxfHoles";
+import { getPreviewData, holeOutline, holeShapeOf, holeParams as holeParamsOf, edgeNotchHoles } from "@/lib/dxfHoles";
+import { notchOf, plainData } from "@/lib/edgeNotches";
 import { circleContour as holeCircleContour } from "@/lib/contourArcs";
 import { defaultThickness, figureThickness, rememberThickness } from "@/lib/thickness";
 
@@ -666,6 +667,12 @@ export default function DatasheetConstructor() {
 
   // Несколько выделенных фигур модели (id); пусто — выделена только активная.
   const [figSelIds, setFigSelIds] = useState([]);
+  // «Ничего не выделено»: щелчок мимо фигур или только что созданные детали.
+  // Активная фигура остаётся (её настройки видны), но окна «Отверстия» и
+  // «Шип-паз» не применяют к ней изменения, а просят выбрать фигуру.
+  // Хранится id активной фигуры на момент снятия выделения: смена активной
+  // (новая фигура, щелчок по другой) сама снимает это состояние.
+  const [noSelId, setNoSelId] = useState(null);
   // Сгруппированные фигуры (f.group) выделяются только вместе — пока группу не разгруппируют.
   const selectedFigureIndices = (() => {
     let ids = figSelIds.filter((id) => figures.some((f) => f.id === id));
@@ -675,6 +682,7 @@ export default function DatasheetConstructor() {
   })();
   const selectedFigureIdList = selectedFigureIndices.map((i) => figures[i].id);
   // Для экспорта «Только выделенное»: модель — выделенные фигуры, рисунок — объекты.
+  const nothingSelected = !!noSelId && !figSelIds.length && figures[activeIndex]?.id === noSelId;
   const modelSelection = { count: selectedFigureIndices.length, total: figures.length, explicit: selectedFigureIndices.length > 1 };
   // mode: single — только она; toggle — Ctrl; keep — активной, выделение не трогать; clear.
   // Группа (f.group): щелчок по любой фигуре группы выделяет всю группу.
@@ -684,7 +692,8 @@ export default function DatasheetConstructor() {
     return [...new Set([...ids, ...figures.filter((f) => groups.has(f.group)).map((f) => f.id)])];
   };
   const pickFigure = (fi, mode = "single") => {
-    if (mode === "clear") { setFigSelIds([]); return; }
+    if (mode === "clear") { setFigSelIds([]); setNoSelId(figures[activeIndex]?.id ?? null); return; }
+    setNoSelId(null);
     const id = figures[fi]?.id;
     if (!id) return;
     const grp = withGroups([id]);
@@ -826,14 +835,14 @@ export default function DatasheetConstructor() {
   const detachPieces = (pieces, numbers = null, numOpts = {}) => {
     const src = figures[activeIndex];
     if (!src) return;
-    const list = piecesToFigures(pieces, src.transform);
+    const list = piecesToFigures(pieces, src.transform, { keepDrills: true });
     if (list.length < 2) return;
     const base = src.data?.model || src.data?.name || tr("Деталь");
     const made = list.map((it, i) => {
       const nf = makeFigure({ ...src.data, construction_type: "custom", custom_contour: it.contour, side_lengths: [], angles: [], filled: true, shape_src: undefined, bends: undefined, model: `${base} · ${i + 1}` });
       nf.transform = it.transform;
       nf.color = src.color ?? null;
-      nf.exportState = { ...DEFAULT_EXPORT_STATE };
+      nf.exportState = { ...DEFAULT_EXPORT_STATE, ...(it.drills && it.drills.length ? { fixedHoles: it.drills } : {}), ...(it.joints ? { pieceJoints: it.joints } : {}) };
       return nf;
     });
     setFigures((prev) => {
@@ -844,7 +853,10 @@ export default function DatasheetConstructor() {
       return figs;
     });
     setActiveIndex(Math.max(0, figures.findIndex((f) => f.id === src.id)));
-    setFigSelIds(made.map((f) => f.id));
+    // Детали — отдельные фигуры: после деления ничего не выделено, отверстия
+    // и прочее задаются для выбранной детали (или нескольких с Ctrl).
+    setFigSelIds([]);
+    setNoSelId(made[0].id);
     if (numbers && list.length === pieces.length) {
       const ang = ((Number(src.transform?.angle) || 0) * Math.PI) / 180;
       const cos = Math.cos(ang), sin = Math.sin(ang);
@@ -869,7 +881,8 @@ export default function DatasheetConstructor() {
   const pickFigures = (indices, additive) => {
     const ids = withGroups(indices.map((i) => figures[i]?.id).filter(Boolean));
     const all = additive ? [...new Set([...selectedFigureIdList, ...ids])] : ids;
-    if (!all.length) { if (!additive) setFigSelIds([]); return; }
+    if (!all.length) { if (!additive) { setFigSelIds([]); setNoSelId(figures[activeIndex]?.id ?? null); } return; }
+    setNoSelId(null);
     setFigSelIds(all.length > 1 ? all : []);
     const ai = figures.findIndex((f) => f.id === all[all.length - 1]);
     if (ai >= 0) setActiveIndex(ai);
@@ -1062,6 +1075,20 @@ export default function DatasheetConstructor() {
       if (i === activeIndex) continue;
       updateFigureExportState(i, shared.cutLines ? { ...shared, cutLines: adaptCutLines(shared.cutLines, fromSize, figureSize(figures[i])) } : shared);
     }
+  };
+
+  // «Шип-паз» отдельной детали: вариант соединений (none / papa / mama / all)
+  // из запомненных при делении контуров — у всех выделенных деталей.
+  const setPieceJointMode = (mode) => {
+    const ids = new Set(selectedFigureIdList);
+    setFigures((prev) => prev.map((f) => {
+      const pj = f.exportState?.pieceJoints;
+      if (!ids.has(f.id) || !pj || !pj.outers?.[mode]) return f;
+      const polys = f.data?.custom_contour?.polygons || [];
+      if (!polys.length) return f;
+      const nextPolys = polys.map((pg, k) => (k === 0 ? { ...pg, outer: pj.outers[mode] } : pg));
+      return { ...f, data: { ...f.data, custom_contour: { ...f.data.custom_contour, polygons: nextPolys } }, exportState: { ...f.exportState, pieceJoints: { ...pj, mode } } };
+    }));
   };
 
   // Yeni fiqur mövcudların üstünə yox, yanındakı boş yerə düşür.
@@ -3315,6 +3342,38 @@ export default function DatasheetConstructor() {
   const holeState = (es) => Object.fromEntries(Object.entries(es || {}).filter(([k]) => holeKeyOf(k)));
   const holeSig = (es) => JSON.stringify(holeState(es));
   const [modelHistoryVersion, setModelHistoryVersion] = useState(0);
+  // Отверстия на краю вырезают выемки в контуре (data.edge_notches), а сами
+  // исчезают. Пересчёт — когда меняется контур или настройки отверстий.
+  const notchCacheRef = useRef(new WeakMap());
+  useEffect(() => {
+    const cache = notchCacheRef.current;
+    const updates = new Map();
+    for (const f of figures) {
+      if (!f || !f.data) continue;
+      const es = f.exportState || {};
+      const sig = holeSig(es) + JSON.stringify(es.fixedHoles || null);
+      let c = cache.get(f.data);
+      if (!c || c.sig !== sig) {
+        let notches = [];
+        try {
+          const p = holeParamsOf(es);
+          notches = p ? edgeNotchHoles(f.data, p).map(notchOf) : [];
+        } catch { notches = []; }
+        c = { sig, notches };
+        cache.set(f.data, c);
+      }
+      if (JSON.stringify(f.data.edge_notches || []) === JSON.stringify(c.notches)) continue;
+      const base = plainData(f.data);
+      const data = c.notches.length ? { ...base, edge_notches: c.notches } : base;
+      cache.set(data, c);
+      updates.set(f.id, { from: f.data, data });
+    }
+    if (!updates.size) return;
+    setFigures((prev) => prev.map((f) => {
+      const u = updates.get(f.id);
+      return u && f.data === u.from ? { ...f, data: u.data } : f;
+    }));
+  }, [figures]);
   useEffect(() => {
     const h = modelHistoryRef.current;
     const now = Date.now();
@@ -4174,6 +4233,50 @@ export default function DatasheetConstructor() {
     setDrawOffsetScope(scope);
   }, []);
 
+  // «Смещение → новая фигура»: копия выделенного со смещёнными контурами рядом
+  // с оригиналом. «Наружу» — внешний контур больше на d, вырез меньше; «Внутрь» — наоборот.
+  const offsetAsFigure = ({ d, dir }) => {
+    const dist = Math.abs(Number(d) || 0);
+    if (!(dist > 0)) { notify(tr("Задайте величину смещения, мм."), "info"); return; }
+    const grow = dir !== "in";
+    const tag = `${grow ? "+" : "−"}${dist}`;
+    if (drawMode) {
+      const sel = drawObjects.filter((o) => drawSelectedIds.includes(o.id) && !o.hidden);
+      if (!sel.length) { notify(tr("Выделите контур (или группу контуров), от которого строить новую фигуру."), "info"); return; }
+      const off = offsetRegionObjects(sel, dist, grow);
+      if (!off.length) { notify(tr("Смещение на {0} мм не помещается в контуры — уменьшите значение.", dist), "info"); return; }
+      const group = `g${Date.now().toString(36)}`;
+      const made = off.map((o) => makeDrawObject(o.points, { closed: true, color: o.color, ellipse: !!o.ellipse, group }));
+      const box = made.map(objectBounds).reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), maxX: Math.max(a.maxX, b.maxX), minY: Math.min(a.minY, b.minY), maxY: Math.max(a.maxY, b.maxY) }));
+      const { dx, dy } = placeNear(drawObjects.filter((o) => !o.hidden).map(objectBounds), box, workPlane, null);
+      const placed = copyObjectsWithStep(made, made.map((o) => o.id), dx, dy, 1).map((o) => ({ ...o, group }));
+      setDrawObjects((prev) => [...prev, ...placed]);
+      setDrawSelectedIds(placed.map((o) => o.id));
+      setDrawSelectedVertex(null);
+      return;
+    }
+    // В «2D модель» с правкой контуров выделены контуры — берём их фигуры.
+    const linkFig = new Set((linkObjects || []).filter((o) => drawSelectedIds.includes(o.id)).map((o) => o.figId));
+    const srcFigs = figures.filter((f) => (selectedFigureIdList.includes(f.id) || linkFig.has(f.id)) && !isEmptyFigures([f]));
+    if (!srcFigs.length) { notify(tr("Выделите фигуру, от которой строить новую."), "info"); return; }
+    const made = [];
+    for (const f of srcFigs) {
+      const off = offsetRegionObjects(figureLinkObjects([f]), dist, grow);
+      const cf = off.length ? figureAsCustom(f, undefined, off) : null;
+      if (!cf) continue;
+      const nm = String(f.data?.model || f.data?.name || tr("Фигура")).replace(/(\s[+−]\d+(?:[.,]\d+)?)+$/, "");
+      const base = makeFigure({ ...plainData(cf.data), model: `${nm} ${tag}`, name: `${nm} ${tag}` });
+      made.push({ ...base, transform: cf.transform, color: f.color || null });
+    }
+    if (!made.length) { notify(tr("Смещение на {0} мм не помещается в контуры — уменьшите значение.", dist), "info"); return; }
+    const own = unionBounds(made.map(figureBounds));
+    const { dx, dy } = placeNear(figures.map(figureBounds).filter(Boolean), own, workPlane, null);
+    const placed = made.map((f) => ({ ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } }));
+    setFigures((prev) => [...prev, ...placed]);
+    setActiveIndex(figures.length + placed.length - 1);
+    setFigSelIds(placed.length > 1 ? placed.map((f) => f.id) : []);
+  };
+
   const setMeasuresUndoable = useCallback((next) => {
     measureAtRef.current.push({ at: Date.now(), prev: measurementsRef.current });
     setMeasurements(next);
@@ -4770,6 +4873,7 @@ export default function DatasheetConstructor() {
                 scaleCount={scaleIds.length}
                 drawOffsetScope={drawOffsetScope}
                 onOffsetScopeChange={changeOffsetScope}
+                onOffsetFigure={offsetAsFigure}
                 onUnion={handleUnionObjects}
                 onRemoveOverlaps={handleRemoveOverlaps}
                 paintTool={paintTool}
@@ -4896,7 +5000,7 @@ export default function DatasheetConstructor() {
               viewResetVersion={viewResetVersion}
               figures={figures}
               activeIndex={activeIndex}
-              onSelectFigure={setActiveIndex}
+              onSelectFigure={(i) => { setNoSelId(null); setActiveIndex(i); }}
               selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
               onPickFigure={pickFigure}
               onPickFigures={pickFigures}
@@ -4964,6 +5068,7 @@ export default function DatasheetConstructor() {
               onToolChange={handleSelectTool}
               drawOffsetScope={drawOffsetScope}
               onOffsetScopeChange={changeOffsetScope}
+              onOffsetFigure={offsetAsFigure}
               measurements={measurements}
               showDims={showDims}
               onAddMeasurement={addMeasurement}
@@ -5368,7 +5473,7 @@ export default function DatasheetConstructor() {
               viewResetVersion={viewResetVersion}
               figures={figures}
               activeIndex={activeIndex}
-              onSelectFigure={setActiveIndex}
+              onSelectFigure={(i) => { setNoSelId(null); setActiveIndex(i); }}
               selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
               onPickFigure={pickFigure}
               onPickFigures={pickFigures}
@@ -5436,6 +5541,7 @@ export default function DatasheetConstructor() {
               onToolChange={handleSelectTool}
               drawOffsetScope={drawOffsetScope}
               onOffsetScopeChange={changeOffsetScope}
+              onOffsetFigure={offsetAsFigure}
               measurements={measurements}
               showDims={showDims}
               onAddMeasurement={addMeasurement}
@@ -5542,6 +5648,8 @@ export default function DatasheetConstructor() {
               state={activeFigure?.exportState || DEFAULT_EXPORT_STATE}
               onChange={updateSelectedExportState}
                 multiCount={selectedFigureIndices.length > 1 ? selectedFigureIndices.length : 0}
+                noTarget={nothingSelected}
+                onPieceJointMode={setPieceJointMode}
                 selection={modelSelection}
                 onDetachPieces={detachPieces}
                 detachRef={detachRef}

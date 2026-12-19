@@ -17,7 +17,7 @@ await build({
       export { circleContour } from '@/lib/contourArcs';
       export * as ell from '@/lib/drawEllipse';
       export { symmetricCuts, splitObjectsWithLines } from '@/lib/drawDividers';
-      export { objectPolyline, figuresToObjects, offsetObjectPoints, moveObjects, copyObjectsWithStep } from '@/lib/drawObjects';
+      export { objectPolyline, figuresToObjects, offsetObjectPoints, moveObjects, copyObjectsWithStep, offsetRegionObjects, objectBounds } from '@/lib/drawObjects';
       export { drawingToFigures, drawRegions } from '@/lib/drawToModel';
       export { dimensionLabels, vertexAngles } from '@/lib/measureLabels';
       export * as shapes from '@/lib/drawShapes';
@@ -43,7 +43,8 @@ await build({
       export * as bend from '@/lib/bend';
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
-      export { getPreviewData } from '@/lib/dxfHoles';
+      export { getPreviewData, edgeNotchHoles, getContours } from '@/lib/dxfHoles';
+      export { notchOf, notchedData, plainData } from '@/lib/edgeNotches';
       export * as calc from '@/lib/calc';
       export * as closeSmooth from '@/lib/drawCloseSmooth';
       export * as dedupe from '@/lib/drawDedupe';
@@ -2729,4 +2730,146 @@ test('Отступ: деталь между двумя параллельным�
   const ends = pcs.map(bb).filter((b) => b.x0 > 1000 && b.y1 < 0);
   assert.equal(ends.length, 1);
   assert.ok(Math.abs(ends[0].x0 - bot[1].x1 - 20) < 0.5, `зазор у скругления: ${(ends[0].x0 - bot[1].x1).toFixed(2)}`);
+});
+
+test('Отверстия до деления: после «Создать детали» их столько же, они остаются отверстиями детали', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const d = g.buildShape(spec, { length: 1000, height: 300 }, {}).data;
+  const es = { addHoles: true, edgeOffset: 20, step: 0, holeMode: 'count', holeCount: 10, diameter: 8 };
+  const all = g.generateHoles(d, g.holeParams(es));
+  assert.equal(all.length, 10);
+  const segs = [{ p1: { x: 7, y: -400 }, p2: { x: 7, y: 400 } }];
+  const pcs = g.buildSplitPieces(d, segs, all, 20, null, null);
+  assert.equal(pcs.length, 2);
+  const figs = g.piecesToFigures(pcs, { offsetX: 0, offsetY: 0, angle: 0 }, { keepDrills: true });
+  const total = figs.reduce((a, f) => a + (f.drills || []).length, 0);
+  assert.equal(total, all.length);
+  // Отверстия не стали вырезами контура.
+  assert.ok(figs.every((f) => f.contour.polygons[0].holes.length === 0));
+  // У детали они — её отверстия (generateHoles с fixedHoles), новые ряды добавляются к ним.
+  const f0 = figs[0];
+  const pd = { construction_type: 'custom', custom_contour: f0.contour, filled: true };
+  assert.equal(g.generateHoles(pd, g.holeParams({ fixedHoles: f0.drills })).length, f0.drills.length);
+  const more = g.generateHoles(pd, g.holeParams({ fixedHoles: f0.drills, addHoles: true, edgeOffset: 60, holeMode: 'count', holeCount: 4, diameter: 6 }));
+  assert.ok(more.length > f0.drills.length);
+});
+
+test('Отверстия «От края» 0: центр на контуре — ставятся (выемка по краю), другой край не задевают', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const d = g.buildShape(spec, { length: 3300, height: 900 }, { round: true, radius: 200, fill: false, w: 60 }).data;
+  const p0 = g.holeParams({ addHoles: true, edgeOffset: 0, holeMode: 'count', holeCount: 100, diameter: 2 });
+  assert.equal(g.generateHoles(d, { ...p0, keepEdge: true }).length, 200);
+  // Все на краю — это выемки контура, отверстиями не остаются.
+  assert.equal(g.edgeNotchHoles(d, p0).length, 200);
+  assert.equal(g.generateHoles(d, p0).length, 0);
+  // Узкая рамка: отверстие Ø8 на внешнем крае задело бы внутренний (полоса 3 мм) — не ставится.
+  const n = g.buildShape(spec, { length: 1000, height: 400 }, { fill: false, w: 3 }).data;
+  assert.equal(g.generateHoles(n, g.holeParams({ addHoles: true, edgeOffset: 0, holeMode: 'count', holeCount: 20, diameter: 8, holeSide: 'outer' })).length, 0);
+});
+
+test('Шип-паз: ayrıca detal öz variantlarını saxlayır (ata/ana/hamısı/heç biri)', () => {
+  const data = { construction_type: 'custom', filled: true, custom_contour: { polygons: [{ outer: [{ x: -500, y: -150 }, { x: 500, y: -150 }, { x: 500, y: 150 }, { x: -500, y: 150 }], holes: [] }] } };
+  const segs = [{ p1: { x: 0, y: -200 }, p2: { x: 0, y: 200 } }];
+  const pieces = g.buildSplitPieces(data, segs, [], 20, { enabled: true, size: 30, ratio: 0.5, count: 1 }, null);
+  assert.equal(pieces.length, 2);
+  for (const p of pieces) {
+    assert.ok(p.jointVariants, 'variantlar var');
+    assert.equal(p.jointMode, 'none');
+    assert.deepEqual(p.points, p.jointVariants.none);
+    // «Без шипов» — sadə düzbucaqlı (4 nöqtə), «Папа и мама» — gic/yuva ilə daha çox nöqtə.
+    assert.ok(p.jointVariants.all.length < p.jointVariants.none.length);
+  }
+  const figs = g.piecesToFigures(pieces, null);
+  for (const f of figs) {
+    assert.ok(f.joints && f.joints.outers.none && f.joints.outers.papa && f.joints.outers.mama && f.joints.outers.all);
+    assert.equal(f.joints.mode, 'none');
+    assert.deepEqual(f.contour.polygons[0].outer, f.joints.outers.none);
+  }
+  // Variantsız bölmə — joints yoxdur.
+  const plain = g.piecesToFigures(g.buildSplitPieces(data, segs, [], 0, null, null), null);
+  assert.ok(plain.every((f) => !f.joints));
+});
+
+test('Отверстия на краю вырезают выемки в контуре, а сами исчезают', () => {
+  const rect = { construction_type: 'custom', filled: true, custom_contour: { polygons: [{ outer: [{ x: -500, y: -150 }, { x: 500, y: -150 }, { x: 500, y: 150 }, { x: -500, y: 150 }], holes: [] }] } };
+  const p = g.holeParams({ addHoles: true, edgeOffset: 0, step: 0, diameter: 20, holeMode: 'count', holeCount: 12 });
+  const edge = g.edgeNotchHoles(rect, p);
+  assert.equal(edge.length, 12);
+  assert.equal(g.generateHoles(rect, p).length, 0, 'на краю — не отверстия');
+  const nd = { ...rect, edge_notches: edge.map(g.notchOf) };
+  const outer = g.getContours(nd, true, true)[0].points;
+  // 12 полукруглых выемок: по одной дуге (bulge ±1) на каждую.
+  assert.equal(outer.filter((q) => Math.abs(Math.abs(Number(q.bulge) || 0) - 1) < 1e-6).length, 12);
+  // Отверстия считаются по исходному контуру: выемки их не сдвигают.
+  assert.equal(g.edgeNotchHoles(nd, p).length, 12);
+  assert.deepEqual(g.plainData(nd), rect);
+  // DXF: выемки — дугами в контуре, окружностей-отверстий нет.
+  const dxf = g.buildDxf(nd, []);
+  assert.ok(!/\nCIRCLE\n/.test(dxf));
+  // Отверстия внутри материала остаются отверстиями.
+  const p2 = g.holeParams({ addHoles: true, edgeOffset: 40, step: 0, diameter: 20, holeMode: 'count', holeCount: 12 });
+  assert.equal(g.edgeNotchHoles(rect, p2).length, 0);
+  assert.ok(g.generateHoles(rect, p2).length >= 10);
+  // Кольцо: выемки на обоих краях, контур остаётся дугами.
+  const ring = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 60, filled: false };
+  const e3 = g.edgeNotchHoles(ring, p);
+  assert.ok(e3.length >= 12);
+  const cs = g.getContours({ ...ring, edge_notches: e3.map(g.notchOf) }, true, true);
+  assert.equal(cs.length, 2);
+  assert.ok(cs.every((c) => c.points.every((q) => Number(q.bulge))), 'все рёбра — дуги');
+});
+
+test('Смещение контура с шипом/пазом: дуги концентричны, нет точек ближе отступа', () => {
+  const segDist = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y; const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); };
+  const { tessellateContour } = { tessellateContour: (pts) => g.objectPolyline({ points: pts, closed: true }) };
+  const shapes = {
+    papa: [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 110 }, { x: 212, y: 110, bulge: 2.414 }, { x: 212, y: 190 }, { x: 200, y: 190 }, { x: 200, y: 300 }, { x: 0, y: 300 }],
+    mama: [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 110 }, { x: 188, y: 110, bulge: -2.414 }, { x: 188, y: 190 }, { x: 200, y: 190 }, { x: 200, y: 300 }, { x: 0, y: 300 }],
+  };
+  for (const [name, src] of Object.entries(shapes)) {
+    const dense = tessellateContour(src);
+    for (const d of [5, -5, 10, -10]) {
+      const o = g.offsetObjectPoints({ points: src, closed: true }, d);
+      assert.ok(o, `${name} ${d}`);
+      // Дуга шипа/паза остаётся дугой.
+      assert.equal(o.filter((q) => Number(q.bulge)).length, 1, `${name} ${d}`);
+      let lo = Infinity;
+      for (const p of tessellateContour(o)) {
+        let m = Infinity;
+        for (let i = 0; i < dense.length; i++) m = Math.min(m, segDist(p, dense[i], dense[(i + 1) % dense.length]));
+        lo = Math.min(lo, m);
+      }
+      assert.ok(Math.abs(lo - Math.abs(d)) < 0.05, `${name} ${d}: ${lo}`);
+    }
+  }
+});
+
+test('Смещение → новая фигура: наружу — внешний больше, вырез меньше; внутрь — наоборот', () => {
+  const rect = (w, h) => g.makeDrawObject([{ x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 }, { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 }], { closed: true });
+  const size = (o) => { const b = g.objectBounds(o); return [Math.round((b.maxX - b.minX) * 100) / 100, Math.round((b.maxY - b.minY) * 100) / 100]; };
+  const frame = [rect(400, 300), rect(300, 200)];
+  const out = g.offsetRegionObjects(frame, 10, true).map(size).sort((a, b) => b[0] - a[0]);
+  assert.deepEqual(out, [[420, 320], [280, 180]]);
+  const inn = g.offsetRegionObjects(frame, 10, false).map(size).sort((a, b) => b[0] - a[0]);
+  assert.deepEqual(inn, [[380, 280], [320, 220]]);
+  // Кольцо: вырез Ø100 при «наружу» 60 мм схлопывается — остаётся сплошной диск.
+  const ring = [circle(0, 0, 150), circle(0, 0, 50)];
+  const disc = g.offsetRegionObjects(ring, 60, true);
+  assert.equal(disc.length, 1);
+  assert.deepEqual(size(disc[0]), [420, 420]);
+});
+
+test('«2D модель»: контуры фигуры — одна группа, копия контуров — новая фигура', () => {
+  const f = { id: 7, data: { construction_type: 'circle', ring_radius_mm: 400, width_mm: 100, filled: false }, transform: { offsetX: 0, offsetY: 0, angle: 0 } };
+  const objs = g.link.figureLinkObjects([f]);
+  assert.equal(objs.length, 2);
+  assert.ok(objs[0].group && objs.every((o) => o.group === objs[0].group));
+  const copies = g.copyObjectsWithStep(objs, objs.map((o) => o.id), 1000, 0, 1);
+  assert.ok(copies.every((o) => o.figId == null && o.group && o.group !== objs[0].group));
+  let id = 100;
+  const res = g.link.syncLinkedFigures([f], objs, [...objs, ...copies], { newFigure: (c) => ({ id: ++id, data: { construction_type: 'custom', custom_contour: c.custom_contour }, transform: c.transform }) });
+  assert.equal(res.figures.length, 2);
+  // Новая фигура — кольцо с вырезом (один регион).
+  assert.equal(res.figures[1].data.custom_contour.polygons.length, 1);
+  assert.equal(res.figures[1].data.custom_contour.polygons[0].holes.length, 1);
 });

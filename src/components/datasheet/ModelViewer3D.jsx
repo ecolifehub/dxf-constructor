@@ -4,6 +4,7 @@ import PlaneHeads from "./PlaneHeads";
 import { Ruler, StickyNote, Crosshair, CircleDot, Focus, Spline } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
+import { notchedData } from "@/lib/edgeNotches";
 import { generateHoles, getContours, holeGuides, holeParams, holeOutline, holeShapeOf, holeHandlePos, roundedContourPoints } from "@/lib/dxfHoles";
 import { chamferSpecs, holeChamfer } from "@/lib/holeChamfer";
 import { figureRegions } from "@/lib/reverseContour";
@@ -1867,6 +1868,18 @@ export default function ModelViewer3D({
         // Смещение с копированием: 1 клик — отрезок, 2 клика — весь контур.
         // Оригинал остаётся на месте, рядом строится копия (превью + стрелки).
         if (tool === "edge") {
+          // «Новая фигура»: щелчок только выделяет контур (с его группой) —
+          // фигура строится кнопкой «Создать фигуру».
+          if (stateRef.current.drawOffsetScope === "figure") {
+            const hit = pickObjectAtMm(mm, pickTolMm(e, mm));
+            const allObjs = stateRef.current.drawObjects || [];
+            const hitObj = hit && allObjs.find((o) => o.id === hit.id);
+            if (!hitObj) { stateRef.current.onSelectObject?.(null); return; }
+            const gids = hitObj.group ? allObjs.filter((o) => o.group === hitObj.group).map((o) => o.id) : [hitObj.id];
+            stateRef.current.onSelectObject?.(gids.length > 1 ? gids : hitObj.id, !!(e.ctrlKey || e.metaKey));
+            stateRef.current.onSelectVertex?.(null);
+            return;
+          }
           // Незавершённое смещение (протянуто, но не подтверждено) создаётся
           // перед новым щелчком — набранное значение не теряется.
           if (stateRef.current.offsetCand && Math.abs(stateRef.current.offsetValue || 0) >= 0.5 && !stateRef.current.offsetDrag) {
@@ -3324,8 +3337,9 @@ export default function ModelViewer3D({
     for (let fi = 0; !hasObjects && fi < figures.length; fi++) {
       const f = figures[fi];
       const figColor = f.color ? parseInt(f.color.slice(1), 16) : null;
-      const child = buildConstructionGroup({ ...dataToBuildParams(f.data), bodyColor: figColor });
-      if (FLIP_TYPES.has(f.data.construction_type)) child.scale.set(1, 1, -1);
+      // Выемки от отверстий на краю — фигура строится по вырезанному контуру.
+      const child = buildConstructionGroup({ ...dataToBuildParams(notchedData(f.data)), bodyColor: figColor });
+      if (FLIP_TYPES.has(notchedData(f.data).construction_type)) child.scale.set(1, 1, -1);
 
       const rawBox = new THREE.Box3().setFromObject(child);
       const sceneMax = Math.max(rawBox.max.x - rawBox.min.x, rawBox.max.z - rawBox.min.z, 0.001);

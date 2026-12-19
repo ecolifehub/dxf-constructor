@@ -117,6 +117,31 @@ function NumberMini({ value, onChange, min, max, step = 1, title, prefix }) {
 
 // Выравнивание выделенных объектов, распределение и выпрямление — отдельная
 // плашка, открывается кнопкой «Выравнивание».
+// «Смещение → новая фигура»: величина, направление (внутрь / наружу), «Создать».
+function OffsetFigurePanel({ onCreate }) {
+  const [opt, setOpt] = useStoredState("dxf.offsetFigure", { d: "5", dir: "out" }, (v) => v && typeof v === "object");
+  const d = evalNumber(opt.d);
+  const ok = Number.isFinite(d) && d > 0;
+  const create = () => { if (ok) onCreate?.({ d, dir: opt.dir }); };
+  return (
+    <div className="col-span-2 w-full space-y-1 rounded border border-zinc-200 bg-zinc-50 p-1.5 text-[10px] text-zinc-700">
+      <div className="flex items-center gap-1">
+        <span className="text-zinc-500">{tr("Смещение, мм")}</span>
+        <CalcInput as="input" value={opt.d} onChange={(e) => setOpt((o) => ({ ...o, d: e.target.value }))}
+          onKeyDown={(e) => { if (e.key === "Enter") create(); }}
+          className="w-14 rounded border border-zinc-300 bg-white px-1 py-0.5 text-right" />
+      </div>
+      <div className="grid grid-cols-2 gap-0.5">
+        <SubToggle active={opt.dir === "in"} onClick={() => setOpt((o) => ({ ...o, dir: "in" }))} title={tr("Внешний контур меньше, вырез больше")}>{tr("Внутрь")}</SubToggle>
+        <SubToggle active={opt.dir !== "in"} onClick={() => setOpt((o) => ({ ...o, dir: "out" }))} title={tr("Внешний контур больше, вырез меньше")}>{tr("Наружу")}</SubToggle>
+      </div>
+      <button type="button" disabled={!ok} onClick={create}
+        className="w-full rounded bg-zinc-900 py-1 text-white disabled:opacity-40">{tr("Создать фигуру")}</button>
+      <p className="leading-tight text-zinc-500">{tr("Выделите фигуру — новая встанет рядом. Наружу: внешний контур больше на d, вырез меньше на d; внутрь — наоборот.")}</p>
+    </div>
+  );
+}
+
 function AlignPanel({ onAlign, onDistribute, onStraighten, onClose }) {
   const [ref, setRef] = useState("selection");
   const [gap, setGap] = useState("");
@@ -551,6 +576,7 @@ export default function ContourDrawToolbar({
   scaleCount = 0,
   drawOffsetScope = "contour",
   onOffsetScopeChange,
+  onOffsetFigure,
   onUnion,
   onRemoveOverlaps,
   paintTool = "t1",
@@ -751,6 +777,17 @@ export default function ContourDrawToolbar({
           >
             {tr("Отрезок")}
           </button>
+          {onOffsetFigure && (
+            <button
+              type="button"
+              onClick={() => onOffsetScopeChange?.("figure")}
+              title={tr("Новая фигура: все контуры смещены внутрь или наружу, рядом с оригиналом")}
+              className={`text-[10px] leading-tight py-1 rounded border ${drawOffsetScope === "figure" ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-600 border-zinc-300 hover:bg-zinc-50"}`}
+            >
+              {tr("Новая фигура")}
+            </button>
+          )}
+          {onOffsetFigure && drawOffsetScope === "figure" && <OffsetFigurePanel onCreate={onOffsetFigure} />}
         </div>
       )}
       </React.Fragment>) },

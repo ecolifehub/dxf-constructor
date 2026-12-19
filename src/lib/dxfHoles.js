@@ -3,6 +3,7 @@ import { buildSnakePath, computeTruncationAngle, ellipsePolygon, ovoidPolygon } 
 import { customContourHoles, offsetRing } from '@/lib/customContourHoles';
 import { detectCircle, tessellateContour } from '@/lib/contourArcs';
 import { fitCurve } from '@/lib/fitCurve';
+import { crossesEdge, notchedData, plainData } from '@/lib/edgeNotches';
 import { getSplittablePolygon, optimizePieceHoles } from '@/lib/dxfSplit';
 // Густая ломаная по кривой → дуги (bulge), отклонение ≤ 0,01 мм.
 const arcFit = (pts, closed) => { const f = fitCurve(pts, { tol: 0.01, cornerDeg: 20, closed }); return f.length >= 2 ? f : pts; };
@@ -128,6 +129,11 @@ function getTruncatedCirclePoints(data, R, Ri) {
 // разбиваются на короткие отрезки для отображения и расчётов.
 // arcs — для экспорта: яйцо и змейка отдаются дугами (bulge), а не ломаной.
 export function getContours(data, raw = false, arcs = false) {
+  // Отверстия на краю вырезали выемки — контур уже с ними.
+  if (data && Array.isArray(data.edge_notches) && data.edge_notches.length && !data.notched_from) {
+    const nd = notchedData(data);
+    if (nd !== data) return getContours(nd, raw, arcs);
+  }
   if (data.construction_type === 'custom') {
     // Кольцо контура: окружность, пришедшая ломаной, отдаётся настоящей
     // окружностью — и в 3D-модели, и в рисовании, и в экспорте она остаётся
@@ -305,6 +311,15 @@ function holesAlongPolyline(pts, step, closed, count = 0, shift = 0, shiftDeg = 
 // holeSide: "both" (стандарт) | "outer" | "inner"; holeMode: "step" | "count";
 // holeRows — дополнительные ряды, отступ от внешнего края.
 export function holeParams(es) {
+  const p = holeParamsBase(es);
+  // Отверстия, унаследованные деталью от целой фигуры при делении (fixedHoles,
+  // в координатах детали): стоят как были, к ним добавляются новые.
+  const fixed = Array.isArray(es?.fixedHoles) ? es.fixedHoles : [];
+  if (!fixed.length) return p;
+  return { ...(p || { edgeOffset: 0, step: 0, diameter: 0, count: 0, rows: [], cutOnly: true }), fixed };
+}
+
+function holeParamsBase(es) {
   // «У линий реза» без отверстий вдоль контура — только для резов усечённой
   // фигуры (её прямые края); у разделённой фигуры этим займётся раскрой.
   if (!es?.addHoles) return es?.optimizeHoles ? { edgeOffset: 0, step: 0, diameter: 0, count: 0, rows: [], cutOnly: true, cutOpts: cutHoleOpts(es) } : null;
@@ -333,6 +348,7 @@ export function holeParams(es) {
 // Прямые края усечённого круга (сектор, дуга-кольцо) — это линии реза:
 // фигура — часть целого круга. «У линий реза» работает и без «Разделить».
 export function truncCutSegments(data) {
+  data = plainData(data);
   if (!data) return [];
   const src = data.shape_src;
   if (data.construction_type === "custom" && src && src.id === "circle" && src.opts && src.opts.trunc) {
@@ -477,7 +493,27 @@ export function baseHoles(data, params) {
 
 // Генерация отверстий по параметрам: основной ряд + дополнительные ряды
 // (rows, от внешнего края). Отверстие, задевающее уже поставленное, не ставится.
+// Отверстия фигуры. Отверстие, задевающее край, становится выемкой контура
+// (data.edge_notches) и в списке не остаётся; keepEdge — оставить их (для
+// подсчёта и для поиска выемок); с keepDeleted они помечены deleted, чтобы
+// номера отверстий совпадали с правками.
 export function generateHoles(data, params) {
+  if (!params) return [];
+  const base = plainData(data);
+  const holes = generateHolesBase(base, params);
+  if (params.keepEdge || !holes.length) return holes;
+  if (params.keepDeleted) return holes.map((h) => (!h.deleted && crossesEdge(base, h) ? { ...h, deleted: true, notch: true } : h));
+  return holes.filter((h) => !crossesEdge(base, h));
+}
+
+// Отверстия, которые задевают край, — будущие выемки контура.
+export function edgeNotchHoles(data, params) {
+  if (!params) return [];
+  const base = plainData(data);
+  return generateHolesBase(base, params).filter((h) => crossesEdge(base, h));
+}
+
+function generateHolesBase(data, params) {
   if (!params) return [];
   // row — номер ряда (0 — основной): по нему фаска ряда.
   // Квадрат и шестигранник ставятся по описанной окружности, потом r — половина
@@ -530,6 +566,9 @@ export function generateHoles(data, params) {
   // Квадрат и шестигранник смотрят вдоль контура: сторона параллельна
   // ближайшему ребру (на дуге — касательной, радиус идёт через середину стороны).
   if (holes.some((h) => h.shape)) orientHoles(data, holes);
+  // Унаследованные при делении — как были (без новой ориентации), в конце
+  // списка: их тоже можно двигать, поворачивать и удалять.
+  if (Array.isArray(params.fixed) && params.fixed.length) holes = [...holes, ...params.fixed.map((h) => ({ ...h, fixed: true }))];
   // Ручные сдвиги ({ dx, dy }) и повороты (градусы к автоматическому углу).
   const ed = params.edits;
   if (ed && (ed.moves || ed.rots || ed.dels || ed.shapes) && ed.count === holes.length && ed.key === holeEditsKey(params)) {
@@ -600,6 +639,7 @@ export function isRoundFigure(data) {
 }
 
 export function bandHalfWidth(data) {
+  data = plainData(data);
   let rc;
   try { rc = contourRings(data); } catch { return null; }
   const { rings, circles } = rc;
@@ -740,6 +780,7 @@ export function projectOnHoleRow(data, params, h, p) {
 }
 
 export function holeGuides(data, params) {
+  data = plainData(data);
   if (!params || params.cutOnly) return [];
   const out = [];
   [params, ...(params.rows || [])].forEach((p) => {
@@ -846,7 +887,7 @@ function generateRow(data, params) {
   const count = Math.max(0, Math.round(Number(params.count) || 0));
   const shift = Number(params.shift) || 0;
   const shiftDeg = Number(params.shiftDeg) || 0, shiftRad = (shiftDeg * Math.PI) / 180;
-  if (!edgeOffset || !(step || count) || !diameter) return [];
+  if (!(edgeOffset >= 0) || !(step || count) || !diameter) return [];
   const r = diameter / 2;
   const type = data.construction_type || "linear";
   const w = num(data.width_mm);
@@ -1052,7 +1093,8 @@ export function getPreviewData(data, params) {
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
   };
-  for (const c of contours) {
+  // Габарит — по исходному контуру (выемки на краю его не меняют).
+  for (const c of (data && data.edge_notches ? getContours(plainData(data)) : contours)) {
     if (c.kind === "circle") {
       expand(c.cx - c.r, c.cy - c.r);
       expand(c.cx + c.r, c.cy + c.r);
@@ -1069,7 +1111,7 @@ export function getPreviewData(data, params) {
 }
 // Многоугольник со скруглёнными углами — вершины с дугами (bulge), чтобы
 // скругление осталось углом при расстановке «в углах».
-function filletRing(points, radius) {
+export function filletRing(points, radius) {
   const n = points.length;
   const out = [];
   for (let i = 0; i < n; i++) {

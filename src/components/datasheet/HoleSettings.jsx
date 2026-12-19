@@ -144,13 +144,21 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       const p = holeParams(es);
       if (!p) return null;
       const counts = [];
-      let prev = generateHoles(data, { ...p, rows: [], edits: null }).length;
+      let prev = generateHoles(data, { ...p, rows: [], edits: null, keepEdge: true }).length;
       for (let i = 0; i < p.rows.length; i++) {
-        const n = generateHoles(data, { ...p, rows: p.rows.slice(0, i + 1), edits: null }).length;
+        const n = generateHoles(data, { ...p, rows: p.rows.slice(0, i + 1), edits: null, keepEdge: true }).length;
         counts.push(n - prev);
         prev = n;
       }
       return counts;
+    } catch { return null; }
+  }, [data, es]);
+  // Сколько встало в основном ряду (0 при заданном ряде — объяснить почему).
+  const mainCount = useMemo(() => {
+    if (!data || !es.addHoles) return null;
+    try {
+      const p = holeParams(es);
+      return p ? generateHoles(data, { ...p, rows: [], edits: null, fixed: undefined, keepEdge: true }).length : null;
     } catch { return null; }
   }, [data, es]);
   const setRows = (next) => setC({ holeRows: next });
@@ -169,8 +177,8 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       const p = holeParams(es);
       if (!p) return null;
       const clean = generateHoles(data, p);
-      const raw = generateHoles(data, { ...p, keepOverlaps: true, edits: null });
-      return { skipped: Math.max(0, raw.length - generateHoles(data, { ...p, edits: null }).length), clash: overlappingHoles(clean).length };
+      const raw = generateHoles(data, { ...p, keepOverlaps: true, edits: null, keepEdge: true });
+      return { skipped: Math.max(0, raw.length - generateHoles(data, { ...p, edits: null, keepEdge: true }).length), clash: overlappingHoles(clean).length };
     } catch { return null; }
   }, [data, es]);
   // Активная вкладка ряда: 0 — основной ряд, i — дополнительный ряд i-1.
@@ -208,6 +216,12 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
   return (
     <div className="space-y-2">
       {!noTitle && <div className={`${text} font-medium`}>{tr("Отверстия")}</div>}
+      {Array.isArray(es.fixedHoles) && es.fixedHoles.length > 0 && (
+        <div className="flex items-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] text-zinc-700" title={tr("Отверстия, которые деталь получила от целой фигуры при делении: стоят на своих местах, новые добавляются к ним")}>
+          <span>{tr("От целой фигуры: {0} отв.", es.fixedHoles.length)}</span>
+          <button type="button" className="ml-auto text-red-600 hover:underline" onClick={() => set({ fixedHoles: [], holeEdits: null })}>{tr("Убрать")}</button>
+        </div>
+      )}
 
       <div className="flex items-center gap-2">
         <Checkbox id={`${idPrefix}-contour`} checked={contour} onCheckedChange={(v) => set({ addHoles: v === true, holesOff: v !== true })} />
@@ -265,6 +279,9 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 {hasSecond(es.holeShape) && <Field small={small} label={secondShort(es.holeShape)} title={secondTitle(es.holeShape)} value={es.holeSize2 ?? ""} onChange={(v) => setC({ holeSize2: v })} />}
                 <Field small={small} signed label={tr("Сдвиг")} extra={<UnitToggle value={es.holeShiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => setC({ holeShiftUnit: v })} />} title={es.holeShiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход; у круга — точный угол (можно с минусом)") : tr("Все отверстия ряда сдвигаются вдоль контура, мм (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => setC({ holeShift: v })} />
               </div>
+              {mainCount === 0 && filled({ diameter: es.diameter, mode: es.holeMode, count: es.holeCount, step: es.step }) && (
+                <p className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
+              )}
             </>
           ) : (() => {
             const i = tab - 1;
