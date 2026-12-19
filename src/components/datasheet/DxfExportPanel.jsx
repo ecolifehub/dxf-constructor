@@ -12,7 +12,7 @@ import HoleSettings, { HoleChamfer } from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
 import { collectFiles } from "@/lib/fileOut";
 import { getPreviewData, generateHoles, holeGuides, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts, projectOnHoleRow, holeShapeOf } from "@/lib/dxfHoles";
-import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap, cutLinesKey } from "@/lib/dxfSplit";
+import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
@@ -345,6 +345,8 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   // Отступ — только на шаге «Разделить на детали»: до этого разделители лишь
   // размечают фигуру, детали не раздвигаются.
   const [creating, setCreating] = useState(false);
+  // Вкладка окна «Разделить на части»: split / holes / joint.
+  const [splitTab, setSplitTab] = useState("split");
   const viewGap = creating ? gapEff : 0;
 
   const piecesPreview = useMemo(() => {
@@ -1313,6 +1315,58 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     };
   }
 
+  const holesBody = (
+    <div className="text-sm">
+      {noTarget ? (
+        <div className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
+          {tr("Фигура не выбрана. Щёлкните по фигуре (несколько — с Ctrl или рамкой), к которой применить отверстия.")}
+        </div>
+      ) : multiCount > 1 ? (
+        <div className="mb-2 text-[11px] text-blue-700">{tr("Применяется к выделенным фигурам: {0}", multiCount)}</div>
+      ) : null}
+      <div className={noTarget ? "pointer-events-none select-none opacity-40" : ""} aria-disabled={noTarget || undefined}>
+        <HoleSettings es={es} set={set} data={data} split={!!(split && splittable)} idPrefix="dxf-holes" noTitle />
+      </div>
+    </div>
+  );
+  // Шип-паз по разделителям: соединяет соседние детали по линиям реза. Виден
+  // на листе сразу; убрать папу или маму у готовой детали — инструмент «Шип-паз».
+  const jointBody = (
+    <div className="space-y-1.5 text-sm">
+      {!splittable ? (
+        <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded p-2">{tr("Разделение недоступно для этого типа контура.")}</p>
+      ) : (
+        <>
+          <div className="flex items-center gap-2">
+            <Checkbox id="joint" checked={!!jointEnabled} onCheckedChange={(v) => set({ jointEnabled: v === true })} />
+            <Label htmlFor="joint" className="text-xs cursor-pointer">{tr("Шип-паз (мама/папа)")}</Label>
+          </div>
+          <div className={`grid grid-cols-3 gap-2 ${jointEnabled ? "" : "pointer-events-none opacity-40"}`}>
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">{tr("Размер (диаметр), мм")}</Label>
+              <CalcInput className="h-8" value={jointSize} onChange={(e) => set({ jointSize: e.target.value })} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">{tr("Доля площади")}</Label>
+              <CalcInput min={0} max={1} step={0.1} className="h-8" value={es.jointRatio ?? 0.5} onChange={(e) => set({ jointRatio: Number(e.target.value) })} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">{tr("Кол-во шипов")}</Label>
+              <CalcInput min={1} max={10} className="h-8" value={es.jointCount ?? 1} onChange={(e) => set({ jointCount: Number(e.target.value) || 1 })} />
+            </div>
+          </div>
+          <p className="text-[10px] text-muted-foreground">
+            {tr("Доля: 0,5 = полукруг, 0,7 = 70% площади круга. Размер задаёт номинальный диаметр круга.")}
+          </p>
+          {!cutLines.length && (
+            <p className="text-[10px] text-amber-700">{tr("Шипы ставятся на разделители: добавьте их на вкладке «Разделить».")}</p>
+          )}
+          <p className="text-[10px] text-muted-foreground">{tr("Убрать папу или маму у готовой детали — инструмент «Шип-паз».")}</p>
+        </>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-2">
       {multiCount > 1 && (
@@ -1349,7 +1403,22 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           правая часть — для шаблонов и книг. Состояние панели остаётся здесь. */}
       {slots.split && createPortal(
         <div className="space-y-2 text-sm" data-split-panel>
-          {!splittable ? (
+          {/* Три вкладки: всё, что задано в них, сразу видно на листе (без
+              отступов); «Разделить на детали» внизу — общая для всех вкладок. */}
+          <div className="flex overflow-hidden rounded-md border border-zinc-200" role="tablist">
+            {[["split", tr("Разделить")], ["holes", tr("Отверстия")], ["joint", tr("Шип/паз")]].map(([v, l]) => (
+              <button
+                key={v}
+                type="button"
+                role="tab"
+                aria-selected={splitTab === v}
+                data-split-tab={v}
+                onClick={() => setSplitTab(v)}
+                className={`flex-1 h-8 text-xs ${splitTab === v ? "bg-zinc-900 text-white" : "bg-white text-zinc-600 hover:bg-zinc-50"}`}
+              >{l}</button>
+            ))}
+          </div>
+          {splitTab === "holes" ? holesBody : splitTab === "joint" ? jointBody : !splittable ? (
             <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded p-2">
               {tr("Разделение недоступно для этого типа контура.")}
             </p>
@@ -1495,6 +1564,10 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 </div>
               </div>
 
+            </>
+          )}
+          {splittable && (
+            <div className="space-y-2 border-t border-zinc-200 pt-2">
               {/* Отступ и нумерация задаются только при создании деталей. */}
               {creating && piecesPreview.length > 1 ? (
                 <div className="space-y-2 rounded-md border border-zinc-300 bg-zinc-50 p-2">
@@ -1520,71 +1593,6 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                     <span className="ml-auto text-[10px] text-muted-foreground" title={tr("Размер цифр номеров: 100% — подобранный по ширине детали")}>{tr("Масштаб номеров")}</span>
                     <CalcInput className="h-7 w-14 text-xs" disabled={!es.splitNumbers} value={es.numScale ?? 100} onChange={(e) => set({ numScale: e.target.value })} />
                     <span className="text-[10px] text-muted-foreground">%</span>
-                  </div>
-                  {/* Шип-паз — здесь, до создания деталей: соединяет соседние детали по резам. */}
-                  <div className="space-y-1.5 border-t border-zinc-200 pt-2">
-                    <div className="flex items-center gap-2">
-                      <Checkbox id="joint" checked={jointEnabled} onCheckedChange={(v) => set({ jointEnabled: v === true })} />
-                      <Label htmlFor="joint" className="text-xs cursor-pointer">
-                        {tr("Шип-паз (мама/папа)")}
-                      </Label>
-                    </div>
-                    {jointEnabled && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="space-y-1">
-                          <Label className="text-[11px] text-muted-foreground">{tr("Размер (диаметр), мм")}</Label>
-                          <CalcInput className="h-8" value={jointSize} onChange={(e) => set({ jointSize: e.target.value })} />
-                        </div>
-                        <div className="space-y-1">
-                          <Label className="text-[11px] text-muted-foreground">{tr("Доля площади")}</Label>
-                          <CalcInput min={0} max={1} step={0.1} className="h-8" value={es.jointRatio ?? 0.5} onChange={(e) => set({ jointRatio: Number(e.target.value) })} />
-                        </div>
-                        <div className="space-y-1">
-                          <Label className="text-[11px] text-muted-foreground">{tr("Кол-во шипов")}</Label>
-                          <CalcInput min={1} max={10} className="h-8" value={es.jointCount ?? 1} onChange={(e) => set({ jointCount: Number(e.target.value) || 1 })} />
-                        </div>
-                      </div>
-                    )}
-                    {jointEnabled && piecesPreview.length > 1 && (() => {
-                      // Выделенная деталь (копия — по своему оригиналу): какие соединения убрать.
-                      const sel = selectedPieceIndex == null ? null
-                        : selectedPieceIndex < piecesPreview.length ? selectedPieceIndex : pieceTransforms[selectedPieceIndex]?.copyOf ?? null;
-                      const cur = sel != null ? jointSkip[sel] || "none" : null;
-                      const setSkip = (v) => {
-                        const map = { ...jointSkip };
-                        if (v === "none") delete map[sel]; else map[sel] = v;
-                        set({ jointSkip: { key: cutLinesKey(cutLines), map } });
-                      };
-                      const opts = [["none", "Папа и мама"], ["papa", "Без папы"], ["mama", "Без мамы"], ["all", "Без шипов"]];
-                      const changed = Object.keys(jointSkip).length;
-                      return (
-                        <div className="space-y-1 rounded-md border border-zinc-200 p-2">
-                          <div className="text-[11px] font-medium">
-                            {sel != null ? tr("Деталь {0}: соединения", sel + 1) : tr("Выделите деталь, чтобы убрать у неё папу или маму")}
-                          </div>
-                          {sel != null && (
-                            <div className="grid grid-cols-2 gap-1">
-                              {opts.map(([v, label]) => (
-                                <button
-                                  key={v} type="button" onClick={() => setSkip(v)}
-                                  className={`rounded border px-1.5 py-1 text-[11px] ${cur === v ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50"}`}
-                                >{tr(label)}</button>
-                              ))}
-                            </div>
-                          )}
-                          {changed > 0 && (
-                            <button type="button" onClick={() => set({ jointSkip: null })} className="text-[11px] text-blue-700 hover:underline">
-                              {tr("Вернуть все соединения ({0})", changed)}
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })()}
-                    {jointEnabled && (
-                      <p className="text-[10px] text-muted-foreground">
-                        {tr("Доля: 0,5 = полукруг, 0,7 = 70% площади круга. Размер задаёт номинальный диаметр круга.")}
-                      </p>
-                    )}
                   </div>
                   <div className="flex gap-1.5">
                     <Button type="button" size="sm" className="flex-1 gap-1.5" onClick={() => { setCreating(false); applySplit(); }}>
@@ -1612,7 +1620,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                     : tr("Список пуст: выберите режим и нажмите «+ Применить».")}
                 </p>
               )}
-            </>
+            </div>
           )}
         </div>,
         slots.split,
@@ -1641,24 +1649,13 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
               </div>
             );
           })() : (
-            <p className="text-xs text-muted-foreground">{tr("У этой фигуры нет шип-паз. Шип-паз задаётся в окне «Разделить» перед «Создать детали»; потом здесь у отдельной детали можно убрать папу или маму.")}</p>
+            <p className="text-xs text-muted-foreground">{tr("У этой фигуры нет шип-паз. Шип-паз задаётся в окне «Разделить» на вкладке «Шип/паз» перед «Разделить на детали»; потом здесь у отдельной детали можно убрать папу или маму.")}</p>
           )}
         </div>,
         slots.joint,
       )}
       {slots.holes && createPortal(
-        <div className="text-sm">
-          {noTarget ? (
-            <div className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
-              {tr("Фигура не выбрана. Щёлкните по фигуре (несколько — с Ctrl или рамкой), к которой применить отверстия.")}
-            </div>
-          ) : multiCount > 1 ? (
-            <div className="mb-2 text-[11px] text-blue-700">{tr("Применяется к выделенным фигурам: {0}", multiCount)}</div>
-          ) : null}
-          <div className={noTarget ? "pointer-events-none select-none opacity-40" : ""} aria-disabled={noTarget || undefined}>
-            <HoleSettings es={es} set={set} data={data} split={!!(split && splittable)} idPrefix="dxf-holes" noTitle />
-          </div>
-        </div>,
+        holesBody,
         slots.holes,
       )}
       {slots.chamfer && createPortal(
