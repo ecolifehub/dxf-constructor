@@ -25,6 +25,7 @@ await build({
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
       export { buildSplitPieces, getSplittablePolygon } from '@/lib/dxfSplit';
       export { gridCuts, roundCuts, contourArcs } from '@/lib/roundSplit';
+      export { spreadLabelSpots } from '@/lib/ribForm';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
       export { generateHoles, holeParams, truncCutSegments, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
@@ -2691,4 +2692,24 @@ test('Разделить: разделитель поверх существую
   const n1 = g.buildSplitPieces(d, a, [], 0, null, null).length;
   const n2 = g.buildSplitPieces(d, [...a, { p1: { x: 0, y: -250 }, p2: { x: 0, y: 260 } }], [], 0, null, null).length;
   assert.equal(n1, 2); assert.equal(n2, 2);
+});
+
+test('Нумерация деталей: номер в 10 мм от края, номера соседних деталей не налезают', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const d = g.buildShape(spec, { length: 1000, height: 600 }, { round: true, radius: 100, fill: false, w: 50 }).data;
+  const sh = g.getSplittablePolygon(d);
+  const cross = [0, 90, 180, 270].map((deg) => { const a = (deg * Math.PI) / 180; return { p1: { x: 0, y: 0 }, p2: { x: Math.cos(a) * 900, y: Math.sin(a) * 900 } }; });
+  const rc = g.roundCuts(sh.outer, sh.holes, 50).map((c) => ({ p1: c.a, p2: c.b }));
+  const pcs = g.buildSplitPieces(d, [...cross, ...rc], [], 0, null, null);
+  const spots = g.spreadLabelSpots(pcs.map((p) => ({ outer: p.points, holes: p.innerHoles || [] })), 10);
+  assert.equal(spots.length, pcs.length);
+  const inside = (poly, x, y) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) c = !c; } return c; };
+  spots.forEach((s, i) => {
+    assert.ok(inside(pcs[i].points, s.x, s.y), `номер ${i} вне детали`);
+    assert.ok(s.clearance >= 10 + s.size / 2 - 0.5, `номер ${i}: до края ${s.clearance}, размер ${s.size}`);
+  });
+  for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) {
+    const dd = Math.hypot(spots[i].x - spots[j].x, spots[i].y - spots[j].y);
+    assert.ok(dd > (spots[i].size + spots[j].size) / 2, `номера ${i} и ${j} налезают (${dd.toFixed(1)} мм)`);
+  }
 });

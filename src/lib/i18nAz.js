@@ -979,6 +979,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "от края": "kənardan",
+  "Расстояние от номера до края детали; номера соседних деталей разносятся как можно дальше друг от друга": "Nömrədən detalın kənarına məsafə; qonşu detalların nömrələri bir-birindən mümkün qədər uzaq qoyulur",
   "Детали: {0}": "Detallar: {0}",
   "Создать детали": "Detalları yarat",
   "Куда: весь лист (фигуры уйдут за его край)": "Hara: bütün vərəq (fiqurlar onun kənarına keçəcək)",

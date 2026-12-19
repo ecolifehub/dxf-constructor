@@ -338,15 +338,20 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     return splitBySegments(splittable, segments);
   }, [split, splittable, cutLines, segments]);
 
+  // Отступ — только на шаге «Разделить на детали»: до этого разделители лишь
+  // размечают фигуру, детали не раздвигаются.
+  const [creating, setCreating] = useState(false);
+  const viewGap = creating ? gapEff : 0;
+
   const piecesPreview = useMemo(() => {
     if (!piecesBase.length) return [];
     const hArr = generateHoles(data, params);
     const optimizeOpts = cutHoleOpts(es);
-    const built = buildSplitPieces(data, segments, hArr, gapEff, {
+    const built = buildSplitPieces(data, segments, hArr, viewGap, {
       enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkip,
     }, optimizeOpts);
     return built || [];
-  }, [piecesBase, data, segments, gapEff, params, diameter, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, es.optDiameter, es.optHoleShape, es.holeShape]);
+  }, [piecesBase, data, segments, viewGap, params, diameter, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, es.optDiameter, es.optHoleShape, es.holeShape]);
 
   // Тот же набор деталей (поменялись только соединения, отверстия…) —
   // выделение остаётся; новые линии реза — выделяются все детали.
@@ -776,7 +781,6 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   }), [pendingLines, cutLines, lineSeg]); // eslint-disable-line react-hooks/exhaustive-deps
   const panelOpen = !!slots.split;
   // «Разделить на детали» → шаг с отступом и нумерацией → «Создать детали».
-  const [creating, setCreating] = useState(false);
   useEffect(() => { setCreating(false); }, [figureId, panelOpen]);
   const addPending = () => {
     if (!pendingNew.length) { notify(tr("Эти разделители уже в списке."), "info"); return; }
@@ -846,7 +850,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       numbers = list.map(() => 0);
       order.forEach((idx, k) => { numbers[idx] = k + 1; });
     }
-    onDetachPieces(list, numbers);
+    onDetachPieces(list, numbers, { edge: Math.max(0, Number(evalExpr(es.numEdge ?? 10)) || 0) });
   };
 
   const exportHoles = useMemo(() => generateHoles(data, params), [data, params]);
@@ -861,11 +865,11 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   useEffect(() => { onDetachAvail?.(detachAvail); }, [detachAvail]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { onDetachAvail?.(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const exportSplitOpts = useMemo(() => {
-    const splitGap = gapEff;
+    const splitGap = viewGap;
     return (split && splittable && cutLines.length)
       ? { cutLines: segments, gap: splitGap, selectedIndices: allPieceIdx, pieceTransforms, hiddenPieces: es.hiddenPieces || [], useLayout: useLayoutForExport, copies: pieceTransforms.slice(piecesPreview.length).filter((t) => t && t.copyOf != null), jointOpts: { enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkip }, optimizeOpts: cutHoleOpts(es) }
       : null;
-  }, [split, splittable, cutLines, gapEff, allPieceIdx, segments, pieceTransforms, useLayoutForExport, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, es.optDiameter, es.optHoleShape, es.holeShape, diameter]);
+  }, [split, splittable, cutLines, viewGap, allPieceIdx, segments, pieceTransforms, useLayoutForExport, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, es.optDiameter, es.optHoleShape, es.holeShape, diameter]);
   const handleExport = (format = "dxf", onlySelected = false) => onExport(exportHoles, exportSplitOpts, format, onlySelected);
 
   useEffect(() => {
@@ -1488,10 +1492,15 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                     <CalcInput className="h-7 w-16 text-xs" disabled={!es.gapOn} value={gap} onChange={(e) => set({ gap: e.target.value })} />
                     <span className="text-[10px] text-muted-foreground">{tr("мм")}</span>
                   </div>
-                  <label className="flex items-center gap-1.5 text-xs cursor-pointer" title={tr("Номера деталей против часовой стрелки, от начала фигуры")}>
-                    <Checkbox checked={!!es.splitNumbers} onCheckedChange={(v) => set({ splitNumbers: v === true })} />
-                    {tr("Нумерация")}
-                  </label>
+                  <div className="flex items-center gap-2">
+                    <label className="flex items-center gap-1.5 text-xs cursor-pointer" title={tr("Номера деталей против часовой стрелки, от начала фигуры")}>
+                      <Checkbox checked={!!es.splitNumbers} onCheckedChange={(v) => set({ splitNumbers: v === true })} />
+                      {tr("Нумерация")}
+                    </label>
+                    <span className="ml-auto text-[10px] text-muted-foreground" title={tr("Расстояние от номера до края детали; номера соседних деталей разносятся как можно дальше друг от друга")}>{tr("от края")}</span>
+                    <CalcInput className="h-7 w-14 text-xs" disabled={!es.splitNumbers} value={es.numEdge ?? 10} onChange={(e) => set({ numEdge: e.target.value })} />
+                    <span className="text-[10px] text-muted-foreground">{tr("мм")}</span>
+                  </div>
                   <div className="flex gap-1.5">
                     <Button type="button" size="sm" className="flex-1 gap-1.5" onClick={() => { setCreating(false); applySplit(); }}>
                       <Scissors className="h-3.5 w-3.5" /> {tr("Создать детали")}

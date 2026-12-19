@@ -103,7 +103,7 @@ import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
-import { packRibs, RIB_FORMS, labelSpot } from "@/lib/ribForm";
+import { packRibs, RIB_FORMS, spreadLabelSpots } from "@/lib/ribForm";
 import { encodeMesh } from "@/lib/meshSlice";
 import { getMesh } from "@/lib/meshStore";
 import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
@@ -823,7 +823,7 @@ export default function DatasheetConstructor() {
   // Детали деления → отдельные фигуры (на месте фигуры, все выделены).
   // numbers — номер каждой детали (против часовой стрелки) или null: номер
   // ставится надписью листа, закреплённой на детали (в экспорт не идёт).
-  const detachPieces = (pieces, numbers = null) => {
+  const detachPieces = (pieces, numbers = null, numOpts = {}) => {
     const src = figures[activeIndex];
     if (!src) return;
     const list = piecesToFigures(pieces, src.transform);
@@ -850,15 +850,19 @@ export default function DatasheetConstructor() {
       const cos = Math.cos(ang), sin = Math.sin(ang);
       const ox = Number(src.transform?.offsetX) || 0, oy = Number(src.transform?.offsetY) || 0;
       const toSheet = (p) => ({ x: p.x * cos - p.y * sin + ox, y: p.x * sin + p.y * cos + oy });
+      const sheetOf = (pts) => (pts || []).map(toSheet);
+      const spots = spreadLabelSpots(pieces.map((p) => ({ outer: sheetOf(p.points), holes: (p.innerHoles || []).map(sheetOf) })), numOpts.edge ?? 10);
       const labels = made.map((nf, i) => {
         if (!numbers[i]) return null;
         const c = { x: Number(nf.transform.offsetX) || 0, y: Number(nf.transform.offsetY) || 0 };
-        const loc = (pts) => pts.map((p) => { const q = toSheet(p); return { x: q.x - c.x, y: q.y - c.y }; });
-        const spot = labelSpot({ outer: loc(pieces[i].points || []), holes: (pieces[i].innerHoles || []).map(loc) });
+        const spot = { x: spots[i].x - c.x, y: spots[i].y - c.y };
         const p = figureToPlan(nf.transform, spot.x, spot.y);
-        return { id: makeTextId(), text: String(numbers[i]), x: p.x, y: p.y, size: clampTextSize(Math.min(40, Math.max(6, Math.floor(spot.clearance * 1.2)))), figId: nf.id, lx: spot.x, ly: spot.y };
+        return { id: makeTextId(), text: String(numbers[i]), x: p.x, y: p.y, size: clampTextSize(spots[i].size), figId: nf.id, lx: spot.x, ly: spot.y };
       }).filter(Boolean);
-      setTexts((prev) => [...prev.filter((t) => t.figId !== src.id), ...labels]);
+      // Номера прежних попыток (их детали уже отменены) убираются — иначе
+      // старый номер остаётся висеть поверх новой детали.
+      const live = new Set(figures.map((f) => f.id));
+      setTexts((prev) => [...prev.filter((t) => t.figId !== src.id && !(t.figId && !live.has(t.figId) && /^\d+$/.test(String(t.text || '').trim()))), ...labels]);
     }
     notify(tr("Детали стали отдельными фигурами: {0}. Сгруппировать — Ctrl+G, отменить — Ctrl+Z.", made.length), "success");
   };
