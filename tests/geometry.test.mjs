@@ -2599,3 +2599,25 @@ test('Разделитель: повторное деление частей н�
   }
   assert.ok(Math.abs(again - total) / total < 0.01, `${again} vs ${total}`);
 });
+
+test('Разделитель: отступ — ровно g поперёк каждого разделителя (лучи и сквозные линии)', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const data = g.buildShape(spec, { length: 3300, height: 900 }, { round: true, radius: 450, fill: false, w: 60 }).data;
+  const dSeg = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1; const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)); return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); };
+  const gapOf = (A, B) => { let m = Infinity; for (const [P, Q] of [[A, B], [B, A]]) for (const p of P) for (let i = 0; i < Q.length; i++) m = Math.min(m, dSeg(p, Q[i], Q[(i + 1) % Q.length])); return m; };
+  const cent = (pts) => ({ x: pts.reduce((a, p) => a + p.x, 0) / pts.length, y: pts.reduce((a, p) => a + p.y, 0) / pts.length });
+  // 4 луча из центра.
+  const rays = [0, 90, 180, 270].map((d) => { const a = (d * Math.PI) / 180; return { p1: { x: 0, y: 0 }, p2: { x: Math.cos(a) * 3000, y: Math.sin(a) * 3000 } }; });
+  const pc = g.buildSplitPieces(data, rays, [], 20, null, null);
+  const q = (sx, sy) => pc.find((p) => Math.sign(cent(p.points).x) === sx && Math.sign(cent(p.points).y) === sy).points;
+  assert.ok(Math.abs(gapOf(q(1, 1), q(-1, 1)) - 20) < 0.3, `верх ${gapOf(q(1, 1), q(-1, 1))}`);
+  assert.ok(Math.abs(gapOf(q(-1, 1), q(-1, -1)) - 20) < 0.3, `лево ${gapOf(q(-1, 1), q(-1, -1))}`);
+  // Две сквозные вертикальные линии: три части, зазоры по 20.
+  const cuts = [0, 400].map((x) => ({ p1: { x, y: -600 }, p2: { x, y: 600 } }));
+  const pc2 = g.buildSplitPieces(data, cuts, [], 20, null, null).map((p) => p.points).sort((a, b) => cent(a).x - cent(b).x);
+  const topBand = (pts) => pts.filter((p) => p.y > 300);
+  const L = pc2.filter((p) => cent(p).x < 0), M = pc2.filter((p) => cent(p).x > 0 && cent(p).x < 400 && Math.max(...p.map((v) => v.x)) < 600), R = pc2.filter((p) => cent(p).x > 400 && Math.min(...p.map((v) => v.x)) > 300);
+  assert.ok(L.length && M.length && R.length);
+  assert.ok(Math.abs(gapOf(topBand(L[0]).length ? L[0] : L[0], M[0]) - 20) < 0.3, `L-M ${gapOf(L[0], M[0])}`);
+  assert.ok(Math.abs(gapOf(M[0], R[0]) - 20) < 0.3, `M-R ${gapOf(M[0], R[0])}`);
+});

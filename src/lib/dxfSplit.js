@@ -654,22 +654,39 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
   if (withHoles.length <= 1 || g <= 0) {
     return withHoles.map((w) => ({ ...w, dx: 0, dy: 0 }));
   }
-  let totalA = 0;
+  // Отступ — ровно g между соседними частями поперёк каждого разделителя.
+  // Сквозная линия (оба конца вне фигуры) разводит все части по своим
+  // сторонам на g/2; луч из центра (симметрия) — только две соседние с ним.
+  // Раньше части разносились от общего центра, и зазор зависел от формы:
+  // у длинной фигуры вдоль — почти 2g, поперёк — в разы меньше.
   const cents = withHoles.map((w) => polygonCentroid(w.points));
-  const areas = withHoles.map((w) => Math.abs(signedArea(w.points)));
-  let ox = 0, oy = 0;
-  for (let i = 0; i < withHoles.length; i++) {
-    ox += cents[i].x * areas[i];
-    oy += cents[i].y * areas[i];
-    totalA += areas[i];
+  const outer = shape.outer || [];
+  const touches = (pts, s, tol) => {
+    for (let k = 0; k < pts.length; k++) {
+      const a = pts[k], b2 = pts[(k + 1) % pts.length];
+      const m = { x: (a.x + b2.x) / 2, y: (a.y + b2.y) / 2 };
+      if (distToSegPt(a, s) < tol && distToSegPt(b2, s) < tol && distToSegPt(m, s) < tol) return true;
+    }
+    return false;
+  };
+  const shifts = withHoles.map(() => ({ x: 0, y: 0 }));
+  for (const s of segs) {
+    const ex = s.p2.x - s.p1.x, ey = s.p2.y - s.p1.y;
+    const len = Math.hypot(ex, ey);
+    if (len < 1e-6) continue;
+    const nx = -ey / len, ny = ex / len;
+    const chord = !pointInPolygon(s.p1, outer) && !pointInPolygon(s.p2, outer);
+    withHoles.forEach((w, i) => {
+      if (!chord && !touches(w.points, s, 0.5)) return;
+      const side = (cents[i].x - s.p1.x) * nx + (cents[i].y - s.p1.y) * ny;
+      if (Math.abs(side) < 1e-6) return;
+      const k = (side > 0 ? 1 : -1) * g / 2;
+      shifts[i].x += nx * k;
+      shifts[i].y += ny * k;
+    });
   }
-  if (totalA < 1e-6) totalA = 1;
-  ox /= totalA; oy /= totalA;
   return withHoles.map((w, i) => {
-    let dx = cents[i].x - ox, dy = cents[i].y - oy;
-    const len = Math.hypot(dx, dy);
-    if (len < 1e-6) { dx = 0; dy = 0; }
-    else { dx = (dx / len) * g; dy = (dy / len) * g; }
+    const dx = shifts[i].x, dy = shifts[i].y;
     return {
       points: w.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
       innerHoles: (w.innerHoles || []).map((h) => h.map((p) => ({ x: p.x + dx, y: p.y + dy }))),
@@ -677,4 +694,11 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
       dx, dy,
     };
   });
+}
+
+function distToSegPt(p, s) {
+  const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y;
+  const l2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((p.x - s.p1.x) * dx + (p.y - s.p1.y) * dy) / l2));
+  return Math.hypot(p.x - (s.p1.x + t * dx), p.y - (s.p1.y + t * dy));
 }
