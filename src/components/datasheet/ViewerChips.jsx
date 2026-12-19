@@ -66,12 +66,12 @@ export default function ViewerChips({
               <>
                 <span
                   className="text-[10px] text-amber-600 font-medium pl-1 ml-0.5 border-l border-zinc-200"
-                  title={tr("Перемещение от начала, мм: + вправо/вверх, − влево/вниз")}
+                  title={tr("От края — внутрь фигуры, мм; от центра: + вправо/вверх, − влево/вниз")}
                 >{selectedLinePos.axis === "Y" ? "↕" : "↔"}</span>
                 <CalcInput
                   as="input"
                   value={selectedLinePos.value}
-                  title={tr("Перемещение от начала, мм: + вправо/вверх, − влево/вниз")}
+                  title={tr("От края — внутрь фигуры, мм; от центра: + вправо/вверх, − влево/вниз")}
                   onChange={(e) => interactionRef?.current?.updateLinePos?.(Number(e.target.value) || 0)}
                   onWheel={(e) => {
                     e.preventDefault();

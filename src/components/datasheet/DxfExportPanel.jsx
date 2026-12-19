@@ -60,14 +60,11 @@ export const DEFAULT_EXPORT_STATE = {
 // верх/низ — горизонтальный у края, левый/правый — вертикальный у края.
 export const FREE_STARTS = [["center", "Центр"], ["top", "Верх"], ["bottom", "Низ"], ["right", "Правый"], ["left", "Левый"]];
 const START_AXIS = { center: "x", left: "x", right: "x", top: "y", bottom: "y" };
-// Перемещение разделителя от его начала: + вправо/вверх, − влево/вниз.
-// shiftInput у правого/верхнего края отсчитывается внутрь — знак обратный.
-export const lineMoveOf = (l) => {
-  const s = Number(evalNumber(l.shiftInput)) || 0;
-  const m = l.side === "right" || l.side === "top" ? -s : s;
-  return Math.round(m * 100) / 100;
-};
-export const shiftForMove = (side, m) => String(Math.round((side === "right" || side === "top" ? -m : m) * 100) / 100);
+// Перемещение разделителя от его начала: от края (Верх, Низ, Левый, Правый) —
+// внутрь фигуры («Верх 200» — на 200 мм ниже верхнего края); от центра —
+// + вправо/вверх, − влево/вниз. Это и есть shiftInput.
+export const lineMoveOf = (l) => Math.round((Number(evalNumber(l.shiftInput)) || 0) * 100) / 100;
+export const shiftForMove = (_side, m) => String(Math.round((Number(m) || 0) * 100) / 100);
 export const lineLenOf = (l) => Math.round(Math.abs((Number(evalNumber(l.end2)) || 0) - (Number(evalNumber(l.end1)) || 0)) * 100) / 100;
 
 function distToSeg(p, a, b) {
@@ -656,15 +653,35 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     updateLine(id, { end1: String(Math.round((c - len / 2) * 100) / 100), end2: String(Math.round((c + len / 2) * 100) / 100) });
   };
   // Свободный разделитель: начало + перемещение. Длина — через всю фигуру.
-  const addFreeLine = () => {
-    const start = es.freeStart || "center";
+  const freeLine = (start, move, id = ++lineSeq) => {
     const axis = START_AXIS[start] || "x";
     const half = (axis === "y" ? geomW : geomH) / 2 + Math.max(geomW, geomH) * 0.03;
-    const line = {
-      id: ++lineSeq, axis, side: start, shiftInput: shiftForMove(start, Number(es.freeMove) || 0), angle: 0,
+    return {
+      id, axis, side: start, shiftInput: shiftForMove(start, move), angle: 0,
       end1: String(Math.round(-half * 100) / 100),
       end2: String(Math.round(half * 100) / 100),
     };
+  };
+  // Поля «Начало» и «Перемещение» правят выбранный разделитель (сразу виден на
+  // фигуре); если разделителей ещё нет — создают первый. «+» — ещё один.
+  const setFreeField = (patch) => {
+    const start = patch.freeStart ?? (es.freeStart || "center");
+    const move = patch.freeMove ?? (Number(es.freeMove) || 0);
+    const sel = selectedLine && !selectedLine.symVertex ? selectedLine : null;
+    let next;
+    if (sel) {
+      const keepAngle = sel.side === start || START_AXIS[sel.side] === START_AXIS[start];
+      const base = freeLine(start, move, sel.id);
+      next = cutLines.map((l) => (l.id === sel.id ? (keepAngle ? { ...l, side: start, axis: base.axis, shiftInput: base.shiftInput } : base) : l));
+    } else {
+      const line = freeLine(start, move);
+      next = [...cutLines, line];
+      setSelectedLineId(line.id);
+    }
+    set({ ...patch, split: true, cutLines: next, cutLinesPast: [...(es.cutLinesPast || []), cutLines], cutLinesFuture: [] });
+  };
+  const addFreeLine = () => {
+    const line = freeLine(es.freeStart || "center", Number(es.freeMove) || 0);
     const seg = lineSeg(line);
     if (cutLines.some((e) => sameSeg(lineSeg(e), seg))) { notify(tr("Такой разделитель уже есть — измените перемещение."), "info"); return; }
     if (!split) set({ split: true });
@@ -1328,7 +1345,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                   <select
                     className="h-8 rounded-md border border-zinc-200 bg-white px-1.5 text-xs"
                     value={es.freeStart || "center"}
-                    onChange={(e) => set({ freeStart: e.target.value })}
+                    onChange={(e) => setFreeField({ freeStart: e.target.value })}
                     title={tr("Начало разделителя")}
                   >
                     {FREE_STARTS.map(([v, l]) => <option key={v} value={v}>{tr(l)}</option>)}
@@ -1336,8 +1353,8 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                   <CalcInput
                     className="h-8 w-20 text-xs"
                     value={es.freeMove ?? 0}
-                    title={tr("Перемещение от начала, мм: + вправо/вверх, − влево/вниз")}
-                    onChange={(e) => set({ freeMove: Number(e.target.value) || 0 })}
+                    title={tr("От края — внутрь фигуры, мм; от центра: + вправо/вверх, − влево/вниз")}
+                    onChange={(e) => setFreeField({ freeMove: Number(e.target.value) || 0 })}
                   />
                   <span className="text-[10px] text-muted-foreground">{tr("мм")}</span>
                   <Button type="button" size="sm" className="ml-auto h-8 w-8 p-0 text-base" title={tr("Добавить разделитель")} onClick={addFreeLine}>+</Button>
@@ -1420,6 +1437,13 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
               >
                 <Scissors className="h-3.5 w-3.5" /> {tr("Применить")}
               </Button>
+              {piecesPreview.length < 2 && (
+                <p className="text-[10px] text-amber-700">
+                  {cutLines.length
+                    ? tr("Разделитель не режет фигуру — измените перемещение (от края — внутрь).")
+                    : splitMode === "free" ? tr("Выберите начало и перемещение — разделитель появится на фигуре.") : tr("Задайте количество частей.")}
+                </p>
+              )}
             </>
           )}
         </div>,
