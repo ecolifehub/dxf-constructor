@@ -2837,16 +2837,32 @@ export default function DatasheetConstructor() {
       const dropped = picked.length - sel.length;
       if (dropped && (want.dxf || want.plt || want.pdf)) notify(tr("Фигуры за пределами листа не выгружены: {0}.", dropped), "info");
       const one = sel.length === 1 && sel[0] === activeFigure;
+      // «Номера деталей» (галочка в «Скачать»): номера, закреплённые на
+      // выгружаемых фигурах, — трафаретными цифрами в DXF/PLT.
+      let withNums = false;
+      try { withNums = JSON.parse(localStorage.getItem("dxf.exportNumbers") || "false") === true; } catch { withNums = false; }
+      const numsFor = (list, local) => {
+        if (!withNums) return null;
+        const byId = new Map(list.map((f) => [f.id, f]));
+        return texts
+          .filter((t) => t.figId != null && byId.has(t.figId) && /^\d+$/.test(String(t.text || "").trim()))
+          .map((t) => {
+            const p = local ? { x: Number(t.lx) || 0, y: Number(t.ly) || 0 } : figureToPlan(byId.get(t.figId).transform, Number(t.lx) || 0, Number(t.ly) || 0);
+            return { text: String(t.text).trim(), x: p.x, y: p.y, size: t.size };
+          });
+      };
       if (!one && (dropped || sel.length > 1) && (dropped || exportsAllFigures(viewMode, sel.length))) {
         const ai = sel.indexOf(activeFigure);
-        if (want.dxf) exportDxfMulti(sel, `${baseName}.dxf`, holes, ai);
-        if (want.plt) exportPltMulti(sel, `${baseName}.plt`, holes, ai, pltOpts);
+        const nums = numsFor(sel, false);
+        if (want.dxf) exportDxfMulti(sel, `${baseName}.dxf`, holes, ai, nums);
+        if (want.plt) exportPltMulti(sel, `${baseName}.plt`, holes, ai, { ...pltOpts, numbers: nums });
         if (want.pdf) await exportDimensionsPdfMulti(sel, holes, ai, `${baseName}.pdf`, { notes, ...pdfMeasureOpts() });
       } else {
         // Цвет фигуры — в DXF/PLT своим слоем и цветом.
         const colored = activeFigure?.color ? { ...(splitOpts || {}), color: activeFigure.color } : splitOpts;
-        if (want.dxf) exportDxf(data, `${baseName}.dxf`, holes, colored);
-        if (want.plt) exportPlt(data, `${baseName}.plt`, holes, colored, pltOpts);
+        const nums = activeFigure ? numsFor([activeFigure], true) : null;
+        if (want.dxf) exportDxf(data, `${baseName}.dxf`, holes, colored, nums);
+        if (want.plt) exportPlt(data, `${baseName}.plt`, holes, colored, { ...pltOpts, numbers: nums });
         if (want.pdf) await exportDimensionsPdf(data, holes, splitOpts, `${baseName}.pdf`, activeFigure?.color, { notes, ...pdfMeasureOpts(activeFigure) });
       }
       if (want.xlsx) await exportSheetsXlsx(false, baseName);
@@ -5082,21 +5098,22 @@ export default function DatasheetConstructor() {
               onEditDimension={handleEditDimensionLabel}
             />
           )}
-          {/* Телефон: окно одного инструмента (отверстия / шип-паз / деление) или «Свойства». */}
-          {isMobile && !activeTab && ["holes", "joint", "split"].includes(mPanel) && (
-            <div className="absolute inset-x-2 bottom-2 z-30 flex max-h-[75%] flex-col rounded-lg border border-zinc-200 bg-white text-sm shadow-xl [&_input]:text-base" onPointerDown={(e) => e.stopPropagation()}>
-              <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
-                <span className="flex-1 font-semibold">{tr(FIG_PANEL_TITLES[mPanel])}</span>
-                <button type="button" onClick={() => setMPanel(null)} className="rounded p-1 text-zinc-400 active:bg-zinc-100" aria-label={tr("Закрыть")}><X className="h-5 w-5" /></button>
-              </div>
-              <div className="space-y-3 overflow-auto px-3 py-2">
-                {!figures[activeIndex] || isEmptyFigures([figures[activeIndex]]) ? <p className="text-xs text-zinc-500">{tr("Выделите фигуру на листе.")}</p> : null}
-                {slotDivs([mPanel])}
-              </div>
-            </div>
-          )}
           {isMobile && !activeTab && mPanel === "props" && propsPanel}
         </main>
+        {/* Телефон: окно инструмента (отверстия / шип-паз / деление) — под листом,
+            а не поверх: лист сжимается и фигура остаётся видна. */}
+        {isMobile && !activeTab && ["holes", "joint", "split"].includes(mPanel) && (
+          <div className="relative z-30 flex max-h-[52dvh] shrink-0 flex-col border-t border-zinc-200 bg-white text-sm shadow-[0_-4px_12px_rgba(0,0,0,0.06)] [&_input]:text-base" onPointerDown={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-1.5">
+              <span className="flex-1 font-semibold">{tr(FIG_PANEL_TITLES[mPanel])}</span>
+              <button type="button" onClick={() => setMPanel(null)} className="rounded p-1 text-zinc-400 active:bg-zinc-100" aria-label={tr("Закрыть")}><X className="h-5 w-5" /></button>
+            </div>
+            <div className="space-y-3 overflow-auto overscroll-contain px-3" data-mobile-tool-scroll>
+              {!figures[activeIndex] || isEmptyFigures([figures[activeIndex]]) ? <p className="text-xs text-zinc-500">{tr("Выделите фигуру на листе.")}</p> : null}
+              {slotDivs([mPanel])}
+            </div>
+          </div>
+        )}
         <MobileToolBar
           panel={mPanel}
           onPanel={(k) => setMPanel((cur) => (cur === k ? null : k))}

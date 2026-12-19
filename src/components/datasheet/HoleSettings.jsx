@@ -4,7 +4,8 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
-import { bandHalfWidth, isRoundFigure, overlappingHoles, generateHoles, holeEditsKey, holeParams, truncCutSegments } from "@/lib/dxfHoles";
+import { bandHalfWidth, isRoundFigure, overlappingHoles, generateHoles, holeEditsKey, holeParams, truncCutSegments, cutHoleOpts, holeReach } from "@/lib/dxfHoles";
+import { cutHoleMinInset } from "@/lib/dxfSplit";
 import { chamferIssues } from "@/lib/holeChamfer";
 import { figureThickness } from "@/lib/thickness";
 
@@ -126,6 +127,14 @@ export function HoleChamfer({ es, set, data, small = false }) {
 export default function HoleSettings({ es, set, data, split, idPrefix = "holes", small = false, noTitle = false, contourOnly = false }) {
   const contour = !!es.addHoles;
   const atCuts = !!es.optimizeHoles;
+  // Отступ у линий реза меньше радиуса + зазора — отверстие ставится дальше.
+  const cutInset = (() => {
+    const o = cutHoleOpts(es);
+    if (!o || !(o.holeDiameter > 0)) return null;
+    const optN = (v, d) => { const n = Number(v); return v === "" || v == null || !Number.isFinite(n) || n < 0 ? d : n; };
+    const min = cutHoleMinInset((o.holeDiameter / 2) * holeReach(o.holeShape), optN(o.edgeMargin, 3));
+    return optN(o.addInset, 4) < min ? min : null;
+  })();
   // Настройки «Вдоль контура» видны сразу (без лишнего шага с галочкой), пока
   // пользователь сам не снял галочку (holesOff). Любая правка включает отверстия.
   const showContour = contour || (!atCuts && !es.holesOff);
@@ -250,7 +259,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
           </div>
           {tab === 0 ? (
             <>
-              <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-4"} gap-1.5`}>
+              <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-4"} gap-1.5`}>
                 <Pick small={small} label={tr("Тип")} title={tr("Форма отверстия")} value={es.holeShape || "circle"} onChange={(v) => setC({ holeShape: v })} options={SHAPE_PICK} />
                 <Pick small={small} label={tr("Контур")} title={tr("Вдоль какого контура: внешнего, внутренних (вырезов) или обоих")} value={es.holeSide || "both"} onChange={(v) => setC({ holeSide: v })} options={SIDES} />
                 <Pick small={small} label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={es.holeMode || "step"} onChange={(v) => setC({ holeMode: v })} options={MODES} />
@@ -270,7 +279,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                   <Label htmlFor={`${idPrefix}-center`} className="cursor-pointer whitespace-nowrap text-xs">{tr("Центр")}</Label>
                 </div>
               </div>
-              <div className={`grid ${contourOnly ? "grid-cols-2" : hasSecond(es.holeShape) ? "grid-cols-5" : "grid-cols-4"} gap-1.5`}>
+              <div className={`grid ${contourOnly ? "grid-cols-2" : hasSecond(es.holeShape) ? "grid-cols-3 sm:grid-cols-5" : "grid-cols-2 sm:grid-cols-4"} gap-1.5`}>
                 {offsetField(es.holeFrom, es.edgeOffset, (v) => setC({ edgeOffset: v }))}
                 {es.holeMode === "count"
                   ? <Field small={small} label={tr("Кол-во")} title={tr("Отверстий на каждый контур, поровну, шт")} value={es.holeCount ?? 0} onChange={(v) => setC({ holeCount: v })} />
@@ -288,7 +297,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
             const r = rows[i];
             return (
               <>
-                <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-4"} gap-1.5`}>
+                <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-4"} gap-1.5`}>
                   <Pick small label={tr("Тип")} title={tr("Форма отверстия")} value={r.shape || es.holeShape || "circle"} onChange={(v) => setRow(i, { shape: v })} options={SHAPE_PICK} />
                   <Pick small label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
                   <Pick small label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(r.from)} onChange={(v) => setRow(i, { from: v })} options={fromOpts} />
@@ -296,7 +305,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 {rowCounts && rowCounts[i] === 0 && filled(r) && (
                   <p className="text-[11px] leading-snug text-amber-700">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
                 )}
-                <div className={`grid ${contourOnly ? "grid-cols-2" : hasSecond(r.shape || es.holeShape) ? "grid-cols-5" : "grid-cols-4"} gap-1.5`}>
+                <div className={`grid ${contourOnly ? "grid-cols-2" : hasSecond(r.shape || es.holeShape) ? "grid-cols-3 sm:grid-cols-5" : "grid-cols-2 sm:grid-cols-4"} gap-1.5`}>
                   {offsetField(r.from, r.edgeOffset, (v) => setRow(i, { edgeOffset: v }))}
                   {r.mode === "count"
                     ? <Field small label={tr("Кол-во")} title={tr("Отверстий в ряду, поровну, шт")} value={r.count ?? 0} onChange={(v) => setRow(i, { count: v })} />
@@ -371,6 +380,11 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
               value={es.optDiameter ?? es.diameter} onChange={(v) => set({ optDiameter: v })}
             />
           </div>
+          {cutInset != null && (
+            <p className="text-[11px] leading-snug text-amber-700">
+              {tr("Отступ меньше радиуса отверстия + зазор — отверстия ставятся на {0} мм от реза и от края.", cutInset)}
+            </p>
+          )}
           <p className="text-[11px] leading-snug text-muted-foreground">
             {split || truncCutSegments(data).length
               ? tr("По 2 отверстия у концов каждого реза (квадрат и шестигранник — стороной вдоль реза); отверстия ближе зазора к резу убираются.")

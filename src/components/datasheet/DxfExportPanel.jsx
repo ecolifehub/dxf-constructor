@@ -1405,6 +1405,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         <div className="space-y-2 text-sm" data-split-panel>
           {/* Три вкладки: всё, что задано в них, сразу видно на листе (без
               отступов); «Разделить на детали» внизу — общая для всех вкладок. */}
+          {/* Вкладки и кнопка «Разделить на детали» прилипают к краям окна:
+              на телефоне содержимое прокручивается между ними. */}
+          <div className="sticky top-0 z-10 bg-white pt-2 pb-1">
           <div className="flex overflow-hidden rounded-md border border-zinc-200" role="tablist">
             {[["split", tr("Разделить")], ["holes", tr("Отверстия")], ["joint", tr("Шип/паз")]].map(([v, l]) => (
               <button
@@ -1417,6 +1420,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 className={`flex-1 h-8 text-xs ${splitTab === v ? "bg-zinc-900 text-white" : "bg-white text-zinc-600 hover:bg-zinc-50"}`}
               >{l}</button>
             ))}
+          </div>
           </div>
           {splitTab === "holes" ? holesBody : splitTab === "joint" ? jointBody : !splittable ? (
             <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded p-2">
@@ -1567,7 +1571,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
             </>
           )}
           {splittable && (
-            <div className="space-y-2 border-t border-zinc-200 pt-2">
+            <div className="sticky bottom-0 z-10 space-y-2 border-t border-zinc-200 bg-white pt-2 pb-1">
               {/* Отступ и нумерация задаются только при создании деталей. */}
               {creating && piecesPreview.length > 1 ? (
                 <div className="space-y-2 rounded-md border border-zinc-300 bg-zinc-50 p-2">

@@ -24,6 +24,8 @@ export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheet
   const [open, setOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
   const [choice, setChoice] = useStoredState("dxf.exportChoice", DEFAULT_CHOICE, validChoice);
+  // Номера деталей — трафаретными цифрами в DXF/PLT (читается при выгрузке).
+  const [withNumbers, setWithNumbers] = useStoredState("dxf.exportNumbers", false, (v) => typeof v === "boolean");
   const scope = bookSheets > 0 ? choice.scope : "sheet";
   const allowed = (f) => formats.includes(f) && (scope === "sheet" ? !BOOK_ONLY.includes(f) : BOOK_FORMATS.includes(f));
   const picked = formats.filter((f) => allowed(f) && choice[f]);
@@ -89,6 +91,15 @@ export default function ExportMenu({ formats = ["dxf", "pdf", "xlsx"], bookSheet
             );
           })}
         </div>
+        {scope === "sheet" && ((allowed("dxf") && choice.dxf) || (allowed("plt") && choice.plt)) && (
+          <label
+            className="flex cursor-pointer items-center gap-2 text-sm"
+            title={tr("Номера деталей (закреплённые на деталях) уходят в DXF/PLT слоем NUMBERS: трафаретные цифры, у 0, 4, 6, 8, 9 петли с перемычками — середина не выпадает при резке.")}
+          >
+            <Checkbox checked={!!withNumbers} onCheckedChange={(v) => setWithNumbers(v === true)} aria-label={tr("Номера деталей (трафарет)")} />
+            {tr("Номера деталей (трафарет)")}
+          </label>
+        )}
         {allowed("plt") && choice.plt && onPltPensChange && (
           <button
             type="button"
