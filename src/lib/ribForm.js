@@ -733,3 +733,66 @@ export function labelSpot(contour) {
   }
   return best;
 }
+
+// Номера деталей после «Разделить»: каждый номер — в `edge` мм от края своей
+// детали (текст размера size не ближе edge к контуру), а среди таких мест —
+// как можно дальше от номеров соседних деталей, чтобы не налезали друг на друга.
+// contours — [{ outer, holes }] в общих координатах. Возвращает
+// [{ x, y, size, clearance }] в тех же координатах.
+export function spreadLabelSpots(contours, edge = 10, scale = 1) {
+  const e = Math.max(0, Number(edge) || 0);
+  const k = Number(scale) > 0 ? Number(scale) : 1;
+  const edgeDist = (px, py, a, c) => {
+    const dx = c.x - a.x, dy = c.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / len2)) : 0;
+    return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+  };
+  const info = contours.map((ct) => {
+    const outer = ct.outer || [];
+    const holes = ct.holes || [];
+    const rings = [outer, ...holes];
+    const b = bboxOf(outer);
+    const w = b.maxX - b.minX, h = b.maxY - b.minY;
+    const step = Math.max(0.5, Math.min(Math.max(w, h) / 60, Math.max(Math.min(w, h) / 12, 0.5)));
+    const pts = [];
+    let best = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, clearance: 0 };
+    for (let y = b.minY + step / 2; y < b.maxY; y += step) {
+      for (let x = b.minX + step / 2; x < b.maxX; x += step) {
+        if (!inPoly(outer, x, y) || holes.some((hole) => inPoly(hole, x, y))) continue;
+        let d = Infinity;
+        for (const ring of rings) for (let i = 0; i < ring.length; i++) d = Math.min(d, edgeDist(x, y, ring[i], ring[(i + 1) % ring.length]));
+        pts.push({ x, y, clearance: d });
+        if (d > best.clearance) best = { x, y, clearance: d };
+      }
+    }
+    const maxC = best.clearance;
+    // Высота цифры: не больше 40 мм, и чтобы с отступом e от края поместилась.
+    let size = Math.min(40, Math.max(6, Math.floor(maxC * 1.2)));
+    if (maxC - e > 3) size = Math.min(size, Math.max(6, Math.floor(2 * (maxC - e))));
+    // «Масштаб номеров»: множитель к подобранной высоте.
+    size = Math.max(1, Math.round(size * k * 10) / 10);
+    const need = e + size / 2;
+    let cands = pts.filter((p) => p.clearance >= need);
+    if (!cands.length) cands = [best];
+    else {
+      const band = cands.filter((p) => p.clearance <= need + Math.max(step * 1.5, 2));
+      if (band.length) cands = band;
+    }
+    return { cands, best, size };
+  });
+  const pos = info.map((it) => it.best);
+  for (let pass = 0; pass < 3; pass++) {
+    info.forEach((it, i) => {
+      let pick = pos[i], score = -1;
+      for (const c of it.cands) {
+        let m = Infinity;
+        for (let j = 0; j < pos.length; j++) if (j !== i) m = Math.min(m, Math.hypot(c.x - pos[j].x, c.y - pos[j].y));
+        if (m === Infinity) m = c.clearance;
+        if (m > score + 1e-6) { score = m; pick = c; }
+      }
+      pos[i] = pick;
+    });
+  }
+  return pos.map((p, i) => ({ x: r2(p.x), y: r2(p.y), clearance: r2(p.clearance), size: info[i].size }));
+}

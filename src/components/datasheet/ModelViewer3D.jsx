@@ -1501,7 +1501,7 @@ export default function ModelViewer3D({
     const splitActive = () => {
       const cl = stateRef.current.vizCutLines;
       const pc = stateRef.current.vizPieces;
-      return (cl && cl.length > 0) || (pc && pc.length > 0);
+      return (cl && cl.some((c) => !c.pending)) || (pc && pc.length > 0);
     };
 
     // Точность попадания в пикселях экрана, а не от габарита чертежа: на любом
@@ -4156,7 +4156,7 @@ export default function ModelViewer3D({
       vizCutLines.forEach((cl, i) => {
         if (!cl?.p1 || !cl?.p2) return;
         const sel = i === selectedLineIndex;
-        const color = sel ? 0xf59e0b : 0x2563eb;
+        const color = sel && !cl.pending ? 0xf59e0b : 0x2563eb;
         const p1 = mmToScene(cl.p1.x, cl.p1.y), p2 = mmToScene(cl.p2.x, cl.p2.y);
         const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(p1.x, y, p1.z), new THREE.Vector3(p2.x, y, p2.z)]), new THREE.LineBasicMaterial({ color }));
         ln.renderOrder = 20;

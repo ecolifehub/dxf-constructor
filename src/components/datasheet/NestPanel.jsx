@@ -14,7 +14,7 @@ const BRIDGE_MODES = [
   ["all", "Все + рамка", "Все детали (внутри основы, если она выбрана) и рамка вокруг них с отступом, как зазор: детали держатся и за рамку"],
 ];
 
-export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear }) {
+export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean }) {
   const sources = items.filter((it) => roles[it.id] === "source");
   const targets = items.filter((it) => roles[it.id] === "target");
   const rows = items; // уже по площади, большие сверху
@@ -64,7 +64,13 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
           </p>
         )}
         {!targets.length && !area && sources.length > 0 && (
-          <p className="rounded-md bg-purple-50 px-2 py-1 text-[11px] text-purple-800">{tr("Куда: свободное место рабочей плоскости")}</p>
+          <p className="rounded-md bg-purple-50 px-2 py-1 text-[11px] text-purple-800">{clean ? tr("Куда: весь лист (фигуры уйдут за его край)") : tr("Куда: свободное место рабочей плоскости")}</p>
+        )}
+        {onClean && !targets.length && !area && (
+          <label className="flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-[11px] cursor-pointer" title={tr("Фигуры листа переносятся за его правый край и служат образцами; лист заполняется с нуля")}>
+            <input type="checkbox" checked={clean} onChange={(e) => onClean(e.target.checked)} />
+            {tr("На чистом листе — фигуры за край листа, заполнить весь лист")}
+          </label>
         )}
         <div className="flex justify-end gap-1.5 px-2 text-[10px] text-zinc-400">
           <span className="w-16 text-right">{tr("Кол-во")}</span>

@@ -167,8 +167,11 @@ function extendToEnd(p, dir, polyEdges, cutSegs, selfIdx) {
 
 // Привязка концов отрезков реза к границе контура и другим резам (в пределах допуска),
 // а для непривязанных концов — продление вдоль линии реза до пересечения с контуром/резом.
-function snapSegments(segments, polyEdges, tol) {
+function snapSegments(segments, polyEdges, tol, shape = null) {
   const others = segments.slice();
+  // Конец вне материала (снаружи фигуры или в вырезе) привязывается только
+  // к контуру, не к соседним разделителям: иначе соседняя линия перекашивалась.
+  const inMaterial = (p) => !shape || (pointInPolygon(p, shape.outer) && !(shape.holes || []).some((h) => pointInPolygon(p, h)));
   const snapped = segments.map((s, si) => {
     const snap = (p) => {
       let best = null, bestD = tol;
@@ -176,6 +179,7 @@ function snapSegments(segments, polyEdges, tol) {
         const pr = projectOnSeg(p, e.a, e.b);
         if (pr.dist < bestD) { bestD = pr.dist; best = pr.point; }
       }
+      if (!inMaterial(p)) return best || p;
       for (let k = 0; k < others.length; k++) {
         if (k === si) continue;
         const pr = projectOnSeg(p, others[k].p1, others[k].p2);
@@ -208,10 +212,41 @@ function snapSegments(segments, polyEdges, tol) {
 // Разрезает контур (с отверстиями) конечными отрезками.
 // segments: [{ p1, p2 }] — концы линии реза.
 // Возвращает [{ outer, holes }].
+// Разделители на одной прямой, которые перекрываются (например, свободный
+// поверх реза «Скруглений»), — один отрезок: иначе граф реза ломается.
+export function mergeCollinear(segs) {
+  const out = [];
+  for (const s0 of segs) {
+    const seg = { ...s0, p1: { ...s0.p1 }, p2: { ...s0.p2 } };
+    let merged = true;
+    while (merged) {
+      merged = false;
+      for (let k = 0; k < out.length; k++) {
+        const o = out[k];
+        const ux = o.p2.x - o.p1.x, uy = o.p2.y - o.p1.y, L = Math.hypot(ux, uy) || 1;
+        const vx = seg.p2.x - seg.p1.x, vy = seg.p2.y - seg.p1.y, M = Math.hypot(vx, vy) || 1;
+        if (Math.abs(ux * vy - uy * vx) / (L * M) > 1e-4) continue;
+        const off = (q) => Math.abs(((q.x - o.p1.x) * uy - (q.y - o.p1.y) * ux) / L);
+        if (off(seg.p1) > 0.05 || off(seg.p2) > 0.05) continue;
+        const t = (q) => ((q.x - o.p1.x) * ux + (q.y - o.p1.y) * uy) / L;
+        const lo = Math.min(t(seg.p1), t(seg.p2)), hi = Math.max(t(seg.p1), t(seg.p2));
+        if (lo > L + 0.05 || hi < -0.05) continue;
+        const at = (v) => ({ x: o.p1.x + (ux / L) * v, y: o.p1.y + (uy / L) * v });
+        seg.p1 = at(Math.min(0, lo)); seg.p2 = at(Math.max(L, hi));
+        out.splice(k, 1);
+        merged = true;
+        break;
+      }
+    }
+    out.push(seg);
+  }
+  return out;
+}
+
 export function splitBySegments(shape, segments) {
   if (shape?.regions) return shape.regions.flatMap((region) => splitBySegments(region, segments));
   if (!shape || !shape.outer || shape.outer.length < 3) return [];
-  let segs = (segments || []).filter((s) => s && s.p1 && s.p2 && !ptEq(s.p1, s.p2));
+  let segs = mergeCollinear((segments || []).filter((s) => s && s.p1 && s.p2 && !ptEq(s.p1, s.p2)));
   if (!segs.length) return [{ outer: shape.outer, holes: shape.holes || [] }];
 
   // Допуск привязки — небольшой процент от габарита контура.
@@ -228,7 +263,7 @@ export function splitBySegments(shape, segments) {
   addPoly(shape.outer);
   (shape.holes || []).forEach(addPoly);
 
-  segs = snapSegments(segs, polyEdges, tol);
+  segs = snapSegments(segs, polyEdges, tol, shape);
 
   // 1. Все рёбра: граница контура + отрезки реза.
   const rawEdges = [];
@@ -654,37 +689,11 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
   if (withHoles.length <= 1 || g <= 0) {
     return withHoles.map((w) => ({ ...w, dx: 0, dy: 0 }));
   }
-  // Отступ — ровно g между соседними частями поперёк каждого разделителя.
-  // Сквозная линия (оба конца вне фигуры) разводит все части по своим
-  // сторонам на g/2; луч из центра (симметрия) — только две соседние с ним.
-  // Раньше части разносились от общего центра, и зазор зависел от формы:
-  // у длинной фигуры вдоль — почти 2g, поперёк — в разы меньше.
-  const cents = withHoles.map((w) => polygonCentroid(w.points));
-  const outer = shape.outer || [];
-  const touches = (pts, s, tol) => {
-    for (let k = 0; k < pts.length; k++) {
-      const a = pts[k], b2 = pts[(k + 1) % pts.length];
-      const m = { x: (a.x + b2.x) / 2, y: (a.y + b2.y) / 2 };
-      if (distToSegPt(a, s) < tol && distToSegPt(b2, s) < tol && distToSegPt(m, s) < tol) return true;
-    }
-    return false;
-  };
-  const shifts = withHoles.map(() => ({ x: 0, y: 0 }));
-  for (const s of segs) {
-    const ex = s.p2.x - s.p1.x, ey = s.p2.y - s.p1.y;
-    const len = Math.hypot(ex, ey);
-    if (len < 1e-6) continue;
-    const nx = -ey / len, ny = ex / len;
-    const chord = !pointInPolygon(s.p1, outer) && !pointInPolygon(s.p2, outer);
-    withHoles.forEach((w, i) => {
-      if (!chord && !touches(w.points, s, 0.5)) return;
-      const side = (cents[i].x - s.p1.x) * nx + (cents[i].y - s.p1.y) * ny;
-      if (Math.abs(side) < 1e-6) return;
-      const k = (side > 0 ? 1 : -1) * g / 2;
-      shifts[i].x += nx * k;
-      shifts[i].y += ny * k;
-    });
-  }
+  // Отступ — ровно g между каждой парой соседних частей поперёк их общего
+  // реза. Сдвиги ищутся сразу для всех частей (наименьшие квадраты):
+  // раньше каждый рез сдвигал свои части на g/2 отдельно, и у части между
+  // двумя параллельными резами сдвиги гасились — зазор пропадал.
+  const shifts = gapShifts(pieces.map((p) => p.outer), mergeCollinear(segs), g);
   return withHoles.map((w, i) => {
     const dx = shifts[i].x, dy = shifts[i].y;
     return {
@@ -694,6 +703,75 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
       dx, dy,
     };
   });
+}
+
+// Сдвиги частей для отступа g: для каждой пары частей, касающихся одного
+// реза с разных сторон (общий участок > 0,5 мм), требуется (s_i − s_j)·n = g.
+// Решение — Гаусс–Зейдель по 2×2 системам; малый член ε держит центр на месте.
+function gapShifts(rings, segs, g) {
+  const n = rings.length;
+  const shifts = rings.map(() => ({ x: 0, y: 0 }));
+  const cents = rings.map((r) => polygonCentroid(r));
+  const cons = [];
+  const seen = new Set();
+  for (const s of segs) {
+    const ex = s.p2.x - s.p1.x, ey = s.p2.y - s.p1.y;
+    const len = Math.hypot(ex, ey);
+    if (len < 1e-6) continue;
+    const ux = ex / len, uy = ey / len, nx = -uy, ny = ux;
+    const touch = [];
+    rings.forEach((ring, i) => {
+      let lo = Infinity, hi = -Infinity;
+      for (let k = 0; k < ring.length; k++) {
+        const a = ring[k], b = ring[(k + 1) % ring.length];
+        const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        if (distToSegPt(a, s) < 0.5 && distToSegPt(b, s) < 0.5 && distToSegPt(m, s) < 0.5) {
+          const ta = (a.x - s.p1.x) * ux + (a.y - s.p1.y) * uy;
+          const tb = (b.x - s.p1.x) * ux + (b.y - s.p1.y) * uy;
+          lo = Math.min(lo, ta, tb); hi = Math.max(hi, ta, tb);
+        }
+      }
+      if (hi - lo < 0.5) return;
+      const side = (cents[i].x - s.p1.x) * nx + (cents[i].y - s.p1.y) * ny;
+      if (Math.abs(side) < 1e-6) return;
+      touch.push({ i, lo, hi, side: side > 0 ? 1 : -1 });
+    });
+    for (const p of touch) {
+      if (p.side < 0) continue;
+      for (const q of touch) {
+        if (q.side > 0) continue;
+        if (Math.min(p.hi, q.hi) - Math.max(p.lo, q.lo) < 0.5) continue;
+        const key = p.i < q.i ? p.i + ":" + q.i : q.i + ":" + p.i;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        cons.push({ i: p.i, j: q.i, nx, ny });
+      }
+    }
+  }
+  if (!cons.length) return shifts;
+  const byPiece = rings.map(() => []);
+  for (const c of cons) { byPiece[c.i].push({ o: c.j, nx: c.nx, ny: c.ny }); byPiece[c.j].push({ o: c.i, nx: -c.nx, ny: -c.ny }); }
+  const eps = 1e-2;
+  for (let it = 0; it < 5000; it++) {
+    let moved = 0;
+    for (let i = 0; i < n; i++) {
+      const list = byPiece[i];
+      if (!list.length) continue;
+      let a11 = eps, a12 = 0, a22 = eps, b1 = 0, b2 = 0;
+      for (const c of list) {
+        const t = g + shifts[c.o].x * c.nx + shifts[c.o].y * c.ny;
+        a11 += c.nx * c.nx; a12 += c.nx * c.ny; a22 += c.ny * c.ny;
+        b1 += c.nx * t; b2 += c.ny * t;
+      }
+      const det = a11 * a22 - a12 * a12;
+      if (Math.abs(det) < 1e-12) continue;
+      const x = (b1 * a22 - b2 * a12) / det, y = (a11 * b2 - a12 * b1) / det;
+      moved = Math.max(moved, Math.abs(x - shifts[i].x), Math.abs(y - shifts[i].y));
+      shifts[i] = { x, y };
+    }
+    if (moved < 1e-7) break;
+  }
+  return shifts;
 }
 
 function distToSegPt(p, s) {

@@ -84,7 +84,7 @@ export function computeFigurePieces(data, exportState) {
 
   const optimizeOpts = cutHoleOpts(es);
 
-  const built = buildSplitPieces(data, segments, hArr, Number(es.gap) || 0, {
+  const built = buildSplitPieces(data, segments, hArr, 0, {
     enabled: es.jointEnabled, size: Number(es.jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkipMap(es),
   }, optimizeOpts);
 
