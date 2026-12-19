@@ -627,6 +627,26 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     const [e1, e2] = ev >= ec ? [ec, ev + ext] : [ev - ext, ec];
     return { ...rest, end1: String(Math.round(e1 * 100) / 100), end2: String(Math.round(e2 * 100) / 100) };
   };
+  // Тот же разделитель (начало — Верх/Центр…), но через точку P в направлении u:
+  // пересчитываются только перемещение и угол; концы задаёт вызывающий.
+  const placeLine = (l, P, u) => {
+    // Линия стала поперёк своей оси — считаем её от центра по другой оси.
+    if ((l.axis === "y" && Math.abs(u.x) < 1e-3) || (l.axis !== "y" && Math.abs(u.y) < 1e-3)) {
+      l = { ...l, axis: l.axis === "y" ? "x" : "y", side: "center" };
+    }
+    const d0 = l.axis === "y" ? { x: 1, y: 0 } : { x: 0, y: 1 };
+    const angle = Math.atan2(d0.x * u.y - d0.y * u.x, d0.x * u.x + d0.y * u.y) * 180 / Math.PI;
+    let value;
+    if (l.axis === "y") {
+      if (Math.abs(u.x) < 1e-6) return null;
+      value = P.y - (P.x - midX) * u.y / u.x;
+    } else {
+      if (Math.abs(u.y) < 1e-6) return null;
+      value = P.x - (P.y - midY) * u.x / u.y;
+    }
+    const { symVertex: _v, symCentroid: _c, ...rest } = l;
+    return { ...rest, angle: Math.round(angle * 100) / 100, shiftInput: String(Math.round(shiftFromValue(l, value) * 100) / 100) };
+  };
   const updateLine = (id, patch) => {
     commitCutLines((prev) => prev.map((l) => (l.id === id ? { ...plainLine(l), ...patch } : l)));
   };
@@ -1129,19 +1149,21 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         const g = lineSeg(l);
         const d1 = Math.hypot(mmX - g.p1.x, mmY - g.p1.y);
         const d2 = Math.hypot(mmX - g.p2.x, mmY - g.p2.y);
-        // Конец разделителя — поворот вокруг его середины (длина та же).
+        // Конец разделителя — тянется за мышью: длина и наклон меняются,
+        // второй конец стоит на месте.
         if (d1 < tol || d2 < tol) {
+          const pl = plainLine(l);
+          const pg = lineGeom(pl);
           setSelectedLineId(l.id);
           interactionRef.current.draggingLineId = l.id;
-          interactionRef.current.draggingLine = l;
-          interactionRef.current.draggingMode = "rotate-end";
-          interactionRef.current.rotateEnd = d1 < d2 ? "end1" : "end2";
-          interactionRef.current.rotateCenter = { x: (g.p1.x + g.p2.x) / 2, y: (g.p1.y + g.p2.y) / 2 };
-          interactionRef.current.rotateLen = Math.hypot(g.p2.x - g.p1.x, g.p2.y - g.p1.y);
+          interactionRef.current.draggingLine = pl;
+          interactionRef.current.draggingMode = "end";
+          interactionRef.current.endName = d1 < d2 ? "end1" : "end2";
+          interactionRef.current.fixedPt = d1 < d2 ? pg.p2 : pg.p1;
           snapshotCutLines();
           return "drag-line";
         }
-        // Сам разделитель — сдвиг строго по горизонтали / вертикали;
+        // Сам разделитель — тянется в любую сторону (по горизонтали и вертикали);
         // с Ctrl тянется копия, исходный остаётся на месте.
         if (distToSeg({ x: mmX, y: mmY }, g.p1, g.p2) < tol) {
           let target = l;
@@ -1153,7 +1175,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           }
           setSelectedLineId(target.id);
           interactionRef.current.draggingLineId = target.id;
-          interactionRef.current.draggingLine = target;
+          interactionRef.current.draggingLine = plainLine(target);
+          interactionRef.current.draggingMode = "move";
+          interactionRef.current.dragFrom = { x: mmX, y: mmY };
           return "drag-line";
         }
       }
@@ -1209,6 +1233,37 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       if (!lineId) return;
       const l = cutLines.find((c) => c.id === lineId) || interactionRef.current.draggingLine;
       if (!l) return;
+      if (interactionRef.current.draggingMode === "end") {
+        const base = interactionRef.current.draggingLine;
+        const F = interactionRef.current.fixedPt;
+        const len = Math.hypot(mmX - F.x, mmY - F.y);
+        if (len < 1) return;
+        const u = { x: (mmX - F.x) / len, y: (mmY - F.y) / len };
+        const endName = interactionRef.current.endName;
+        // Направление линии — от end1 к end2.
+        const dir = endName === "end2" ? u : { x: -u.x, y: -u.y };
+        const nl = placeLine(base, F, dir);
+        if (!nl) return;
+        const g0 = lineGeom({ ...nl, end1: "0", end2: "0" });
+        const e = (P2) => Math.round(((P2.x - g0.mx) * g0.dx + (P2.y - g0.my) * g0.dy) * 100) / 100;
+        const eF = e(F), eM = e({ x: mmX, y: mmY });
+        const ends = endName === "end2" ? { end1: String(eF), end2: String(eM) } : { end1: String(eM), end2: String(eF) };
+        setCutLinesLive((prev) => prev.map((x) => (x.id === lineId ? { ...nl, ...ends } : x)));
+        return;
+      }
+      if (interactionRef.current.draggingMode === "move") {
+        const base = interactionRef.current.draggingLine;
+        const from = interactionRef.current.dragFrom;
+        const tx = mmX - from.x, ty = mmY - from.y;
+        const g0 = lineGeom(base);
+        const P1 = { x: g0.p1.x + tx, y: g0.p1.y + ty }, P2 = { x: g0.p2.x + tx, y: g0.p2.y + ty };
+        const nl = placeLine(base, P1, { x: g0.dx, y: g0.dy });
+        if (!nl) return;
+        const g1 = lineGeom({ ...nl, end1: "0", end2: "0" });
+        const e = (Q) => String(Math.round(((Q.x - g1.mx) * g1.dx + (Q.y - g1.my) * g1.dy) * 100) / 100);
+        setCutLinesLive((prev) => prev.map((x) => (x.id === lineId ? { ...nl, end1: e(P1), end2: e(P2) } : x)));
+        return;
+      }
       if (interactionRef.current.draggingMode === "rotate-end") {
         const c = interactionRef.current.rotateCenter;
         let deg = Math.atan2(mmY - c.y, mmX - c.x) * 180 / Math.PI;
