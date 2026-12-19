@@ -590,6 +590,12 @@ function cutSpans(outer, s, tol = 0.5) {
 //  - новое отверстие не ставится, если рядом уже есть другое (угол двух резов,
 //    отверстие контура рядом с резом) — двойных и слипшихся отверстий нет.
 // optimizeOpts: { enabled, edgeMargin (мм, по умолч. 3), addInset (мм, по умолч. 4), holeDiameter (мм) }
+// Наименьший отступ отверстия у линии реза: край отверстия — не ближе
+// зазора (минимум 1 мм) к резу и к краю детали.
+export function cutHoleMinInset(r, edgeMargin) {
+  return Math.round((r + Math.max(Number(edgeMargin) || 0, 1)) * 100) / 100;
+}
+
 export function optimizePieceHoles(piece, holes, segments, opts) {
   const outer = piece.outer;
   if (!outer || outer.length < 3) return holes;
@@ -613,6 +619,9 @@ export function optimizePieceHoles(piece, holes, segments, opts) {
     const r0 = holeDiameter / 2, r = r0 * holeReach(shape);
     // Между краями соседних отверстий — не меньше edgeMargin (минимум 1 мм).
     const minGap = 2 * r + Math.max(edgeMargin, 1);
+    // Отступ меньше радиуса + зазора — отверстие задело бы рез или край и
+    // молча выпало бы: ставим его на наименьший допустимый отступ.
+    const inset = Math.max(addInset, cutHoleMinInset(r, edgeMargin));
     const centroid = polygonCentroid(outer);
     for (const s of segs) {
       const sdx = s.p2.x - s.p1.x, sdy = s.p2.y - s.p1.y;
@@ -630,10 +639,10 @@ export function optimizePieceHoles(piece, holes, segments, opts) {
           sgn = Math.sign(side);
         }
         const span = tMax - tMin;
-        const ts = span >= 2 * addInset + minGap ? [tMin + addInset, tMax - addInset] : [tm];
+        const ts = span >= 2 * inset + minGap ? [tMin + inset, tMax - inset] : [tm];
         for (const t of ts) {
-          const hx = s.p1.x + ux * t + sgn * nx * addInset;
-          const hy = s.p1.y + uy * t + sgn * ny * addInset;
+          const hx = s.p1.x + ux * t + sgn * nx * inset;
+          const hy = s.p1.y + uy * t + sgn * ny * inset;
           if (!inside({ x: hx, y: hy })) continue;
           if (distToPolyEdge({ x: hx, y: hy }, outer) < r + 0.5) continue;
           if (result.some((h) => Math.hypot(h.cx - hx, h.cy - hy) < (h.reach || h.r) + r + Math.max(edgeMargin, 1) - 1e-6)) continue;

@@ -4,7 +4,8 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
-import { bandHalfWidth, isRoundFigure, overlappingHoles, generateHoles, holeEditsKey, holeParams, truncCutSegments } from "@/lib/dxfHoles";
+import { bandHalfWidth, isRoundFigure, overlappingHoles, generateHoles, holeEditsKey, holeParams, truncCutSegments, cutHoleOpts, holeReach } from "@/lib/dxfHoles";
+import { cutHoleMinInset } from "@/lib/dxfSplit";
 import { chamferIssues } from "@/lib/holeChamfer";
 import { figureThickness } from "@/lib/thickness";
 
@@ -126,6 +127,14 @@ export function HoleChamfer({ es, set, data, small = false }) {
 export default function HoleSettings({ es, set, data, split, idPrefix = "holes", small = false, noTitle = false, contourOnly = false }) {
   const contour = !!es.addHoles;
   const atCuts = !!es.optimizeHoles;
+  // Отступ у линий реза меньше радиуса + зазора — отверстие ставится дальше.
+  const cutInset = (() => {
+    const o = cutHoleOpts(es);
+    if (!o || !(o.holeDiameter > 0)) return null;
+    const optN = (v, d) => { const n = Number(v); return v === "" || v == null || !Number.isFinite(n) || n < 0 ? d : n; };
+    const min = cutHoleMinInset((o.holeDiameter / 2) * holeReach(o.holeShape), optN(o.edgeMargin, 3));
+    return optN(o.addInset, 4) < min ? min : null;
+  })();
   // Настройки «Вдоль контура» видны сразу (без лишнего шага с галочкой), пока
   // пользователь сам не снял галочку (holesOff). Любая правка включает отверстия.
   const showContour = contour || (!atCuts && !es.holesOff);
@@ -371,6 +380,11 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
               value={es.optDiameter ?? es.diameter} onChange={(v) => set({ optDiameter: v })}
             />
           </div>
+          {cutInset != null && (
+            <p className="text-[11px] leading-snug text-amber-700">
+              {tr("Отступ меньше радиуса отверстия + зазор — отверстия ставятся на {0} мм от реза и от края.", cutInset)}
+            </p>
+          )}
           <p className="text-[11px] leading-snug text-muted-foreground">
             {split || truncCutSegments(data).length
               ? tr("По 2 отверстия у концов каждого реза (квадрат и шестигранник — стороной вдоль реза); отверстия ближе зазора к резу убираются.")

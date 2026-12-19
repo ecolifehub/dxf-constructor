@@ -979,6 +979,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Отступ меньше радиуса отверстия + зазор — отверстия ставятся на {0} мм от реза и от края.": "Ara məsafə deşiyin radiusu + boşluqdan azdır — deşiklər kəsikdən və kənardan {0} mm-də qoyulur.",
   "Шип/паз": "Şip/yuva",
   "Шипы ставятся на разделители: добавьте их на вкладке «Разделить».": "Şiplər bölücülərə qoyulur: onları «Разделить» vərəqəsində əlavə edin.",
   "Убрать папу или маму у готовой детали — инструмент «Шип-паз».": "Hazır detalda atanı və ya ananı silmək — «Шип-паз» aləti.",

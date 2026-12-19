@@ -23,7 +23,7 @@ await build({
       export * as shapes from '@/lib/drawShapes';
       export * as align from '@/lib/drawAlign';
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
-      export { buildSplitPieces, getSplittablePolygon } from '@/lib/dxfSplit';
+      export { buildSplitPieces, getSplittablePolygon, optimizePieceHoles, cutHoleMinInset } from '@/lib/dxfSplit';
       export { gridCuts, roundCuts, contourArcs } from '@/lib/roundSplit';
       export { spreadLabelSpots } from '@/lib/ribForm';
       export { piecesToFigures } from '@/lib/detachPieces';
@@ -2872,4 +2872,19 @@ test('«2D модель»: контуры фигуры — одна группа
   // Новая фигура — кольцо с вырезом (один регион).
   assert.equal(res.figures[1].data.custom_contour.polygons.length, 1);
   assert.equal(res.figures[1].data.custom_contour.polygons[0].holes.length, 1);
+});
+
+test('У линий реза: отступ меньше радиуса + зазора — отверстия не пропадают, ставятся на r + зазор', () => {
+  const piece = { outer: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 40 }, { x: 0, y: 40 }] };
+  const seg = { p1: { x: 100, y: -5 }, p2: { x: 100, y: 45 } };
+  const hs = g.optimizePieceHoles(piece, [], [seg], { enabled: true, addInset: 4, edgeMargin: 3, holeDiameter: 10 });
+  assert.equal(hs.length, 2);
+  assert.equal(g.cutHoleMinInset(5, 3), 8);
+  for (const h of hs) {
+    assert.ok(Math.abs(100 - h.cx - 8) < 1e-6, `от реза ${100 - h.cx}`);
+    assert.ok(Math.min(h.cy, 40 - h.cy) >= 8 - 1e-6);
+  }
+  // Достаточный отступ — как задан.
+  const h2 = g.optimizePieceHoles(piece, [], [seg], { enabled: true, addInset: 12, edgeMargin: 3, holeDiameter: 10 });
+  assert.ok(h2.length >= 1 && h2.every((h) => Math.abs(100 - h.cx - 12) < 1e-6));
 });
