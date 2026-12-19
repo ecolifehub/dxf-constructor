@@ -2071,13 +2071,13 @@ export default function DatasheetConstructor() {
   );
   // Телефон — плавающая панель со всем сразу.
   const cutPanel = isMobile && cutPanelOpen && !drawMode ? (
-    <CutToolsPanel {...cutToolsProps(false)}>{slotDivs(["split", "joint", "holes", "chamfer"])}</CutToolsPanel>
+    <CutToolsPanel {...cutToolsProps(false)}>{slotDivs(["split", "holes", "chamfer"])}</CutToolsPanel>
   ) : null;
   const FIG_PANEL_TITLES = { split: "Разделить на части", joint: "Шип-паз", holes: "Отверстия", chamfer: "Фаска отверстий", cut: "Инструменты и порядок резки", all: "Инструменты", copy: "Копировать" };
   const FIG_PANEL_ICONS = { split: Scissors, joint: Puzzle, holes: CircleDot, chamfer: Disc, cut: Flame, all: Paintbrush, copy: Copy };
   const figPanelEl = !isMobile && figPanel && (!drawMode || figPanel === "copy") ? (() => {
     const Icon = FIG_PANEL_ICONS[figPanel];
-    const kinds = figPanel === "all" ? ["split", "joint", "holes", "chamfer"] : [figPanel];
+    const kinds = figPanel === "all" ? ["split", "holes", "chamfer"] : [figPanel];
     const pos = figPanelPos;
     return createPortal(
       <div
