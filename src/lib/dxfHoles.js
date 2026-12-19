@@ -305,6 +305,15 @@ function holesAlongPolyline(pts, step, closed, count = 0, shift = 0, shiftDeg = 
 // holeSide: "both" (стандарт) | "outer" | "inner"; holeMode: "step" | "count";
 // holeRows — дополнительные ряды, отступ от внешнего края.
 export function holeParams(es) {
+  const p = holeParamsBase(es);
+  // Отверстия, унаследованные деталью от целой фигуры при делении (fixedHoles,
+  // в координатах детали): стоят как были, к ним добавляются новые.
+  const fixed = Array.isArray(es?.fixedHoles) ? es.fixedHoles : [];
+  if (!fixed.length) return p;
+  return { ...(p || { edgeOffset: 0, step: 0, diameter: 0, count: 0, rows: [], cutOnly: true }), fixed };
+}
+
+function holeParamsBase(es) {
   // «У линий реза» без отверстий вдоль контура — только для резов усечённой
   // фигуры (её прямые края); у разделённой фигуры этим займётся раскрой.
   if (!es?.addHoles) return es?.optimizeHoles ? { edgeOffset: 0, step: 0, diameter: 0, count: 0, rows: [], cutOnly: true, cutOpts: cutHoleOpts(es) } : null;
@@ -530,6 +539,9 @@ export function generateHoles(data, params) {
   // Квадрат и шестигранник смотрят вдоль контура: сторона параллельна
   // ближайшему ребру (на дуге — касательной, радиус идёт через середину стороны).
   if (holes.some((h) => h.shape)) orientHoles(data, holes);
+  // Унаследованные при делении — как были (без новой ориентации), в конце
+  // списка: их тоже можно двигать, поворачивать и удалять.
+  if (Array.isArray(params.fixed) && params.fixed.length) holes = [...holes, ...params.fixed.map((h) => ({ ...h, fixed: true }))];
   // Ручные сдвиги ({ dx, dy }) и повороты (градусы к автоматическому углу).
   const ed = params.edits;
   if (ed && (ed.moves || ed.rots || ed.dels || ed.shapes) && ed.count === holes.length && ed.key === holeEditsKey(params)) {

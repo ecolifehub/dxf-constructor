@@ -208,6 +208,12 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
   return (
     <div className="space-y-2">
       {!noTitle && <div className={`${text} font-medium`}>{tr("Отверстия")}</div>}
+      {Array.isArray(es.fixedHoles) && es.fixedHoles.length > 0 && (
+        <div className="flex items-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] text-zinc-700" title={tr("Отверстия, которые деталь получила от целой фигуры при делении: стоят на своих местах, новые добавляются к ним")}>
+          <span>{tr("От целой фигуры: {0} отв.", es.fixedHoles.length)}</span>
+          <button type="button" className="ml-auto text-red-600 hover:underline" onClick={() => set({ fixedHoles: [], holeEdits: null })}>{tr("Убрать")}</button>
+        </div>
+      )}
 
       <div className="flex items-center gap-2">
         <Checkbox id={`${idPrefix}-contour`} checked={contour} onCheckedChange={(v) => set({ addHoles: v === true, holesOff: v !== true })} />

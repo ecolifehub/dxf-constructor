@@ -103,7 +103,7 @@ const SIDE_LABELS = {
   top: tr("Сверху"), bottom: tr("Снизу"),
 };
 
-export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null, detachRef = null, onDetachAvail = null, holesLocked = false }) {
+export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, noTarget = false, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null, detachRef = null, onDetachAvail = null, holesLocked = false }) {
   // toolsSlot: { split, joint, holes } — узлы окон панели инструментов.
   const slots = toolsSlot || {};
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
@@ -1635,7 +1635,16 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       )}
       {slots.holes && createPortal(
         <div className="text-sm">
-          <HoleSettings es={es} set={set} data={data} split={!!(split && splittable)} idPrefix="dxf-holes" noTitle />
+          {noTarget ? (
+            <div className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
+              {tr("Фигура не выбрана. Щёлкните по фигуре (несколько — с Ctrl или рамкой), к которой применить отверстия.")}
+            </div>
+          ) : multiCount > 1 ? (
+            <div className="mb-2 text-[11px] text-blue-700">{tr("Применяется к выделенным фигурам: {0}", multiCount)}</div>
+          ) : null}
+          <div className={noTarget ? "pointer-events-none select-none opacity-40" : ""} aria-disabled={noTarget || undefined}>
+            <HoleSettings es={es} set={set} data={data} split={!!(split && splittable)} idPrefix="dxf-holes" noTitle />
+          </div>
         </div>,
         slots.holes,
       )}

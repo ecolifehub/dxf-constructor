@@ -666,6 +666,12 @@ export default function DatasheetConstructor() {
 
   // Несколько выделенных фигур модели (id); пусто — выделена только активная.
   const [figSelIds, setFigSelIds] = useState([]);
+  // «Ничего не выделено»: щелчок мимо фигур или только что созданные детали.
+  // Активная фигура остаётся (её настройки видны), но окна «Отверстия» и
+  // «Шип-паз» не применяют к ней изменения, а просят выбрать фигуру.
+  // Хранится id активной фигуры на момент снятия выделения: смена активной
+  // (новая фигура, щелчок по другой) сама снимает это состояние.
+  const [noSelId, setNoSelId] = useState(null);
   // Сгруппированные фигуры (f.group) выделяются только вместе — пока группу не разгруппируют.
   const selectedFigureIndices = (() => {
     let ids = figSelIds.filter((id) => figures.some((f) => f.id === id));
@@ -675,6 +681,7 @@ export default function DatasheetConstructor() {
   })();
   const selectedFigureIdList = selectedFigureIndices.map((i) => figures[i].id);
   // Для экспорта «Только выделенное»: модель — выделенные фигуры, рисунок — объекты.
+  const nothingSelected = !!noSelId && !figSelIds.length && figures[activeIndex]?.id === noSelId;
   const modelSelection = { count: selectedFigureIndices.length, total: figures.length, explicit: selectedFigureIndices.length > 1 };
   // mode: single — только она; toggle — Ctrl; keep — активной, выделение не трогать; clear.
   // Группа (f.group): щелчок по любой фигуре группы выделяет всю группу.
@@ -684,7 +691,8 @@ export default function DatasheetConstructor() {
     return [...new Set([...ids, ...figures.filter((f) => groups.has(f.group)).map((f) => f.id)])];
   };
   const pickFigure = (fi, mode = "single") => {
-    if (mode === "clear") { setFigSelIds([]); return; }
+    if (mode === "clear") { setFigSelIds([]); setNoSelId(figures[activeIndex]?.id ?? null); return; }
+    setNoSelId(null);
     const id = figures[fi]?.id;
     if (!id) return;
     const grp = withGroups([id]);
@@ -826,14 +834,14 @@ export default function DatasheetConstructor() {
   const detachPieces = (pieces, numbers = null, numOpts = {}) => {
     const src = figures[activeIndex];
     if (!src) return;
-    const list = piecesToFigures(pieces, src.transform);
+    const list = piecesToFigures(pieces, src.transform, { keepDrills: true });
     if (list.length < 2) return;
     const base = src.data?.model || src.data?.name || tr("Деталь");
     const made = list.map((it, i) => {
       const nf = makeFigure({ ...src.data, construction_type: "custom", custom_contour: it.contour, side_lengths: [], angles: [], filled: true, shape_src: undefined, bends: undefined, model: `${base} · ${i + 1}` });
       nf.transform = it.transform;
       nf.color = src.color ?? null;
-      nf.exportState = { ...DEFAULT_EXPORT_STATE };
+      nf.exportState = { ...DEFAULT_EXPORT_STATE, ...(it.drills && it.drills.length ? { fixedHoles: it.drills } : {}) };
       return nf;
     });
     setFigures((prev) => {
@@ -844,7 +852,10 @@ export default function DatasheetConstructor() {
       return figs;
     });
     setActiveIndex(Math.max(0, figures.findIndex((f) => f.id === src.id)));
-    setFigSelIds(made.map((f) => f.id));
+    // Детали — отдельные фигуры: после деления ничего не выделено, отверстия
+    // и прочее задаются для выбранной детали (или нескольких с Ctrl).
+    setFigSelIds([]);
+    setNoSelId(made[0].id);
     if (numbers && list.length === pieces.length) {
       const ang = ((Number(src.transform?.angle) || 0) * Math.PI) / 180;
       const cos = Math.cos(ang), sin = Math.sin(ang);
@@ -869,7 +880,8 @@ export default function DatasheetConstructor() {
   const pickFigures = (indices, additive) => {
     const ids = withGroups(indices.map((i) => figures[i]?.id).filter(Boolean));
     const all = additive ? [...new Set([...selectedFigureIdList, ...ids])] : ids;
-    if (!all.length) { if (!additive) setFigSelIds([]); return; }
+    if (!all.length) { if (!additive) { setFigSelIds([]); setNoSelId(figures[activeIndex]?.id ?? null); } return; }
+    setNoSelId(null);
     setFigSelIds(all.length > 1 ? all : []);
     const ai = figures.findIndex((f) => f.id === all[all.length - 1]);
     if (ai >= 0) setActiveIndex(ai);
@@ -4896,7 +4908,7 @@ export default function DatasheetConstructor() {
               viewResetVersion={viewResetVersion}
               figures={figures}
               activeIndex={activeIndex}
-              onSelectFigure={setActiveIndex}
+              onSelectFigure={(i) => { setNoSelId(null); setActiveIndex(i); }}
               selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
               onPickFigure={pickFigure}
               onPickFigures={pickFigures}
@@ -5368,7 +5380,7 @@ export default function DatasheetConstructor() {
               viewResetVersion={viewResetVersion}
               figures={figures}
               activeIndex={activeIndex}
-              onSelectFigure={setActiveIndex}
+              onSelectFigure={(i) => { setNoSelId(null); setActiveIndex(i); }}
               selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
               onPickFigure={pickFigure}
               onPickFigures={pickFigures}
@@ -5542,6 +5554,7 @@ export default function DatasheetConstructor() {
               state={activeFigure?.exportState || DEFAULT_EXPORT_STATE}
               onChange={updateSelectedExportState}
                 multiCount={selectedFigureIndices.length > 1 ? selectedFigureIndices.length : 0}
+                noTarget={nothingSelected}
                 selection={modelSelection}
                 onDetachPieces={detachPieces}
                 detachRef={detachRef}

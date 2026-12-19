@@ -2730,3 +2730,25 @@ test('Отступ: деталь между двумя параллельным�
   assert.equal(ends.length, 1);
   assert.ok(Math.abs(ends[0].x0 - bot[1].x1 - 20) < 0.5, `зазор у скругления: ${(ends[0].x0 - bot[1].x1).toFixed(2)}`);
 });
+
+test('Отверстия до деления: после «Создать детали» их столько же, они остаются отверстиями детали', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const d = g.buildShape(spec, { length: 1000, height: 300 }, {}).data;
+  const es = { addHoles: true, edgeOffset: 20, step: 0, holeMode: 'count', holeCount: 10, diameter: 8 };
+  const all = g.generateHoles(d, g.holeParams(es));
+  assert.equal(all.length, 10);
+  const segs = [{ p1: { x: 7, y: -400 }, p2: { x: 7, y: 400 } }];
+  const pcs = g.buildSplitPieces(d, segs, all, 20, null, null);
+  assert.equal(pcs.length, 2);
+  const figs = g.piecesToFigures(pcs, { offsetX: 0, offsetY: 0, angle: 0 }, { keepDrills: true });
+  const total = figs.reduce((a, f) => a + (f.drills || []).length, 0);
+  assert.equal(total, all.length);
+  // Отверстия не стали вырезами контура.
+  assert.ok(figs.every((f) => f.contour.polygons[0].holes.length === 0));
+  // У детали они — её отверстия (generateHoles с fixedHoles), новые ряды добавляются к ним.
+  const f0 = figs[0];
+  const pd = { construction_type: 'custom', custom_contour: f0.contour, filled: true };
+  assert.equal(g.generateHoles(pd, g.holeParams({ fixedHoles: f0.drills })).length, f0.drills.length);
+  const more = g.generateHoles(pd, g.holeParams({ fixedHoles: f0.drills, addHoles: true, edgeOffset: 60, holeMode: 'count', holeCount: 4, diameter: 6 }));
+  assert.ok(more.length > f0.drills.length);
+});
