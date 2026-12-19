@@ -144,9 +144,9 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       const p = holeParams(es);
       if (!p) return null;
       const counts = [];
-      let prev = generateHoles(data, { ...p, rows: [], edits: null }).length;
+      let prev = generateHoles(data, { ...p, rows: [], edits: null, keepEdge: true }).length;
       for (let i = 0; i < p.rows.length; i++) {
-        const n = generateHoles(data, { ...p, rows: p.rows.slice(0, i + 1), edits: null }).length;
+        const n = generateHoles(data, { ...p, rows: p.rows.slice(0, i + 1), edits: null, keepEdge: true }).length;
         counts.push(n - prev);
         prev = n;
       }
@@ -158,7 +158,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
     if (!data || !es.addHoles) return null;
     try {
       const p = holeParams(es);
-      return p ? generateHoles(data, { ...p, rows: [], edits: null, fixed: undefined }).length : null;
+      return p ? generateHoles(data, { ...p, rows: [], edits: null, fixed: undefined, keepEdge: true }).length : null;
     } catch { return null; }
   }, [data, es]);
   const setRows = (next) => setC({ holeRows: next });
@@ -177,8 +177,8 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       const p = holeParams(es);
       if (!p) return null;
       const clean = generateHoles(data, p);
-      const raw = generateHoles(data, { ...p, keepOverlaps: true, edits: null });
-      return { skipped: Math.max(0, raw.length - generateHoles(data, { ...p, edits: null }).length), clash: overlappingHoles(clean).length };
+      const raw = generateHoles(data, { ...p, keepOverlaps: true, edits: null, keepEdge: true });
+      return { skipped: Math.max(0, raw.length - generateHoles(data, { ...p, edits: null, keepEdge: true }).length), clash: overlappingHoles(clean).length };
     } catch { return null; }
   }, [data, es]);
   // Активная вкладка ряда: 0 — основной ряд, i — дополнительный ряд i-1.

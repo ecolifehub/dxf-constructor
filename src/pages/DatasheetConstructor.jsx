@@ -108,7 +108,8 @@ import { encodeMesh } from "@/lib/meshSlice";
 import { getMesh } from "@/lib/meshStore";
 import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
-import { getPreviewData, holeOutline, holeShapeOf } from "@/lib/dxfHoles";
+import { getPreviewData, holeOutline, holeShapeOf, holeParams as holeParamsOf, edgeNotchHoles } from "@/lib/dxfHoles";
+import { notchOf, plainData } from "@/lib/edgeNotches";
 import { circleContour as holeCircleContour } from "@/lib/contourArcs";
 import { defaultThickness, figureThickness, rememberThickness } from "@/lib/thickness";
 
@@ -3341,6 +3342,38 @@ export default function DatasheetConstructor() {
   const holeState = (es) => Object.fromEntries(Object.entries(es || {}).filter(([k]) => holeKeyOf(k)));
   const holeSig = (es) => JSON.stringify(holeState(es));
   const [modelHistoryVersion, setModelHistoryVersion] = useState(0);
+  // Отверстия на краю вырезают выемки в контуре (data.edge_notches), а сами
+  // исчезают. Пересчёт — когда меняется контур или настройки отверстий.
+  const notchCacheRef = useRef(new WeakMap());
+  useEffect(() => {
+    const cache = notchCacheRef.current;
+    const updates = new Map();
+    for (const f of figures) {
+      if (!f || !f.data) continue;
+      const es = f.exportState || {};
+      const sig = holeSig(es) + JSON.stringify(es.fixedHoles || null);
+      let c = cache.get(f.data);
+      if (!c || c.sig !== sig) {
+        let notches = [];
+        try {
+          const p = holeParamsOf(es);
+          notches = p ? edgeNotchHoles(f.data, p).map(notchOf) : [];
+        } catch { notches = []; }
+        c = { sig, notches };
+        cache.set(f.data, c);
+      }
+      if (JSON.stringify(f.data.edge_notches || []) === JSON.stringify(c.notches)) continue;
+      const base = plainData(f.data);
+      const data = c.notches.length ? { ...base, edge_notches: c.notches } : base;
+      cache.set(data, c);
+      updates.set(f.id, { from: f.data, data });
+    }
+    if (!updates.size) return;
+    setFigures((prev) => prev.map((f) => {
+      const u = updates.get(f.id);
+      return u && f.data === u.from ? { ...f, data: u.data } : f;
+    }));
+  }, [figures]);
   useEffect(() => {
     const h = modelHistoryRef.current;
     const now = Date.now();

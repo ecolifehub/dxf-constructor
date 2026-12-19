@@ -43,7 +43,8 @@ await build({
       export * as bend from '@/lib/bend';
       export { buildDxf } from '@/lib/exportDxf';
       export { BUILTIN_TEMPLATES } from '@/lib/builtinTemplates';
-      export { getPreviewData } from '@/lib/dxfHoles';
+      export { getPreviewData, edgeNotchHoles, getContours } from '@/lib/dxfHoles';
+      export { notchOf, notchedData, plainData } from '@/lib/edgeNotches';
       export * as calc from '@/lib/calc';
       export * as closeSmooth from '@/lib/drawCloseSmooth';
       export * as dedupe from '@/lib/drawDedupe';
@@ -2756,8 +2757,11 @@ test('Отверстия до деления: после «Создать дет
 test('Отверстия «От края» 0: центр на контуре — ставятся (выемка по краю), другой край не задевают', () => {
   const spec = g.START_SHAPES.find((s) => s.id === 'rect');
   const d = g.buildShape(spec, { length: 3300, height: 900 }, { round: true, radius: 200, fill: false, w: 60 }).data;
-  const h = g.generateHoles(d, g.holeParams({ addHoles: true, edgeOffset: 0, holeMode: 'count', holeCount: 100, diameter: 2 }));
-  assert.equal(h.length, 200);
+  const p0 = g.holeParams({ addHoles: true, edgeOffset: 0, holeMode: 'count', holeCount: 100, diameter: 2 });
+  assert.equal(g.generateHoles(d, { ...p0, keepEdge: true }).length, 200);
+  // Все на краю — это выемки контура, отверстиями не остаются.
+  assert.equal(g.edgeNotchHoles(d, p0).length, 200);
+  assert.equal(g.generateHoles(d, p0).length, 0);
   // Узкая рамка: отверстие Ø8 на внешнем крае задело бы внутренний (полоса 3 мм) — не ставится.
   const n = g.buildShape(spec, { length: 1000, height: 400 }, { fill: false, w: 3 }).data;
   assert.equal(g.generateHoles(n, g.holeParams({ addHoles: true, edgeOffset: 0, holeMode: 'count', holeCount: 20, diameter: 8, holeSide: 'outer' })).length, 0);
@@ -2784,4 +2788,33 @@ test('Шип-паз: ayrıca detal öz variantlarını saxlayır (ata/ana/hamıs
   // Variantsız bölmə — joints yoxdur.
   const plain = g.piecesToFigures(g.buildSplitPieces(data, segs, [], 0, null, null), null);
   assert.ok(plain.every((f) => !f.joints));
+});
+
+test('Отверстия на краю вырезают выемки в контуре, а сами исчезают', () => {
+  const rect = { construction_type: 'custom', filled: true, custom_contour: { polygons: [{ outer: [{ x: -500, y: -150 }, { x: 500, y: -150 }, { x: 500, y: 150 }, { x: -500, y: 150 }], holes: [] }] } };
+  const p = g.holeParams({ addHoles: true, edgeOffset: 0, step: 0, diameter: 20, holeMode: 'count', holeCount: 12 });
+  const edge = g.edgeNotchHoles(rect, p);
+  assert.equal(edge.length, 12);
+  assert.equal(g.generateHoles(rect, p).length, 0, 'на краю — не отверстия');
+  const nd = { ...rect, edge_notches: edge.map(g.notchOf) };
+  const outer = g.getContours(nd, true, true)[0].points;
+  // 12 полукруглых выемок: по одной дуге (bulge ±1) на каждую.
+  assert.equal(outer.filter((q) => Math.abs(Math.abs(Number(q.bulge) || 0) - 1) < 1e-6).length, 12);
+  // Отверстия считаются по исходному контуру: выемки их не сдвигают.
+  assert.equal(g.edgeNotchHoles(nd, p).length, 12);
+  assert.deepEqual(g.plainData(nd), rect);
+  // DXF: выемки — дугами в контуре, окружностей-отверстий нет.
+  const dxf = g.buildDxf(nd, []);
+  assert.ok(!/\nCIRCLE\n/.test(dxf));
+  // Отверстия внутри материала остаются отверстиями.
+  const p2 = g.holeParams({ addHoles: true, edgeOffset: 40, step: 0, diameter: 20, holeMode: 'count', holeCount: 12 });
+  assert.equal(g.edgeNotchHoles(rect, p2).length, 0);
+  assert.ok(g.generateHoles(rect, p2).length >= 10);
+  // Кольцо: выемки на обоих краях, контур остаётся дугами.
+  const ring = { construction_type: 'circle', ring_radius_mm: 300, width_mm: 60, filled: false };
+  const e3 = g.edgeNotchHoles(ring, p);
+  assert.ok(e3.length >= 12);
+  const cs = g.getContours({ ...ring, edge_notches: e3.map(g.notchOf) }, true, true);
+  assert.equal(cs.length, 2);
+  assert.ok(cs.every((c) => c.points.every((q) => Number(q.bulge))), 'все рёбра — дуги');
 });
