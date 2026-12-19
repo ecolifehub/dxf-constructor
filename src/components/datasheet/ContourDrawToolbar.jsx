@@ -1053,23 +1053,28 @@ export default function ContourDrawToolbar({
     const ids = new Set(toolItems.map((t) => t.id));
     const groupOf = {};
     for (const g of toolGroups || []) for (const t of g.tools || []) if (ids.has(t) && !groupOf[t]) groupOf[t] = g.id;
+    // Порядок: сначала папки (группы), потом инструменты — по алфавиту.
+    const byName = (x, y) => String(x).localeCompare(String(y), undefined, { sensitivity: "base" });
+    const shown = toolItems.filter((t) => t.on !== false).sort((x, y) => byName(x.name, y.name));
+    const folders = [];
+    const singles = [];
     const done = new Set();
-    const list = [];
-    for (const t of toolItems) {
+    for (const t of shown) {
       const gid = groupOf[t.id];
-      if (!gid) { list.push(t.el); continue; }
+      if (!gid) { singles.push(t.el); continue; }
       if (done.has(gid)) continue;
       done.add(gid);
       const g = toolGroups.find((x) => x.id === gid);
-      const members = toolItems.filter((x) => groupOf[x.id] === gid);
-      list.push(
+      const members = shown.filter((x) => groupOf[x.id] === gid);
+      folders.push({ name: g.name || "", el: (
         <ToolGroupButton key={`g-${gid}`} group={{ ...g, titles: members.map((m) => m.name).join(", ") }} boundRef={boxRef}
           active={members.some((m) => activeOf[m.id])} open={openGroup === gid}
           onToggle={() => setOpenGroup((v) => (v === gid ? null : gid))} onClose={closeGroup}>
           {members.map((m) => m.el)}
         </ToolGroupButton>
-      );
+      ) });
     }
+    const list = [...folders.sort((x, y) => byName(x.name, y.name)).map((f) => f.el), ...singles];
     return <div className={cols === 2 ? "grid w-full grid-cols-2 gap-1.5" : "contents"}>{list}</div>;
   };
 
