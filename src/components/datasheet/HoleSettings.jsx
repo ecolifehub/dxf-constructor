@@ -279,23 +279,9 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 {hasSecond(es.holeShape) && <Field small={small} label={secondShort(es.holeShape)} title={secondTitle(es.holeShape)} value={es.holeSize2 ?? ""} onChange={(v) => setC({ holeSize2: v })} />}
                 <Field small={small} signed label={tr("Сдвиг")} extra={<UnitToggle value={es.holeShiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => setC({ holeShiftUnit: v })} />} title={es.holeShiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход; у круга — точный угол (можно с минусом)") : tr("Все отверстия ряда сдвигаются вдоль контура, мм (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => setC({ holeShift: v })} />
               </div>
-              {mainCount === 0 && filled({ diameter: es.diameter, mode: es.holeMode, count: es.holeCount, step: es.step }) && (() => {
-                const d0 = Number(es.diameter) || 0;
-                const onEdge = (es.holeFrom || "edge") === "edge" && (Number(es.edgeOffset) || 0) < d0 / 2;
-                return (
-                  <div className="space-y-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800">
-                    <p>{onEdge
-                      ? tr("Отверстия не ставятся: при «От края» {0} мм центр отверстия на краю контура. Отступ должен быть не меньше половины Ø ({1} мм).", Number(es.edgeOffset) || 0, d0 / 2)
-                      : tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
-                    {onEdge && (
-                      <div className="flex flex-wrap gap-1.5">
-                        <button type="button" className="rounded border border-amber-400 bg-white px-1.5 py-0.5 hover:bg-amber-100" onClick={() => setC({ edgeOffset: d0 })}>{tr("От края {0} мм", d0)}</button>
-                        {midHalf > d0 / 2 && <button type="button" className="rounded border border-amber-400 bg-white px-1.5 py-0.5 hover:bg-amber-100" onClick={() => setC({ holeFrom: "mid" })}>{tr("Посередине материала")}</button>}
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
+              {mainCount === 0 && filled({ diameter: es.diameter, mode: es.holeMode, count: es.holeCount, step: es.step }) && (
+                <p className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
+              )}
             </>
           ) : (() => {
             const i = tab - 1;

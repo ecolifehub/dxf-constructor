@@ -17,7 +17,9 @@ export function customContourHoles(contour, params) {
   const step = Math.max(Number(params.step) || 0, 2 * r);
   const count = Math.max(0, Math.round(Number(params.count) || 0));
   const want = params.want || (() => true);
-  if (!(offset > 0 && (Number(params.step) > 0 || count > 0) && r > 0)) return [];
+  // offset < r (и 0) — отверстие на краю: вырезает свой край (полукруглая
+  // выемка), но другого края (внутреннего у рамки и т. п.) не задевает.
+  if (!(offset >= 0 && (Number(params.step) > 0 || count > 0) && r > 0)) return [];
   if (params.fromCenter && !(Number(params.edgeOffset) >= 0)) return [];
   // Внешний контур — против часовой, вырезы — по часовой: нормаль слева
   // смотрит внутрь материала.
@@ -41,7 +43,10 @@ export function customContourHoles(contour, params) {
     wantRole = (role) => role === "outer";
   }
   const roleRings = regions.flatMap((reg) => [{ ring: reg.outer, role: "outer" }, ...reg.holes.map((h) => ({ ring: h, role: "inner" }))]);
-  const edges = roleRings.flatMap(({ ring }) => ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length] })));
+  const edges = roleRings.flatMap(({ ring }, ri) => ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length], ri })));
+  // Контур, вдоль которого сейчас ставится ряд: до него — не ближе отступа,
+  // до остальных — не ближе max(r, отступ).
+  let curRing = -1;
   const holes = [];
   // Сетка для быстрой проверки соседей (без перебора всех отверстий).
   const cell = Math.max(2 * r, 1), grid = new Map();
@@ -55,8 +60,9 @@ export function customContourHoles(contour, params) {
   };
   const accept = (p) => {
     if (holes.length >= MAX_HOLES) return false;
-    if (!inRegion(p, regions)) return false;
-    if (edges.some((e) => segmentDistance(p, e.a, e.b) < Math.max(r, offset) * 0.97 - 1e-5)) return false;
+    const onOwn = curRing >= 0 && edges.some((e) => e.ri === curRing && segmentDistance(p, e.a, e.b) < 1e-3);
+    if (!onOwn && !inRegion(p, regions)) return false;
+    if (edges.some((e) => segmentDistance(p, e.a, e.b) < (e.ri === curRing ? offset : Math.max(r, offset)) * 0.97 - 1e-5)) return false;
     if (nearHole(p)) return false;
     const h = { cx: p.x, cy: p.y, r };
     holes.push(h);
@@ -73,11 +79,13 @@ export function customContourHoles(contour, params) {
   const cornerDone = new Set();
   // Порядок rawRings совпадает с roleRings (внешний, затем вырезы каждой области).
   rawRings.forEach(({ raw, role }, i) => {
+    curRing = i;
     if (wantRole(role) && raw.length >= 3 && cornerRing(raw, offset, step, count, accept)) cornerDone.add(i);
   });
   let ringNo = -1;
   for (const { ring: ring0, role } of roleRings) {
     ringNo++;
+    curRing = ringNo;
     if (cornerDone.has(ringNo)) continue;
     if (ring0.length < 3 || !wantRole(role)) continue;
     // По количеству — раскладка по самому ряду (контур, сдвинутый внутрь на

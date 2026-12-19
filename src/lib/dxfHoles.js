@@ -858,7 +858,7 @@ function generateRow(data, params) {
   const count = Math.max(0, Math.round(Number(params.count) || 0));
   const shift = Number(params.shift) || 0;
   const shiftDeg = Number(params.shiftDeg) || 0, shiftRad = (shiftDeg * Math.PI) / 180;
-  if (!edgeOffset || !(step || count) || !diameter) return [];
+  if (!(edgeOffset >= 0) || !(step || count) || !diameter) return [];
   const r = diameter / 2;
   const type = data.construction_type || "linear";
   const w = num(data.width_mm);

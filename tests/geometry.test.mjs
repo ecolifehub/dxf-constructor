@@ -2752,3 +2752,13 @@ test('Отверстия до деления: после «Создать дет
   const more = g.generateHoles(pd, g.holeParams({ fixedHoles: f0.drills, addHoles: true, edgeOffset: 60, holeMode: 'count', holeCount: 4, diameter: 6 }));
   assert.ok(more.length > f0.drills.length);
 });
+
+test('Отверстия «От края» 0: центр на контуре — ставятся (выемка по краю), другой край не задевают', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const d = g.buildShape(spec, { length: 3300, height: 900 }, { round: true, radius: 200, fill: false, w: 60 }).data;
+  const h = g.generateHoles(d, g.holeParams({ addHoles: true, edgeOffset: 0, holeMode: 'count', holeCount: 100, diameter: 2 }));
+  assert.equal(h.length, 200);
+  // Узкая рамка: отверстие Ø8 на внешнем крае задело бы внутренний (полоса 3 мм) — не ставится.
+  const n = g.buildShape(spec, { length: 1000, height: 400 }, { fill: false, w: 3 }).data;
+  assert.equal(g.generateHoles(n, g.holeParams({ addHoles: true, edgeOffset: 0, holeMode: 'count', holeCount: 20, diameter: 8, holeSide: 'outer' })).length, 0);
+});
