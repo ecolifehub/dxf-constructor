@@ -979,6 +979,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Такой разделитель уже в списке (выделен). Измените «Перемещение» или «Начало», чтобы добавить новый.": "Belə bölücü artıq siyahıdadır (seçildi). Yenisini əlavə etmək üçün «Перемещение» və ya «Начало»-nu dəyişin.",
+  "Такой разделитель уже в списке — измените «Перемещение» или «Начало».": "Belə bölücü artıq siyahıdadır — «Перемещение» və ya «Начало»-nu dəyişin.",
   "Номера деталей (трафарет)": "Detal nömrələri (trafaret)",
   "Номера деталей (закреплённые на деталях) уходят в DXF/PLT слоем NUMBERS: трафаретные цифры, у 0, 4, 6, 8, 9 петли с перемычками — середина не выпадает при резке.": "Detal nömrələri (detallara bərkidilmiş) DXF/PLT-yə NUMBERS layı ilə düşür: trafaret rəqəmlər, 0, 4, 6, 8, 9-da ilgəklər körpücüklərlə — kəsimdə ortası düşmür.",
   "Отступ меньше радиуса отверстия + зазор — отверстия ставятся на {0} мм от реза и от края.": "Ara məsafə deşiyin radiusu + boşluqdan azdır — deşiklər kəsikdən və kənardan {0} mm-də qoyulur.",
