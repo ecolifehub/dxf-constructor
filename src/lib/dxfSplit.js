@@ -689,37 +689,11 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
   if (withHoles.length <= 1 || g <= 0) {
     return withHoles.map((w) => ({ ...w, dx: 0, dy: 0 }));
   }
-  // Отступ — ровно g между соседними частями поперёк каждого разделителя.
-  // Сквозная линия (оба конца вне фигуры) разводит все части по своим
-  // сторонам на g/2; луч из центра (симметрия) — только две соседние с ним.
-  // Раньше части разносились от общего центра, и зазор зависел от формы:
-  // у длинной фигуры вдоль — почти 2g, поперёк — в разы меньше.
-  const cents = withHoles.map((w) => polygonCentroid(w.points));
-  const outer = shape.outer || [];
-  const touches = (pts, s, tol) => {
-    for (let k = 0; k < pts.length; k++) {
-      const a = pts[k], b2 = pts[(k + 1) % pts.length];
-      const m = { x: (a.x + b2.x) / 2, y: (a.y + b2.y) / 2 };
-      if (distToSegPt(a, s) < tol && distToSegPt(b2, s) < tol && distToSegPt(m, s) < tol) return true;
-    }
-    return false;
-  };
-  const shifts = withHoles.map(() => ({ x: 0, y: 0 }));
-  for (const s of segs) {
-    const ex = s.p2.x - s.p1.x, ey = s.p2.y - s.p1.y;
-    const len = Math.hypot(ex, ey);
-    if (len < 1e-6) continue;
-    const nx = -ey / len, ny = ex / len;
-    const chord = !pointInPolygon(s.p1, outer) && !pointInPolygon(s.p2, outer);
-    withHoles.forEach((w, i) => {
-      if (!chord && !touches(w.points, s, 0.5)) return;
-      const side = (cents[i].x - s.p1.x) * nx + (cents[i].y - s.p1.y) * ny;
-      if (Math.abs(side) < 1e-6) return;
-      const k = (side > 0 ? 1 : -1) * g / 2;
-      shifts[i].x += nx * k;
-      shifts[i].y += ny * k;
-    });
-  }
+  // Отступ — ровно g между каждой парой соседних частей поперёк их общего
+  // реза. Сдвиги ищутся сразу для всех частей (наименьшие квадраты):
+  // раньше каждый рез сдвигал свои части на g/2 отдельно, и у части между
+  // двумя параллельными резами сдвиги гасились — зазор пропадал.
+  const shifts = gapShifts(pieces.map((p) => p.outer), mergeCollinear(segs), g);
   return withHoles.map((w, i) => {
     const dx = shifts[i].x, dy = shifts[i].y;
     return {
@@ -729,6 +703,75 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
       dx, dy,
     };
   });
+}
+
+// Сдвиги частей для отступа g: для каждой пары частей, касающихся одного
+// реза с разных сторон (общий участок > 0,5 мм), требуется (s_i − s_j)·n = g.
+// Решение — Гаусс–Зейдель по 2×2 системам; малый член ε держит центр на месте.
+function gapShifts(rings, segs, g) {
+  const n = rings.length;
+  const shifts = rings.map(() => ({ x: 0, y: 0 }));
+  const cents = rings.map((r) => polygonCentroid(r));
+  const cons = [];
+  const seen = new Set();
+  for (const s of segs) {
+    const ex = s.p2.x - s.p1.x, ey = s.p2.y - s.p1.y;
+    const len = Math.hypot(ex, ey);
+    if (len < 1e-6) continue;
+    const ux = ex / len, uy = ey / len, nx = -uy, ny = ux;
+    const touch = [];
+    rings.forEach((ring, i) => {
+      let lo = Infinity, hi = -Infinity;
+      for (let k = 0; k < ring.length; k++) {
+        const a = ring[k], b = ring[(k + 1) % ring.length];
+        const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        if (distToSegPt(a, s) < 0.5 && distToSegPt(b, s) < 0.5 && distToSegPt(m, s) < 0.5) {
+          const ta = (a.x - s.p1.x) * ux + (a.y - s.p1.y) * uy;
+          const tb = (b.x - s.p1.x) * ux + (b.y - s.p1.y) * uy;
+          lo = Math.min(lo, ta, tb); hi = Math.max(hi, ta, tb);
+        }
+      }
+      if (hi - lo < 0.5) return;
+      const side = (cents[i].x - s.p1.x) * nx + (cents[i].y - s.p1.y) * ny;
+      if (Math.abs(side) < 1e-6) return;
+      touch.push({ i, lo, hi, side: side > 0 ? 1 : -1 });
+    });
+    for (const p of touch) {
+      if (p.side < 0) continue;
+      for (const q of touch) {
+        if (q.side > 0) continue;
+        if (Math.min(p.hi, q.hi) - Math.max(p.lo, q.lo) < 0.5) continue;
+        const key = p.i < q.i ? p.i + ":" + q.i : q.i + ":" + p.i;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        cons.push({ i: p.i, j: q.i, nx, ny });
+      }
+    }
+  }
+  if (!cons.length) return shifts;
+  const byPiece = rings.map(() => []);
+  for (const c of cons) { byPiece[c.i].push({ o: c.j, nx: c.nx, ny: c.ny }); byPiece[c.j].push({ o: c.i, nx: -c.nx, ny: -c.ny }); }
+  const eps = 1e-2;
+  for (let it = 0; it < 5000; it++) {
+    let moved = 0;
+    for (let i = 0; i < n; i++) {
+      const list = byPiece[i];
+      if (!list.length) continue;
+      let a11 = eps, a12 = 0, a22 = eps, b1 = 0, b2 = 0;
+      for (const c of list) {
+        const t = g + shifts[c.o].x * c.nx + shifts[c.o].y * c.ny;
+        a11 += c.nx * c.nx; a12 += c.nx * c.ny; a22 += c.ny * c.ny;
+        b1 += c.nx * t; b2 += c.ny * t;
+      }
+      const det = a11 * a22 - a12 * a12;
+      if (Math.abs(det) < 1e-12) continue;
+      const x = (b1 * a22 - b2 * a12) / det, y = (a11 * b2 - a12 * b1) / det;
+      moved = Math.max(moved, Math.abs(x - shifts[i].x), Math.abs(y - shifts[i].y));
+      shifts[i] = { x, y };
+    }
+    if (moved < 1e-7) break;
+  }
+  return shifts;
 }
 
 function distToSegPt(p, s) {

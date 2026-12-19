@@ -2713,3 +2713,20 @@ test('Нумерация деталей: номер в 10 мм от края, н
     assert.ok(dd > (spots[i].size + spots[j].size) / 2, `номера ${i} и ${j} налезают (${dd.toFixed(1)} мм)`);
   }
 });
+
+test('Отступ: деталь между двумя параллельными резами тоже отходит — на каждом резе ровно g', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const d = g.buildShape(spec, { length: 3000, height: 800 }, { round: true, radius: 300, fill: false, w: 60 }).data;
+  const sh = g.getSplittablePolygon(d);
+  const cross = [0, 90, 180, 270].map((deg) => { const a = (deg * Math.PI) / 180; return { p1: { x: 0, y: 0 }, p2: { x: Math.round(Math.cos(a) * 3000), y: Math.round(Math.sin(a) * 3000) } }; });
+  const rc = g.roundCuts(sh.outer, sh.holes, 100).map((c) => ({ p1: c.a, p2: c.b }));
+  const pcs = g.buildSplitPieces(d, [...cross, ...rc], [], 20, null, null);
+  assert.equal(pcs.length, 8);
+  const bb = (p) => { const xs = p.points.map((q) => q.x), ys = p.points.map((q) => q.y); return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }; };
+  const bot = pcs.map(bb).filter((b) => b.y1 < -300 && b.x1 - b.x0 > 900).sort((a, b) => a.x0 - b.x0);
+  assert.equal(bot.length, 2);
+  assert.ok(Math.abs(bot[1].x0 - bot[0].x1 - 20) < 0.5, `зазор у x=0: ${(bot[1].x0 - bot[0].x1).toFixed(2)}`);
+  const ends = pcs.map(bb).filter((b) => b.x0 > 1000 && b.y1 < 0);
+  assert.equal(ends.length, 1);
+  assert.ok(Math.abs(ends[0].x0 - bot[1].x1 - 20) < 0.5, `зазор у скругления: ${(ends[0].x0 - bot[1].x1).toFixed(2)}`);
+});

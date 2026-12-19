@@ -19,6 +19,10 @@ import { CalcInput } from "@/components/ui/calc-input";
 import { evalNumber } from "@/lib/calc";
 
 let lineSeq = 0;
+// После «Создать детали» новые детали выделены, и окно сразу предложило бы
+// для них такие же разделители — «паразитные» линии. Они не показываются,
+// пока не поменяется режим или его параметры (подпись опций на момент деления).
+let pendingHold = null;
 
 export const DEFAULT_EXPORT_STATE = {
   addHoles: false,
@@ -775,10 +779,19 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   }, [splittable, outerPts, bb, splitMode, freeStart, freeMove, roundStraight, symCount, symModeEff, roundish, segLines, makeLineFromTo]); // eslint-disable-line react-hooks/exhaustive-deps
   const hasRoundings = (arcInfo.arcs || []).length > 0;
   // Новые, которых ещё нет в списке (повторное «Применить» не дублирует).
-  const pendingNew = useMemo(() => pendingLines.filter((l) => {
+  const optSig = `${splitMode}|${freeStart}|${freeMove}|${roundStraight}|${symCount}|${es.symMode || ""}`;
+  // У новых деталей свои настройки: подпись запоминается при первом показе
+  // детали (не исходной фигуры), снимается при любом изменении режима.
+  if (pendingHold && figureId !== pendingHold.from) {
+    if (pendingHold.sig == null) pendingHold.sig = optSig;
+    else if (pendingHold.sig !== optSig) pendingHold = null;
+  }
+  const held = !!pendingHold && figureId !== pendingHold.from && pendingHold.sig === optSig;
+  const [, setHoldTick] = useState(0);
+  const pendingNew = useMemo(() => held ? [] : pendingLines.filter((l) => {
     const sg = lineSeg(l);
     return !cutLines.some((e) => sameSeg(lineSeg(e), sg));
-  }), [pendingLines, cutLines, lineSeg]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [pendingLines, cutLines, lineSeg, held]); // eslint-disable-line react-hooks/exhaustive-deps
   const panelOpen = !!slots.split;
   // «Разделить на детали» → шаг с отступом и нумерацией → «Создать детали».
   useEffect(() => { setCreating(false); }, [figureId, panelOpen]);
@@ -850,7 +863,8 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       numbers = list.map(() => 0);
       order.forEach((idx, k) => { numbers[idx] = k + 1; });
     }
-    onDetachPieces(list, numbers, { edge: Math.max(0, Number(evalExpr(es.numEdge ?? 10)) || 0) });
+    pendingHold = { from: figureId, sig: null };
+    onDetachPieces(list, numbers, { edge: Math.max(0, Number(evalExpr(es.numEdge ?? 10)) || 0), scale: Math.max(0.1, (Number(evalExpr(es.numScale ?? 100)) || 100) / 100) });
   };
 
   const exportHoles = useMemo(() => generateHoles(data, params), [data, params]);
@@ -1411,12 +1425,13 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                 size="sm"
                 variant="outline"
                 className="w-full gap-1.5 border-blue-300 text-blue-700"
-                disabled={!pendingNew.length}
-                onClick={addPending}
+                disabled={!pendingNew.length && !held}
+                onClick={held ? () => { pendingHold = null; setHoldTick((t) => t + 1); } : addPending}
                 title={tr("Добавить эти разделители в список. Потом можно добавить ещё из любого режима.")}
               >
-                + {tr("Применить")}{pendingNew.length ? ` (${pendingNew.length})` : ""}
+                {held ? tr("Показать разделители для детали") : <>+ {tr("Применить")}{pendingNew.length ? ` (${pendingNew.length})` : ""}</>}
               </Button>
+              {held && <p className="text-[10px] text-muted-foreground">{tr("Детали созданы. Чтобы делить дальше — измените режим или параметры.")}</p>}
               {!pendingLines.length && (
                 <p className="text-[10px] text-amber-700">
                   {splitMode === "round" ? tr("У фигуры нет скруглений на прямых.") : tr("Разделитель не помещается на фигуре.")}
@@ -1500,6 +1515,11 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                     <span className="ml-auto text-[10px] text-muted-foreground" title={tr("Расстояние от номера до края детали; номера соседних деталей разносятся как можно дальше друг от друга")}>{tr("от края")}</span>
                     <CalcInput className="h-7 w-14 text-xs" disabled={!es.splitNumbers} value={es.numEdge ?? 10} onChange={(e) => set({ numEdge: e.target.value })} />
                     <span className="text-[10px] text-muted-foreground">{tr("мм")}</span>
+                  </div>
+                  <div className="flex items-center gap-2 pl-6">
+                    <span className="ml-auto text-[10px] text-muted-foreground" title={tr("Размер цифр номеров: 100% — подобранный по ширине детали")}>{tr("Масштаб номеров")}</span>
+                    <CalcInput className="h-7 w-14 text-xs" disabled={!es.splitNumbers} value={es.numScale ?? 100} onChange={(e) => set({ numScale: e.target.value })} />
+                    <span className="text-[10px] text-muted-foreground">%</span>
                   </div>
                   <div className="flex gap-1.5">
                     <Button type="button" size="sm" className="flex-1 gap-1.5" onClick={() => { setCreating(false); applySplit(); }}>

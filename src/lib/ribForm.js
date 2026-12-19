@@ -739,8 +739,9 @@ export function labelSpot(contour) {
 // как можно дальше от номеров соседних деталей, чтобы не налезали друг на друга.
 // contours — [{ outer, holes }] в общих координатах. Возвращает
 // [{ x, y, size, clearance }] в тех же координатах.
-export function spreadLabelSpots(contours, edge = 10) {
+export function spreadLabelSpots(contours, edge = 10, scale = 1) {
   const e = Math.max(0, Number(edge) || 0);
+  const k = Number(scale) > 0 ? Number(scale) : 1;
   const edgeDist = (px, py, a, c) => {
     const dx = c.x - a.x, dy = c.y - a.y;
     const len2 = dx * dx + dy * dy;
@@ -769,6 +770,8 @@ export function spreadLabelSpots(contours, edge = 10) {
     // Высота цифры: не больше 40 мм, и чтобы с отступом e от края поместилась.
     let size = Math.min(40, Math.max(6, Math.floor(maxC * 1.2)));
     if (maxC - e > 3) size = Math.min(size, Math.max(6, Math.floor(2 * (maxC - e))));
+    // «Масштаб номеров»: множитель к подобранной высоте.
+    size = Math.max(1, Math.round(size * k * 10) / 10);
     const need = e + size / 2;
     let cands = pts.filter((p) => p.clearance >= need);
     if (!cands.length) cands = [best];
