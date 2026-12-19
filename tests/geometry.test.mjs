@@ -2818,3 +2818,28 @@ test('Отверстия на краю вырезают выемки в конт
   assert.equal(cs.length, 2);
   assert.ok(cs.every((c) => c.points.every((q) => Number(q.bulge))), 'все рёбра — дуги');
 });
+
+test('Смещение контура с шипом/пазом: дуги концентричны, нет точек ближе отступа', () => {
+  const segDist = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y; const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); };
+  const { tessellateContour } = { tessellateContour: (pts) => g.objectPolyline({ points: pts, closed: true }) };
+  const shapes = {
+    papa: [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 110 }, { x: 212, y: 110, bulge: 2.414 }, { x: 212, y: 190 }, { x: 200, y: 190 }, { x: 200, y: 300 }, { x: 0, y: 300 }],
+    mama: [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 110 }, { x: 188, y: 110, bulge: -2.414 }, { x: 188, y: 190 }, { x: 200, y: 190 }, { x: 200, y: 300 }, { x: 0, y: 300 }],
+  };
+  for (const [name, src] of Object.entries(shapes)) {
+    const dense = tessellateContour(src);
+    for (const d of [5, -5, 10, -10]) {
+      const o = g.offsetObjectPoints({ points: src, closed: true }, d);
+      assert.ok(o, `${name} ${d}`);
+      // Дуга шипа/паза остаётся дугой.
+      assert.equal(o.filter((q) => Number(q.bulge)).length, 1, `${name} ${d}`);
+      let lo = Infinity;
+      for (const p of tessellateContour(o)) {
+        let m = Infinity;
+        for (let i = 0; i < dense.length; i++) m = Math.min(m, segDist(p, dense[i], dense[(i + 1) % dense.length]));
+        lo = Math.min(lo, m);
+      }
+      assert.ok(Math.abs(lo - Math.abs(d)) < 0.05, `${name} ${d}: ${lo}`);
+    }
+  }
+});
