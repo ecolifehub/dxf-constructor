@@ -12,6 +12,7 @@ import { computeFigureExport } from "./figureExport";
 import { colorLayer, isMulticolor } from "./colorLayers";
 import { deliverFile } from "./fileOut";
 import { bridgeLines, circleRing, computeBridges, joinBridged, ringRunsWithGaps } from "./bridges";
+import { stencilTextPaths, digitHeight } from "./stencilDigits";
 
 function transformPt(p, t) {
   if (!t) return { x: p.x, y: p.y };
@@ -505,14 +506,40 @@ export function buildDxf(data, holes = [], splitOpts = null) {
   return dxfFile(entities);
 }
 
-export function getDxfBlob(data, holes = [], splitOpts = null) {
-  const content = buildDxf(data, holes, splitOpts);
+export function getDxfBlob(data, holes = [], splitOpts = null, numbers = null) {
+  const content = withNumbers(buildDxf(data, holes, splitOpts), numbers);
   return new Blob([content], { type: "application/dxf" });
 }
 
-export function exportDxf(data, filename = "datasheet.dxf", holes = [], splitOpts = null) {
-  const blob = getDxfBlob(data, holes, splitOpts);
+export function exportDxf(data, filename = "datasheet.dxf", holes = [], splitOpts = null, numbers = null) {
+  const blob = getDxfBlob(data, holes, splitOpts, numbers);
   deliverFile(blob, filename);
+}
+
+// Номера деталей для резки: трафаретные цифры (петли с перемычками) — свой
+// слой NUMBERS и цвет 5 (как «Гравировка»; на станке слою назначается резка
+// или гравировка). numbers — [{ text, x, y, size }] в координатах чертежа.
+export const NUMBERS_LAYER = "NUMBERS";
+export const NUMBERS_COLOR = 5;
+export function numberEntities(numbers = []) {
+  let s = "";
+  for (const n of numbers || []) {
+    for (const p of stencilTextPaths(n.text, Number(n.x) || 0, Number(n.y) || 0, digitHeight(n.size))) {
+      if (p.length >= 2) s += polylineR12Raw(p, false, NUMBERS_LAYER, NUMBERS_COLOR);
+    }
+  }
+  return s;
+}
+// Добавить номера в готовый DXF: первыми (номера режутся/гравируются до
+// контура, пока деталь держится в листе).
+export function withNumbers(dxf, numbers) {
+  const add = numberEntities(numbers);
+  if (!add) return dxf;
+  const key = "0\nSECTION\n2\nENTITIES\n";
+  const i = dxf.indexOf(key);
+  const j = i < 0 ? -1 : dxf.indexOf("0\nENDSEC\n", i + key.length);
+  if (i < 0 || j < 0) return dxf;
+  return dxfFile(add + dxf.slice(i + key.length, j));
 }
 
 function figureEntities(data, t, entities = "") {
@@ -710,7 +737,7 @@ export function exportsAllFigures(viewMode, figureCount) {
   return figureCount > 1 && (viewMode === "model" || viewMode === "all");
 }
 
-export function exportDxfMulti(figures, filename = "datasheet.dxf", activeHoles = [], activeIndex = 0) {
-  const blob = new Blob([buildDxfMulti(figures, activeHoles, activeIndex)], { type: "application/dxf" });
+export function exportDxfMulti(figures, filename = "datasheet.dxf", activeHoles = [], activeIndex = 0, numbers = null) {
+  const blob = new Blob([withNumbers(buildDxfMulti(figures, activeHoles, activeIndex), numbers)], { type: "application/dxf" });
   deliverFile(blob, filename);
 }

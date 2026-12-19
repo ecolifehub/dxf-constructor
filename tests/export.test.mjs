@@ -16,6 +16,7 @@ await build({
       export { buildPlt, buildPltMulti, buildPltDraw } from '@/lib/exportPlt';
       export * as cutTools from '@/lib/cutTools';
       export { computeBridges } from '@/lib/bridges';
+      export { stencilTextPaths } from '@/lib/stencilDigits';
       export { importDxf } from '@/lib/importDxf';
     `,
     resolveDir: root,
@@ -30,7 +31,7 @@ await build({
   logLevel: 'error',
 });
 
-const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, buildPltMulti, buildPltDraw, importDxf, cutTools, computeBridges } = await import(pathToFileURL(outfile).href);
+const { buildDxf, buildDxfMulti, buildDrawDxf, exportsAllFigures, buildPlt, buildPltMulti, buildPltDraw, importDxf, cutTools, computeBridges, stencilTextPaths, withNumbers, NUMBERS_LAYER } = await import(pathToFileURL(outfile).href);
 
 // R12 POLYLINE başlığındakı boş nöqtə (10/20/30 = 0) sayılmır — yalnız təpələr.
 // Yalnız ENTITIES bölməsi: başlıqda ($EXTMIN, VPORT) da 10/20/42 kodları var.
@@ -346,4 +347,46 @@ test('körpücüklər: qonşu detallar N enində zolaqla bir ümumi kontur olur'
   assert.match(redBr[0], /^COL_/);
   const tooled = row.map((f) => ({ ...f, data: { ...f.data, cut_tools: { outer: 't2' } } }));
   assert.deepEqual(layers(entitiesOnly(buildDxfMulti(tooled, [], 0))), ['ENGRAVE|5']);
+});
+
+test('номера деталей: трафаретные цифры без островков (середина 0/4/6/8/9 не выпадает)', () => {
+  for (const d of '0123456789') {
+    const ps = stencilTextPaths(d, 0, 0, 100);
+    assert.ok(ps.length >= 1, d);
+    // Растр: рез шириной 1 мм — стена; всё остальное должно быть достижимо снаружи.
+    const N = 140, off = 70, grid = new Uint8Array(N * N);
+    const near = (x, y) => ps.some((p) => p.some((a, i) => {
+      if (!i) return false;
+      const b = p[i - 1], dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / L));
+      return Math.hypot(x - a.x - t * dx, y - a.y - t * dy) < 1;
+    }));
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (near(i - off, j - off)) grid[j * N + i] = 1;
+    const st = [0]; grid[0] = 2;
+    while (st.length) {
+      const k = st.pop(), i = k % N, j = (k / N) | 0;
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ii = i + a, jj = j + b;
+        if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue;
+        const q = jj * N + ii;
+        if (grid[q] === 0) { grid[q] = 2; st.push(q); }
+      }
+    }
+    assert.equal(grid.filter((v) => v === 0).length, 0, `островок у цифры ${d}`);
+  }
+});
+
+test('номера деталей: DXF — слой NUMBERS, открытые полилинии, перед контуром; PLT — перо 2', () => {
+  const fig = { data: { construction_type: 'polygon', faces: 4, side_lengths: [200, 100, 200, 100], angles: [90, 90, 90, 90], filled: true }, transform: {}, exportState: {} };
+  const base = buildDxfMulti([fig], [], 0);
+  const dxf = withNumbers(base, [{ text: '18', x: 50, y: 30, size: 20 }]);
+  assert.ok(dxf.includes(`8\n${NUMBERS_LAYER}\n62\n5\n`));
+  const ent = dxf.slice(dxf.indexOf('2\nENTITIES'));
+  assert.ok(ent.indexOf(NUMBERS_LAYER) < ent.indexOf('8\n0\n'), 'номера раньше контура');
+  // Таблица слоёв знает NUMBERS.
+  assert.ok(/2\nLAYER\n[\s\S]*NUMBERS/.test(dxf));
+  // Без номеров файл не меняется.
+  assert.equal(withNumbers(base, []), base);
+  const plt = buildPltMulti([fig], [], 0, { numbers: [{ text: '8', x: 50, y: 30, size: 20 }] });
+  assert.ok(plt.includes('SP2'));
 });
