@@ -68,8 +68,10 @@ export function unpinText(t, figures = []) {
 
 // Сохранение: id фигур при чтении создаются заново, поэтому привязка пишется
 // номером фигуры в списке (figIdx); x, y — текущее место надписи на листе.
+// Надпись, закреплённая на удалённой фигуре, не сохраняется: иначе после
+// перезагрузки она всплыла бы свободной цифрой («нет объекта — нет цифры»).
 export function textsToSaved(list = [], figures = []) {
-  return (list || []).map((t) => {
+  return (list || []).filter((t) => t.figId == null || figures.some((f) => f.id === t.figId)).map((t) => {
     const p = textPlanPoint(t, figures);
     const { figId, figIdx: _i, ...rest } = t;
     const idx = figId != null ? figures.findIndex((f) => f.id === figId) : -1;

@@ -52,3 +52,17 @@ test("mətn: saxlananda bağlantı fiqurun nömrəsi ilə yazılır, oxunanda ye
   const old = textsFromSaved(validTexts([{ id: "c", text: "O", x: 1, y: 1, size: 5, figId: 2, lx: 0, ly: 0 }]), fresh);
   assert.equal(old[0].figId, undefined);
 });
+
+test("mətn: silinmiş fiqura bağlı yazı saxlanmır (yenidən yükləyəndə sərbəst rəqəm kimi çıxmır)", async () => {
+  const { textsToSaved, textsFromSaved } = await import("../src/lib/sheetTexts.js");
+  const figs = [{ id: 7, transform: { offsetX: 0, offsetY: 0, angle: 0 } }];
+  const list = [
+    { id: "a", text: "1", x: 0, y: 0, size: 5, figId: 7, lx: 1, ly: 2 },
+    { id: "b", text: "2", x: 50, y: 0, size: 5, figId: 99, lx: 1, ly: 2 },
+    { id: "c", text: "N", x: 3, y: 4, size: 5 },
+  ];
+  const saved = textsToSaved(list, figs);
+  assert.deepEqual(saved.map((t) => t.id), ["a", "c"]);
+  const back = textsFromSaved(saved, [{ id: 1 }]);
+  assert.equal(back.length, 2);
+});
