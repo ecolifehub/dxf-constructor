@@ -1963,6 +1963,8 @@ export default function DatasheetConstructor() {
   // mode: "continue" — разложенное остаётся препятствием, новое ложится в
   // свободное место; "redo" — копии этой панели убираются и всё (с новыми
   // значениями) раскладывается заново.
+  // Номер попытки «Пересчитать всё заново»: каждое нажатие — другая раскладка.
+  const nestSeedRef = useRef(0);
   const runNest = async (mode = "continue") => {
     setNestBusy(true);
     setNestError("");
@@ -2001,7 +2003,7 @@ export default function DatasheetConstructor() {
         moved.shiftFig = shiftFig;
       }
       cancelNestTask("caps");
-      const task = runNestTask("nest", [jobFigures, roles, counts, evalNumber(nestGap), nestArea ? { ...workPlane, area: nestArea } : workPlane, { even: nestQty.mode === "even" }]);
+      const task = runNestTask("nest", [jobFigures, roles, counts, evalNumber(nestGap), nestArea ? { ...workPlane, area: nestArea } : workPlane, { even: nestQty.mode === "even", seed: mode === "redo" ? ++nestSeedRef.current : 0 }]);
       nestTaskRef.current = task;
       const res = await task.promise;
       if (nestTaskRef.current !== task) return;

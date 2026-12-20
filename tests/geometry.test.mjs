@@ -2959,3 +2959,27 @@ test('Номер детали — у стыка, отступ от линии р
   assert.equal(g.pieceNumberText(19), '19.');
   assert.equal(g.pieceNumberText(6), '6');
 });
+
+// Рамка 3300×900, разрезанная на 4 уголка 1650×450 (ширина полосы 60): листу
+// 1222×2444 хватает по 2 комплекта; раньше «Пропорционально» клало по 1.
+const lShape = (flipX, flipY) => {
+  const base = [[0, 0], [1650, 0], [1650, 60], [60, 60], [60, 450], [0, 450]];
+  return [{ outer: base.map(([x, y]) => ({ x: flipX ? 1650 - x : x, y: flipY ? 450 - y : y })) }];
+};
+test('doldurma: «Пропорционально» — 4 künc parçası (L), qeyri-monoton axtarış: 2 komplekt', () => {
+  const items = [lShape(0, 0), lShape(1, 0), lShape(1, 1), lShape(0, 1)].map((regions, i) => ({ key: 'L' + i, regions }));
+  const sheet = [{ key: 'S', regions: [{ outer: [{ x: 0, y: 0 }, { x: 1222, y: 0 }, { x: 1222, y: 2444 }, { x: 0, y: 2444 }] }] }];
+  const res = g.nest.nestRegions(items, sheet, 2, { even: true, timeBudget: 6000 });
+  for (const it of items) assert.ok((res.counts[it.key] || 0) >= 2, JSON.stringify(res.counts));
+  // eyni say, hamısı lövhənin içində
+  const vals = items.map((it) => res.counts[it.key] || 0);
+  assert.equal(Math.min(...vals), Math.max(...vals));
+});
+test('doldurma: «Пересчитать» (seed) — say eyni qalır', () => {
+  const items = [lShape(0, 0), lShape(1, 0), lShape(1, 1), lShape(0, 1)].map((regions, i) => ({ key: 'L' + i, regions, count: 2 }));
+  const sheet = [{ key: 'S', regions: [{ outer: [{ x: 0, y: 0 }, { x: 1222, y: 0 }, { x: 1222, y: 2444 }, { x: 0, y: 2444 }] }] }];
+  const a = g.nest.nestRegions(items, sheet, 2, { seed: 0 });
+  const b = g.nest.nestRegions(items, sheet, 2, { seed: 2 });
+  assert.equal(a.placements.length, 8);
+  assert.equal(b.placements.length, 8);
+});

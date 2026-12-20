@@ -181,6 +181,15 @@ function ringsClear(A, B, gap) {
   // Общие углы и рёбра (зазор 0): деталь внутри другой видна по центру.
   const ca = center(A), cb = center(B);
   if ((contains(ca, B) && !onRing(ca, B)) || (contains(cb, A) && !onRing(cb, A))) return false;
+  // Совпадающие по линии стороны (квадраты, сдвинутые вдоль общей стороны): ни
+  // рёбра, ни центры не выдают наложение — проверяются точки внутри общей зоны.
+  const ix0 = Math.max(ab.minX, bb.minX), ix1 = Math.min(ab.maxX, bb.maxX), iy0 = Math.max(ab.minY, bb.minY), iy1 = Math.min(ab.maxY, bb.maxY);
+  if (ix1 - ix0 > 1e-3 && iy1 - iy0 > 1e-3) {
+    for (const fx of [0.5, 0.25, 0.75]) for (const fy of [0.5, 0.25, 0.75]) {
+      const q = { x: ix0 + (ix1 - ix0) * fx, y: iy0 + (iy1 - iy0) * fy };
+      if (contains(q, A) && !onRing(q, A) && contains(q, B) && !onRing(q, B)) return false;
+    }
+  }
   if (gap > 0) {
     const lim = gap - SLACK;
     for (const x of ea) for (const y of eb) {
@@ -415,6 +424,7 @@ const latticeCount = (source, angles, gap) => Math.max(0, ...angles.map((a) => l
 const hasLattice = (source, angles, gap) => latticeCount(source, angles, gap) > 0;
 // Позиций-кандидатов не больше этого числа на одну деталь (защита от зависания).
 const MAX_CANDIDATES = 400000;
+const EXTRA_TRIES = 3000;
 function candidatesFor(source, targetBounds, gap, angles, lattice = false, phase = null) {
   const candidates = [];
   for (const angle of angles) {
@@ -453,13 +463,13 @@ const cellFor = (source, gap) => {
 };
 // Сдвиг вниз, затем влево, пока можно (шаг не больше половины меньшей
 // стороны — деталь не «перепрыгивает» через соседей).
-function slideDownLeft(source, c, regions, ok) {
+function slideDownLeft(source, c, regions, ok, leftFirst = false) {
   const b0 = bounds(regions);
   const s0 = Math.max(Math.min(b0.maxX - b0.minX, b0.maxY - b0.minY) / 2, 0.1);
   let x = c.x, y = c.y;
   for (let round = 0; round < 8; round++) {
     let moved = false;
-    for (const [dx, dy] of [[0, -1], [-1, 0]]) {
+    for (const [dx, dy] of leftFirst ? [[-1, 0], [0, -1]] : [[0, -1], [-1, 0]]) {
       let s = s0;
       for (let guard = 0; guard < 400 && s >= 0.02; guard++) {
         const r = transformed(source, c.angle, x + dx * s, y + dy * s);
@@ -470,9 +480,41 @@ function slideDownLeft(source, c, regions, ok) {
   }
   return { x, y, regions };
 }
+// Опорные позиции у уже лежащих деталей и краёв основы: справа и сверху от
+// каждой детали, у левого и нижнего края. Сетка по габариту детали у крупных
+// деталей даёт 1–2 позиции на лист — остальным деталям некуда лечь.
+function neighbourCandidates(source, tb, gap, angles, items) {
+  const seen = new Set(), out = [];
+  for (const angle of angles) {
+    const b = bounds(transformed(source, angle));
+    const w = b.maxX - b.minX, h = b.maxY - b.minY;
+    if (!(w > 0 && h > 0)) continue;
+    const add = (ax, ay) => {
+      const x = ax - b.minX, y = ay - b.minY;
+      if (ax < tb.minX + gap - EPS || ay < tb.minY + gap - EPS || ax + w > tb.maxX - gap + EPS || ay + h > tb.maxY - gap + EPS) return;
+      const k = `${Math.round(x * 2)},${Math.round(y * 2)},${angle}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push({ x, y, angle: ((angle % 360) + 360) % 360 });
+    };
+    const x0 = tb.minX + gap, y0 = tb.minY + gap;
+    add(x0, y0);
+    // Сверху-справа: сползая влево, а затем вниз, деталь встаёт «лесенкой» вплотную
+    // к уже лежащим (вложенные уголки).
+    add(tb.maxX - gap - w, tb.maxY - gap - h);
+    for (const it of items) {
+      const pb = it.bounds;
+      add(pb.maxX + gap, pb.minY); add(pb.maxX + gap, y0); add(pb.maxX + gap, pb.maxY - h);
+      add(pb.minX, pb.maxY + gap); add(x0, pb.maxY + gap); add(pb.maxX - w, pb.maxY + gap);
+      add(pb.minX - gap - w, pb.minY); add(pb.minX - gap - w, y0);
+      add(tb.maxX - gap - w, pb.maxY + gap);
+    }
+  }
+  return out.sort((p, q) => p.y - q.y || p.x - q.x || p.angle - q.angle);
+}
 const phaseCache = new WeakMap();
 // Раскладка одной детали в основу; placed — общий список уже лежащих деталей.
-function packInto(source, target, gap, angles, placed, limit = Infinity, prep = null, lattice = false) {
+function packInto(source, target, gap, angles, placed, limit = Infinity, prep = null, lattice = false, epOnly = false, deep = false, pick = "first") {
   const p = prep || prepTarget(target);
   const tb = bounds(target), out = [];
   const ok = (regions) => fits(regions, p, gap) && !overlaps(regions, placed, gap);
@@ -502,7 +544,7 @@ function packInto(source, target, gap, angles, placed, limit = Infinity, prep = 
       byKey.set(pk, phase);
     }
   }
-  for (const c of candidatesFor(source, tb, gap, angles, lattice, phase)) {
+  for (const c of epOnly ? [] : candidatesFor(source, tb, gap, angles, lattice, phase)) {
     if (out.length >= limit) break;
     let regions = transformed(source, c.angle, c.x, c.y);
     if (ok(regions)) {
@@ -514,6 +556,31 @@ function packInto(source, target, gap, angles, placed, limit = Infinity, prep = 
         c.x = pos.x; c.y = pos.y; regions = pos.regions;
       }
       const item = { ...c, regions, bounds: bounds(regions) };
+      placed.add(item);
+      out.push(item);
+    }
+  }
+  // Не всё легло по сетке: деталь пробуется рядом с уже лежащими (с запасом на
+  // время — позиций проверяется не больше EXTRA_TRIES на вызов).
+  if (lattice === false && out.length < limit && (deep || epOnly)) {
+    let budget = EXTRA_TRIES;
+    const angs = [...new Set([...angles, ...angles.map((a) => a + 180)])];
+    while (out.length < limit && budget > 0) {
+      // Из нескольких опорных позиций берётся та, где деталь после прижатия
+      // оказывается ниже и левее всего.
+      let hit = null, found = 0;
+      for (const c of neighbourCandidates(source, tb, gap, angs, placed.items)) {
+        if (budget-- <= 0 || found >= (pick === "best" ? 10 : 1)) break;
+        const regions = transformed(source, c.angle, c.x, c.y);
+        if (!ok(regions)) continue;
+        found++;
+        for (const leftFirst of pick === "best" ? [false, true] : [false]) {
+          const pos = slideDownLeft(source, c, regions, ok, leftFirst);
+          if (!hit || pos.y < hit.y - 0.5 || (Math.abs(pos.y - hit.y) <= 0.5 && pos.x < hit.x)) hit = { ...c, x: pos.x, y: pos.y, regions: pos.regions };
+        }
+      }
+      if (!hit) break;
+      const item = { ...hit, bounds: bounds(hit.regions) };
       placed.add(item);
       out.push(item);
     }
@@ -559,31 +626,87 @@ const regionsArea = (regions) => regions.reduce((s, r) => s + ringArea(r.outer) 
 // opts.even — «Пропорционально»: всех деталей поровну (по N, N — наибольшее,
 // что помещается; «Кол-во» детали ограничивает её долю).
 // opts.interleave — детали кладутся по очереди, по одной (1-я, 2-я, …).
+const ORDERS = ["big", "small", "long", "short"];
+// Детерминированный генератор по зерну: одинаковое зерно — одинаковая раскладка.
+function seededRandom(seed) {
+  let a = (seed * 2654435761) >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const longSide = (it) => { const b = bounds(it.regions); return Math.max(b.maxX - b.minX, b.maxY - b.minY); };
+function orderItems(list, v) {
+  const out = [...list];
+  if (v.shuffle) { const w = new Map(list.map((it, i) => [it.key, v.shuffle[i]])); return out.sort((a, b) => w.get(a.key) - w.get(b.key)); }
+  if (v.order === "big") return out.sort((a, b) => b.area - a.area);
+  if (v.order === "small") return out.sort((a, b) => a.area - b.area);
+  if (v.order === "long") return out.sort((a, b) => longSide(b) - longSide(a));
+  return out.sort((a, b) => longSide(a) - longSide(b));
+}
 export function nestRegions(items, targets, gap = 2, opts = {}) {
-  if (opts.even && items.length > 1) return nestEqual(items, targets, gap);
+  if (opts.even && items.length > 1) return nestEqual(items, targets, gap, opts);
   const even = !!opts.interleave && items.length > 1;
   const clearance = Math.max(0, Number(gap) || 0);
+  const seed = Math.floor(Number(opts.seed) || 0);
+  const list0 = items.filter((it) => it.regions && it.regions.length);
+  // Заданное количество всех деталей («Как указано», «Каждого по…») — глубокий поиск.
+  const deep = !!opts.deep || seed > 0 || (list0.length > 1 && list0.every((it) => Number(it.count) > 0));
   const list = items.filter((it) => it.regions && it.regions.length).map((it) => ({ ...it, area: regionsArea(it.regions), limit: Number(it.count) > 0 ? Math.floor(Number(it.count)) : Infinity }));
   const bases = targets.filter((t) => t.regions && t.regions.length);
+  const allFinite = list.every((it) => Number.isFinite(it.limit));
   if (!list.length || !bases.length) throw new Error(tr("Для раскладки нужны замкнутые контуры."));
   const cell = Math.max(...list.map((it) => cellFor(it.regions, clearance)));
   const variants = [];
-  for (const angles of [[0, 90], [0], [90]]) {
+  for (const angles of deep ? [[0, 90], [0, 90, 180, 270], [90]] : [[0, 90], [0], [90]]) {
     // Решётка (соты, шахматка) — если хоть одна деталь от неё выигрывает.
     const nLat = Math.max(0, ...list.map((it) => latticeCount(it.regions, angles, clearance)));
     for (const mode of [...(even ? [] : Array.from({ length: nLat }, (_, k) => k)), false]) {
       // Одна деталь — порядок не важен (вдвое меньше вариантов).
-      for (const order of list.length > 1 ? ["big", "small"] : ["big"]) variants.push({ angles, order, lattice: mode });
+      for (const order of list.length > 1 ? ORDERS : ["big"]) variants.push({ angles, order, lattice: mode });
     }
+  }
+  // Позиции только рядом с лежащими деталями (без сетки) — для разнородных деталей.
+  if (deep) for (const pick of ["first", "best"]) for (const angles of [[0, 90], [0, 90, 180, 270]]) for (const order of list.length > 1 ? ORDERS : ["big"]) variants.push({ angles, order, lattice: false, epOnly: true, pick });
+  // Глубокий поиск: если обычные варианты не уложили всё, пробуются порядки
+  // деталей — все перестановки (до 5 деталей) или случайные. Порядок сильно влияет:
+  // зеркальные уголки должны чередоваться, чтобы вкладываться друг в друга.
+  if (deep && seed === 0 && list.length > 1) {
+    const n = list.length;
+    const orders = [];
+    if (n <= 5) {
+      const idx = list.map((_, i) => i);
+      const permute = (a, k) => { if (k === a.length) { orders.push([...a]); return; } for (let i = k; i < a.length; i++) { [a[k], a[i]] = [a[i], a[k]]; permute(a, k + 1); [a[k], a[i]] = [a[i], a[k]]; } };
+      permute(idx, 0);
+    } else {
+      const rand = seededRandom(7);
+      for (let k = 0; k < 16; k++) orders.push(list.map((_, i) => i).sort(() => rand() - 0.5));
+    }
+    for (const angles of [[0, 90], [0, 90, 180, 270]]) for (const perm of orders) variants.push({ angles, order: "perm", shuffle: perm.map((_, i) => perm.indexOf(i)), lattice: false, epOnly: false });
+  }
+  // «Пересчитать» (seed > 0): перебор начинается с другого варианта — при равном
+  // результате получается другая раскладка (каждое нажатие — новая).
+  if (seed > 0 && variants.length > 1) {
+    const k = seed % variants.length;
+    variants.push(...variants.splice(0, k));
   }
   const preps = new Map(bases.map((t) => [t.key, prepTarget(t.regions)]));
   let best = null;
-  for (const v of variants) {
+  // Случайные порядки и параметры, пока не выйдет время (только «Пропорционально»,
+  // «Каждого по…» и «Пересчитать»): заданное количество должно лечь целиком.
+  const stopAt = Date.now() + (Number(opts.randomMs) || 0);
+  const deadline = opts.deadline || Date.now() + 15000;
+  const randV = seededRandom(1000 + seed);
+  const nextRandom = () => ({ angles: randV() < 0.5 ? [0, 90] : [0, 90, 180, 270], order: "rnd", shuffle: list.map(() => randV()), lattice: false, epOnly: randV() < 0.5, pick: randV() < 0.5 ? "best" : "first" });
+  for (let vi = 0; ; vi++) {
+    let v = variants[vi];
+    if (!v) {
+      if (!(deep && allFinite && !(best && best.full) && Date.now() < stopAt && list.length > 1)) break;
+      v = nextRandom();
+    }
+    if (best && Date.now() > deadline) break;
     const left = new Map(list.map((it) => [it.key, it.limit]));
     const placements = [];
     let area = 0;
     let box = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
-    const order = [...list].sort((a, b) => (v.order === "big" ? b.area - a.area : a.area - b.area));
+    const order = orderItems(list, v);
     const take = (it, t, got) => {
       area += got.length * it.area;
       for (const g of got) box = { minX: Math.min(box.minX, g.bounds.minX), maxX: Math.max(box.maxX, g.bounds.maxX), minY: Math.min(box.minY, g.bounds.minY), maxY: Math.max(box.maxY, g.bounds.maxY) };
@@ -598,7 +721,7 @@ export function nestRegions(items, targets, gap = 2, opts = {}) {
           for (const it of order) {
             const limit = left.get(it.key);
             if (!(limit > 0) || dead.has(it.key)) continue;
-            const got = packInto(it.regions, t.regions, clearance, v.angles, placed, 1, preps.get(t.key), false);
+            const got = packInto(it.regions, t.regions, clearance, v.angles, placed, 1, preps.get(t.key), false, !!v.epOnly, deep, v.pick || "first");
             if (!got.length) { dead.add(it.key); continue; }
             more = true;
             left.set(it.key, limit - got.length);
@@ -610,19 +733,23 @@ export function nestRegions(items, targets, gap = 2, opts = {}) {
       for (const it of order) {
         const limit = left.get(it.key);
         if (!(limit > 0)) continue;
-        const got = packInto(it.regions, t.regions, clearance, v.angles, placed, limit, preps.get(t.key), v.lattice);
+        const got = packInto(it.regions, t.regions, clearance, v.angles, placed, limit, preps.get(t.key), v.lattice, !!v.epOnly, deep, v.pick || "first");
         // После решётки — досыпка: края и щели заполняются обычными позициями
         // с прижатием вниз-влево.
         // Досыпке можно и перевернуть деталь (+180°): у краёв «лесенки»
         // перевёрнутые уголки заходят навстречу, как при ручной раскладке.
-        if (v.lattice !== false && limit - got.length > 0) got.push(...packInto(it.regions, t.regions, clearance, [...v.angles, ...v.angles.map((a) => a + 180)], placed, limit - got.length, preps.get(t.key), false));
+        if (v.lattice !== false && limit - got.length > 0) got.push(...packInto(it.regions, t.regions, clearance, [...v.angles, ...v.angles.map((a) => a + 180)], placed, limit - got.length, preps.get(t.key), false, false, deep));
         left.set(it.key, limit - got.length);
         take(it, t, got);
       }
     }
     // Больше площади — лучше; при равной — компактнее (меньше общий габарит).
     const spread = placements.length ? (box.maxX - box.minX) * (box.maxY - box.minY) : 0;
-    if (!best || area > best.area + 1e-6 || (Math.abs(area - best.area) <= 1e-6 && spread < best.spread * 0.999)) best = { area, spread, placements };
+    // Заданное количество каждой детали легло целиком — лучше любой другой раскладки
+    // (для «Пропорционально» и «Каждого по…»); дальше варианты не перебираются.
+    const full = allFinite && list.every((it) => (placements.filter((p) => p.itemKey === it.key).length) >= it.limit);
+    if (!best || (full && !best.full) || (full === best.full && (area > best.area + 1e-6 || (Math.abs(area - best.area) <= 1e-6 && spread < best.spread * 0.999)))) best = { area, spread, placements, full };
+    if (full && opts.firstFull) break;
     // Все варианты сравниваются: при одинаковом количестве важна компактность.
   }
   const counts = {};
@@ -633,10 +760,12 @@ export function nestRegions(items, targets, gap = 2, opts = {}) {
 // «Пропорционально»: наибольшее N, при котором помещается по N каждой детали.
 // Начало — раскладка по очереди (её минимум точно помещается), дальше —
 // двоичный поиск обычной раскладкой с лимитом N.
-function nestEqual(items, targets, gap) {
+function nestEqual(items, targets, gap, opts = {}) {
   const lim = (it) => (Number(it.count) > 0 ? Math.floor(Number(it.count)) : Infinity);
   const need = (it, n) => Math.min(n, lim(it));
-  const run = (n, interleave) => nestRegions(items.map((it) => ({ ...it, count: need(it, n) })), targets, gap, { interleave });
+  const seed = opts.seed;
+  const deadline = Date.now() + (Number(opts.timeBudget) || 15000);
+  const run = (n, interleave, deep = true) => nestRegions(items.map((it) => ({ ...it, count: need(it, n) })), targets, gap, { interleave, seed, deep, randomMs: deep ? 1500 : 0, deadline, firstFull: true });
   const ok = (res, n) => items.every((it) => (res.counts[it.key] || 0) >= need(it, n));
   const trim = (res, n) => {
     const left = new Map(items.map((it) => [it.key, need(it, n)]));
@@ -645,18 +774,24 @@ function nestEqual(items, targets, gap) {
     for (const p of placements) counts[p.itemKey] = (counts[p.itemKey] || 0) + 1;
     return { placements, counts };
   };
-  const first = run(Infinity, true);
-  let lo = Math.min(...items.map((it) => (Number.isFinite(lim(it)) ? Infinity : first.counts[it.key] || 0)));
-  if (!Number.isFinite(lo)) return trim(first, Infinity);
-  let best = trim(first, lo);
+  const first = run(Infinity, true, false);
+  const lo0 = Math.min(...items.map((it) => (Number.isFinite(lim(it)) ? Infinity : first.counts[it.key] || 0)));
+  if (!Number.isFinite(lo0)) return trim(first, Infinity);
   const free = targets.reduce((sum, t) => sum + regionsArea(t.regions || []), 0);
   const per = items.reduce((sum, it) => sum + (Number.isFinite(lim(it)) ? 0 : regionsArea(it.regions || [])), 0);
-  let hi = per > 0 ? Math.floor(free / per) : lo;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    let res = run(mid, false);
-    if (!ok(res, mid)) res = run(mid, true);
-    if (ok(res, mid)) { lo = mid; best = trim(res, mid); } else hi = mid - 1;
+  const hi = per > 0 ? Math.floor(free / per) : lo0;
+  // Возможность N комплектов не монотонна (жадная раскладка): 1 комплект может не
+  // лечь, а 2 — лечь. Поэтому проверяются все N от верхней границы вниз, берётся
+  // наибольшее, которое легло; граница сверху — по площади.
+  let best = lo0 > 0 ? trim(first, lo0) : { placements: [], counts: {} };
+  let bestN = lo0;
+  // Идём вверх от лучшего известного N: два промаха подряд — конец (допускается
+  // один «провал» посередине). Время ограничено.
+  let misses = 0;
+  for (let n = bestN + 1; n <= hi && misses < 2 && Date.now() < deadline; n++) {
+    let res = run(n, false);
+    if (!ok(res, n)) res = run(n, true);
+    if (ok(res, n)) { best = trim(res, n); bestN = n; misses = 0; } else misses++;
   }
   return best;
 }
