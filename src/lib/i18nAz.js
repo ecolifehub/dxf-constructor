@@ -979,6 +979,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Всех «Что» поровну — по N каждой, N наибольшее, что помещается на листе": "Bütün «Что» bərabər — hər birindən N, N vərəqə sığan ən böyük say",
+  "Каждой детали одинаковое количество — сколько поместится (по 5, по 6, по 10…). «Кол-во» ограничивает деталь, пусто — без ограничения.": "Hər detaldan eyni say — nə qədər sığsa (5-dən, 6-dan, 10-dan…). «Кол-во» detalı məhdudlaşdırır, boş — məhdudiyyətsiz.",
   "Считать «Влезет»": "«Влезет»-i hesabla",
   "Сколько ещё поместится каждой детали — считается после каждого изменения; выключено — раскладка без лишних расчётов": "Hər detaldan daha neçəsi yerləşəcək — hər dəyişiklikdən sonra hesablanır; söndürülüb — düzülüş artıq hesabsız",
   "Как указано": "Göstərildiyi kimi",

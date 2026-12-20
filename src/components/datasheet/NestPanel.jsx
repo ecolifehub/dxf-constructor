@@ -89,7 +89,7 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
             <div className="grid grid-cols-3 gap-1 text-[11px]">
               {[["manual", tr("Как указано"), tr("Количество каждой детали — в столбце «Кол-во» (пусто — сколько поместится)")],
                 ["each", tr("Каждого по…"), tr("Одинаковое количество всех «Что»")],
-                ["even", tr("Пропорционально"), tr("Детали кладутся по очереди — всё место делится между ними поровну")]].map(([m, label, hint]) => (
+                ["even", tr("Пропорционально"), tr("Всех «Что» поровну — по N каждой, N наибольшее, что помещается на листе")]].map(([m, label, hint]) => (
                 <button key={m} type="button" title={hint} onClick={() => onQty({ mode: m })}
                   className={`rounded border px-1 py-1 ${qty.mode === m ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 hover:bg-zinc-50"}`}>{label}</button>
               ))}
@@ -100,7 +100,7 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
                 <input type="text" inputMode="decimal" className="h-7 w-20 rounded border border-zinc-300 px-2 text-right text-xs" value={qty.each ?? ""} onChange={(e) => onQty({ each: e.target.value })} />
               </label>
             )}
-            {qty.mode === "even" && <div className="text-[10px] text-zinc-500">{tr("Все «Что» поровну, по очереди, пока есть место. «Кол-во» ограничивает деталь, пусто — без ограничения.")}</div>}
+            {qty.mode === "even" && <div className="text-[10px] text-zinc-500">{tr("Каждой детали одинаковое количество — сколько поместится (по 5, по 6, по 10…). «Кол-во» ограничивает деталь, пусто — без ограничения.")}</div>}
           </div>
         )}
         <div className="flex justify-end gap-1.5 px-2 text-[10px] text-zinc-400">

@@ -994,6 +994,14 @@ test('doldurma: «Пропорционально» — eyni detallar yeri bərab
   assert.equal(plain.counts.a, 32, 'adi rejimdə birinci hamısını tutur');
   const even = g.nest.nestRegions(items, [{ key: 'T', regions: sq(800, 400) }], 0, { even: true });
   for (const k of ['a', 'b', 'c', 'd']) assert.equal(even.counts[k], 8, `${k}: ${even.counts[k]}`);
+  // Müxtəlif ölçülər: hamısından eyni sayda, sığan ən çox.
+  const mix = [{ key: 'big', regions: sq(200, 200), count: null }, { key: 'small', regions: sq(100, 100), count: null }];
+  const eq = g.nest.nestRegions(mix, [{ key: 'T', regions: sq(800, 400) }], 0, { even: true });
+  assert.equal(eq.counts.big, eq.counts.small, JSON.stringify(eq.counts));
+  assert.ok(eq.counts.big >= 6, JSON.stringify(eq.counts));
+  // «Кол-во» detalı məhdudlaşdırır.
+  const lim = g.nest.nestRegions([{ ...mix[0], count: 2 }, mix[1]], [{ key: 'T', regions: sq(800, 400) }], 0, { even: true });
+  assert.equal(lim.counts.big, 2, JSON.stringify(lim.counts));
 });
 
 test('doldurma: düzgün altıbucaqlı pətək kimi düzülür, dairələr şahmat', () => {

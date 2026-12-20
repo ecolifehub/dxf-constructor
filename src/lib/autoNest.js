@@ -413,11 +413,12 @@ const regionsArea = (regions) => regions.reduce((s, r) => s + ringArea(r.outer) 
 // крупные/мелкие первыми),
 // берётся тот, где занято больше площади.
 // → { placements: [{ itemKey, targetKey, x, y, angle }], counts: { key: n } }
-// opts.even — «Пропорционально»: детали кладутся по очереди, по одной
-// (1-я, 2-я, …, снова 1-я), пока ни одна не помещается, — всё место делится
-// между ними поровну, а не заполняется первой.
+// opts.even — «Пропорционально»: всех деталей поровну (по N, N — наибольшее,
+// что помещается; «Кол-во» детали ограничивает её долю).
+// opts.interleave — детали кладутся по очереди, по одной (1-я, 2-я, …).
 export function nestRegions(items, targets, gap = 2, opts = {}) {
-  const even = !!opts.even && items.length > 1;
+  if (opts.even && items.length > 1) return nestEqual(items, targets, gap);
+  const even = !!opts.interleave && items.length > 1;
   const clearance = Math.max(0, Number(gap) || 0);
   const list = items.filter((it) => it.regions && it.regions.length).map((it) => ({ ...it, area: regionsArea(it.regions), limit: Number(it.count) > 0 ? Math.floor(Number(it.count)) : Infinity }));
   const bases = targets.filter((t) => t.regions && t.regions.length);
@@ -484,6 +485,37 @@ export function nestRegions(items, targets, gap = 2, opts = {}) {
   const counts = {};
   for (const p of best.placements) counts[p.itemKey] = (counts[p.itemKey] || 0) + 1;
   return { placements: best.placements, counts };
+}
+
+// «Пропорционально»: наибольшее N, при котором помещается по N каждой детали.
+// Начало — раскладка по очереди (её минимум точно помещается), дальше —
+// двоичный поиск обычной раскладкой с лимитом N.
+function nestEqual(items, targets, gap) {
+  const lim = (it) => (Number(it.count) > 0 ? Math.floor(Number(it.count)) : Infinity);
+  const need = (it, n) => Math.min(n, lim(it));
+  const run = (n, interleave) => nestRegions(items.map((it) => ({ ...it, count: need(it, n) })), targets, gap, { interleave });
+  const ok = (res, n) => items.every((it) => (res.counts[it.key] || 0) >= need(it, n));
+  const trim = (res, n) => {
+    const left = new Map(items.map((it) => [it.key, need(it, n)]));
+    const placements = res.placements.filter((p) => { const k = left.get(p.itemKey); if (!(k > 0)) return false; left.set(p.itemKey, k - 1); return true; });
+    const counts = {};
+    for (const p of placements) counts[p.itemKey] = (counts[p.itemKey] || 0) + 1;
+    return { placements, counts };
+  };
+  const first = run(Infinity, true);
+  let lo = Math.min(...items.map((it) => (Number.isFinite(lim(it)) ? Infinity : first.counts[it.key] || 0)));
+  if (!Number.isFinite(lo)) return trim(first, Infinity);
+  let best = trim(first, lo);
+  const free = targets.reduce((sum, t) => sum + regionsArea(t.regions || []), 0);
+  const per = items.reduce((sum, it) => sum + (Number.isFinite(lim(it)) ? 0 : regionsArea(it.regions || [])), 0);
+  let hi = per > 0 ? Math.floor(free / per) : lo;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    let res = run(mid, false);
+    if (!ok(res, mid)) res = run(mid, true);
+    if (ok(res, mid)) { lo = mid; best = trim(res, mid); } else hi = mid - 1;
+  }
+  return best;
 }
 
 // Фигура модели → контуры в своих координатах (для копии нужен transform).
