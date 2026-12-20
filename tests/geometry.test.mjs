@@ -51,7 +51,7 @@ await build({
       export * as dedupe from '@/lib/drawDedupe';
       export * as nest from '@/lib/autoNest';
       export * as bridges from '@/lib/bridges';
-      export { modelNestJob, nestCapacities, applyBridgeFlags } from '@/lib/nestFill';
+      export { modelNestJob, nestCapacities, applyBridgeFlags, cleanSheetShift } from '@/lib/nestFill';
       export * as link from '@/lib/dxfLink';
       export * as info from '@/lib/objectInfo';
       export * as fill from '@/lib/figureFill';
@@ -1002,6 +1002,22 @@ test('doldurma: «Пропорционально» — eyni detallar yeri bərab
   // «Кол-во» detalı məhdudlaşdırır.
   const lim = g.nest.nestRegions([{ ...mix[0], count: 2 }, mix[1]], [{ key: 'T', regions: sq(800, 400) }], 0, { even: true });
   assert.equal(lim.counts.big, 2, JSON.stringify(lim.counts));
+});
+
+test('doldurma «На чистом листе»: vərəqdən çıxmış detallar da qrupla köçür, qrup dağılmır', () => {
+  const plane = { width: 1222, height: 2444 };
+  const at = (id, w, h, x, y) => ({ ...rectFigure(id, w, h), transform: { offsetX: x, offsetY: y, angle: 0 } });
+  // Uzun çərçivənin hissələri: ortadakılar vərəqin üstündə, uc detallar tam vərəqdən kənarda.
+  const figs = [at('L', 1000, 900, -1650, 0), at('M', 1000, 300, 0, 300), at('R', 1000, 900, 1650, 0)];
+  const sh = g.cleanSheetShift(figs, plane);
+  assert.deepEqual(sh.ids.sort(), ['L', 'M', 'R'], 'hamısı köçür, uc detallar da');
+  const minX = Math.min(...figs.map((f) => f.transform.offsetX - 500)) + sh.dx;
+  assert.ok(Math.abs(minX - (611 + 100)) < 1e-6, `sol kənar vərəqin sağından 100 mm: ${minX}`);
+  // Qrup artıq tam vərəqdən kənardadırsa (əvvəlki işə salmadan qalan nümunələr) — toxunulmur.
+  const done = figs.map((f) => ({ ...f, transform: { ...f.transform, offsetX: f.transform.offsetX + sh.dx, offsetY: f.transform.offsetY + sh.dy } }));
+  assert.equal(g.cleanSheetShift(done, plane), null);
+  // Doldurma surətləri qrupa daxil deyil.
+  assert.deepEqual(g.cleanSheetShift([...figs, { ...at('c', 100, 100, 0, 0), nestingGroup: 'n' }], plane).ids.sort(), ['L', 'M', 'R']);
 });
 
 test('doldurma: düzgün altıbucaqlı pətək kimi düzülür, dairələr şahmat', () => {

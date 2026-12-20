@@ -217,3 +217,25 @@ export function applyBridgeFlags(figures, { count, width, gap, mode = "nest", it
   // Рамка — первой: под деталями.
   return [frame, ...rest];
 }
+
+// «На чистом листе»: все фигуры листа (включая вышедшие за его край — после
+// «Разделить» концевые детали длинной рамки лежат за листом) переносятся одним
+// сдвигом за правый край листа, верх группы — на уровне верха листа. Детали
+// друг от друга не отрываются. Группа уже целиком за краем — null (не трогать).
+export function cleanSheetShift(figures, plane) {
+  const w = Number(plane?.width) || 0, h = Number(plane?.height) || 0;
+  const ids = [];
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const f of figures) {
+    if (f.nestingGroup || f.nestFrame || f.loose) continue;
+    let pts = [];
+    try { pts = figureRegions(f).flatMap((rg) => rg.outer); } catch { pts = []; }
+    if (!pts.length) continue;
+    ids.push(f.id);
+    for (const p of pts) { if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x; if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y; }
+  }
+  if (!ids.length) return null;
+  const eps = 1e-6;
+  if (minX >= w / 2 - eps || maxX <= -w / 2 + eps || minY >= h / 2 - eps || maxY <= -h / 2 + eps) return null;
+  return { ids, dx: w / 2 + 100 - minX, dy: h / 2 - maxY };
+}
