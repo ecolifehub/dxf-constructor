@@ -1004,6 +1004,19 @@ test('doldurma: «Пропорционально» — eyni detallar yeri bərab
   assert.equal(lim.counts.big, 2, JSON.stringify(lim.counts));
 });
 
+test('doldurma: dairə qövsü (R200/R100) ixtiyari vektorlu şəbəkə ilə sıx düzülür (≥ 86 / vərəq)', () => {
+  const seg = 24, pts = [];
+  for (let i = 0; i <= seg; i++) { const a = (Math.PI / 2) * (i / seg); pts.push({ x: 200 * Math.cos(a), y: 200 * Math.sin(a) }); }
+  for (let i = seg; i >= 0; i--) { const a = (Math.PI / 2) * (i / seg); pts.push({ x: 100 * Math.cos(a), y: 100 * Math.sin(a) }); }
+  const arc = [{ outer: pts, holes: [] }];
+  const sheet = [{ outer: [{ x: -611, y: -1222 }, { x: 611, y: -1222 }, { x: 611, y: 1222 }, { x: -611, y: 1222 }], holes: [] }];
+  const res = g.nest.nestRegions([{ key: 'a', regions: arc, count: null }], [{ key: 'S', regions: sheet }], 2);
+  assert.ok(res.counts.a >= 86, `qövs: ${res.counts.a}`);
+  // Şəbəkə vektorları hər hansı istiqamətdə ola bilər (diaqonal yığın).
+  const L = g.nest.latticeFor(arc, 0, 2);
+  assert.ok(L.some((l) => Math.abs(l.uy) > 1 && l.cell < 29000), JSON.stringify(L.map((l) => Math.round(l.cell))));
+});
+
 test('doldurma «На чистом листе»: vərəqdən çıxmış detallar da qrupla köçür, qrup dağılmır', () => {
   const plane = { width: 1222, height: 2444 };
   const at = (id, w, h, x, y) => ({ ...rectFigure(id, w, h), transform: { offsetX: x, offsetY: y, angle: 0 } });

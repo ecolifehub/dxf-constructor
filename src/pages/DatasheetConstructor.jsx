@@ -30,7 +30,7 @@ import { createReverseContour, figureOffPlane, figureOnPlane } from '@/lib/rever
 import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDialog';
 import NestPanel from '@/components/datasheet/NestPanel';
 import CutToolsPanel from '@/components/datasheet/CutToolsPanel';
-import { applyBridgeFlags, cleanSheetShift, figureCenter, nestMarksFor } from '@/lib/nestFill';
+import { applyBridgeFlags, cleanSheetShift, figureCenter, nestMarksFor, nestStatistics } from '@/lib/nestFill';
 import { runNestTask, cancelNestTask } from '@/lib/nestRunner';
 import { figureRegions } from '@/lib/reverseContour';
 import { NEST_WARN_COUNT } from '@/lib/autoNest';
@@ -1816,6 +1816,15 @@ export default function DatasheetConstructor() {
       // Порядок постоянный — по площади, самая большая сверху; от ролей не зависит.
       .sort((a, b) => b.area - a.area);
   })();
+  // Статистика заполнения — по копиям, разложенным панелью (после каждого запуска).
+  const nestStats = (() => {
+    if (!nestOpen || !nestSession?.groups?.length) return null;
+    try {
+      const stats = nestStatistics(figures, nestSession.groups, workPlane, figures.filter((f) => nestRoles[f.id] === "target"), nestArea);
+      const names = Object.fromEntries(nestItems.map((it) => [it.id, it.name]));
+      return { ...stats, rows: stats.rows.map((r) => ({ ...r, name: names[r.id] || tr("Деталь") })) };
+    } catch { return null; }
+  })();
   const nestMarks = nestOpen ? nestMarksFor(nestItems, nestRoles) : [];
   // Замок на каждой группе (угол её габарита) — группа выделяется и двигается целиком.
   const lockMarks = (() => {
@@ -2186,7 +2195,7 @@ export default function DatasheetConstructor() {
       area={nestArea} areaPick={nestAreaPick}
       clean={nestClean} onClean={setNestClean}
       numbers={nestNumbers} onNumbers={setNestNumbers}
-      capsOn={nestCapsOn} onCapsOn={setNestCapsOn}
+      capsOn={nestCapsOn} onCapsOn={setNestCapsOn} stats={nestStats}
       qty={nestQty} onQty={(patch) => setNestQty((prev) => ({ ...prev, ...patch }))}
       onAreaPick={() => setNestAreaPick((v) => !v)}
       onAreaClear={() => setNestArea(null)}

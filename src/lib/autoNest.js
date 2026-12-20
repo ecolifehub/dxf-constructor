@@ -206,8 +206,100 @@ const latticeCache = new WeakMap();
 // Решётка зависит только от формы: та же деталь в новом запуске (новые
 // массивы точек) берёт готовую — поиск решётки самый дорогой шаг.
 const latticeByShape = new Map();
-const shapeKey = (source) => source.map((r) => r.outer.map((p) => `${Math.round(p.x * 100)},${Math.round(p.y * 100)}`).join(";")).join("|");
-function latticeFor(source, angle, gap) {
+const shapeKeyCache = new WeakMap();
+const shapeKey = (source) => { let k = shapeKeyCache.get(source); if (k === undefined) { k = shapeKeyRaw(source); shapeKeyCache.set(source, k); } return k; };
+const shapeKeyRaw = (source) => source.map((r) => r.outer.map((p) => `${Math.round(p.x * 100)},${Math.round(p.y * 100)}`).join(";")).join("|");
+// Общая решётка: векторы u и v произвольного направления, ячейка |u × v| не
+// меньше площади детали. clearAt(dx, dy) — деталь и её копия со сдвигом не
+// задевают друг друга. Направления перебираются через 15°, затем уточняются.
+// Возвращает до двух решёток [{ ux, uy, vx, vy, cell }] с ячейкой < maxCell.
+function generalLattices(clearAt, W, H, gap, partArea, maxCell) {
+  const diag = Math.hypot(W, H) + gap;
+  const rad = (d) => (d * Math.PI) / 180;
+  // Кратчайший зазор по направлению: идём шагом, затем уточняем делением.
+  const stepLen = Math.max(gap, diag / 70, 0.5);
+  const shortest = (c, s) => {
+    let prev = 0;
+    for (let t = stepLen; t <= diag + stepLen; t += stepLen) {
+      if (clearAt(c * t, s * t)) {
+        let lo = prev, hi = t;
+        for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (clearAt(c * m, s * m)) hi = m; else lo = m; }
+        return hi + 1e-3;
+      }
+      prev = t;
+    }
+    return null;
+  };
+  // Все соседи решётки, до которых меньше диагонали, не задевают деталь.
+  const latticeOk = (ux0, uy0, vx0, vy0) => {
+    // Приведённый базис (Лагранж — Гаусс): самые короткие векторы решётки,
+    // тогда всех близких соседей перекрывают малые a, b.
+    let ux = ux0, uy = uy0, vx = vx0, vy = vy0;
+    for (let g = 0; g < 40; g++) {
+      if (vx * vx + vy * vy < ux * ux + uy * uy) { [ux, vx] = [vx, ux]; [uy, vy] = [vy, uy]; }
+      const m = Math.round((ux * vx + uy * vy) / (ux * ux + uy * uy));
+      if (!m) break;
+      vx -= m * ux; vy -= m * uy;
+    }
+    for (let a = -4; a <= 4; a++) for (let b = 0; b <= 4; b++) {
+      if (b === 0 && a <= 0) continue;
+      const tx = a * ux + b * vx, ty = a * uy + b * vy;
+      if (Math.abs(tx) >= W + gap || Math.abs(ty) >= H + gap) continue;
+      if (!clearAt(tx, ty)) return false;
+    }
+    return true;
+  };
+  const results = [];
+  let bestCell = maxCell;
+  const tryPair = (di, dj, uLen) => {
+    const ci = Math.cos(rad(di)), si = Math.sin(rad(di)), cj = Math.cos(rad(dj)), sj = Math.sin(rad(dj));
+    const sinAng = Math.abs(ci * sj - si * cj);
+    if (sinAng < 0.12) return;
+    const ux = ci * uLen, uy = si * uLen;
+    const sMin = partArea * 0.999 / (uLen * sinAng);
+    const sMax = bestCell / (uLen * sinAng);
+    if (!(sMin < sMax)) return;
+    const step = Math.max(gap, (sMax - sMin) / 40, 0.5);
+    for (let s = sMin; s <= sMax; s += step) {
+      if (!latticeOk(ux, uy, cj * s, sj * s)) continue;
+      // уточнение вниз
+      let lo = Math.max(sMin, s - step), hi = s;
+      for (let i = 0; i < 8; i++) { const m = (lo + hi) / 2; if (latticeOk(ux, uy, cj * m, sj * m)) hi = m; else lo = m; }
+      const cell = uLen * hi * sinAng;
+      if (cell < bestCell) { bestCell = cell; }
+      results.push({ ux, uy, vx: cj * hi, vy: sj * hi, cell, di, dj });
+      break;
+    }
+  };
+  const K = 12;
+  const lens = [];
+  for (let k = 0; k < K; k++) lens.push(shortest(Math.cos(rad((180 * k) / K)), Math.sin(rad((180 * k) / K))));
+  for (let i = 0; i < K; i++) {
+    if (lens[i] == null) continue;
+    for (let j = 0; j < K; j++) if (j !== i) tryPair((180 * i) / K, (180 * j) / K, lens[i]);
+  }
+  // Уточнение около лучшей пары.
+  results.sort((a, b) => a.cell - b.cell);
+  const top = results[0];
+  if (top) {
+    for (const di of [-7.5, -3.75, 0, 3.75, 7.5]) for (const dj of [-7.5, -3.75, 0, 3.75, 7.5]) {
+      if (!di && !dj) continue;
+      const a = top.di + di, c = top.dj + dj;
+      const len = shortest(Math.cos(rad(a)), Math.sin(rad(a)));
+      if (len != null) tryPair(a, c, len);
+    }
+  }
+  results.sort((a, b) => a.cell - b.cell);
+  const out = [];
+  for (const l of results) {
+    if (out.length >= 2) break;
+    if (out.some((o) => Math.abs(o.cell - l.cell) < l.cell * 0.01)) continue;
+    out.push({ ux: l.ux, uy: l.uy, vx: l.vx, vy: l.vy, cell: l.cell });
+  }
+  return out;
+}
+
+export function latticeFor(source, angle, gap) {
   let byKey = latticeCache.get(source);
   if (!byKey) {
     const sk = shapeKey(source);
@@ -305,25 +397,49 @@ function latticeFor(source, angle, gap) {
     if (out.some((o) => Math.abs(o.dx - l.dx) < 0.5 && Math.abs(o.dy - l.dy) < 0.5 && Math.abs(o.sx - l.sx) < 0.5)) continue;
     out.push(l);
   }
-  byKey.set(key, out);
-  return out;
+  // Общий вид решётки: два вектора (u, v). Ряды «сдвиг по горизонтали» —
+  // частный случай u = (dx, 0), v = (sx, dy).
+  const lattices = out.map((l) => ({ ux: l.dx, uy: 0, vx: l.sx, vy: l.dy, cell: l.dx * l.dy }));
+  // Решётка с произвольными векторами (дуги и серпы друг в друге по диагонали):
+  // ряды с горизонтальным шагом её не выражают. Ищется, если лучшая решётка
+  // рядов занимает меньше 90% ячейки.
+  if (W > 0 && H > 0 && partArea / (best.dx * best.dy) < 0.9) {
+    for (const g of generalLattices(clearAt, W, H, gap, partArea, Math.min(best.dx * best.dy, grid.dx * grid.dy) * 0.97)) lattices.unshift(g);
+  }
+  lattices.sort((a, b) => a.cell - b.cell);
+  const fin = lattices.slice(0, 3);
+  byKey.set(key, fin);
+  return fin;
 }
 const latticeCount = (source, angles, gap) => Math.max(0, ...angles.map((a) => latticeFor(source, a, gap).length));
 const hasLattice = (source, angles, gap) => latticeCount(source, angles, gap) > 0;
 // Позиций-кандидатов не больше этого числа на одну деталь (защита от зависания).
 const MAX_CANDIDATES = 400000;
-function candidatesFor(source, targetBounds, gap, angles, lattice = false) {
+function candidatesFor(source, targetBounds, gap, angles, lattice = false, phase = null) {
   const candidates = [];
   for (const angle of angles) {
     const shape = transformed(source, angle), b = bounds(shape);
     const width = b.maxX - b.minX, height = b.maxY - b.minY;
     if (!(width > 0 && height > 0)) continue;
     // lattice — номер решётки (false — обычная сетка по габариту).
-    const L = (lattice !== false && latticeFor(source, angle, gap)[lattice]) || { dx: width + gap, sx: 0, dy: height + gap };
+    const L = (lattice !== false && latticeFor(source, angle, gap)[lattice]) || { ux: width + gap, uy: 0, vx: 0, vy: height + gap };
     const x0 = targetBounds.minX - b.minX + gap, x1 = targetBounds.maxX - b.maxX - gap + EPS;
-    for (let j = 0, y = targetBounds.minY - b.minY + gap; y <= targetBounds.maxY - b.maxY - gap + EPS; j++, y = targetBounds.minY - b.minY + gap + j * L.dy) {
-      const off = (j * L.sx) % L.dx;
-      for (let i = 0, x = x0 + off; x <= x1; i++, x = x0 + off + i * L.dx) {
+    const y0 = targetBounds.minY - b.minY + gap, y1 = targetBounds.maxY - b.maxY - gap + EPS;
+    // Точки x0 + i·u + j·v внутри прямоугольника [x0, x1] × [y0, y1]: диапазон
+    // (i, j) — по обратной матрице к углам прямоугольника.
+    const det = L.ux * L.vy - L.uy * L.vx;
+    if (!(Math.abs(det) > 1e-9)) continue;
+    let iMin = Infinity, iMax = -Infinity, jMin = Infinity, jMax = -Infinity;
+    // Фаза решётки: сдвиг начала на долю векторов — решает, как решётка ляжет у краёв.
+    const ox = phase ? phase.a * L.ux + phase.b * L.vx : 0, oy = phase ? phase.a * L.uy + phase.b * L.vy : 0;
+    for (const [cx, cy] of [[-ox, -oy], [x1 - x0 - ox, -oy], [-ox, y1 - y0 - oy], [x1 - x0 - ox, y1 - y0 - oy]]) {
+      const i = (cx * L.vy - cy * L.vx) / det, j = (L.ux * cy - L.uy * cx) / det;
+      iMin = Math.min(iMin, i); iMax = Math.max(iMax, i); jMin = Math.min(jMin, j); jMax = Math.max(jMax, j);
+    }
+    for (let j = Math.floor(jMin) - 1; j <= Math.ceil(jMax) + 1; j++) {
+      for (let i = Math.floor(iMin) - 1; i <= Math.ceil(iMax) + 1; i++) {
+        const x = x0 + ox + i * L.ux + j * L.vx, y = y0 + oy + i * L.uy + j * L.vy;
+        if (x < x0 - EPS || x > x1 || y < y0 - EPS || y > y1) continue;
         if (candidates.length >= MAX_CANDIDATES) throw new Error(tr("Возможных позиций больше {0}. Увеличьте зазор или используйте более крупную фигуру.", MAX_CANDIDATES));
         candidates.push({ x, y, angle });
       }
@@ -354,12 +470,39 @@ function slideDownLeft(source, c, regions, ok) {
   }
   return { x, y, regions };
 }
+const phaseCache = new WeakMap();
 // Раскладка одной детали в основу; placed — общий список уже лежащих деталей.
 function packInto(source, target, gap, angles, placed, limit = Infinity, prep = null, lattice = false) {
   const p = prep || prepTarget(target);
   const tb = bounds(target), out = [];
   const ok = (regions) => fits(regions, p, gap) && !overlaps(regions, placed, gap);
-  for (const c of candidatesFor(source, tb, gap, angles, lattice)) {
+  // Решётка: из 16 сдвигов начала берётся тот, при котором в основу (без
+  // учёта уже лежащих деталей) помещается больше всего деталей.
+  let phase = null;
+  if (lattice !== false) {
+    // Результат не зависит от лежащих деталей — запоминается на основу и деталь.
+    let byKey = phaseCache.get(p);
+    if (!byKey) { byKey = new Map(); phaseCache.set(p, byKey); }
+    const pk = `${shapeKey(source)}|${angles.join(",")}|${lattice}|${gap}`;
+    if (byKey.has(pk)) phase = byKey.get(pk);
+    else {
+      const abounds = new Map();
+      let bestCount = -1;
+      for (let ia = 0; ia < 4; ia++) for (let ib = 0; ib < 4; ib++) {
+        const ph = { a: ia / 4, b: ib / 4 };
+        let n = 0;
+        for (const c of candidatesFor(source, tb, gap, angles, lattice, ph)) {
+          // Сначала дешёвая проверка габарита, потом точная.
+          const ab = abounds.get(c.angle) || (abounds.set(c.angle, bounds(transformed(source, c.angle))), abounds.get(c.angle));
+          if (c.x + ab.minX < tb.minX - EPS || c.x + ab.maxX > tb.maxX + EPS || c.y + ab.minY < tb.minY - EPS || c.y + ab.maxY > tb.maxY + EPS) continue;
+          if (fits(transformed(source, c.angle, c.x, c.y), p, gap)) n++;
+        }
+        if (n > bestCount) { bestCount = n; phase = ph; }
+      }
+      byKey.set(pk, phase);
+    }
+  }
+  for (const c of candidatesFor(source, tb, gap, angles, lattice, phase)) {
     if (out.length >= limit) break;
     let regions = transformed(source, c.angle, c.x, c.y);
     if (ok(regions)) {

@@ -14,7 +14,7 @@ const BRIDGE_MODES = [
   ["all", "Все + рамка", "Все детали (внутри основы, если она выбрана) и рамка вокруг них с отступом, как зазор: детали держатся и за рамку"],
 ];
 
-export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, onStop, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean, numbers = true, onNumbers, qty = { mode: "manual", each: "" }, onQty, capsOn = false, onCapsOn }) {
+export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, onStop, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean, numbers = true, onNumbers, qty = { mode: "manual", each: "" }, onQty, capsOn = false, onCapsOn, stats = null }) {
   const sources = items.filter((it) => roles[it.id] === "source");
   const targets = items.filter((it) => roles[it.id] === "target");
   const rows = items; // уже по площади, большие сверху
@@ -199,6 +199,40 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
           // После раскладки: продолжить в свободное место или пересчитать всё заново.
           return (
             <>
+              {stats && stats.count > 0 && (() => {
+                const m2 = (mm2) => (mm2 / 1e6).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                const m = (mm) => (mm / 1000).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                const pct = stats.fill == null ? null : (stats.fill * 100).toLocaleString("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+                return (
+                  <div className="rounded-md border border-zinc-200 bg-zinc-50 p-2 text-[11px] space-y-1" data-nest-stats>
+                    <div className="font-medium text-zinc-700">{tr("Статистика заполнения")}</div>
+                    {stats.base && (
+                      <div className="flex justify-between gap-2">
+                        <span>{stats.base.width ? tr("Контур «Куда»: {0} × {1} мм", Math.round(stats.base.width), Math.round(stats.base.height)) : tr("Контур «Куда»")}</span>
+                        <span className="tabular-nums">{tr("{0} м²", m2(stats.base.area))}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between gap-2"><span>{tr("Размещено деталей")}</span><span className="tabular-nums">{stats.count}</span></div>
+                    <div className="flex justify-between gap-2"><span>{tr("Площадь деталей")}</span><span className="tabular-nums">{tr("{0} м²", m2(stats.partsArea))}{pct != null ? ` · ${pct} %` : ""}</span></div>
+                    <div className="flex justify-between gap-2" title={tr("Сумма периметров деталей (наружные контуры и вырезы)")}><span>{tr("Погонные метры реза")}</span><span className="tabular-nums">{tr("{0} м", m(stats.perimeter))}</span></div>
+                    {stats.rows.length > 0 && (
+                      <table className="w-full text-[10px] text-zinc-600">
+                        <thead><tr className="text-zinc-400"><th className="text-left font-normal">{tr("Деталь")}</th><th className="text-right font-normal">{tr("шт")}</th><th className="text-right font-normal">{tr("периметр, мм")}</th><th className="text-right font-normal">{tr("итого, м")}</th></tr></thead>
+                        <tbody>
+                          {stats.rows.map((r) => (
+                            <tr key={r.id} title={tr("{0} × {1} мм · площадь {2} мм²", Math.round(r.width), Math.round(r.height), Math.round(r.area))}>
+                              <td className="max-w-[110px] truncate">{r.name}</td>
+                              <td className="text-right tabular-nums">{r.count}</td>
+                              <td className="text-right tabular-nums">{Math.round(r.perimeter)}</td>
+                              <td className="text-right tabular-nums">{m(r.perimeter * r.count)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                );
+              })()}
               <p className="text-[11px] text-zinc-500">{tr("Разложено: {0}. Измените значения или добавьте модель:", session.placed)}</p>
               <Button className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("continue")} title={tr("Разложенное остаётся, новые детали ложатся в свободное место")}>
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}

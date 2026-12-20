@@ -239,3 +239,45 @@ export function cleanSheetShift(figures, plane) {
   if (minX >= w / 2 - eps || maxX <= -w / 2 + eps || minY >= h / 2 - eps || maxY <= -h / 2 + eps) return null;
   return { ids, dx: w / 2 + 100 - minX, dy: h / 2 - maxY };
 }
+
+// Статистика заполнения. Копии, созданные панелью (по группам), по образцам:
+// количество, площадь, погонные метры реза (периметры наружных контуров и
+// вырезов), а также размер контура «Куда» и процент заполнения.
+// area — обведённая область (многоугольник), targets — выбранные «Куда».
+const ringLen = (ring) => ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length]; return s + Math.hypot(q.x - p.x, q.y - p.y); }, 0);
+const ringArea = (ring) => Math.abs(ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length]; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
+export function nestStatistics(figures, groups, plane, targets = [], area = null) {
+  const grp = new Set(groups || []);
+  const copies = figures.filter((f) => f.nestingGroup && grp.has(f.nestingGroup));
+  const bySource = new Map();
+  for (const c of copies) bySource.set(c.nestSourceId, (bySource.get(c.nestSourceId) || 0) + 1);
+  const rows = [];
+  let count = 0, partsArea = 0, perim = 0;
+  for (const [id, n] of bySource) {
+    const src = figures.find((f) => f.id === id);
+    let regions = [];
+    try { regions = src ? figureRegions({ ...src, transform: { offsetX: 0, offsetY: 0, angle: 0 } }) : []; } catch { regions = []; }
+    if (!regions.length) {
+      // Образец удалён — берём любую копию.
+      const any = copies.find((c) => c.nestSourceId === id);
+      try { regions = any ? figureRegions({ ...any, transform: { offsetX: 0, offsetY: 0, angle: 0 } }) : []; } catch { regions = []; }
+    }
+    if (!regions.length) continue;
+    const a = regions.reduce((s, r) => s + ringArea(r.outer) - (r.holes || []).reduce((h, x) => h + ringArea(x), 0), 0);
+    const p = regions.reduce((s, r) => s + ringLen(r.outer) + (r.holes || []).reduce((h, x) => h + ringLen(x), 0), 0);
+    const pts = regions.flatMap((r) => r.outer);
+    const w = Math.max(...pts.map((q) => q.x)) - Math.min(...pts.map((q) => q.x));
+    const h = Math.max(...pts.map((q) => q.y)) - Math.min(...pts.map((q) => q.y));
+    rows.push({ id, count: n, area: a, perimeter: p, width: w, height: h });
+    count += n; partsArea += a * n; perim += p * n;
+  }
+  // Контур «Куда»: обведённая область, выбранные основы или весь лист.
+  let base = null;
+  if (Array.isArray(area) && area.length >= 3) base = { label: "area", area: ringArea(area) };
+  else if (targets.length) {
+    const t = targets.map((f) => { try { return figureRegions(f); } catch { return []; } });
+    const pts = t.flat().flatMap((r) => r.outer);
+    base = pts.length ? { label: "targets", area: t.flat().reduce((s, r) => s + ringArea(r.outer) - (r.holes || []).reduce((h, x) => h + ringArea(x), 0), 0), width: Math.max(...pts.map((q) => q.x)) - Math.min(...pts.map((q) => q.x)), height: Math.max(...pts.map((q) => q.y)) - Math.min(...pts.map((q) => q.y)) } : null;
+  } else if (Number(plane?.width) > 0 && Number(plane?.height) > 0) base = { label: "plane", area: plane.width * plane.height, width: plane.width, height: plane.height };
+  return { rows, count, partsArea, perimeter: perim, base, fill: base && base.area > 0 ? partsArea / base.area : null };
+}
