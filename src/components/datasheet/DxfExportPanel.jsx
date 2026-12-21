@@ -14,6 +14,7 @@ import { collectFiles } from "@/lib/fileOut";
 import { getPreviewData, generateHoles, holeGuides, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts, projectOnHoleRow, holeShapeOf } from "@/lib/dxfHoles";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
+import { pieceGroups } from "@/lib/pieceGroups";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
 import { evalNumber } from "@/lib/calc";
@@ -58,6 +59,7 @@ export const DEFAULT_EXPORT_STATE = {
   freeMove: 0,
   gapOn: false,
   splitNumbers: false,
+  numGroups: false,
   showCuts: true,
 };
 
@@ -904,6 +906,8 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     onDetachPieces(list, numbers, {
       edge: Math.max(0, Number(evalExpr(es.numEdge ?? 10)) || 0), scale: Math.max(0.1, (Number(evalExpr(es.numScale ?? 100)) || 100) / 100),
       zero, cuts: segments, jointTol: (jointEnabled ? Number(jointSize) || 0 : 0) + 0.6,
+      // Одинаковые детали — общая группа: «52/5» (52 — номер детали, 5 — группа).
+      groups: numbers && es.numGroups ? pieceGroups(list) : null,
     });
   };
 
@@ -1651,6 +1655,10 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                     <CalcInput className="h-7 w-14 text-xs" disabled={!es.splitNumbers} value={es.numScale ?? 100} onChange={(e) => set({ numScale: e.target.value })} />
                     <span className="text-[10px] text-muted-foreground">%</span>
                   </div>
+                  <label className="flex items-center gap-1.5 pl-6 text-xs cursor-pointer" title={tr("Номер получает вторую часть через «/» — номер группы: одинаковые детали (повёрнутые копии) входят в одну группу, например 52/5. Порядок групп произвольный.")}>
+                    <Checkbox checked={!!es.numGroups} disabled={!es.splitNumbers} onCheckedChange={(v) => set({ numGroups: v === true })} />
+                    {tr("Группа одинаковых деталей (52/5)")}
+                  </label>
                   <div className="flex gap-1.5">
                     <Button type="button" size="sm" className="flex-1 gap-1.5" onClick={() => { setCreating(false); applySplit(); }}>
                       <Scissors className="h-3.5 w-3.5" /> {tr("Создать детали")}

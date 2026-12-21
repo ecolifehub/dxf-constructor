@@ -7,7 +7,7 @@ import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import BookTrash from "@/components/datasheet/BookTrash";
 import { Button } from "@/components/ui/button";
-import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, Users, LogOut, Settings, Undo2, Redo2, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter, Layers, Box } from "lucide-react";
+import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, FlipHorizontal, Users, LogOut, Settings, Undo2, Redo2, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter, Layers, Box } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -49,9 +49,11 @@ import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, obj
 import { editDimension, filletAll, unfilletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
-import { validTexts, textPlanPoint, makeTextId, clampTextSize, figureToPlan, textsToSaved, textsFromSaved } from "@/lib/sheetTexts";
+import { validTexts, textPlanPoint, makeTextId, clampTextSize, figureToPlan, textsToSaved, textsFromSaved, isNumberText, planToFigure } from "@/lib/sheetTexts";
 import SheetNotes from "@/components/datasheet/SheetNotes";
 import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
+import { mirrorFigure, mirrorDrawObjects } from "@/lib/mirrorFigure";
+import { figureOverlaps } from "@/lib/overlaps";
 import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
 import { splitByWorkspace, flattenWorkspaces, nextWorkspaceName, regionsFromRings, DEFAULT_WS_NAME } from "@/lib/workspaces";
 import { ViewAngleSelect } from "@/components/datasheet/ConstructionShapeEditor";
@@ -104,7 +106,7 @@ import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
-import { packRibs, RIB_FORMS, spreadLabelSpots } from "@/lib/ribForm";
+import { packRibs, RIB_FORMS, spreadLabelSpots, labelSpot } from "@/lib/ribForm";
 import { jointLabelSpots, pieceNumberText } from "@/lib/jointLabels";
 import { encodeMesh } from "@/lib/meshSlice";
 import { getMesh } from "@/lib/meshStore";
@@ -865,6 +867,8 @@ export default function DatasheetConstructor() {
       const ox = Number(src.transform?.offsetX) || 0, oy = Number(src.transform?.offsetY) || 0;
       const toSheet = (p) => ({ x: p.x * cos - p.y * sin + ox, y: p.x * sin + p.y * cos + oy });
       const sheetOf = (pts) => (pts || []).map(toSheet);
+      // Текст номера: «52» или «52/5» (номер детали / группа одинаковых деталей).
+      const numText = (i) => (numOpts.groups?.[i] ? `${pieceNumberText(numbers[i])}/${pieceNumberText(numOpts.groups[i])}` : pieceNumberText(numbers[i]));
       const spots = spreadLabelSpots(pieces.map((p) => ({ outer: sheetOf(p.points), holes: (p.innerHoles || []).map(sheetOf) })), numOpts.edge ?? 10, numOpts.scale ?? 1);
       // Номер у стыка (на отступе «от края» от линии реза), а не где попало.
       const zero = numOpts.zero || [];
@@ -872,7 +876,7 @@ export default function DatasheetConstructor() {
         const zs = zero.map((z) => (z ? sheetOf(z.points) : []));
         const all = zs.flat();
         const center = all.length ? { x: (Math.min(...all.map((p) => p.x)) + Math.max(...all.map((p) => p.x))) / 2, y: (Math.min(...all.map((p) => p.y)) + Math.max(...all.map((p) => p.y))) / 2 } : null;
-        const at = jointLabelSpots(zero.map((z, i) => (z ? { outer: zs[i], holes: (z.innerHoles || []).map(sheetOf), text: pieceNumberText(numbers[i]), size: spots[i].size } : { outer: [] })),
+        const at = jointLabelSpots(zero.map((z, i) => (z ? { outer: zs[i], holes: (z.innerHoles || []).map(sheetOf), text: numText(i), size: spots[i].size } : { outer: [] })),
           numOpts.cuts.map((c) => ({ p1: toSheet(c.p1), p2: toSheet(c.p2) })), { edge: numOpts.edge ?? 10, center, tol: numOpts.jointTol ?? 0.6 });
         at.forEach((q, i) => {
           if (!q || !zero[i]) return;
@@ -885,12 +889,12 @@ export default function DatasheetConstructor() {
         const c = { x: Number(nf.transform.offsetX) || 0, y: Number(nf.transform.offsetY) || 0 };
         const spot = { x: spots[i].x - c.x, y: spots[i].y - c.y };
         const p = figureToPlan(nf.transform, spot.x, spot.y);
-        return { id: makeTextId(), text: pieceNumberText(numbers[i]), x: p.x, y: p.y, size: clampTextSize(spots[i].size), figId: nf.id, lx: spot.x, ly: spot.y };
+        return { id: makeTextId(), text: numText(i), x: p.x, y: p.y, size: clampTextSize(spots[i].size), figId: nf.id, lx: spot.x, ly: spot.y };
       }).filter(Boolean);
       // Номера прежних попыток (их детали уже отменены) убираются — иначе
       // старый номер остаётся висеть поверх новой детали.
       const live = new Set(figures.map((f) => f.id));
-      setTexts((prev) => [...prev.filter((t) => t.figId !== src.id && !(t.figId && !live.has(t.figId) && /^\d+\.?$/.test(String(t.text || '').trim()))), ...labels]);
+      setTexts((prev) => [...prev.filter((t) => t.figId !== src.id && !(t.figId && !live.has(t.figId) && isNumberText(t))), ...labels]);
     }
     notify(tr("Детали стали отдельными фигурами: {0}. Сгруппировать — Ctrl+G, отменить — Ctrl+Z.", made.length), "success");
   };
@@ -1811,7 +1815,9 @@ export default function DatasheetConstructor() {
       .map(({ f, i }) => {
         let area = 0;
         try { area = figureRegions(f).reduce((s, r) => s + Math.abs(polygonArea(r.outer)) - (r.holes || []).reduce((h, x) => h + Math.abs(polygonArea(x)), 0), 0); } catch { /* пусто */ }
-        return { id: f.id, name: `${i + 1}. ${f.data?.model || f.data?.name || tr("Фигура {0}", i + 1)}`, center: figureCenter(f), area };
+        // Номер детали (52, 52/5) виден в списке — понятно, что заполнять.
+        const num = texts.find((t) => t.figId === f.id && isNumberText(t));
+        return { id: f.id, name: `${num ? String(num.text).trim() : `${i + 1}.`} ${f.data?.model || f.data?.name || tr("Фигура {0}", i + 1)}`, center: figureCenter(f), area };
       })
       // Порядок постоянный — по площади, самая большая сверху; от ролей не зависит.
       .sort((a, b) => b.area - a.area);
@@ -1826,6 +1832,48 @@ export default function DatasheetConstructor() {
     } catch { return null; }
   })();
   const nestMarks = nestOpen ? nestMarksFor(nestItems, nestRoles) : [];
+  // Зеркальные фигуры: пересечения закрашиваются, пары ближе зазора отмечаются.
+  const overlapGap = evalNumber(nestGap) || 0;
+  const overlapInfo = useMemo(() => {
+    if (drawMode || !hideModel || !figures.some((f) => f.mirrored)) return null;
+    try { return figureOverlaps(figures, overlapGap); } catch { return null; }
+  }, [figures, overlapGap, drawMode, hideModel]);
+  // «Отзеркалить» (правый клик, кнопка «Зеркало»): каждая выделенная фигура
+  // переворачивается слева направо вокруг своей вертикальной оси — вместе со
+  // шип-пазом, отверстиями и закреплёнными надписями; цифры номеров зеркалятся,
+  // сопроводительные надписи остаются читаемыми. Контур зеркальной фигуры красный.
+  const mirrorSelected = () => {
+    if (drawMode) {
+      const ids = drawSelectedIds;
+      if (!ids.length) { notify(tr("Выделите объекты, которые нужно отзеркалить."), "info"); return; }
+      setDrawObjects((prev) => mirrorDrawObjects(prev, ids, objectBounds));
+      notify(tr("Отзеркалено объектов: {0}", ids.length), "success");
+      return;
+    }
+    const ids = new Set(selectedFigureIdList);
+    const targets = isEmptyProject ? [] : figures.filter((f) => ids.has(f.id));
+    if (!targets.length) { notify(tr("Выделите фигуры, которые нужно отзеркалить."), "info"); return; }
+    if (linkedRef.current) exitLink();
+    let nextTexts = texts;
+    const done = new Map();
+    let skipped = 0;
+    for (const f of targets) {
+      const m = mirrorFigure(f, nextTexts);
+      if (!m) { skipped++; continue; }
+      nextTexts = m.texts;
+      done.set(f.id, m.figure);
+    }
+    if (!done.size) { notify(tr("Эти фигуры нельзя отзеркалить (нет замкнутого контура)."), "info"); return; }
+    const nextFigures = figures.map((f) => done.get(f.id) || f);
+    setFigures(nextFigures);
+    setTexts(nextTexts);
+    const rep = (() => { try { return figureOverlaps(nextFigures, overlapGap); } catch { return null; } })();
+    const lines = [tr("Отзеркалено фигур: {0}. Контур зеркальных — красный; повторный «Отзеркалить» возвращает как было.", done.size)];
+    if (skipped) lines.push(tr("Пропущено без замкнутого контура: {0}.", skipped));
+    if (rep?.overlapPairs) lines.push(tr("Пересечений: {0} (область закрашена красным).", rep.overlapPairs));
+    if (rep?.nearPairs) lines.push(tr("Ближе зазора {0} мм: {1} пар (красный пунктир).", overlapGap, rep.nearPairs));
+    notify(lines.join("\n"), rep?.overlapPairs || rep?.nearPairs ? "info" : "success");
+  };
   // Замок на каждой группе (угол её габарита) — группа выделяется и двигается целиком.
   const lockMarks = (() => {
     if (drawMode) return [];
@@ -2027,15 +2075,33 @@ export default function DatasheetConstructor() {
       // Номера деталей — и на разложенных копиях: тот же номер, размер и место
       // на детали (надпись закреплена на копии и поворачивается с ней).
       const removedIds = new Set(redoGroups ? figures.filter((f) => redoGroups.has(f.nestingGroup)).map((f) => f.id) : []);
-      const isNum = (t) => /^\d+\.?$/.test(String(t.text || "").trim());
+      const isNum = isNumberText;
       const srcNums = {};
       if (nestNumbers) for (const t of texts) if (t.figId != null && isNum(t) && !srcNums[t.figId]) srcNums[t.figId] = t;
+      // У исходной детали номера нет — копии получают номер из списка «Заполнить»
+      // (порядковый номер фигуры), цифры стоят в самом просторном месте детали.
+      const fallbackNum = {};
+      const fallbackFor = (sid) => {
+        if (fallbackNum[sid] !== undefined) return fallbackNum[sid];
+        let res = null;
+        try {
+          const srcFig = figures.find((f) => f.id === sid);
+          const rg = srcFig ? figureRegions(srcFig).sort((a, b) => Math.abs(polygonArea(b.outer)) - Math.abs(polygonArea(a.outer)))[0] : null;
+          if (rg) {
+            const sp = labelSpot(rg);
+            const l = planToFigure(srcFig.transform, sp.x, sp.y);
+            res = { text: pieceNumberText(figures.indexOf(srcFig) + 1), lx: l.x, ly: l.y, size: clampTextSize(Math.max(5, Math.min(60, sp.clearance * 1.2))) };
+          }
+        } catch { res = null; }
+        fallbackNum[sid] = res;
+        return res;
+      };
       const copyNums = nestNumbers ? copies.map((c) => {
-        const t = srcNums[c.nestSourceId];
+        const t = srcNums[c.nestSourceId] || fallbackFor(c.nestSourceId);
         if (!t) return null;
         const lx = Number(t.lx) || 0, ly = Number(t.ly) || 0;
         const p = figureToPlan(c.transform, lx, ly);
-        return { id: makeTextId(), text: t.text, x: p.x, y: p.y, size: t.size, figId: c.id, lx, ly };
+        return { id: makeTextId(), text: t.text, x: p.x, y: p.y, size: t.size, figId: c.id, lx, ly, ...(t.mirror ? { mirror: true } : {}) };
       }).filter(Boolean) : [];
       if (removedIds.size || copyNums.length) setTexts((prev) => [...prev.filter((t) => !removedIds.has(t.figId)), ...copyNums]);
       const byId = {};
@@ -2904,10 +2970,10 @@ export default function DatasheetConstructor() {
         if (!withNums) return null;
         const byId = new Map(list.map((f) => [f.id, f]));
         return texts
-          .filter((t) => t.figId != null && byId.has(t.figId) && /^\d+\.?$/.test(String(t.text || "").trim()))
+          .filter((t) => t.figId != null && byId.has(t.figId) && isNumberText(t))
           .map((t) => {
             const p = local ? { x: Number(t.lx) || 0, y: Number(t.ly) || 0 } : figureToPlan(byId.get(t.figId).transform, Number(t.lx) || 0, Number(t.ly) || 0);
-            return { text: String(t.text).trim(), x: p.x, y: p.y, size: t.size };
+            return { text: String(t.text).trim(), x: p.x, y: p.y, size: t.size, mirror: !!t.mirror };
           });
       };
       if (!one && (dropped || sel.length > 1) && (dropped || exportsAllFigures(viewMode, sel.length))) {
@@ -3470,9 +3536,14 @@ export default function DatasheetConstructor() {
       h.future = [];
       h.at = now;
     }
-    h.last = { figures, activeIndex, workPlane };
+    h.last = { figures, activeIndex, workPlane, texts: textsRef.current };
     if (changed) setModelHistoryVersion((v) => v + 1);
   }, [figures, activeIndex, workPlane]);
+  // Надписи, закреплённые на фигурах, — часть шага истории (отмена зеркала или
+  // деления возвращает и номера); свободные надписи отмена не трогает.
+  const textsRef = useRef(texts);
+  textsRef.current = texts;
+  useEffect(() => { const h = modelHistoryRef.current; if (h.last) h.last = { ...h.last, texts }; }, [texts]);
   const restoreModel = useCallback((snap) => {
     const h = modelHistoryRef.current;
     h.skip = snap.figures !== figures || snap.workPlane !== workPlane;
@@ -3488,20 +3559,24 @@ export default function DatasheetConstructor() {
     }));
     setActiveIndex(Math.min(snap.activeIndex, Math.max(snap.figures.length - 1, 0)));
     setWorkPlane(snap.workPlane);
+    if (snap.texts) {
+      const ids = new Set(snap.figures.map((f) => f.id));
+      setTexts((prev) => [...prev.filter((t) => t.figId == null), ...snap.texts.filter((t) => t.figId != null && ids.has(t.figId))]);
+    }
     setModelHistoryVersion((v) => v + 1);
   }, [figures, workPlane]);
   const undoModel = useCallback(() => {
     const h = modelHistoryRef.current;
     if (!h.past.length) return;
-    h.future.push({ figures, activeIndex, workPlane });
+    h.future.push({ figures, activeIndex, workPlane, texts });
     restoreModel(h.past.pop());
-  }, [figures, activeIndex, workPlane, restoreModel]);
+  }, [figures, activeIndex, workPlane, texts, restoreModel]);
   const redoModel = useCallback(() => {
     const h = modelHistoryRef.current;
     if (!h.future.length) return;
-    h.past.push({ figures, activeIndex, workPlane });
+    h.past.push({ figures, activeIndex, workPlane, texts });
     restoreModel(h.future.pop());
-  }, [figures, activeIndex, workPlane, restoreModel]);
+  }, [figures, activeIndex, workPlane, texts, restoreModel]);
   const canUndoModel = modelHistoryVersion >= 0 && modelHistoryRef.current.past.length > 0;
   const canRedoModel = modelHistoryVersion >= 0 && modelHistoryRef.current.future.length > 0;
 
@@ -4923,6 +4998,7 @@ export default function DatasheetConstructor() {
                 copyActive={figPanel === "copy"}
                 groupState={canGroupAny ? "group" : canUngroup ? "ungroup" : null}
                 onReverse={drawMode ? undefined : handleReverseAction}
+                onMirror={mirrorSelected}
                 nestActive={nestOpen}
                 onNest={drawMode || isMobile ? undefined : () => { if (nestButtonDisabled && !nestOpen) return; setCutPanelOpen(false); setFigPanel(null); setPropsOpen(false); if (nestOpen) setNestOpen(false); else openNest(); }}
                 figColor={activeFigure?.color ?? null}
@@ -5075,6 +5151,7 @@ export default function DatasheetConstructor() {
               viewResetVersion={viewResetVersion}
               figures={figures}
               activeIndex={activeIndex}
+              overlapInfo={overlapInfo}
               onSelectFigure={(i) => { setNoSelId(null); setActiveIndex(i); }}
               selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
               onPickFigure={pickFigure}
@@ -5549,6 +5626,7 @@ export default function DatasheetConstructor() {
               viewResetVersion={viewResetVersion}
               figures={figures}
               activeIndex={activeIndex}
+              overlapInfo={overlapInfo}
               onSelectFigure={(i) => { setNoSelId(null); setActiveIndex(i); }}
               selectedFigureIds={selectedFigureIndices.length > 1 ? selectedFigureIdList : []}
               onPickFigure={pickFigure}
@@ -5654,6 +5732,7 @@ export default function DatasheetConstructor() {
               },
               { label: tr("На задний план"), icon: SendToBack, disabled: !ctxMenu?.hasSel, onClick: () => orderSelected(true) },
               { label: tr("На передний план"), icon: BringToFront, disabled: !ctxMenu?.hasSel, onClick: () => orderSelected(false) },
+              { label: tr("Отзеркалить"), icon: FlipHorizontal, hint: tr("слева направо"), disabled: !ctxMenu?.hasSel, onClick: mirrorSelected },
               { label: tr("Группировать"), icon: Group, hint: "Ctrl+G", disabled: !canGroupAny, onClick: groupSelected },
               { label: tr("Разгруппировать"), icon: Ungroup, hint: "Ctrl+Shift+G", disabled: !canUngroup, onClick: ungroupSelected },
             ]}

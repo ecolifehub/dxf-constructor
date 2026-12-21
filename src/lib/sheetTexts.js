@@ -19,6 +19,10 @@ export function defaultTextSize(wMm, hMm) {
   return m > 0 ? clampTextSize(Math.round(m / 40)) : 20;
 }
 
+// Номер детали: «52», «9.» или с группой одинаковых деталей «52/5», «9./3».
+// Номера зеркалятся вместе с деталью (цифры не читаются), остальные надписи — нет.
+export const isNumberText = (t) => /^\d+\.?(\/\d+\.?)?$/.test(String(t?.text ?? "").trim());
+
 export function validTexts(list) {
   if (!Array.isArray(list)) return [];
   return list
@@ -29,6 +33,7 @@ export function validTexts(list) {
       x: num(t.x),
       y: num(t.y),
       size: clampTextSize(t.size),
+      ...(t.mirror ? { mirror: true } : {}),
       ...(t.figId != null ? { figId: t.figId, lx: num(t.lx), ly: num(t.ly) } : {}),
       ...(Number.isInteger(t.figIdx) && t.figIdx >= 0 ? { figIdx: t.figIdx, lx: num(t.lx), ly: num(t.ly) } : {}),
     }));

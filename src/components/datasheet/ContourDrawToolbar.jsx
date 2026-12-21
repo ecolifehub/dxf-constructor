@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Link2, Unlink2, Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FolderPlus, Shapes, X, Type, Waypoints, Highlighter } from "lucide-react";
+import { Link2, Unlink2, Pencil, Trash2, Eraser, Square, Spline, PenLine, Move, Scissors, Circle, Disc, Divide, MoveHorizontal, Ruler, GripHorizontal, Combine, Undo2, Redo2, Hexagon, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, LayoutGrid, ChevronsLeft, ChevronsRight, Scaling, Lasso, Paintbrush, Info, CircleDot, Puzzle, Flame, Copy, Group, Ungroup, FlipHorizontal2, FlipHorizontal, FolderPlus, Shapes, X, Type, Waypoints, Highlighter } from "lucide-react";
 import { DEFAULT_FIGURE_COLOR, FIGURE_PALETTE } from "@/lib/figureColors";
 import { useStoredState } from "@/hooks/use-stored-state";
 import { useAccountState } from "@/hooks/use-account-state";
@@ -619,6 +619,7 @@ export default function ContourDrawToolbar({
   groupState = null,
   onGroupToggle,
   onReverse,
+  onMirror,
   // «Заполнить»: панель раскладки (модель).
   onNest,
   nestActive = false,
@@ -897,6 +898,16 @@ export default function ContourDrawToolbar({
           name={tr("Реверс")}
           label={tr("Реверс (негатив): свободное место листа вокруг фигур становится фигурой")}
           onClick={onReverse}
+        />
+      )}
+      </React.Fragment>) },
+    { id: "mirror", name: tr("Зеркало"), on: !!onMirror, el: (<React.Fragment key="mirror">
+      {onMirror && (
+        <ToolButton
+          icon={FlipHorizontal}
+          name={tr("Зеркало")}
+          label={tr("Зеркало: выделенные фигуры переворачиваются слева направо (контур зеркальных — красный)")}
+          onClick={onMirror}
         />
       )}
       </React.Fragment>) },

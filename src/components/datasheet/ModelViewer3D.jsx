@@ -435,6 +435,7 @@ export default function ModelViewer3D({
   onAreaPicked = null,
   nestArea = null,
   figures = [],
+  overlapInfo = null,
   activeIndex = 0,
   holes: vizHoles = [], holeGuides: vizGuides = null, cutLines: vizCutLines = [], pieces: vizPieces = [], selectedPieces: vizSelectedPieces = [],
   selectedLineIndex = null,
@@ -3827,8 +3828,10 @@ export default function ModelViewer3D({
         const contours = getContours(fig.data);
         // Контур с инструментом станка — цветом инструмента.
         const toolHex = (role) => { const t = figureTool(fig.data, role); return t ? parseInt(cutTool(t).hex.slice(1), 16) : null; };
-        const outerMat = new THREE.LineBasicMaterial({ color: toolHex("outer") ?? outerColor });
-        const figInnerMat = new THREE.LineBasicMaterial({ color: toolHex("inner") ?? (innerColor != null ? innerColor : 0x94a3b8) });
+        // Зеркальная фигура (красный контур) цветом инструмента не перекрашивается.
+        const isMir = outerColor === 0xdc2626;
+        const outerMat = new THREE.LineBasicMaterial({ color: (isMir ? null : toolHex("outer")) ?? outerColor });
+        const figInnerMat = new THREE.LineBasicMaterial({ color: (isMir ? null : toolHex("inner")) ?? (innerColor != null ? innerColor : 0x94a3b8) });
         // Рёбра со своими инструментами (раскраска) — каждое ребро своим цветом.
         if (hasEdgeTools(fig.data)) {
           const edgeMats = new Map();
@@ -3931,8 +3934,10 @@ export default function ModelViewer3D({
           // В режиме рисования контуры всех фигур рисуем одинаково ярко: смена
           // активной фигуры (например, после смещения) не гасит оригинал.
           const sameTone = drawMode && fc == null;
-          const outer = fc != null ? fc : (sameTone || isActive ? 0x2563eb : 0x334155);
-          const inner = fc != null ? fc : (sameTone || isActive ? 0x2563eb : 0x94a3b8);
+          // Зеркальная фигура — красный контур (видно, что деталь перевёрнута).
+          const mirrored = !!fig.mirrored;
+          const outer = mirrored ? 0xdc2626 : fc != null ? fc : (sameTone || isActive ? 0x2563eb : 0x334155);
+          const inner = mirrored ? 0xdc2626 : fc != null ? fc : (sameTone || isActive ? 0x2563eb : 0x94a3b8);
           const figMmToScene = makeMmToScene(fig, layoutOffsets[fi]);
           const outerTool = figureTool(fig.data, "outer");
           const hasSplitPieces = drawPiecesFor(fig, figMmToScene, outerTool ? parseInt(cutTool(outerTool).hex.slice(1), 16) : outer);
@@ -4181,6 +4186,45 @@ export default function ModelViewer3D({
       }
     }
 
+    // Зеркальные фигуры: область пересечения закрашена красным, пары ближе зазора
+    // отмечены красным пунктиром между ближайшими точками.
+    if (hideModel && !drawMode && overlapInfo && (overlapInfo.zones.length || overlapInfo.near.length)) {
+      const cs = stateRef.current.commonScale || 1;
+      const zoneMat = new THREE.MeshBasicMaterial({ color: 0xdc2626, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthTest: false });
+      for (const rg of overlapInfo.zones) {
+        const shape = new THREE.Shape();
+        rg.outer.forEach((p, j) => (j ? shape.lineTo(p.x * cs, -p.y * cs) : shape.moveTo(p.x * cs, -p.y * cs)));
+        shape.closePath();
+        for (const h of rg.holes || []) {
+          if (!h || h.length < 3) continue;
+          const path = new THREE.Path();
+          h.forEach((p, j) => (j ? path.lineTo(p.x * cs, -p.y * cs) : path.moveTo(p.x * cs, -p.y * cs)));
+          path.closePath();
+          shape.holes.push(path);
+        }
+        const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), zoneMat);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.y = topY + 0.9;
+        mesh.renderOrder = 25;
+        overlayGroup.add(mesh);
+      }
+      const dash = 1.5 * cs;
+      for (const n of overlapInfo.near) {
+        const ln = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(n.a.x * cs, topY + 0.9, n.a.y * cs), new THREE.Vector3(n.b.x * cs, topY + 0.9, n.b.y * cs)]),
+          new THREE.LineDashedMaterial({ color: 0xdc2626, dashSize: dash, gapSize: dash * 0.6, depthTest: false })
+        );
+        ln.computeLineDistances();
+        ln.renderOrder = 25;
+        overlayGroup.add(ln);
+        for (const p of [n.a, n.b]) {
+          const m = screenSized(new THREE.Mesh(new THREE.SphereGeometry(1, 10, 10), new THREE.MeshBasicMaterial({ color: 0xdc2626, depthTest: false })), 3.5, 1);
+          m.position.set(p.x * cs, topY + 0.95, p.y * cs);
+          overlayGroup.add(m);
+        }
+      }
+    }
+
     // Измерения и включённые размеры — вспомогательные надписи рисования.
     if (drawMode && hasObjects && (measurements.length || showDims)) {
       const h = labelHeight();
@@ -4324,7 +4368,7 @@ export default function ModelViewer3D({
     stateRef.current.lastBox = overallBox.clone();
     if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox, !!stateRef.current.userView);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, holeRowHighlight, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.showCenter, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, showUnderlay, JSON.stringify(hasUnderlay ? underlayObjects : null), holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), JSON.stringify(dimOnlyIds), figureHoles, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, m: !!f.mirrored, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, holeRowHighlight, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.showCenter, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, showUnderlay, JSON.stringify(hasUnderlay ? underlayObjects : null), holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), JSON.stringify(dimOnlyIds), figureHoles, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds), overlapInfo]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;

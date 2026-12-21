@@ -518,13 +518,13 @@ export function exportDxf(data, filename = "datasheet.dxf", holes = [], splitOpt
 
 // Номера деталей для резки: трафаретные цифры (петли с перемычками) — свой
 // слой NUMBERS и цвет 5 (как «Гравировка»; на станке слою назначается резка
-// или гравировка). numbers — [{ text, x, y, size }] в координатах чертежа.
+// или гравировка). numbers — [{ text, x, y, size, mirror? }] в координатах чертежа.
 export const NUMBERS_LAYER = "NUMBERS";
 export const NUMBERS_COLOR = 5;
 export function numberEntities(numbers = []) {
   let s = "";
   for (const n of numbers || []) {
-    for (const p of stencilTextPaths(n.text, Number(n.x) || 0, Number(n.y) || 0, digitHeight(n.size))) {
+    for (const p of stencilTextPaths(n.text, Number(n.x) || 0, Number(n.y) || 0, digitHeight(n.size), !!n.mirror)) {
       if (p.length >= 2) s += polylineR12Raw(p, false, NUMBERS_LAYER, NUMBERS_COLOR);
     }
   }
