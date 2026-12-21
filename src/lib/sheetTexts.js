@@ -19,6 +19,10 @@ export function defaultTextSize(wMm, hMm) {
   return m > 0 ? clampTextSize(Math.round(m / 40)) : 20;
 }
 
+// Номер детали: «52», «9.» или с группой одинаковых деталей «52/5», «9./3».
+// Номера зеркалятся вместе с деталью (цифры не читаются), остальные надписи — нет.
+export const isNumberText = (t) => /^\d+\.?(\/\d+\.?)?$/.test(String(t?.text ?? "").trim());
+
 export function validTexts(list) {
   if (!Array.isArray(list)) return [];
   return list
@@ -29,6 +33,7 @@ export function validTexts(list) {
       x: num(t.x),
       y: num(t.y),
       size: clampTextSize(t.size),
+      ...(t.mirror ? { mirror: true } : {}),
       ...(t.figId != null ? { figId: t.figId, lx: num(t.lx), ly: num(t.ly) } : {}),
       ...(Number.isInteger(t.figIdx) && t.figIdx >= 0 ? { figIdx: t.figIdx, lx: num(t.lx), ly: num(t.ly) } : {}),
     }));
@@ -68,8 +73,10 @@ export function unpinText(t, figures = []) {
 
 // Сохранение: id фигур при чтении создаются заново, поэтому привязка пишется
 // номером фигуры в списке (figIdx); x, y — текущее место надписи на листе.
+// Надпись, закреплённая на удалённой фигуре, не сохраняется: иначе после
+// перезагрузки она всплыла бы свободной цифрой («нет объекта — нет цифры»).
 export function textsToSaved(list = [], figures = []) {
-  return (list || []).map((t) => {
+  return (list || []).filter((t) => t.figId == null || figures.some((f) => f.id === t.figId)).map((t) => {
     const p = textPlanPoint(t, figures);
     const { figId, figIdx: _i, ...rest } = t;
     const idx = figId != null ? figures.findIndex((f) => f.id === figId) : -1;

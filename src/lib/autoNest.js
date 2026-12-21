@@ -181,6 +181,15 @@ function ringsClear(A, B, gap) {
   // Общие углы и рёбра (зазор 0): деталь внутри другой видна по центру.
   const ca = center(A), cb = center(B);
   if ((contains(ca, B) && !onRing(ca, B)) || (contains(cb, A) && !onRing(cb, A))) return false;
+  // Совпадающие по линии стороны (квадраты, сдвинутые вдоль общей стороны): ни
+  // рёбра, ни центры не выдают наложение — проверяются точки внутри общей зоны.
+  const ix0 = Math.max(ab.minX, bb.minX), ix1 = Math.min(ab.maxX, bb.maxX), iy0 = Math.max(ab.minY, bb.minY), iy1 = Math.min(ab.maxY, bb.maxY);
+  if (ix1 - ix0 > 1e-3 && iy1 - iy0 > 1e-3) {
+    for (const fx of [0.5, 0.25, 0.75]) for (const fy of [0.5, 0.25, 0.75]) {
+      const q = { x: ix0 + (ix1 - ix0) * fx, y: iy0 + (iy1 - iy0) * fy };
+      if (contains(q, A) && !onRing(q, A) && contains(q, B) && !onRing(q, B)) return false;
+    }
+  }
   if (gap > 0) {
     const lim = gap - SLACK;
     for (const x of ea) for (const y of eb) {
@@ -206,8 +215,100 @@ const latticeCache = new WeakMap();
 // Решётка зависит только от формы: та же деталь в новом запуске (новые
 // массивы точек) берёт готовую — поиск решётки самый дорогой шаг.
 const latticeByShape = new Map();
-const shapeKey = (source) => source.map((r) => r.outer.map((p) => `${Math.round(p.x * 100)},${Math.round(p.y * 100)}`).join(";")).join("|");
-function latticeFor(source, angle, gap) {
+const shapeKeyCache = new WeakMap();
+const shapeKey = (source) => { let k = shapeKeyCache.get(source); if (k === undefined) { k = shapeKeyRaw(source); shapeKeyCache.set(source, k); } return k; };
+const shapeKeyRaw = (source) => source.map((r) => r.outer.map((p) => `${Math.round(p.x * 100)},${Math.round(p.y * 100)}`).join(";")).join("|");
+// Общая решётка: векторы u и v произвольного направления, ячейка |u × v| не
+// меньше площади детали. clearAt(dx, dy) — деталь и её копия со сдвигом не
+// задевают друг друга. Направления перебираются через 15°, затем уточняются.
+// Возвращает до двух решёток [{ ux, uy, vx, vy, cell }] с ячейкой < maxCell.
+function generalLattices(clearAt, W, H, gap, partArea, maxCell) {
+  const diag = Math.hypot(W, H) + gap;
+  const rad = (d) => (d * Math.PI) / 180;
+  // Кратчайший зазор по направлению: идём шагом, затем уточняем делением.
+  const stepLen = Math.max(gap, diag / 70, 0.5);
+  const shortest = (c, s) => {
+    let prev = 0;
+    for (let t = stepLen; t <= diag + stepLen; t += stepLen) {
+      if (clearAt(c * t, s * t)) {
+        let lo = prev, hi = t;
+        for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (clearAt(c * m, s * m)) hi = m; else lo = m; }
+        return hi + 1e-3;
+      }
+      prev = t;
+    }
+    return null;
+  };
+  // Все соседи решётки, до которых меньше диагонали, не задевают деталь.
+  const latticeOk = (ux0, uy0, vx0, vy0) => {
+    // Приведённый базис (Лагранж — Гаусс): самые короткие векторы решётки,
+    // тогда всех близких соседей перекрывают малые a, b.
+    let ux = ux0, uy = uy0, vx = vx0, vy = vy0;
+    for (let g = 0; g < 40; g++) {
+      if (vx * vx + vy * vy < ux * ux + uy * uy) { [ux, vx] = [vx, ux]; [uy, vy] = [vy, uy]; }
+      const m = Math.round((ux * vx + uy * vy) / (ux * ux + uy * uy));
+      if (!m) break;
+      vx -= m * ux; vy -= m * uy;
+    }
+    for (let a = -4; a <= 4; a++) for (let b = 0; b <= 4; b++) {
+      if (b === 0 && a <= 0) continue;
+      const tx = a * ux + b * vx, ty = a * uy + b * vy;
+      if (Math.abs(tx) >= W + gap || Math.abs(ty) >= H + gap) continue;
+      if (!clearAt(tx, ty)) return false;
+    }
+    return true;
+  };
+  const results = [];
+  let bestCell = maxCell;
+  const tryPair = (di, dj, uLen) => {
+    const ci = Math.cos(rad(di)), si = Math.sin(rad(di)), cj = Math.cos(rad(dj)), sj = Math.sin(rad(dj));
+    const sinAng = Math.abs(ci * sj - si * cj);
+    if (sinAng < 0.12) return;
+    const ux = ci * uLen, uy = si * uLen;
+    const sMin = partArea * 0.999 / (uLen * sinAng);
+    const sMax = bestCell / (uLen * sinAng);
+    if (!(sMin < sMax)) return;
+    const step = Math.max(gap, (sMax - sMin) / 40, 0.5);
+    for (let s = sMin; s <= sMax; s += step) {
+      if (!latticeOk(ux, uy, cj * s, sj * s)) continue;
+      // уточнение вниз
+      let lo = Math.max(sMin, s - step), hi = s;
+      for (let i = 0; i < 8; i++) { const m = (lo + hi) / 2; if (latticeOk(ux, uy, cj * m, sj * m)) hi = m; else lo = m; }
+      const cell = uLen * hi * sinAng;
+      if (cell < bestCell) { bestCell = cell; }
+      results.push({ ux, uy, vx: cj * hi, vy: sj * hi, cell, di, dj });
+      break;
+    }
+  };
+  const K = 12;
+  const lens = [];
+  for (let k = 0; k < K; k++) lens.push(shortest(Math.cos(rad((180 * k) / K)), Math.sin(rad((180 * k) / K))));
+  for (let i = 0; i < K; i++) {
+    if (lens[i] == null) continue;
+    for (let j = 0; j < K; j++) if (j !== i) tryPair((180 * i) / K, (180 * j) / K, lens[i]);
+  }
+  // Уточнение около лучшей пары.
+  results.sort((a, b) => a.cell - b.cell);
+  const top = results[0];
+  if (top) {
+    for (const di of [-7.5, -3.75, 0, 3.75, 7.5]) for (const dj of [-7.5, -3.75, 0, 3.75, 7.5]) {
+      if (!di && !dj) continue;
+      const a = top.di + di, c = top.dj + dj;
+      const len = shortest(Math.cos(rad(a)), Math.sin(rad(a)));
+      if (len != null) tryPair(a, c, len);
+    }
+  }
+  results.sort((a, b) => a.cell - b.cell);
+  const out = [];
+  for (const l of results) {
+    if (out.length >= 2) break;
+    if (out.some((o) => Math.abs(o.cell - l.cell) < l.cell * 0.01)) continue;
+    out.push({ ux: l.ux, uy: l.uy, vx: l.vx, vy: l.vy, cell: l.cell });
+  }
+  return out;
+}
+
+export function latticeFor(source, angle, gap) {
   let byKey = latticeCache.get(source);
   if (!byKey) {
     const sk = shapeKey(source);
@@ -305,25 +406,50 @@ function latticeFor(source, angle, gap) {
     if (out.some((o) => Math.abs(o.dx - l.dx) < 0.5 && Math.abs(o.dy - l.dy) < 0.5 && Math.abs(o.sx - l.sx) < 0.5)) continue;
     out.push(l);
   }
-  byKey.set(key, out);
-  return out;
+  // Общий вид решётки: два вектора (u, v). Ряды «сдвиг по горизонтали» —
+  // частный случай u = (dx, 0), v = (sx, dy).
+  const lattices = out.map((l) => ({ ux: l.dx, uy: 0, vx: l.sx, vy: l.dy, cell: l.dx * l.dy }));
+  // Решётка с произвольными векторами (дуги и серпы друг в друге по диагонали):
+  // ряды с горизонтальным шагом её не выражают. Ищется, если лучшая решётка
+  // рядов занимает меньше 90% ячейки.
+  if (W > 0 && H > 0 && partArea / (best.dx * best.dy) < 0.9) {
+    for (const g of generalLattices(clearAt, W, H, gap, partArea, Math.min(best.dx * best.dy, grid.dx * grid.dy) * 0.97)) lattices.unshift(g);
+  }
+  lattices.sort((a, b) => a.cell - b.cell);
+  const fin = lattices.slice(0, 3);
+  byKey.set(key, fin);
+  return fin;
 }
 const latticeCount = (source, angles, gap) => Math.max(0, ...angles.map((a) => latticeFor(source, a, gap).length));
 const hasLattice = (source, angles, gap) => latticeCount(source, angles, gap) > 0;
 // Позиций-кандидатов не больше этого числа на одну деталь (защита от зависания).
 const MAX_CANDIDATES = 400000;
-function candidatesFor(source, targetBounds, gap, angles, lattice = false) {
+const EXTRA_TRIES = 3000;
+function candidatesFor(source, targetBounds, gap, angles, lattice = false, phase = null) {
   const candidates = [];
   for (const angle of angles) {
     const shape = transformed(source, angle), b = bounds(shape);
     const width = b.maxX - b.minX, height = b.maxY - b.minY;
     if (!(width > 0 && height > 0)) continue;
     // lattice — номер решётки (false — обычная сетка по габариту).
-    const L = (lattice !== false && latticeFor(source, angle, gap)[lattice]) || { dx: width + gap, sx: 0, dy: height + gap };
+    const L = (lattice !== false && latticeFor(source, angle, gap)[lattice]) || { ux: width + gap, uy: 0, vx: 0, vy: height + gap };
     const x0 = targetBounds.minX - b.minX + gap, x1 = targetBounds.maxX - b.maxX - gap + EPS;
-    for (let j = 0, y = targetBounds.minY - b.minY + gap; y <= targetBounds.maxY - b.maxY - gap + EPS; j++, y = targetBounds.minY - b.minY + gap + j * L.dy) {
-      const off = (j * L.sx) % L.dx;
-      for (let i = 0, x = x0 + off; x <= x1; i++, x = x0 + off + i * L.dx) {
+    const y0 = targetBounds.minY - b.minY + gap, y1 = targetBounds.maxY - b.maxY - gap + EPS;
+    // Точки x0 + i·u + j·v внутри прямоугольника [x0, x1] × [y0, y1]: диапазон
+    // (i, j) — по обратной матрице к углам прямоугольника.
+    const det = L.ux * L.vy - L.uy * L.vx;
+    if (!(Math.abs(det) > 1e-9)) continue;
+    let iMin = Infinity, iMax = -Infinity, jMin = Infinity, jMax = -Infinity;
+    // Фаза решётки: сдвиг начала на долю векторов — решает, как решётка ляжет у краёв.
+    const ox = phase ? phase.a * L.ux + phase.b * L.vx : 0, oy = phase ? phase.a * L.uy + phase.b * L.vy : 0;
+    for (const [cx, cy] of [[-ox, -oy], [x1 - x0 - ox, -oy], [-ox, y1 - y0 - oy], [x1 - x0 - ox, y1 - y0 - oy]]) {
+      const i = (cx * L.vy - cy * L.vx) / det, j = (L.ux * cy - L.uy * cx) / det;
+      iMin = Math.min(iMin, i); iMax = Math.max(iMax, i); jMin = Math.min(jMin, j); jMax = Math.max(jMax, j);
+    }
+    for (let j = Math.floor(jMin) - 1; j <= Math.ceil(jMax) + 1; j++) {
+      for (let i = Math.floor(iMin) - 1; i <= Math.ceil(iMax) + 1; i++) {
+        const x = x0 + ox + i * L.ux + j * L.vx, y = y0 + oy + i * L.uy + j * L.vy;
+        if (x < x0 - EPS || x > x1 || y < y0 - EPS || y > y1) continue;
         if (candidates.length >= MAX_CANDIDATES) throw new Error(tr("Возможных позиций больше {0}. Увеличьте зазор или используйте более крупную фигуру.", MAX_CANDIDATES));
         candidates.push({ x, y, angle });
       }
@@ -337,13 +463,13 @@ const cellFor = (source, gap) => {
 };
 // Сдвиг вниз, затем влево, пока можно (шаг не больше половины меньшей
 // стороны — деталь не «перепрыгивает» через соседей).
-function slideDownLeft(source, c, regions, ok) {
+function slideDownLeft(source, c, regions, ok, leftFirst = false) {
   const b0 = bounds(regions);
   const s0 = Math.max(Math.min(b0.maxX - b0.minX, b0.maxY - b0.minY) / 2, 0.1);
   let x = c.x, y = c.y;
   for (let round = 0; round < 8; round++) {
     let moved = false;
-    for (const [dx, dy] of [[0, -1], [-1, 0]]) {
+    for (const [dx, dy] of leftFirst ? [[-1, 0], [0, -1]] : [[0, -1], [-1, 0]]) {
       let s = s0;
       for (let guard = 0; guard < 400 && s >= 0.02; guard++) {
         const r = transformed(source, c.angle, x + dx * s, y + dy * s);
@@ -354,12 +480,71 @@ function slideDownLeft(source, c, regions, ok) {
   }
   return { x, y, regions };
 }
+// Опорные позиции у уже лежащих деталей и краёв основы: справа и сверху от
+// каждой детали, у левого и нижнего края. Сетка по габариту детали у крупных
+// деталей даёт 1–2 позиции на лист — остальным деталям некуда лечь.
+function neighbourCandidates(source, tb, gap, angles, items) {
+  const seen = new Set(), out = [];
+  for (const angle of angles) {
+    const b = bounds(transformed(source, angle));
+    const w = b.maxX - b.minX, h = b.maxY - b.minY;
+    if (!(w > 0 && h > 0)) continue;
+    const add = (ax, ay) => {
+      const x = ax - b.minX, y = ay - b.minY;
+      if (ax < tb.minX + gap - EPS || ay < tb.minY + gap - EPS || ax + w > tb.maxX - gap + EPS || ay + h > tb.maxY - gap + EPS) return;
+      const k = `${Math.round(x * 2)},${Math.round(y * 2)},${angle}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push({ x, y, angle: ((angle % 360) + 360) % 360 });
+    };
+    const x0 = tb.minX + gap, y0 = tb.minY + gap;
+    add(x0, y0);
+    // Сверху-справа: сползая влево, а затем вниз, деталь встаёт «лесенкой» вплотную
+    // к уже лежащим (вложенные уголки).
+    add(tb.maxX - gap - w, tb.maxY - gap - h);
+    for (const it of items) {
+      const pb = it.bounds;
+      add(pb.maxX + gap, pb.minY); add(pb.maxX + gap, y0); add(pb.maxX + gap, pb.maxY - h);
+      add(pb.minX, pb.maxY + gap); add(x0, pb.maxY + gap); add(pb.maxX - w, pb.maxY + gap);
+      add(pb.minX - gap - w, pb.minY); add(pb.minX - gap - w, y0);
+      add(tb.maxX - gap - w, pb.maxY + gap);
+    }
+  }
+  return out.sort((p, q) => p.y - q.y || p.x - q.x || p.angle - q.angle);
+}
+const phaseCache = new WeakMap();
 // Раскладка одной детали в основу; placed — общий список уже лежащих деталей.
-function packInto(source, target, gap, angles, placed, limit = Infinity, prep = null, lattice = false) {
+function packInto(source, target, gap, angles, placed, limit = Infinity, prep = null, lattice = false, epOnly = false, deep = false, pick = "first") {
   const p = prep || prepTarget(target);
   const tb = bounds(target), out = [];
   const ok = (regions) => fits(regions, p, gap) && !overlaps(regions, placed, gap);
-  for (const c of candidatesFor(source, tb, gap, angles, lattice)) {
+  // Решётка: из 16 сдвигов начала берётся тот, при котором в основу (без
+  // учёта уже лежащих деталей) помещается больше всего деталей.
+  let phase = null;
+  if (lattice !== false) {
+    // Результат не зависит от лежащих деталей — запоминается на основу и деталь.
+    let byKey = phaseCache.get(p);
+    if (!byKey) { byKey = new Map(); phaseCache.set(p, byKey); }
+    const pk = `${shapeKey(source)}|${angles.join(",")}|${lattice}|${gap}`;
+    if (byKey.has(pk)) phase = byKey.get(pk);
+    else {
+      const abounds = new Map();
+      let bestCount = -1;
+      for (let ia = 0; ia < 4; ia++) for (let ib = 0; ib < 4; ib++) {
+        const ph = { a: ia / 4, b: ib / 4 };
+        let n = 0;
+        for (const c of candidatesFor(source, tb, gap, angles, lattice, ph)) {
+          // Сначала дешёвая проверка габарита, потом точная.
+          const ab = abounds.get(c.angle) || (abounds.set(c.angle, bounds(transformed(source, c.angle))), abounds.get(c.angle));
+          if (c.x + ab.minX < tb.minX - EPS || c.x + ab.maxX > tb.maxX + EPS || c.y + ab.minY < tb.minY - EPS || c.y + ab.maxY > tb.maxY + EPS) continue;
+          if (fits(transformed(source, c.angle, c.x, c.y), p, gap)) n++;
+        }
+        if (n > bestCount) { bestCount = n; phase = ph; }
+      }
+      byKey.set(pk, phase);
+    }
+  }
+  for (const c of epOnly ? [] : candidatesFor(source, tb, gap, angles, lattice, phase)) {
     if (out.length >= limit) break;
     let regions = transformed(source, c.angle, c.x, c.y);
     if (ok(regions)) {
@@ -371,6 +556,31 @@ function packInto(source, target, gap, angles, placed, limit = Infinity, prep = 
         c.x = pos.x; c.y = pos.y; regions = pos.regions;
       }
       const item = { ...c, regions, bounds: bounds(regions) };
+      placed.add(item);
+      out.push(item);
+    }
+  }
+  // Не всё легло по сетке: деталь пробуется рядом с уже лежащими (с запасом на
+  // время — позиций проверяется не больше EXTRA_TRIES на вызов).
+  if (lattice === false && out.length < limit && (deep || epOnly)) {
+    let budget = EXTRA_TRIES;
+    const angs = [...new Set([...angles, ...angles.map((a) => a + 180)])];
+    while (out.length < limit && budget > 0) {
+      // Из нескольких опорных позиций берётся та, где деталь после прижатия
+      // оказывается ниже и левее всего.
+      let hit = null, found = 0;
+      for (const c of neighbourCandidates(source, tb, gap, angs, placed.items)) {
+        if (budget-- <= 0 || found >= (pick === "best" ? 10 : 1)) break;
+        const regions = transformed(source, c.angle, c.x, c.y);
+        if (!ok(regions)) continue;
+        found++;
+        for (const leftFirst of pick === "best" ? [false, true] : [false]) {
+          const pos = slideDownLeft(source, c, regions, ok, leftFirst);
+          if (!hit || pos.y < hit.y - 0.5 || (Math.abs(pos.y - hit.y) <= 0.5 && pos.x < hit.x)) hit = { ...c, x: pos.x, y: pos.y, regions: pos.regions };
+        }
+      }
+      if (!hit) break;
+      const item = { ...hit, bounds: bounds(hit.regions) };
       placed.add(item);
       out.push(item);
     }
@@ -413,33 +623,90 @@ const regionsArea = (regions) => regions.reduce((s, r) => s + ringArea(r.outer) 
 // крупные/мелкие первыми),
 // берётся тот, где занято больше площади.
 // → { placements: [{ itemKey, targetKey, x, y, angle }], counts: { key: n } }
-// opts.even — «Пропорционально»: детали кладутся по очереди, по одной
-// (1-я, 2-я, …, снова 1-я), пока ни одна не помещается, — всё место делится
-// между ними поровну, а не заполняется первой.
+// opts.even — «Пропорционально»: всех деталей поровну (по N, N — наибольшее,
+// что помещается; «Кол-во» детали ограничивает её долю).
+// opts.interleave — детали кладутся по очереди, по одной (1-я, 2-я, …).
+const ORDERS = ["big", "small", "long", "short"];
+// Детерминированный генератор по зерну: одинаковое зерно — одинаковая раскладка.
+function seededRandom(seed) {
+  let a = (seed * 2654435761) >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const longSide = (it) => { const b = bounds(it.regions); return Math.max(b.maxX - b.minX, b.maxY - b.minY); };
+function orderItems(list, v) {
+  const out = [...list];
+  if (v.shuffle) { const w = new Map(list.map((it, i) => [it.key, v.shuffle[i]])); return out.sort((a, b) => w.get(a.key) - w.get(b.key)); }
+  if (v.order === "big") return out.sort((a, b) => b.area - a.area);
+  if (v.order === "small") return out.sort((a, b) => a.area - b.area);
+  if (v.order === "long") return out.sort((a, b) => longSide(b) - longSide(a));
+  return out.sort((a, b) => longSide(a) - longSide(b));
+}
 export function nestRegions(items, targets, gap = 2, opts = {}) {
-  const even = !!opts.even && items.length > 1;
+  if (opts.even && items.length > 1) return nestEqual(items, targets, gap, opts);
+  const even = !!opts.interleave && items.length > 1;
   const clearance = Math.max(0, Number(gap) || 0);
+  const seed = Math.floor(Number(opts.seed) || 0);
+  const list0 = items.filter((it) => it.regions && it.regions.length);
+  // Заданное количество всех деталей («Как указано», «Каждого по…») — глубокий поиск.
+  const deep = !!opts.deep || seed > 0 || (list0.length > 1 && list0.every((it) => Number(it.count) > 0));
   const list = items.filter((it) => it.regions && it.regions.length).map((it) => ({ ...it, area: regionsArea(it.regions), limit: Number(it.count) > 0 ? Math.floor(Number(it.count)) : Infinity }));
   const bases = targets.filter((t) => t.regions && t.regions.length);
+  const allFinite = list.every((it) => Number.isFinite(it.limit));
   if (!list.length || !bases.length) throw new Error(tr("Для раскладки нужны замкнутые контуры."));
   const cell = Math.max(...list.map((it) => cellFor(it.regions, clearance)));
   const variants = [];
-  for (const angles of [[0, 90], [0], [90]]) {
+  for (const angles of deep ? [[0, 90], [0, 90, 180, 270], [90]] : [[0, 90], [0], [90]]) {
     // Решётка (соты, шахматка) — если хоть одна деталь от неё выигрывает.
     const nLat = Math.max(0, ...list.map((it) => latticeCount(it.regions, angles, clearance)));
     for (const mode of [...(even ? [] : Array.from({ length: nLat }, (_, k) => k)), false]) {
       // Одна деталь — порядок не важен (вдвое меньше вариантов).
-      for (const order of list.length > 1 ? ["big", "small"] : ["big"]) variants.push({ angles, order, lattice: mode });
+      for (const order of list.length > 1 ? ORDERS : ["big"]) variants.push({ angles, order, lattice: mode });
     }
+  }
+  // Позиции только рядом с лежащими деталями (без сетки) — для разнородных деталей.
+  if (deep) for (const pick of ["first", "best"]) for (const angles of [[0, 90], [0, 90, 180, 270]]) for (const order of list.length > 1 ? ORDERS : ["big"]) variants.push({ angles, order, lattice: false, epOnly: true, pick });
+  // Глубокий поиск: если обычные варианты не уложили всё, пробуются порядки
+  // деталей — все перестановки (до 5 деталей) или случайные. Порядок сильно влияет:
+  // зеркальные уголки должны чередоваться, чтобы вкладываться друг в друга.
+  if (deep && seed === 0 && list.length > 1) {
+    const n = list.length;
+    const orders = [];
+    if (n <= 5) {
+      const idx = list.map((_, i) => i);
+      const permute = (a, k) => { if (k === a.length) { orders.push([...a]); return; } for (let i = k; i < a.length; i++) { [a[k], a[i]] = [a[i], a[k]]; permute(a, k + 1); [a[k], a[i]] = [a[i], a[k]]; } };
+      permute(idx, 0);
+    } else {
+      const rand = seededRandom(7);
+      for (let k = 0; k < 16; k++) orders.push(list.map((_, i) => i).sort(() => rand() - 0.5));
+    }
+    for (const angles of [[0, 90], [0, 90, 180, 270]]) for (const perm of orders) variants.push({ angles, order: "perm", shuffle: perm.map((_, i) => perm.indexOf(i)), lattice: false, epOnly: false });
+  }
+  // «Пересчитать» (seed > 0): перебор начинается с другого варианта — при равном
+  // результате получается другая раскладка (каждое нажатие — новая).
+  if (seed > 0 && variants.length > 1) {
+    const k = seed % variants.length;
+    variants.push(...variants.splice(0, k));
   }
   const preps = new Map(bases.map((t) => [t.key, prepTarget(t.regions)]));
   let best = null;
-  for (const v of variants) {
+  // Случайные порядки и параметры, пока не выйдет время (только «Пропорционально»,
+  // «Каждого по…» и «Пересчитать»): заданное количество должно лечь целиком.
+  const stopAt = Date.now() + (Number(opts.randomMs) || 0);
+  const deadline = opts.deadline || Date.now() + 15000;
+  const randV = seededRandom(1000 + seed);
+  const nextRandom = () => ({ angles: randV() < 0.5 ? [0, 90] : [0, 90, 180, 270], order: "rnd", shuffle: list.map(() => randV()), lattice: false, epOnly: randV() < 0.5, pick: randV() < 0.5 ? "best" : "first" });
+  for (let vi = 0; ; vi++) {
+    let v = variants[vi];
+    if (!v) {
+      if (!(deep && allFinite && !(best && best.full) && Date.now() < stopAt && list.length > 1)) break;
+      v = nextRandom();
+    }
+    if (best && Date.now() > deadline) break;
     const left = new Map(list.map((it) => [it.key, it.limit]));
     const placements = [];
     let area = 0;
     let box = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
-    const order = [...list].sort((a, b) => (v.order === "big" ? b.area - a.area : a.area - b.area));
+    const order = orderItems(list, v);
     const take = (it, t, got) => {
       area += got.length * it.area;
       for (const g of got) box = { minX: Math.min(box.minX, g.bounds.minX), maxX: Math.max(box.maxX, g.bounds.maxX), minY: Math.min(box.minY, g.bounds.minY), maxY: Math.max(box.maxY, g.bounds.maxY) };
@@ -454,7 +721,7 @@ export function nestRegions(items, targets, gap = 2, opts = {}) {
           for (const it of order) {
             const limit = left.get(it.key);
             if (!(limit > 0) || dead.has(it.key)) continue;
-            const got = packInto(it.regions, t.regions, clearance, v.angles, placed, 1, preps.get(t.key), false);
+            const got = packInto(it.regions, t.regions, clearance, v.angles, placed, 1, preps.get(t.key), false, !!v.epOnly, deep, v.pick || "first");
             if (!got.length) { dead.add(it.key); continue; }
             more = true;
             left.set(it.key, limit - got.length);
@@ -466,24 +733,67 @@ export function nestRegions(items, targets, gap = 2, opts = {}) {
       for (const it of order) {
         const limit = left.get(it.key);
         if (!(limit > 0)) continue;
-        const got = packInto(it.regions, t.regions, clearance, v.angles, placed, limit, preps.get(t.key), v.lattice);
+        const got = packInto(it.regions, t.regions, clearance, v.angles, placed, limit, preps.get(t.key), v.lattice, !!v.epOnly, deep, v.pick || "first");
         // После решётки — досыпка: края и щели заполняются обычными позициями
         // с прижатием вниз-влево.
         // Досыпке можно и перевернуть деталь (+180°): у краёв «лесенки»
         // перевёрнутые уголки заходят навстречу, как при ручной раскладке.
-        if (v.lattice !== false && limit - got.length > 0) got.push(...packInto(it.regions, t.regions, clearance, [...v.angles, ...v.angles.map((a) => a + 180)], placed, limit - got.length, preps.get(t.key), false));
+        if (v.lattice !== false && limit - got.length > 0) got.push(...packInto(it.regions, t.regions, clearance, [...v.angles, ...v.angles.map((a) => a + 180)], placed, limit - got.length, preps.get(t.key), false, false, deep));
         left.set(it.key, limit - got.length);
         take(it, t, got);
       }
     }
     // Больше площади — лучше; при равной — компактнее (меньше общий габарит).
     const spread = placements.length ? (box.maxX - box.minX) * (box.maxY - box.minY) : 0;
-    if (!best || area > best.area + 1e-6 || (Math.abs(area - best.area) <= 1e-6 && spread < best.spread * 0.999)) best = { area, spread, placements };
+    // Заданное количество каждой детали легло целиком — лучше любой другой раскладки
+    // (для «Пропорционально» и «Каждого по…»); дальше варианты не перебираются.
+    const full = allFinite && list.every((it) => (placements.filter((p) => p.itemKey === it.key).length) >= it.limit);
+    if (!best || (full && !best.full) || (full === best.full && (area > best.area + 1e-6 || (Math.abs(area - best.area) <= 1e-6 && spread < best.spread * 0.999)))) best = { area, spread, placements, full };
+    if (full && opts.firstFull) break;
     // Все варианты сравниваются: при одинаковом количестве важна компактность.
   }
   const counts = {};
   for (const p of best.placements) counts[p.itemKey] = (counts[p.itemKey] || 0) + 1;
   return { placements: best.placements, counts };
+}
+
+// «Пропорционально»: наибольшее N, при котором помещается по N каждой детали.
+// Начало — раскладка по очереди (её минимум точно помещается), дальше —
+// двоичный поиск обычной раскладкой с лимитом N.
+function nestEqual(items, targets, gap, opts = {}) {
+  const lim = (it) => (Number(it.count) > 0 ? Math.floor(Number(it.count)) : Infinity);
+  const need = (it, n) => Math.min(n, lim(it));
+  const seed = opts.seed;
+  const deadline = Date.now() + (Number(opts.timeBudget) || 15000);
+  const run = (n, interleave, deep = true) => nestRegions(items.map((it) => ({ ...it, count: need(it, n) })), targets, gap, { interleave, seed, deep, randomMs: deep ? 1500 : 0, deadline, firstFull: true });
+  const ok = (res, n) => items.every((it) => (res.counts[it.key] || 0) >= need(it, n));
+  const trim = (res, n) => {
+    const left = new Map(items.map((it) => [it.key, need(it, n)]));
+    const placements = res.placements.filter((p) => { const k = left.get(p.itemKey); if (!(k > 0)) return false; left.set(p.itemKey, k - 1); return true; });
+    const counts = {};
+    for (const p of placements) counts[p.itemKey] = (counts[p.itemKey] || 0) + 1;
+    return { placements, counts };
+  };
+  const first = run(Infinity, true, false);
+  const lo0 = Math.min(...items.map((it) => (Number.isFinite(lim(it)) ? Infinity : first.counts[it.key] || 0)));
+  if (!Number.isFinite(lo0)) return trim(first, Infinity);
+  const free = targets.reduce((sum, t) => sum + regionsArea(t.regions || []), 0);
+  const per = items.reduce((sum, it) => sum + (Number.isFinite(lim(it)) ? 0 : regionsArea(it.regions || [])), 0);
+  const hi = per > 0 ? Math.floor(free / per) : lo0;
+  // Возможность N комплектов не монотонна (жадная раскладка): 1 комплект может не
+  // лечь, а 2 — лечь. Поэтому проверяются все N от верхней границы вниз, берётся
+  // наибольшее, которое легло; граница сверху — по площади.
+  let best = lo0 > 0 ? trim(first, lo0) : { placements: [], counts: {} };
+  let bestN = lo0;
+  // Идём вверх от лучшего известного N: два промаха подряд — конец (допускается
+  // один «провал» посередине). Время ограничено.
+  let misses = 0;
+  for (let n = bestN + 1; n <= hi && misses < 2 && Date.now() < deadline; n++) {
+    let res = run(n, false);
+    if (!ok(res, n)) res = run(n, true);
+    if (ok(res, n)) { best = trim(res, n); bestN = n; misses = 0; } else misses++;
+  }
+  return best;
 }
 
 // Фигура модели → контуры в своих координатах (для копии нужен transform).

@@ -14,6 +14,7 @@ import { collectFiles } from "@/lib/fileOut";
 import { getPreviewData, generateHoles, holeGuides, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts, projectOnHoleRow, holeShapeOf } from "@/lib/dxfHoles";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
+import { pieceGroups } from "@/lib/pieceGroups";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
 import { evalNumber } from "@/lib/calc";
@@ -58,6 +59,7 @@ export const DEFAULT_EXPORT_STATE = {
   freeMove: 0,
   gapOn: false,
   splitNumbers: false,
+  numGroups: false,
   showCuts: true,
 };
 
@@ -787,8 +789,13 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   // Детали после «Создать детали» и фигура с очищенным списком не предлагают
   // новых разделителей, пока не изменить режим / параметры или не нажать кнопку.
   const held = !!es.splitHold;
+  // Взятый мышью новый разделитель уходит в список и не предлагается заново на
+  // старом месте — пока не сменят режим/параметры (новый набор pendingLines).
+  const takenRef = useRef({ for: null, sigs: new Set() });
+  const lineSig = (l) => { const g = lineSeg(l); return [g.p1.x, g.p1.y, g.p2.x, g.p2.y].map((v) => Math.round(v * 10)).join(","); };
   const pendingNew = useMemo(() => held ? [] : pendingLines.filter((l) => {
     const sg = lineSeg(l);
+    if (takenRef.current.for === pendingLines && takenRef.current.sigs.has(lineSig(l))) return false;
     return !cutLines.some((e) => sameSeg(lineSeg(e), sg));
   }), [pendingLines, cutLines, lineSeg, held]); // eslint-disable-line react-hooks/exhaustive-deps
   const panelOpen = !!slots.split;
@@ -824,8 +831,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
       ? fullHoles.slice(0, selHole).filter((h) => !h.deleted).length : null;
     // Во время работы — только фигура и тонкие линии разделителей: детали не
     // закрашиваются и не разносятся (они появятся после «Применить»).
+    const appliedShown = !!(split && splittable && cutLines.length && es.showCuts !== false);
     const linesArr = [
-      ...((split && splittable && cutLines.length && es.showCuts !== false) ? cutLines.map(lineSeg) : []),
+      ...(appliedShown ? cutLines.map(lineSeg) : []),
       // Новые (ещё не в списке) — такие же разделители, пока окно открыто.
       ...(panelOpen && splittable ? pendingNew.map((l) => ({ ...lineSeg(l), pending: true })) : []),
     ];
@@ -833,7 +841,8 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     const selLine = cutLines.find((l) => l.id === selectedLineId);
     onVizChange?.({
       holes: holesArr, cutLines: linesArr, pieces: piecesArr, selectedPieces,
-      selectedLineIndex: cutLines.findIndex((l) => l.id === selectedLineId),
+      // Индекс — в массиве cutLines выше (применённые показаны не всегда).
+      selectedLineIndex: appliedShown ? cutLines.findIndex((l) => l.id === selectedLineId) : -1,
       selectedLineAngle: selLine ? selLine.angle : null,
       selectedLineLength: selLine ? (() => { const g = lineSeg(selLine); return Math.round(Math.hypot(g.p2.x - g.p1.x, g.p2.y - g.p1.y) * 100) / 100; })() : null,
       // Положение линии от центра фигуры: X — у вертикальной, Y — у горизонтальной.
@@ -897,6 +906,8 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     onDetachPieces(list, numbers, {
       edge: Math.max(0, Number(evalExpr(es.numEdge ?? 10)) || 0), scale: Math.max(0.1, (Number(evalExpr(es.numScale ?? 100)) || 100) / 100),
       zero, cuts: segments, jointTol: (jointEnabled ? Number(jointSize) || 0 : 0) + 0.6,
+      // Одинаковые детали — общая группа: «52/5» (52 — номер детали, 5 — группа).
+      groups: numbers && es.numGroups ? pieceGroups(list) : null,
     });
   };
 
@@ -1180,14 +1191,27 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         setSelectedPieceIndex(null);
         return null;
       }
-      // Line interactions (all modes)
-      for (const l of cutLines) {
-        const g = lineSeg(l);
+      // Line interactions (all modes). Новые (ещё не добавленные) разделители тоже
+      // активны: первый щелчок/перетаскивание добавляет такой в список.
+      for (const l0 of [...cutLines, ...pendingNew]) {
+        const isPending = !cutLines.includes(l0);
+        const g = lineSeg(l0);
         const d1 = Math.hypot(mmX - g.p1.x, mmY - g.p1.y);
         const d2 = Math.hypot(mmX - g.p2.x, mmY - g.p2.y);
+        const onEnd = d1 < tol || d2 < tol;
+        const onBody = !onEnd && distToSeg({ x: mmX, y: mmY }, g.p1, g.p2) < tol;
+        if (!onEnd && !onBody) continue;
+        let l = l0;
+        if (isPending) {
+          l = { ...plainLine(l0), id: ++lineSeq };
+          const same = takenRef.current.for === pendingLines ? takenRef.current.sigs : new Set();
+          takenRef.current = { for: pendingLines, sigs: new Set([...same, lineSig(l0)]) };
+          lastKindRef.current = "lines";
+          set({ split: true, cutLines: [...cutLines, l], cutLinesPast: [...(es.cutLinesPast || []), cutLines], cutLinesFuture: [] });
+        }
         // Конец разделителя — тянется за мышью: длина и наклон меняются,
         // второй конец стоит на месте.
-        if (d1 < tol || d2 < tol) {
+        if (onEnd) {
           const pl = plainLine(l);
           const pg = lineGeom(pl);
           setSelectedLineId(l.id);
@@ -1196,26 +1220,24 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           interactionRef.current.draggingMode = "end";
           interactionRef.current.endName = d1 < d2 ? "end1" : "end2";
           interactionRef.current.fixedPt = d1 < d2 ? pg.p2 : pg.p1;
-          snapshotCutLines();
+          if (!isPending) snapshotCutLines();
           return "drag-line";
         }
         // Сам разделитель — тянется в любую сторону (по горизонтали и вертикали);
         // с Ctrl тянется копия, исходный остаётся на месте.
-        if (distToSeg({ x: mmX, y: mmY }, g.p1, g.p2) < tol) {
-          let target = l;
-          if (ctrlKey) {
-            target = { ...plainLine(l), id: ++lineSeq };
-            commitCutLines((prev) => [...prev, target]);
-          } else {
-            snapshotCutLines();
-          }
-          setSelectedLineId(target.id);
-          interactionRef.current.draggingLineId = target.id;
-          interactionRef.current.draggingLine = plainLine(target);
-          interactionRef.current.draggingMode = "move";
-          interactionRef.current.dragFrom = { x: mmX, y: mmY };
-          return "drag-line";
+        let target = l;
+        if (ctrlKey && !isPending) {
+          target = { ...plainLine(l), id: ++lineSeq };
+          commitCutLines((prev) => [...prev, target]);
+        } else if (!isPending) {
+          snapshotCutLines();
         }
+        setSelectedLineId(target.id);
+        interactionRef.current.draggingLineId = target.id;
+        interactionRef.current.draggingLine = plainLine(target);
+        interactionRef.current.draggingMode = "move";
+        interactionRef.current.dragFrom = { x: mmX, y: mmY };
+        return "drag-line";
       }
       if (selectedLine) {
         const g = lineGeom(selectedLine);
@@ -1234,6 +1256,8 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           return "drag-line";
         }
       }
+      // Щелчок мимо разделителей — выделение снимается.
+      if (selectedLineId != null) setSelectedLineId(null);
       return null;
     };
     interactionRef.current.onModelDrag = (mmX, mmY) => {
@@ -1631,6 +1655,10 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                     <CalcInput className="h-7 w-14 text-xs" disabled={!es.splitNumbers} value={es.numScale ?? 100} onChange={(e) => set({ numScale: e.target.value })} />
                     <span className="text-[10px] text-muted-foreground">%</span>
                   </div>
+                  <label className="flex items-center gap-1.5 pl-6 text-xs cursor-pointer" title={tr("Номер получает вторую часть через «/» — номер группы: одинаковые детали (повёрнутые копии) входят в одну группу, например 52/5. Порядок групп произвольный.")}>
+                    <Checkbox checked={!!es.numGroups} disabled={!es.splitNumbers} onCheckedChange={(v) => set({ numGroups: v === true })} />
+                    {tr("Группа одинаковых деталей (52/5)")}
+                  </label>
                   <div className="flex gap-1.5">
                     <Button type="button" size="sm" className="flex-1 gap-1.5" onClick={() => { setCreating(false); applySplit(); }}>
                       <Scissors className="h-3.5 w-3.5" /> {tr("Создать детали")}

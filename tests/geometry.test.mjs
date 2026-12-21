@@ -51,7 +51,7 @@ await build({
       export * as dedupe from '@/lib/drawDedupe';
       export * as nest from '@/lib/autoNest';
       export * as bridges from '@/lib/bridges';
-      export { modelNestJob, nestCapacities, applyBridgeFlags } from '@/lib/nestFill';
+      export { modelNestJob, nestCapacities, applyBridgeFlags, cleanSheetShift } from '@/lib/nestFill';
       export * as link from '@/lib/dxfLink';
       export * as info from '@/lib/objectInfo';
       export * as fill from '@/lib/figureFill';
@@ -62,6 +62,11 @@ await build({
       export { buildPlt } from '@/lib/exportPlt';
       export { buildDxfMulti } from '@/lib/exportDxf';
       export { buildPltMulti } from '@/lib/exportPlt';
+      export * as mirror from '@/lib/mirrorFigure';
+      export { figureOverlaps } from '@/lib/overlaps';
+      export { pieceGroups } from '@/lib/pieceGroups';
+      export { tessellateContour } from '@/lib/contourArcs';
+      export { stencilTextPaths } from '@/lib/stencilDigits';
     `,
     resolveDir: root,
   },
@@ -994,6 +999,43 @@ test('doldurma: «Пропорционально» — eyni detallar yeri bərab
   assert.equal(plain.counts.a, 32, 'adi rejimdə birinci hamısını tutur');
   const even = g.nest.nestRegions(items, [{ key: 'T', regions: sq(800, 400) }], 0, { even: true });
   for (const k of ['a', 'b', 'c', 'd']) assert.equal(even.counts[k], 8, `${k}: ${even.counts[k]}`);
+  // Müxtəlif ölçülər: hamısından eyni sayda, sığan ən çox.
+  const mix = [{ key: 'big', regions: sq(200, 200), count: null }, { key: 'small', regions: sq(100, 100), count: null }];
+  const eq = g.nest.nestRegions(mix, [{ key: 'T', regions: sq(800, 400) }], 0, { even: true });
+  assert.equal(eq.counts.big, eq.counts.small, JSON.stringify(eq.counts));
+  assert.ok(eq.counts.big >= 6, JSON.stringify(eq.counts));
+  // «Кол-во» detalı məhdudlaşdırır.
+  const lim = g.nest.nestRegions([{ ...mix[0], count: 2 }, mix[1]], [{ key: 'T', regions: sq(800, 400) }], 0, { even: true });
+  assert.equal(lim.counts.big, 2, JSON.stringify(lim.counts));
+});
+
+test('doldurma: dairə qövsü (R200/R100) ixtiyari vektorlu şəbəkə ilə sıx düzülür (≥ 86 / vərəq)', () => {
+  const seg = 24, pts = [];
+  for (let i = 0; i <= seg; i++) { const a = (Math.PI / 2) * (i / seg); pts.push({ x: 200 * Math.cos(a), y: 200 * Math.sin(a) }); }
+  for (let i = seg; i >= 0; i--) { const a = (Math.PI / 2) * (i / seg); pts.push({ x: 100 * Math.cos(a), y: 100 * Math.sin(a) }); }
+  const arc = [{ outer: pts, holes: [] }];
+  const sheet = [{ outer: [{ x: -611, y: -1222 }, { x: 611, y: -1222 }, { x: 611, y: 1222 }, { x: -611, y: 1222 }], holes: [] }];
+  const res = g.nest.nestRegions([{ key: 'a', regions: arc, count: null }], [{ key: 'S', regions: sheet }], 2);
+  assert.ok(res.counts.a >= 86, `qövs: ${res.counts.a}`);
+  // Şəbəkə vektorları hər hansı istiqamətdə ola bilər (diaqonal yığın).
+  const L = g.nest.latticeFor(arc, 0, 2);
+  assert.ok(L.some((l) => Math.abs(l.uy) > 1 && l.cell < 29000), JSON.stringify(L.map((l) => Math.round(l.cell))));
+});
+
+test('doldurma «На чистом листе»: vərəqdən çıxmış detallar da qrupla köçür, qrup dağılmır', () => {
+  const plane = { width: 1222, height: 2444 };
+  const at = (id, w, h, x, y) => ({ ...rectFigure(id, w, h), transform: { offsetX: x, offsetY: y, angle: 0 } });
+  // Uzun çərçivənin hissələri: ortadakılar vərəqin üstündə, uc detallar tam vərəqdən kənarda.
+  const figs = [at('L', 1000, 900, -1650, 0), at('M', 1000, 300, 0, 300), at('R', 1000, 900, 1650, 0)];
+  const sh = g.cleanSheetShift(figs, plane);
+  assert.deepEqual(sh.ids.sort(), ['L', 'M', 'R'], 'hamısı köçür, uc detallar da');
+  const minX = Math.min(...figs.map((f) => f.transform.offsetX - 500)) + sh.dx;
+  assert.ok(Math.abs(minX - (611 + 100)) < 1e-6, `sol kənar vərəqin sağından 100 mm: ${minX}`);
+  // Qrup artıq tam vərəqdən kənardadırsa (əvvəlki işə salmadan qalan nümunələr) — toxunulmur.
+  const done = figs.map((f) => ({ ...f, transform: { ...f.transform, offsetX: f.transform.offsetX + sh.dx, offsetY: f.transform.offsetY + sh.dy } }));
+  assert.equal(g.cleanSheetShift(done, plane), null);
+  // Doldurma surətləri qrupa daxil deyil.
+  assert.deepEqual(g.cleanSheetShift([...figs, { ...at('c', 100, 100, 0, 0), nestingGroup: 'n' }], plane).ids.sort(), ['L', 'M', 'R']);
 });
 
 test('doldurma: düzgün altıbucaqlı pətək kimi düzülür, dairələr şahmat', () => {
@@ -2921,4 +2963,112 @@ test('Номер детали — у стыка, отступ от линии р
   assert.equal(g.pieceNumberText(9), '9.');
   assert.equal(g.pieceNumberText(19), '19.');
   assert.equal(g.pieceNumberText(6), '6');
+});
+
+// Рамка 3300×900, разрезанная на 4 уголка 1650×450 (ширина полосы 60): листу
+// 1222×2444 хватает по 2 комплекта; раньше «Пропорционально» клало по 1.
+const lShape = (flipX, flipY) => {
+  const base = [[0, 0], [1650, 0], [1650, 60], [60, 60], [60, 450], [0, 450]];
+  return [{ outer: base.map(([x, y]) => ({ x: flipX ? 1650 - x : x, y: flipY ? 450 - y : y })) }];
+};
+test('doldurma: «Пропорционально» — 4 künc parçası (L), qeyri-monoton axtarış: 2 komplekt', () => {
+  const items = [lShape(0, 0), lShape(1, 0), lShape(1, 1), lShape(0, 1)].map((regions, i) => ({ key: 'L' + i, regions }));
+  const sheet = [{ key: 'S', regions: [{ outer: [{ x: 0, y: 0 }, { x: 1222, y: 0 }, { x: 1222, y: 2444 }, { x: 0, y: 2444 }] }] }];
+  const res = g.nest.nestRegions(items, sheet, 2, { even: true, timeBudget: 6000 });
+  for (const it of items) assert.ok((res.counts[it.key] || 0) >= 2, JSON.stringify(res.counts));
+  // eyni say, hamısı lövhənin içində
+  const vals = items.map((it) => res.counts[it.key] || 0);
+  assert.equal(Math.min(...vals), Math.max(...vals));
+});
+test('doldurma: «Пересчитать» (seed) — say eyni qalır', () => {
+  const items = [lShape(0, 0), lShape(1, 0), lShape(1, 1), lShape(0, 1)].map((regions, i) => ({ key: 'L' + i, regions, count: 2 }));
+  const sheet = [{ key: 'S', regions: [{ outer: [{ x: 0, y: 0 }, { x: 1222, y: 0 }, { x: 1222, y: 2444 }, { x: 0, y: 2444 }] }] }];
+  const a = g.nest.nestRegions(items, sheet, 2, { seed: 0 });
+  const b = g.nest.nestRegions(items, sheet, 2, { seed: 2 });
+  assert.equal(a.placements.length, 8);
+  assert.equal(b.placements.length, 8);
+});
+
+test('Одинаковые детали: группы 52/5 — поворот и сдвиг не меняют группу, зеркальная пара несимметричной — другая', () => {
+  const rect = (w, h, x = 0, y = 0) => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
+  const rot = (pts, deg, dx, dy) => { const a = deg * Math.PI / 180; return pts.map((p) => ({ x: p.x * Math.cos(a) - p.y * Math.sin(a) + dx, y: p.x * Math.sin(a) + p.y * Math.cos(a) + dy })); };
+  // Несимметричная «Z-образная» деталь и её зеркало.
+  const zed = [{ x: 0, y: 0 }, { x: 60, y: 0 }, { x: 60, y: 20 }, { x: 25, y: 20 }, { x: 25, y: 60 }, { x: 0, y: 60 }];
+  const zedMir = zed.map((p) => ({ x: -p.x, y: p.y })).reverse();
+  const ids = g.pieceGroups([
+    { points: rect(100, 40) },
+    { points: rot(rect(100, 40), 90, 300, 50) },       // тот же прямоугольник, повёрнут
+    { points: rect(100, 41) },                          // другой размер
+    { points: zed },
+    { points: rot(zed, 37, 10, 10) },                    // та же деталь, повёрнута
+    { points: zedMir },                                  // зеркальная — другая группа
+    { points: rect(100, 40, 500, 500), innerHoles: [rect(10, 10, 520, 510)] }, // с дырой — другая
+  ]);
+  assert.equal(ids[0], 1);
+  assert.equal(ids[1], 1);
+  assert.notEqual(ids[2], 1);
+  assert.equal(ids[3], ids[4]);
+  assert.notEqual(ids[3], ids[5]);
+  assert.notEqual(ids[6], 1);
+});
+
+test('Зеркало: кольцо с дугой зеркалится точно; двойное зеркало возвращает исходное; шип/отверстие/номер следуют', () => {
+  const ring = [{ x: -50, y: -20, bulge: 0.4 }, { x: 50, y: -20 }, { x: 50, y: 20 }, { x: -50, y: 20 }];
+  const f = { id: 7, data: { construction_type: 'custom', custom_contour: { polygons: [{ outer: ring, holes: [] }] }, side_lengths: [], angles: [] }, transform: { offsetX: 200, offsetY: 100, angle: 0 }, exportState: { fixedHoles: [{ cx: 30, cy: 5, r: 3 }], pieceJoints: { mode: 'none', outers: { both: ring } } } };
+  const texts = [
+    { id: 'n', text: '52/5', x: 230, y: 105, size: 10, figId: 7, lx: 30, ly: 5 },
+    { id: 'c', text: 'Окно', x: 210, y: 95, size: 10, figId: 7, lx: 10, ly: -5 },
+  ];
+  const m = g.mirror.mirrorFigure(f, texts);
+  assert.ok(m);
+  const t1 = g.tessellateContour(m.figure.data.custom_contour.polygons[0].outer, 3);
+  const t0 = g.tessellateContour(ring, 3);
+  // Каждая точка исходного контура (в листе) зеркальна относительно x = центр.
+  const cx = m.figure.transform.offsetX;
+  const plan0 = t0.map((p) => ({ x: p.x + 200, y: p.y + 100 }));
+  const plan1 = t1.map((p) => ({ x: p.x + cx, y: p.y + m.figure.transform.offsetY }));
+  for (const p of plan0) {
+    const mx = 2 * cx - p.x;
+    assert.ok(plan1.some((q) => Math.hypot(q.x - mx, q.y - p.y) < 0.6), `точка ${p.x},${p.y}`);
+  }
+  assert.equal(m.figure.mirrored, true);
+  // Закреплённое отверстие и номер: x зеркален, номер — зеркальные цифры, надпись — нет.
+  assert.ok(Math.abs(m.figure.exportState.fixedHoles[0].cx + 30) < 1e-6);
+  const n = m.texts.find((t) => t.id === 'n'), c = m.texts.find((t) => t.id === 'c');
+  assert.equal(n.mirror, true);
+  assert.equal(c.mirror, undefined);
+  assert.ok(Math.abs(n.x - (2 * cx - 230)) < 1e-6 && Math.abs(c.x - (2 * cx - 210)) < 1e-6);
+  // Дважды — исходное положение и флаги.
+  const mm = g.mirror.mirrorFigure(m.figure, m.texts);
+  assert.equal(mm.figure.mirrored, undefined);
+  assert.equal(mm.texts.find((t) => t.id === 'n').mirror, undefined);
+  assert.ok(Math.abs(mm.texts.find((t) => t.id === 'n').x - 230) < 1e-6);
+  const back = g.tessellateContour(mm.figure.data.custom_contour.polygons[0].outer, 3).map((p) => ({ x: p.x + mm.figure.transform.offsetX, y: p.y + mm.figure.transform.offsetY }));
+  for (const p of plan0) assert.ok(back.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 0.6));
+});
+
+test('Трафаретные цифры: косая черта и зеркальный вывод', () => {
+  const a = g.stencilTextPaths('52/5', 100, 50, 20).flat();
+  const b = g.stencilTextPaths('52/5', 100, 50, 20, true).flat();
+  assert.ok(a.length > 10 && a.length === b.length);
+  const x = a.map((p) => p.x), xm = b.map((p) => p.x);
+  assert.ok(x.length === xm.length);
+  a.forEach((p, i) => assert.ok(Math.abs(b[i].x - (200 - p.x)) < 1e-9 && Math.abs(b[i].y - p.y) < 1e-9));
+});
+
+test('Зеркальные фигуры: пересечение закрашивается, близость меньше зазора отмечается', () => {
+  const rect = (id, x, y, w, h, mirrored) => ({ id, ...(mirrored ? { mirrored: true } : {}), data: { construction_type: 'custom', custom_contour: { polygons: [{ outer: [{ x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 }, { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 }], holes: [] }] }, side_lengths: [], angles: [] }, transform: { offsetX: x, offsetY: y, angle: 0 } });
+  // Без зеркальных — ничего не проверяется.
+  assert.equal(g.figureOverlaps([rect(1, 0, 0, 100, 50), rect(2, 80, 0, 100, 50)], 2), null);
+  // Наложение: полоса 20×50 общей области.
+  const o = g.figureOverlaps([rect(1, 0, 0, 100, 50), rect(2, 80, 0, 100, 50, true)], 2);
+  assert.equal(o.overlapPairs, 1);
+  const area = o.zones.reduce((s, r) => s + Math.abs(r.outer.reduce((a, p, i, arr) => a + (p.x * arr[(i + 1) % arr.length].y - arr[(i + 1) % arr.length].x * p.y), 0) / 2), 0);
+  assert.ok(Math.abs(area - 20 * 50) < 1e-3, `area ${area}`);
+  // Рядом: расстояние 1 мм при зазоре 2 — отмечено; 5 мм — нет.
+  const n1 = g.figureOverlaps([rect(1, 0, 0, 100, 50), rect(2, 101, 0, 100, 50, true)], 2);
+  assert.equal(n1.overlapPairs, 0); assert.equal(n1.nearPairs, 1);
+  assert.ok(Math.abs(n1.near[0].d - 1) < 1e-6);
+  const n2 = g.figureOverlaps([rect(1, 0, 0, 100, 50), rect(2, 105, 0, 100, 50, true)], 2);
+  assert.equal(n2.nearPairs, 0);
 });

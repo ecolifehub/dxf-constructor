@@ -307,8 +307,8 @@ export default function SheetTexts({ texts = [], onChange, figures = [], stateRe
                 onPointerUp={onUp}
                 onDoubleClick={(e) => { e.stopPropagation(); setEditing({ id: t.id, value: t.text, isNew: false }); }}
                 className={`select-none whitespace-pre rounded px-0.5 font-semibold text-zinc-900 ${isSel ? "outline outline-1 outline-blue-500" : ""}`}
-                style={{ cursor: "move" }}
-                title={tr("Перетащите; двойной щелчок — править")}
+                style={{ cursor: "move", ...(t.mirror ? { transform: "scaleX(-1)" } : {}) }}
+                title={t.mirror ? tr("Цифры отзеркалены вместе с деталью. Перетащите; двойной щелчок — править") : tr("Перетащите; двойной щелчок — править")}
               >
                 {t.text}
               </div>
