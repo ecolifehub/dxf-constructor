@@ -2108,7 +2108,8 @@ export default function ModelViewer3D({
           const tol8 = mm && b8 ? Math.hypot(b8.x - mm.x, b8.y - mm.y) : 0;
           if (mm && interactionRef.current.onHoleDown(mm.x, mm.y, tol8) === "drag-hole") { stateRef.current.dragMode = "hole"; return; }
         }
-        if (splitActive()) {
+        // Новые (ещё не добавленные) разделители тоже активны: их можно взять мышью.
+        if (splitActive() || (stateRef.current.vizCutLines || []).length) {
           const mm = screenToMm(e);
           if (mm && interactionRef?.current?.onModelDown) {
             const result = interactionRef.current.onModelDown(mm.x, mm.y, e.ctrlKey || e.metaKey);
@@ -4169,8 +4170,11 @@ export default function ModelViewer3D({
 
     // «2D модель»: выбранная линия реза (её значок рисуется только в 3D) —
     // показатели ∠ / перемещение / L у её середины.
-    if (hideModel && !stateRef.current.handlePos && selectedLineIndex != null) {
-      const cl = vizCutLines?.[selectedLineIndex];
+    // Положение пересчитывается при каждой перестройке — блок идёт за линией,
+    // пока её тянут; нет выбранной линии — блока нет.
+    if (hideModel && !drawMode && !stateRef.current.cutHandle) {
+      stateRef.current.handlePos = null;
+      const cl = selectedLineIndex != null && selectedLineIndex >= 0 ? vizCutLines?.[selectedLineIndex] : null;
       if (cl?.p1 && cl?.p2) {
         const pos = mmToScene((cl.p1.x + cl.p2.x) / 2, (cl.p1.y + cl.p2.y) / 2);
         stateRef.current.handlePos = new THREE.Vector3(pos.x, (stateRef.current.topY || 0) + 1, pos.z);
