@@ -34,6 +34,7 @@ await build({
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
       export { buildCustomContourGroup } from '@/lib/customContour3d';
+      export { drawHoleMark } from '@/lib/exportDimensionsPdf';
       export * as book from '@/lib/exportBook';
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
@@ -3071,4 +3072,14 @@ test('Зеркальные фигуры: пересечение закрашив
   assert.ok(Math.abs(n1.near[0].d - 1) < 1e-6);
   const n2 = g.figureOverlaps([rect(1, 0, 0, 100, 50), rect(2, 105, 0, 100, 50, true)], 2);
   assert.equal(n2.nearPairs, 0);
+});
+
+test('PDF: dairəvi deşik/kontur çəkilir (drawHoleMark sonsuz rekursiya etmir)', () => {
+  const calls = [];
+  const pdf = { circle: (...a) => calls.push(['c', ...a]), line: (...a) => calls.push(['l', ...a]) };
+  g.drawHoleMark(pdf, { cx: 10, cy: 20, r: 5 }, (x) => x * 2, (y) => y * 2, 3);
+  assert.deepEqual(calls, [['c', 20, 40, 15]]);
+  calls.length = 0;
+  g.drawHoleMark(pdf, { pts: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }] }, (x) => x, (y) => y, 1);
+  assert.equal(calls.length, 3);
 });

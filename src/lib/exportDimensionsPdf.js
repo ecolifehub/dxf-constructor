@@ -285,7 +285,7 @@ function holeMark(h, map = null, extra = {}) {
   return out;
 }
 
-function drawHoleMark(pdf, c, sx, sy, scale) {
+export function drawHoleMark(pdf, c, sx, sy, scale) {
   if (c.pts && c.pts.length > 2) {
     for (let i = 0; i < c.pts.length; i++) {
       const a = c.pts[i], b = c.pts[(i + 1) % c.pts.length];
@@ -293,7 +293,7 @@ function drawHoleMark(pdf, c, sx, sy, scale) {
     }
     return;
   }
-  drawHoleMark(pdf, c, sx, sy, scale);
+  pdf.circle(sx(c.cx), sy(c.cy), Math.max(c.r * scale, 0.3));
 }
 
 function getBounds(polylines, circles) {
