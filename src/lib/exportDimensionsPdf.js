@@ -102,7 +102,7 @@ function figureContourData(data, t, color) {
   for (const c of contours) {
     if (c.kind === "circle") {
       const center = transformPt({ x: c.cx, y: c.cy }, t);
-      circles.push({ cx: center.x, cy: center.y, r: c.r, strokeColor });
+      circles.push({ cx: center.x, cy: center.y, r: c.r, strokeColor, isHole: c.role === "inner" });
     } else if (c.points) {
       const basePts = (c.rounded && c.radius > 0) ? roundedContourPoints(c.points, c.radius) : c.points;
       const pts = basePts.map((p) => transformPt(p, t));
@@ -312,6 +312,45 @@ function getBounds(polylines, circles) {
   return { minX, maxX, minY, maxY };
 }
 
+// Реальные данные фигуры по её контурам в листе: габарит, площадь (внешние минус
+// внутренние), длина реза (все контуры), круглые отверстия и вырезы (внутренние
+// контуры другой формы). Параметры вроде width_mm у контура могут быть устаревшими.
+function ringArea(pts) {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    a += p.x * q.y - q.x * p.y;
+  }
+  return Math.abs(a) / 2;
+}
+function ringLength(pts, closed) {
+  let l = 0;
+  const n = closed ? pts.length : pts.length - 1;
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    l += Math.hypot(q.x - p.x, q.y - p.y);
+  }
+  return l;
+}
+function figureStats(pls, circs, extraHoles) {
+  let area = 0, perim = 0, holes = extraHoles || 0, cuts = 0;
+  for (const pl of pls) {
+    if (!pl.pts || pl.pts.length < 2) continue;
+    perim += ringLength(pl.pts, pl.closed);
+    if (pl.closed) {
+      const a = ringArea(pl.pts);
+      if (pl.isHole) { area -= a; cuts++; } else area += a;
+    }
+  }
+  for (const c of circs) {
+    perim += 2 * Math.PI * c.r;
+    const a = Math.PI * c.r * c.r;
+    if (c.isHole) { area -= a; holes++; } else area += a;
+  }
+  const b = getBounds(pls, circs);
+  return { w: b.maxX - b.minX, h: b.maxY - b.minY, area: Math.max(area, 0), perim, holes, cuts };
+}
+
 export const TYPE_LABELS = {
   linear: tr("Линейный"), double_sided: tr("Двусторонний"), triangle: tr("Треугольник"),
   square: tr("Квадрат"), ring: tr("Кольцо"), zigzag: tr("Зигзаг"), snake: tr("Змейка"),
@@ -448,12 +487,15 @@ export async function exportDimensionsPdf(data, holes = [], splitOpts = null, fi
   const rows = [
     [tr("Тип конструкции"), TYPE_LABELS[type] || type],
     [tr("Тип профиля"), PROFILE_LABELS[data.profile_type] || data.profile_type || "—"],
-    [tr("Ширина (W)"), tr("{0} мм", num(data.width_mm))],
-    [tr("Высота (H)"), tr("{0} мм", num(data.height_mm))],
+    [tr("Габариты"), tr("{0} × {1} мм", geomW.toFixed(1), geomH.toFixed(1))],
   ];
   if (type === 'custom') {
-    rows.splice(1, 3, [tr("Габариты"), tr("{0} × {1} мм", geomW.toFixed(1), geomH.toFixed(1))], [tr("Областей материала"), String(data.custom_contour?.polygons?.length || 0)]);
+    rows.splice(1, 2, [tr("Габариты"), tr("{0} × {1} мм", geomW.toFixed(1), geomH.toFixed(1))], [tr("Областей материала"), String(data.custom_contour?.polygons?.length || 0)]);
   }
+  const stats = figureStats(polylines, circles, 0);
+  rows.push([tr("Площадь"), tr("{0} м²", (stats.area / 1e6).toFixed(4))]);
+  if (stats.cuts) rows.push([tr("Вырезов"), String(stats.cuts)]);
+  rows.push([tr("Длина реза"), tr("{0} м", (stats.perim / 1000).toFixed(3))]);
   if (type === "linear") rows.push([tr("Длина (L)"), tr("{0} мм", num(data.length_mm))]);
   if (type === "circle" || type === "ring") rows.push([tr("Радиус (R)"), tr("{0} мм", num(data.ring_radius_mm))]);
   if (type === "ellipse") {
@@ -592,6 +634,7 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
     const fe = computeFigureExport(f.data, f.exportState);
     const figHoles = fe.holes || [];
     const es = f.exportState || {};
+    const plFrom = polylines.length, cFrom = circles.length;
 
     let pieceCount = 0;
     if (fe.pieces && fe.pieces.length) {
@@ -634,9 +677,10 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
       }
       for (const c of fd.circles) {
         const cc = pdfPt({ x: c.cx, y: c.cy }, t);
-        circles.push({ cx: cc.x, cy: cc.y, r: c.r, strokeColor });
+        circles.push({ cx: cc.x, cy: cc.y, r: c.r, strokeColor, isHole: c.isHole });
       }
     }
+    const figStats = figureStats(polylines.slice(plFrom), circles.slice(cFrom), figHoles.length);
     if (!(fe.pieces && fe.pieces.length) && !(fi === activeIndex && activeHoles && activeHoles.length)) {
       for (const h of figHoles) {
         circles.push(holeMark(h, (p) => pdfPt(p, t), { strokeColor }));
@@ -652,7 +696,8 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
       index: fi,
       data: f.data,
       color: f.color,
-      holesCount: figHoles.length,
+      holesCount: figStats.holes,
+      stats: figStats,
       pieces: fe.pieces,
       pieceCount,
       gap: fe.gap,
@@ -733,9 +778,8 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
   pdf.text(tr("Технические данные моделей"), 10, tableY);
   tableY += 4;
 
-  const colX = [12, 22, 50, 78, 108, 130, 150, 172];
-  const colW = [10, 28, 28, 30, 22, 20, 22, 18];
-  const headers = [tr("Фиг."), tr("Тип"), "W×H", tr("Размеры"), tr("Отв."), tr("Дет."), tr("Зазор"), tr("Цвет")];
+  const colX = [12, 21, 46, 70, 96, 118, 132, 144, 156, 170, 186];
+  const headers = [tr("Фиг."), tr("Тип"), "W×H, мм", tr("Размеры"), tr("Площадь, м²"), tr("Рез, м"), tr("Отв."), tr("Выр."), tr("Дет."), tr("Зазор"), tr("Цвет")];
   pdf.setFontSize(7);
   pdf.setFont("Roboto", "bold");
   pdf.setDrawColor(180);
@@ -747,24 +791,30 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
   tableY += 5;
   pdf.setFont("Roboto", "normal");
 
+  let sumArea = 0, sumPerim = 0, sumHoles = 0, sumCuts = 0;
   for (const info of figureInfos) {
     const d = info.data;
+    const st = info.stats;
     const type = d.construction_type || "polygon";
-    const wh = `${num(d.width_mm)}×${num(d.height_mm)}`;
-    let sizes = "";
+    const wh = `${Math.round(st.w * 10) / 10}×${Math.round(st.h * 10) / 10}`;
+    let sizes = "—";
     if (type === "circle" || type === "ring") sizes = `R=${num(d.ring_radius_mm)}`;
     else if (type === "ellipse") sizes = `${num(d.ellipse_rx_mm)}×${num(d.ellipse_ry_mm)}`;
     else if (type === "linear") sizes = `L=${num(d.length_mm)}`;
-    else {
+    else if (type !== "custom") {
       const sides = Array.isArray(d.side_lengths) ? d.side_lengths : [];
-      sizes = sides.length ? sides.map((s) => Math.round(num(s))).join("×") : "—";
+      if (sides.length) sizes = sides.map((s) => Math.round(num(s))).join("×");
     }
+    sumArea += st.area; sumPerim += st.perim; sumHoles += st.holes; sumCuts += st.cuts;
     const row = [
       String(info.index + 1),
       TYPE_LABELS[type] || type,
       wh,
       sizes,
+      (st.area / 1e6).toFixed(4),
+      (st.perim / 1000).toFixed(3),
       info.holesCount ? `${info.holesCount}` : "—",
+      st.cuts ? `${st.cuts}` : "—",
       info.pieceCount ? `${info.pieceCount}` : "—",
       info.split ? `${info.gap}` : "—",
       "",
@@ -776,10 +826,20 @@ export async function exportDimensionsPdfMulti(figures, activeHoles = [], active
     if (info.color) {
       const rgb = hexToRgb(info.color);
       pdf.setFillColor(rgb.r, rgb.g, rgb.b);
-      pdf.rect(colX[7], tableY - 2.5, 4, 2.5, "F");
+      pdf.rect(colX[10], tableY - 2.5, 4, 2.5, "F");
     }
     tableY += 5;
     if (tableY > pageH - 10) { pdf.addPage(); tableY = 20; }
+  }
+  if (figureInfos.length > 1) {
+    pdf.setFont("Roboto", "bold");
+    pdf.text(tr("Итого"), colX[0], tableY);
+    pdf.text((sumArea / 1e6).toFixed(4), colX[4], tableY);
+    pdf.text((sumPerim / 1000).toFixed(3), colX[5], tableY);
+    pdf.text(sumHoles ? String(sumHoles) : "—", colX[6], tableY);
+    pdf.text(sumCuts ? String(sumCuts) : "—", colX[7], tableY);
+    pdf.setFont("Roboto", "normal");
+    tableY += 5;
   }
 
   // Детали разделения
