@@ -245,10 +245,11 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
   }
 
   // maxAge verilməsə sessiya cookie-si olur: brauzer bağlananda silinir.
+  // Lax: Strict olanda xarici keçiddən (mesenccer, e-poçt, başqa sayt) cookie göndərilmir və yadda saxlanmış giriş də parol tələb edirdi.
   function cookieHeader(req, value, maxAge) {
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
     const age = maxAge === undefined ? '' : `; Max-Age=${maxAge}`;
-    return `${COOKIE}=${value}; Path=${BASE_PATH}; HttpOnly; SameSite=Strict${age}${secure}`;
+    return `${COOKIE}=${value}; Path=${BASE_PATH}; HttpOnly; SameSite=Lax${age}${secure}`;
   }
 
   async function handleLogin(req, res) {
