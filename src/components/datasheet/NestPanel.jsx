@@ -14,7 +14,7 @@ const BRIDGE_MODES = [
   ["all", "Все + рамка", "Все детали (внутри основы, если она выбрана) и рамка вокруг них с отступом, как зазор: детали держатся и за рамку"],
 ];
 
-export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, onStop, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean, numbers = true, onNumbers, label = { fig: false, serial: true, group: false }, onLabel, hasFigNo = false, qty = { mode: "manual", each: "" }, onQty, capsOn = false, onCapsOn, stats = null }) {
+export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, onStop, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean, numbers = true, onNumbers, label = { fig: false, serial: true, group: false }, onLabel, hasFigNo = false, qty = { mode: "manual", each: "" }, onQty, capsOn = false, onCapsOn, stats = null, autoSheets = true, onAutoSheets, sheetNo = 0 }) {
   const sources = items.filter((it) => roles[it.id] === "source");
   const targets = items.filter((it) => roles[it.id] === "target");
   const rows = items; // уже по площади, большие сверху
@@ -70,6 +70,12 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
           <label className="flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-[11px] cursor-pointer" title={tr("Фигуры листа переносятся за его правый край и служат образцами; лист заполняется с нуля")}>
             <input type="checkbox" checked={clean} onChange={(e) => onClean(e.target.checked)} />
             {tr("На чистом листе — фигуры за край листа, заполнить весь лист")}
+          </label>
+        )}
+        {onAutoSheets && !targets.length && !area && (
+          <label className="flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-[11px] cursor-pointer" title={tr("Если заданное количество не помещается, остаток раскладывается на новых листах этой книги (того же размера). Без количества («макс.») заполняется только текущий лист.")}>
+            <input type="checkbox" checked={autoSheets} onChange={(e) => onAutoSheets(e.target.checked)} />
+            {tr("Добавлять листы, если не хватило места")}
           </label>
         )}
         {onNumbers && (
@@ -194,6 +200,7 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
       <div className="space-y-1.5 border-t border-zinc-100 px-3 py-2">
         {(() => {
           const blocked = busy || !sources.length;
+          const busyText = sheetNo > 0 ? tr("Раскладка… доп. лист {0}", sheetNo) : tr("Раскладка…");
           const label = !sources.length ? tr("Отметьте, что раскладывать") : null;
           const where = targets.length ? String(targets.length) : area ? tr("область") : tr("рабочая плоскость");
           // Идёт раскладка (в фоновом потоке) — можно остановить.
@@ -207,7 +214,7 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
               <>
                 <Button className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("continue")}>
                   {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                  {busy ? tr("Раскладка…") : label || tr("Заполнить ({0} → {1})", sources.length, where)}
+                  {busy ? busyText : label || tr("Заполнить ({0} → {1})", sources.length, where)}
                 </Button>
                 {stop}
               </>
@@ -225,7 +232,7 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
                     <div className="font-medium text-zinc-700">{tr("Статистика заполнения")}</div>
                     {stats.base && (
                       <div className="flex justify-between gap-2">
-                        <span>{stats.base.width ? tr("Контур «Куда»: {0} × {1} мм", Math.round(stats.base.width), Math.round(stats.base.height)) : tr("Контур «Куда»")}</span>
+                        <span>{stats.base.width ? `${tr("Контур «Куда»: {0} × {1} мм", Math.round(stats.base.width), Math.round(stats.base.height))}${stats.base.sheets > 1 ? ` · ${tr("листов: {0}", stats.base.sheets)}` : ""}` : tr("Контур «Куда»")}</span>
                         <span className="tabular-nums">{tr("{0} м²", m2(stats.base.area))}</span>
                       </div>
                     )}
@@ -253,7 +260,7 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
               <p className="text-[11px] text-zinc-500">{tr("Разложено: {0}. Измените значения или добавьте модель:", session.placed)}</p>
               <Button className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("continue")} title={tr("Разложенное остаётся, новые детали ложатся в свободное место")}>
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                {busy ? tr("Раскладка…") : label || tr("Продолжить с места остановки")}
+                {busy ? busyText : label || tr("Продолжить с места остановки")}
               </Button>
               <Button variant="outline" className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("redo")} title={tr("Разложенное этой панелью убирается, всё раскладывается заново с текущими значениями")}>
                 {tr("Пересчитать всё заново")}

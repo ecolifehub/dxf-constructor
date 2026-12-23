@@ -243,10 +243,11 @@ export function cleanSheetShift(figures, plane) {
 // Статистика заполнения. Копии, созданные панелью (по группам), по образцам:
 // количество, площадь, погонные метры реза (периметры наружных контуров и
 // вырезов), а также размер контура «Куда» и процент заполнения.
-// area — обведённая область (многоугольник), targets — выбранные «Куда».
+// area — обведённая область (многоугольник), targets — выбранные «Куда»,
+// sheets — на скольких листах лежат копии (дополнительные листы).
 const ringLen = (ring) => ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length]; return s + Math.hypot(q.x - p.x, q.y - p.y); }, 0);
 const ringArea = (ring) => Math.abs(ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length]; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
-export function nestStatistics(figures, groups, plane, targets = [], area = null) {
+export function nestStatistics(figures, groups, plane, targets = [], area = null, sheets = 1) {
   const grp = new Set(groups || []);
   const copies = figures.filter((f) => f.nestingGroup && grp.has(f.nestingGroup));
   const bySource = new Map();
@@ -278,6 +279,6 @@ export function nestStatistics(figures, groups, plane, targets = [], area = null
     const t = targets.map((f) => { try { return figureRegions(f); } catch { return []; } });
     const pts = t.flat().flatMap((r) => r.outer);
     base = pts.length ? { label: "targets", area: t.flat().reduce((s, r) => s + ringArea(r.outer) - (r.holes || []).reduce((h, x) => h + ringArea(x), 0), 0), width: Math.max(...pts.map((q) => q.x)) - Math.min(...pts.map((q) => q.x)), height: Math.max(...pts.map((q) => q.y)) - Math.min(...pts.map((q) => q.y)) } : null;
-  } else if (Number(plane?.width) > 0 && Number(plane?.height) > 0) base = { label: "plane", area: plane.width * plane.height, width: plane.width, height: plane.height };
+  } else if (Number(plane?.width) > 0 && Number(plane?.height) > 0) base = { label: "plane", area: plane.width * plane.height * Math.max(1, sheets), width: plane.width, height: plane.height, sheets: Math.max(1, sheets) };
   return { rows, count, partsArea, perimeter: perim, base, fill: base && base.area > 0 ? partsArea / base.area : null };
 }
