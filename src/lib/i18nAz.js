@@ -980,6 +980,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Не помещаются даже на пустой лист {0} × {1} мм:": "Boş vərəqə də ({0} × {1} mm) yerləşmir:",
+  "Новый лист не добавлен: разделите эти детали ещё раз или возьмите лист больше.": "Yeni vərəq əlavə olunmadı: bu detalları yenidən bölün və ya daha böyük vərəq götürün.",
   "От линии реза (конца детали) до метки; цифры идут вдоль линий детали": "Kəsik xəttindən (detalın ucundan) nişana qədər; rəqəmlər detalın xətləri boyunca gedir",
   "Метка: от края, мм": "Nişan: kənardan, mm",
   "Метка: масштаб, %": "Nişan: miqyas, %",

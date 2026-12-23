@@ -1847,6 +1847,9 @@ export default function DatasheetConstructor() {
   // Такие листы помечены nestOf (лист с образцами) — для «Продолжить» и «Пересчитать».
   const [nestAutoSheets, setNestAutoSheets] = useStoredState("dxf.nestAutoSheets", true, (v) => typeof v === "boolean");
   const [nestSheetNo, setNestSheetNo] = useState(0);
+  // Детали, которые не ложатся даже на пустой лист: [{ id, name, w, h, left }].
+  const [nestUnfit, setNestUnfit] = useState([]);
+  useEffect(() => { setNestUnfit([]); }, [nestOpen, workPlane.width, workPlane.height]);
   const nestExtra = () => sheetsRef.current.filter((x) => x.nestOf === currentSheetId && x.bookId === currentBookId && x.snap);
   const [nestNumbers, setNestNumbers] = useStoredState("dxf.nestNumbers", true, (v) => typeof v === "boolean");
   // Метка разложенных копий: какие части включены (фигура-порядковый-группа). Части,
@@ -2175,6 +2178,7 @@ export default function DatasheetConstructor() {
     setNestBusy(true);
     setNestError("");
     setNestSheetNo(0);
+    setNestUnfit([]);
     try {
       await new Promise((resolve) => setTimeout(resolve, 30));
       const counts = Object.fromEntries(Object.entries(nestCounts).map(([k, v]) => [k, evalNumber(v)]));
@@ -2242,6 +2246,15 @@ export default function DatasheetConstructor() {
           onSheet: setNestSheetNo,
         });
         if (!extra) return;
+      }
+      if (extra.stop === "nofit") {
+        const r0 = (v) => Math.round(v);
+        setNestUnfit(Object.entries(extra.left).map(([id, n]) => {
+          const f = figures.find((x) => String(x.id) === id);
+          const pts = f ? figureRegions({ ...f, transform: { offsetX: 0, offsetY: 0, angle: 0 } }).flatMap((r) => r.outer) : [];
+          const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+          return { id: f?.id ?? id, name: nestItems.find((it) => String(it.id) === id)?.name || tr("Деталь"), left: n, w: r0(Math.max(...xs) - Math.min(...xs)), h: r0(Math.max(...ys) - Math.min(...ys)) };
+        }));
       }
       const allResults = [...res.results, ...extra.pages.flatMap((p) => p.results)];
       const total = allResults.length;
@@ -2463,7 +2476,7 @@ export default function DatasheetConstructor() {
       caps={nestCaps} capsBusy={nestCapsBusy} onClose={() => setNestOpen(false)}
       area={nestArea} areaPick={nestAreaPick}
       clean={nestClean} onClean={setNestClean}
-      autoSheets={nestAutoSheets} onAutoSheets={setNestAutoSheets} sheetNo={nestSheetNo}
+      autoSheets={nestAutoSheets} onAutoSheets={setNestAutoSheets} sheetNo={nestSheetNo} unfit={nestUnfit} plane={workPlane}
       numbers={nestNumbers} onNumbers={(v) => { setNestNumbers(v); setRelabelTick((n) => n + 1); }} label={nestLabel} onLabel={(patch) => { setNestLabel((prev) => ({ ...prev, ...patch })); setRelabelTick((n) => n + 1); }} hasFigNo={figures.some((f) => f.figNo > 0 && !f.nestingGroup)}
       capsOn={nestCapsOn} onCapsOn={setNestCapsOn} stats={nestStats}
       qty={nestQty} onQty={(patch) => setNestQty((prev) => ({ ...prev, ...patch }))}

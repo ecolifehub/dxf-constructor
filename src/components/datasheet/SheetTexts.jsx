@@ -119,6 +119,8 @@ export default function SheetTexts({ texts = [], onChange, figures = [], stateRe
         el.style.top = `${s.y}px`;
         el.style.fontSize = `${Math.max(1, t.size * s.ppm)}px`;
         el.style.display = "block";
+        // Мелкие надписи (вид отдалён): замки скрыты — иначе закрывают детали.
+        el.style.setProperty("--lock", t.size * s.ppm < 9 ? "none" : "flex");
         // Направление надписи — по экрану (вид может быть повёрнут).
         const ang = (textPlanAngle(t, figs) * Math.PI) / 180;
         const e = ang ? screenOf({ x: p.x + Math.cos(ang) * 100, y: p.y + Math.sin(ang) * 100 }) : null;
@@ -327,8 +329,8 @@ export default function SheetTexts({ texts = [], onChange, figures = [], stateRe
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => toggleLock(t)}
-                className="absolute -right-5 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full bg-amber-100 text-amber-700 shadow"
-                style={{ fontSize: 12 }}
+                className="absolute -right-5 top-1/2 h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full bg-amber-100 text-amber-700 shadow"
+                style={{ fontSize: 12, display: "var(--lock, flex)" }}
                 title={tr("Закреплено на фигуре — щёлкните, чтобы открепить")}
               >
                 <Lock className="h-2.5 w-2.5" />

@@ -14,7 +14,7 @@ const BRIDGE_MODES = [
   ["all", "Все + рамка", "Все детали (внутри основы, если она выбрана) и рамка вокруг них с отступом, как зазор: детали держатся и за рамку"],
 ];
 
-export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, onStop, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean, numbers = true, onNumbers, label = { fig: false, serial: true, group: false }, onLabel, hasFigNo = false, qty = { mode: "manual", each: "" }, onQty, capsOn = false, onCapsOn, stats = null, autoSheets = true, onAutoSheets, sheetNo = 0 }) {
+export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, onStop, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean, numbers = true, onNumbers, label = { fig: false, serial: true, group: false }, onLabel, hasFigNo = false, qty = { mode: "manual", each: "" }, onQty, capsOn = false, onCapsOn, stats = null, autoSheets = true, onAutoSheets, sheetNo = 0, unfit = [], plane = null }) {
   const sources = items.filter((it) => roles[it.id] === "source");
   const targets = items.filter((it) => roles[it.id] === "target");
   const rows = items; // уже по площади, большие сверху
@@ -207,6 +207,22 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
         {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
       </div>
       <div className="space-y-1.5 border-t border-zinc-100 px-3 py-2">
+        {/* Новый лист не поможет: деталь больше самого листа. Остаётся на виду. */}
+        {unfit.length > 0 && (
+          <div role="alert" data-nest-unfit className="space-y-1 rounded-md border border-amber-300 bg-amber-50 p-2 text-[11px] text-amber-900">
+            <div className="font-medium">{tr("Не помещаются даже на пустой лист {0} × {1} мм:", Math.round(plane?.width || 0), Math.round(plane?.height || 0))}</div>
+            <ul className="max-h-24 overflow-auto">
+              {unfit.map((u) => (
+                <li key={u.id}>
+                  <button type="button" className="w-full truncate text-left hover:underline" onClick={() => onPick?.(u.id, false)} title={tr("Показать на столе: {0}", u.name)}>
+                    <b>{tr("{0} × {1} мм", u.w, u.h)}</b> · {tr("{0} шт", u.left)} · {u.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div>{tr("Новый лист не добавлен: разделите эти детали ещё раз или возьмите лист больше.")}</div>
+          </div>
+        )}
         {(() => {
           const blocked = busy || !sources.length;
           const busyText = sheetNo > 0 ? tr("Раскладка… доп. лист {0}", sheetNo) : tr("Раскладка…");
