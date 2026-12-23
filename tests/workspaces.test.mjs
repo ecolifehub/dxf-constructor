@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { splitByWorkspace, flattenWorkspaces, nextWorkspaceName } from "../src/lib/workspaces.js";
+import { splitByWorkspace, flattenWorkspaces, nextWorkspaceName, tableRow, putOnTable, takeOffTable } from "../src/lib/workspaces.js";
 
 test("старое сохранение — одна область", () => {
   const r = splitByWorkspace({ books: [{ id: "b1" }], sheets: [{ id: "s1", bookId: "b1" }] });
@@ -36,4 +36,22 @@ test("имя новой области без повторов", () => {
   assert.equal(nextWorkspaceName(["Maket"]), "Maket 2");
   assert.equal(nextWorkspaceName(["Maket", "Maket 2"]), "Maket 3");
   assert.equal(nextWorkspaceName(["X", "Maket 2"]), "Maket 3");
+});
+
+test("листы рядом: вкладка встаёт слева или справа, остаётся в книге, убирается", () => {
+  const list = [{ id: "a", bookId: "b1" }, { id: "b", bookId: "b1" }, { id: "c", bookId: "b1" }];
+  const ids = (s, cur) => tableRow(s, cur).map((x) => x.id);
+  assert.deepEqual(ids(list, "a"), ["a"]);
+  const right = putOnTable(list, "a", ["b"], 1);
+  assert.deepEqual(ids(right, "a"), ["a", "b"]);
+  assert.deepEqual(ids(right, "b"), ["a", "b"]); // открыт другой лист — порядок тот же
+  assert.equal(right.length, 3);
+  assert.ok(right.every((x) => x.bookId === "b1"));
+  const left = putOnTable(right, "a", ["c"], 0);
+  assert.deepEqual(ids(left, "a"), ["c", "a", "b"]);
+  assert.deepEqual(ids(putOnTable(left, "a", ["c"], 2), "a"), ["a", "b", "c"]); // перестановка
+  assert.deepEqual(ids(takeOffTable(left, "c"), "a"), ["a", "b"]);
+  assert.deepEqual(ids(takeOffTable(right, "b"), "a"), ["a"]);
+  assert.deepEqual(ids(takeOffTable(right, "b"), "c"), ["c"]); // остался один — ряда нет
+  assert.equal(putOnTable(list, "a", ["a"], 0), list); // открытый лист сам к себе
 });

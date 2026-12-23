@@ -56,7 +56,7 @@ import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
 import { mirrorFigure, mirrorDrawObjects } from "@/lib/mirrorFigure";
 import { figureOverlaps } from "@/lib/overlaps";
 import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
-import { splitByWorkspace, flattenWorkspaces, nextWorkspaceName, regionsFromRings, DEFAULT_WS_NAME } from "@/lib/workspaces";
+import { splitByWorkspace, flattenWorkspaces, nextWorkspaceName, regionsFromRings, DEFAULT_WS_NAME, tableRow, putOnTable, takeOffTable } from "@/lib/workspaces";
 import { ViewAngleSelect } from "@/components/datasheet/ConstructionShapeEditor";
 import { readDefaultPlane } from "@/lib/planeSizes";
 import { BOOK_FILE_EXT, bookToFile, downloadText } from "@/lib/bookFile";
@@ -383,7 +383,7 @@ const readBooks = (list = []) => list.filter((x) => x && x.id).map((x) => ({ id:
 const readSheets = (list = [], books = []) => {
   const bookIds = new Set(books.map((x) => x.id));
   return list.filter((x) => x && x.id && bookIds.has(x.bookId)).map((x) => ({
-    id: x.id, bookId: x.bookId, name: x.name || tr("Лист {0}", 1), auto: x.auto === true, color: validSheetColor(x.color),
+    id: x.id, bookId: x.bookId, name: x.name || tr("Лист {0}", 1), auto: x.auto === true, color: validSheetColor(x.color), ...(Number(x.table) > 0 ? { table: Number(x.table) } : {}),
     snap: x.project ? snapFromProject(x.project, readDefaultPlane()) : null,
   }));
 };
@@ -2932,7 +2932,7 @@ export default function DatasheetConstructor() {
     drawSynced: rawDrawObjects.length > 0 && rawDrawObjects === drawSourceRef.current.objects,
     ...(() => {
       const pack = (list) => list.map((x) => ({
-        id: x.id, bookId: x.bookId, name: x.name, auto: x.auto, ...(x.color ? { color: x.color } : {}),
+        id: x.id, bookId: x.bookId, name: x.name, auto: x.auto, ...(x.color ? { color: x.color } : {}), ...(x.table ? { table: x.table } : {}),
         project: x.id === currentSheetId ? null : projectFromSnap(x.snap || emptySnap()),
       }));
       const flat = flattenWorkspaces(workspaces.map((w) => (w.id === activeWsId
@@ -3931,34 +3931,48 @@ export default function DatasheetConstructor() {
   // последняя открытая вкладка снова становится живой. list — список областей,
   // уже содержащий целевую (новую) область.
   const wsNumberRef = useRef(workspaces.length);
-  // Остальные рабочие области видны рядом: у каждой своё место в ряду (по порядку),
-  // открытая область всегда в центре, остальные сдвинуты относительно неё.
-  const sidePlanes = useMemo(() => {
-    const shown = workspaces.filter((w) => w.id === activeWsId || !w.collapsed);
-    if (shown.length < 2) return null;
+  // Ряд плоскостей: макеты по порядку, у каждого — открытый лист и листы, которые
+  // перетащили на рабочую область. Открытый лист всегда в центре (x = 0), остальные
+  // сдвинуты относительно него. id: макет — его id, дополнительный лист — "sh:" + id листа.
+  const planeRow = useMemo(() => {
     const GAP = 300;
-    const info = shown.map((w) => {
-      const st = w.stash;
-      const sh = st ? (st.sheets.find((x) => x.id === st.activeSheetId) || st.sheets[0]) : null;
-      const snap = sh?.snap;
-      const plane = w.id === activeWsId ? workPlane : (snap?.workPlane || readDefaultPlane());
-      const book = st ? st.books.find((b) => b.id === sh?.bookId) : null;
-      return { w, plane, snap, book: book?.name || "", sheet: sh?.name || "" };
-    });
+    const row = [];
     let pos = 0;
-    const centers = info.map((it) => { const c = pos + (Number(it.plane.width) || 0) / 2; pos += (Number(it.plane.width) || 0) + GAP; return c; });
-    const here = centers[info.findIndex((it) => it.w.id === activeWsId)];
-    return info.map((it, i) => ({ it, x: centers[i] - here })).filter(({ it }) => it.w.id !== activeWsId).map(({ it, x }) => {
+    for (const w of workspaces) {
+      const here = w.id === activeWsId;
+      if (w.collapsed && !here) continue;
+      const own = here ? sheets : w.stash.sheets;
+      const cur = here ? currentSheetId : (own.find((x) => x.id === w.stash.activeSheetId) || own[0])?.id;
+      const list = tableRow(own, cur);
+      for (const sh of list) {
+        const main = sh.id === cur;
+        const plane = here && main ? workPlane : (sh.snap?.workPlane || readDefaultPlane());
+        const width = Number(plane.width) || 0;
+        const book = (here ? books : w.stash.books).find((b) => b.id === sh.bookId);
+        row.push({ id: main ? w.id : `sh:${sh.id}`, wsId: w.id, sheetId: sh.id, main, active: here && main, inRow: list.length > 1, name: main ? w.name : "", plane, width, center: pos + width / 2, snap: sh.snap, book: book?.name || "", sheet: sh.name || "" });
+        pos += width + GAP;
+      }
+    }
+    const zero = row.find((p) => p.active)?.center || 0;
+    return row.map((p) => ({ ...p, x: p.center - zero }));
+  }, [workspaces, activeWsId, workPlane, sheets, books, currentSheetId]);
+  const sideShapesRef = useRef(new WeakMap()); // снимок листа → его контуры (без пересчёта)
+  const sidePlanes = useMemo(() => {
+    if (planeRow.length < 2) return null;
+    const shapesOf = (snap) => {
+      if (!snap) return { rings: [], fills: [] };
+      const ready = sideShapesRef.current.get(snap);
+      if (ready) return ready;
       const rings = [];
-      const shown = it.snap?.viewMode === "draw" ? (it.snap.drawObjects || []) : figuresToObjects(it.snap?.figures || []);
+      const shown = snap.viewMode === "draw" ? (snap.drawObjects || []) : figuresToObjects(snap.figures || []);
       for (const o of shown) {
         if (o.hidden) continue;
         try { const pts = objectPolyline(o); if (pts.length > 1) rings.push(pts); } catch { /* пропуск */ }
       }
       // Фигуры модели — залитые, своим цветом (как на своём листе); рисунок — только контуры.
       const fills = [];
-      if (it.snap?.viewMode !== "draw") {
-        for (const f of it.snap?.figures || []) {
+      if (snap.viewMode !== "draw") {
+        for (const f of snap.figures || []) {
           const own = [];
           for (const o of figuresToObjects([f])) {
             if (o.hidden) continue;
@@ -3967,9 +3981,12 @@ export default function DatasheetConstructor() {
           for (const r of regionsFromRings(own)) fills.push({ ...r, color: f.color || "#3b82f6" });
         }
       }
-      return { id: it.w.id, name: it.w.name, book: it.book, sheet: it.sheet, x, w: Number(it.plane.width) || 0, h: Number(it.plane.height) || 0, rings, fills };
-    });
-  }, [workspaces, activeWsId, workPlane.width]);
+      const made = { rings, fills };
+      sideShapesRef.current.set(snap, made);
+      return made;
+    };
+    return planeRow.filter((p) => !p.active).map((p) => ({ id: p.id, name: p.name, x: p.x, w: p.width, h: Number(p.plane.height) || 0, ...shapesOf(p.snap), ...(p.inRow && viewMode === "all" ? { fills: [], plain: true } : {}) })); // «2D модель» — контуры, как на открытом листе
+  }, [planeRow, viewMode]);
   // Таблица макетов: у каждого название и размер листа (открытого — живой, остальных — из снимка).
   const planeOfWs = (w) => {
     if (w.id === activeWsId) return workPlane;
@@ -3987,19 +4004,7 @@ export default function DatasheetConstructor() {
   };
   // Центр открытого макета в общем ряду: общие фигуры хранят координаты от него
   // (looseBase) и при смене макета/ширины листа остаются на своём месте ряда.
-  const hereX = useMemo(() => {
-    const GAP = 300;
-    let pos = 0, here = 0;
-    for (const w of workspaces) {
-      if (w.collapsed && w.id !== activeWsId) continue;
-      const st = w.stash;
-      const sh = st ? (st.sheets.find((x) => x.id === st.activeSheetId) || st.sheets[0]) : null;
-      const width = Number((w.id === activeWsId ? workPlane : (sh?.snap?.workPlane || readDefaultPlane())).width) || 0;
-      if (w.id === activeWsId) here = pos + width / 2;
-      pos += width + GAP;
-    }
-    return here;
-  }, [workspaces, activeWsId, workPlane.width]);
+  const hereX = planeRow.find((p) => p.active)?.center || 0;
   const hereXRef = useRef(hereX);
   hereXRef.current = hereX;
   useEffect(() => {
@@ -4032,15 +4037,38 @@ export default function DatasheetConstructor() {
     applySheetSnap(cur.snap);
   };
   // Шапки макетов: над каждым — книга и лист; кнопки «свернуть / открыть / закрыть».
-  const planeHeads = [
-    {
-      id: activeWsId, x: 0, w: Number(workPlane.width) || 0, h: Number(workPlane.height) || 0, active: true,
-      name: workspaces.find((w) => w.id === activeWsId)?.name || "",
-      book: books.find((b) => b.id === currentBookId)?.name || "",
-      sheet: sheets.find((x) => x.id === currentSheetId)?.name || "",
-    },
-    ...(sidePlanes || []).map((p) => ({ id: p.id, x: p.x, w: p.w, h: p.h, name: p.name, book: p.book, sheet: p.sheet })),
-  ];
+  const planeHeads = planeRow.map((p) => ({ id: p.id, x: p.x, w: p.width, h: Number(p.plane.height) || 0, active: p.active, name: p.name, book: p.book, sheet: p.sheet, inRow: p.inRow, ...(p.main ? {} : { sheetId: p.sheetId }) }));
+  // Щелчок по соседней плоскости: макет или лист из ряда открывается.
+  const openPlane = (id) => {
+    const p = planeRow.find((x) => x.id === id);
+    if (!p || p.main) { openWorkspace(id); return; }
+    if (p.wsId === activeWsId) { goToSheet(p.sheetId); return; }
+    enterWorkspace(p.wsId, workspaces.map((w) => (w.id === p.wsId ? { ...w, stash: { ...w.stash, activeSheetId: p.sheetId } } : w)));
+  };
+  // «×» у листа из ряда — убрать с рабочей области (лист остаётся в книге); у макета — удалить.
+  const closePlane = (id) => {
+    const p = planeRow.find((x) => x.id === id);
+    if (!p?.inRow) { deleteWorkspace(id); return; }
+    const mates = planeRow.filter((x) => x.wsId === p.wsId);
+    const i = mates.indexOf(p);
+    const near = mates[i + 1] || mates[i - 1];
+    if (p.wsId === activeWsId) {
+      const next = takeOffTable(sheets, p.sheetId);
+      if (p.active) goToSheet(near.sheetId, next); else setSheets(next);
+      return;
+    }
+    setWorkspaces((prev) => prev.map((w) => (w.id === p.wsId && w.stash
+      ? { ...w, stash: { ...w.stash, sheets: takeOffTable(w.stash.sheets, p.sheetId), ...(p.main ? { activeSheetId: near.sheetId } : {}) } } : w)));
+  };
+  // Вкладки брошены на рабочую область (xMm — место от центра открытого листа):
+  // листы встают в ряд слева или справа, книга и вкладки не меняются.
+  const dropSheetsOnTable = (ids, xMm) => {
+    const mates = planeRow.filter((p) => p.wsId === activeWsId && !ids.includes(p.sheetId));
+    const next = putOnTable(sheets, currentSheetId, ids, mates.filter((p) => p.x < xMm).length);
+    if (next === sheets) { notify(tr("Этот лист уже открыт. Перетащите вкладку другого листа — он встанет рядом."), "info"); return false; }
+    setSheets(next);
+    return true;
+  };
   const collapsedPlanes = workspaces.filter((w) => w.collapsed && w.id !== activeWsId).map((w) => ({ id: w.id, name: w.name }));
   const minimizeWorkspace = (id) => {
     if (id !== activeWsId) { setWorkspaces((prev) => prev.map((w) => (w.id === id ? { ...w, collapsed: true } : w))); return; }
@@ -4101,17 +4129,21 @@ export default function DatasheetConstructor() {
   // Фигуры в другую область: ложатся на её открытый лист рядом с тем, что там есть.
   // ids — какие фигуры (перетаскивание); без ids — выделенные.
   const transferFigures = async (targetId, ids = null, drop = null) => {
-    const target = workspaces.find((w) => w.id === targetId);
-    if (!target?.stash || targetId === activeWsId) return;
+    // Цель — макет (его открытый лист) или отдельный лист из ряда.
+    const sid = String(targetId).startsWith("sh:") ? String(targetId).slice(3) : null;
+    const inHere = !!sid && sheets.some((x) => x.id === sid);
+    const ws = workspaces.find((w) => (sid ? w.stash?.sheets.some((x) => x.id === sid) : w.id === targetId));
+    if (!inHere && (!ws?.stash || targetId === activeWsId)) return;
     const picked = ids ? figures.filter((f) => ids.includes(f.id)) : selectedFigureIndices.map((i) => figures[i]);
     const real = picked.filter((f) => f && !isEmptyFigures([f]));
     if (!real.length) { notify(tr("Сначала выберите фигуру."), "info"); return; }
-    const sheet = target.stash.sheets.find((x) => x.id === target.stash.activeSheetId) || target.stash.sheets[0];
+    const sheet = (inHere ? sheets : ws.stash.sheets).find((x) => x.id === (sid || ws.stash.activeSheetId)) || ws.stash.sheets[0];
+    const target = { name: sid ? sheet.name : ws.name };
     const choice = await choiceDialog({
       title: tr("Фигур: {0} → «{1}»", real.length, target.name),
-      description: tr("Фигуры лягут на лист «{0}» этой области.", sheet.name),
+      description: sid ? "" : tr("Фигуры лягут на лист «{0}» этой области.", sheet.name),
       choices: [
-        { value: "move", label: tr("Переместить — убрать из этой области"), primary: true },
+        { value: "move", label: sid ? tr("Переместить — убрать с этого листа") : tr("Переместить — убрать из этой области"), primary: true },
         { value: "copy", label: tr("Копировать — оставить и здесь") },
       ],
     });
@@ -4130,9 +4162,7 @@ export default function DatasheetConstructor() {
       return { ...f, group: regroup.get(f.group) };
     });
     dirtyBooksRef.current.add(sheet.bookId);
-    setWorkspaces((prev) => prev.map((w) => {
-      if (w.id !== targetId || !w.stash) return w;
-      return { ...w, stash: { ...w.stash, sheets: w.stash.sheets.map((x) => {
+    const putInto = (list) => list.map((x) => {
         if (x.id !== sheet.id) return x;
         const snap = x.snap || emptySnap();
         const keep = isEmptyFigures(snap.figures) ? [] : snap.figures;
@@ -4149,8 +4179,9 @@ export default function DatasheetConstructor() {
           next.drawHistory = null;
         }
         return { ...x, snap: next };
-      }) } };
-    }));
+      });
+    if (inHere) setSheets(putInto);
+    else setWorkspaces((prev) => prev.map((w) => (w.id === ws.id && w.stash ? { ...w, stash: { ...w.stash, sheets: putInto(w.stash.sheets) } } : w)));
     if (choice === "move") {
       const gone = new Set(real.map((f) => f.id));
       setFigures((prev) => {
@@ -4445,7 +4476,7 @@ export default function DatasheetConstructor() {
       const copies = live.filter((x) => movingIds.includes(x.id)).map((x) => {
         // У копии своя (пустая) история отмены.
         const snap = x.snap ? { ...x.snap, modelHistory: null, drawHistory: null } : null;
-        return { ...x, id: makeSheetId(), bookId, snap };
+        return { ...x, id: makeSheetId(), bookId, snap, table: undefined };
       });
       next = [...live, ...copies];
     } else {
@@ -5414,11 +5445,12 @@ export default function DatasheetConstructor() {
               planeHeads={planeHeads}
               collapsedPlanes={collapsedPlanes}
               onPlaneMinimize={minimizeWorkspace}
-              onPlaneOpen={openWorkspace}
-              onPlaneClose={deleteWorkspace}
+              onPlaneOpen={openPlane}
+              onPlaneClose={closePlane}
               onPlaneRestore={restoreWorkspace}
               onReturnToModel={ribUsed || previousRibCount > 0 ? () => setRibDialog({ open: true, initial: null, resume: true, focusKey: null, direct: true }) : null}
-              onSidePlaneClick={(id) => enterWorkspace(id)}
+              onSidePlaneClick={openPlane}
+              onDropSheets={isMobile ? null : dropSheetsOnTable}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
               dxfShapeTool={dxfDrawOn && !linked ? dxfDrawTool : null}
@@ -5896,11 +5928,12 @@ export default function DatasheetConstructor() {
               planeHeads={planeHeads}
               collapsedPlanes={collapsedPlanes}
               onPlaneMinimize={minimizeWorkspace}
-              onPlaneOpen={openWorkspace}
-              onPlaneClose={deleteWorkspace}
+              onPlaneOpen={openPlane}
+              onPlaneClose={closePlane}
               onPlaneRestore={restoreWorkspace}
               onReturnToModel={ribUsed || previousRibCount > 0 ? () => setRibDialog({ open: true, initial: null, resume: true, focusKey: null, direct: true }) : null}
-              onSidePlaneClick={(id) => enterWorkspace(id)}
+              onSidePlaneClick={openPlane}
+              onDropSheets={isMobile ? null : dropSheetsOnTable}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
               dxfShapeTool={dxfDrawOn && !linked ? dxfDrawTool : null}
