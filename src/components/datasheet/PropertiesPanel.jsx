@@ -67,7 +67,7 @@ const Row = ({ label, children }) => (
 // «Свойства»: всё о выделенном (фигура или объекты рисунка) и правка
 // положения, размера, поворота; у фигуры — название и отверстия вдоль контура.
 // rotation === null — у объектов рисунка нет своего угла: поле «Повернуть на».
-export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, arc = null, onFillet, fill, onFill, shape, onShape, holes, onHoles, splits = null, onSplits, thickness, onThickness, group = null, onClose, compact = false }) {
+export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, arc = null, onFillet, fill, onFill, shape, onShape, holes, onHoles, splits = null, onSplits, thickness, onThickness, group = null, onClose, compact = false, figNo = null, pieceLabel = "" }) {
   const [nameText, setNameText] = useState(name || "");
   useEffect(() => { setNameText(name || ""); }, [name]);
   // Панель перетаскивается за заголовок; место запоминается (null — справа сверху).
@@ -161,6 +161,19 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
               />
             </label>
           )}
+          {figNo !== null && (
+            // Постоянный номер фигуры — клеймо: переходит всем деталям при делении.
+            <div className="flex items-center justify-between gap-2 rounded border border-zinc-200 bg-zinc-50 px-2 py-1" title={tr("Номер присваивается при создании фигуры, сквозной по книге, не меняется и наследуется деталями")}>
+              <span className="text-zinc-500">{tr("Номер фигуры")}</span>
+              <span className="font-semibold text-zinc-800">{figNo > 0 ? `№ ${figNo}` : tr("нет (создана раньше)")}</span>
+            </div>
+          )}
+          {pieceLabel && (
+            <div className="flex items-center justify-between gap-2 rounded border border-zinc-200 bg-zinc-50 px-2 py-1" title={tr("Фигура-порядковый-группа")}>
+              <span className="text-zinc-500">{tr("Метка детали")}</span>
+              <span className="font-semibold text-zinc-800">{pieceLabel}</span>
+            </div>
+          )}
           {group && (
             // Несколько фигур: сколько, каких и какую площадь занимают.
             <Group id="multi" title={tr("Выделено")} open={!closed.multi} onToggle={toggle} first>
@@ -236,7 +249,8 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                     onCommit={(v) => onShape({ [f.key]: f.integer ? Math.max(1, Math.round(v)) : v })}
                   />
                 ))}
-                {fill && onFill && !fill.filled && <NumField stack label={tr("Ширина рамки, W")} value={fill.w} onCommit={(v) => onFill(false, v)} />}
+                {fill && onFill && !fill.filled && <NumField stack label={fill.circle ? tr("Ширина кольца (W)") : tr("Ширина рамки, W")} value={fill.w} onCommit={(v) => onFill(false, v)} />}
+                {fill && fill.circle && !fill.filled && <NumField stack disabled label={tr("Внутренний диаметр (расчёт)")} value={Math.round((fill.d - 2 * fill.w) * 1000) / 1000} />}
                 {onFillet && (info.corners > 0 || shapeR) && (
                   <NumField stack label={shapeR ? tr("Радиус углов (− внутрь)") : tr("Скругление углов, R")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={shapeR} onCommit={(v) => onFillet(v)} />
                 )}

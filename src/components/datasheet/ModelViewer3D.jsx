@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
 import SheetTexts from "./SheetTexts";
 import PlaneHeads from "./PlaneHeads";
+import { draggedSheets, isSheetDrag } from "@/lib/sheetDrag";
 import { Ruler, StickyNote, Crosshair, CircleDot, Focus, Spline } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
@@ -506,6 +507,7 @@ export default function ModelViewer3D({
   // Другие рабочие области рядом с этой: [{ id, name, x, w, h, rings }] (x — центр по оси X, мм).
   sidePlanes = null,
   onSidePlaneClick = null,
+  onDropSheets = null,
   workPlaneName = "",
   bgImages = [],
   bgSelectedId = null,
@@ -3217,7 +3219,7 @@ export default function ModelViewer3D({
             wpGroup.add(mesh);
           } catch { /* контур без площади */ }
         }
-        const lm = new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false, depthWrite: false });
+        const lm = new THREE.LineBasicMaterial({ color: sp.plain ? 0x334155 : 0x2563eb, depthTest: false, depthWrite: false });
         for (const ring of sp.rings || []) {
           if (ring.length < 2) continue;
           const ln = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ring.map((q) => new THREE.Vector3(cx + q.x * commonScale, wpY + 0.4, q.y * commonScale))), lm);
@@ -4398,6 +4400,35 @@ export default function ModelViewer3D({
     };
   })();
 
+  // Вкладка листа, брошенная на рабочую область, встаёт рядом с открытым листом;
+  // после этого вид отдаляется так, чтобы был виден весь ряд.
+  const [sheetOver, setSheetOver] = useState(false);
+  const fitRowRef = useRef(false);
+  useEffect(() => {
+    if (!fitRowRef.current) return;
+    fitRowRef.current = false;
+    const st = stateRef.current, k = st.commonScale || 1;
+    const all = [{ x: 0, w: workPlane.width, h: workPlane.height }, ...(sidePlanes || [])];
+    st.userView = false;
+    st.fitCamera?.({
+      min: { x: Math.min(...all.map((p) => p.x - p.w / 2)) * k, z: -Math.max(...all.map((p) => p.h)) * k / 2 },
+      max: { x: Math.max(...all.map((p) => p.x + p.w / 2)) * k, z: Math.max(...all.map((p) => p.h)) * k / 2 },
+    });
+    st.userView = true;
+  }, [sidePlanes]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sheetDrop = onDropSheets ? {
+    onDragOver: (e) => { if (!isSheetDrag(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; setSheetOver(true); },
+    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setSheetOver(false); },
+    onDrop: (e) => {
+      if (!isSheetDrag(e)) return;
+      e.preventDefault();
+      setSheetOver(false);
+      const st = stateRef.current;
+      const s = st.screenToScene?.(e);
+      fitRowRef.current = onDropSheets(draggedSheets(e), s ? s.x / (st.commonScale || 1) : Infinity) === true;
+    },
+  } : {};
+
   const setDrawSeg = (patch) => {
     if (!drawSeg) return;
     const deg = patch.ang != null ? patch.ang : drawSeg.ang;
@@ -4411,7 +4442,12 @@ export default function ModelViewer3D({
   };
 
   return (
-    <div className="relative w-full h-full overflow-hidden">
+    <div className="relative w-full h-full overflow-hidden" {...sheetDrop}>
+      {sheetOver && (
+        <div className="pointer-events-none absolute inset-1 z-40 flex items-start justify-center rounded-lg border-2 border-dashed border-blue-500 bg-blue-50/30 pt-16">
+          <span className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white shadow">{tr("Отпустите — лист встанет рядом с открытым")}</span>
+        </div>
+      )}
       <div ref={mountRef} className="w-full h-full overflow-hidden" />
       {planeHeads && !minimal && (
         <PlaneHeads heads={planeHeads} collapsed={collapsedPlanes} stateRef={stateRef} onMinimize={onPlaneMinimize} onOpen={onPlaneOpen} onClose={onPlaneClose} onRestore={onPlaneRestore} onReturnToModel={onReturnToModel} />

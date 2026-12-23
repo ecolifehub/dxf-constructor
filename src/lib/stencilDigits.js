@@ -72,26 +72,31 @@ const GLYPHS = {
   ".": () => [arc(0.08, 0.08, 0.06, 0.06, 0, 360)],
   // Косая черта — разделяет номер детали и номер группы одинаковых деталей (52/5).
   "/": () => [line([0, 0], [0.34, 1])],
+  // Дефис — разделяет части метки детали: фигура-порядковый-группа (25-3-1).
+  "-": () => [line([0.03, 0.5], [0.31, 0.5])],
 };
 // Ширина знака (точка и косая черта узкие).
-const glyphW = (c) => (c === "." ? 0.16 : c === "/" ? 0.34 : GLYPH_W);
+const glyphW = (c) => (c === "." ? 0.16 : c === "/" || c === "-" ? 0.34 : GLYPH_W);
 
 // Линии текста из цифр высотой height с центром в (cx, cy). Не цифры
 // пропускаются (кроме пробела — он даёт промежуток).
 // mirror — цифры зеркалятся слева направо относительно центра надписи (номер
 // на зеркальной детали: лист режется с обратной стороны).
-export function stencilTextPaths(text, cx, cy, height, mirror = false) {
+// angle — поворот надписи вокруг центра, ° (цифры вдоль линий детали).
+export function stencilTextPaths(text, cx, cy, height, mirror = false, angle = 0) {
   const chars = String(text ?? "").trim().split("").filter((c) => GLYPHS[c] || c === " ");
   if (!chars.length || !(height > 0)) return [];
   const offs = [];
   let w = 0;
   chars.forEach((c, i) => { if (i) w += c === "." ? 0.06 : STEP; offs.push(w); w += glyphW(c); });
   const x0 = cx - (w * height) / 2, y0 = cy - height / 2;
+  const a = ((Number(angle) || 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+  const turn = (p) => (a ? { x: cx + (p.x - cx) * cos - (p.y - cy) * sin, y: cy + (p.x - cx) * sin + (p.y - cy) * cos } : p);
   const out = [];
   chars.forEach((c, i) => {
     if (!GLYPHS[c]) return;
     for (const path of GLYPHS[c]()) {
-      out.push(path.map((p) => ({ x: mirror ? 2 * cx - (x0 + (offs[i] + p.x) * height) : x0 + (offs[i] + p.x) * height, y: y0 + p.y * height })));
+      out.push(path.map((p) => turn({ x: mirror ? 2 * cx - (x0 + (offs[i] + p.x) * height) : x0 + (offs[i] + p.x) * height, y: y0 + p.y * height })));
     }
   });
   return out;

@@ -674,13 +674,16 @@ export default function ContourDrawToolbar({
   const [groupsOpen, setGroupsOpen] = useState(false);
   const closeGroup = React.useCallback(() => setOpenGroup(null), []);
   // Панель не выходит за низ рабочей области (под ней — панель книг): если не
-  // помещается — поднимается, а если и так длинная — встаёт в две колонки.
-  const [cols, setCols] = useState(1);
+  // помещается — поднимается, а если и так длинная — остаётся в одну колонку с
+  // полосой прокрутки (`maxH`).
+  const cols = 1;
   const [fitY, setFitY] = useState(null);
   const [fitX, setFitX] = useState(null);
-  const natH = useRef(0);
-  // Состав панели изменился — заново мерим в одну колонку.
-  React.useEffect(() => { setCols(1); }, [toolGroups, showNames]);
+  // Режим прокрутки: { box — высота панели, view — высота окна инструментов, total — их полная высота }.
+  const [scrollBox, setScrollBox] = useState(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const innerRef = useRef(null);
+  const viewRef = useRef(null);
   React.useLayoutEffect(() => {
     if (compact) return undefined;
     const box = boxRef.current, parent = box?.offsetParent;
@@ -688,10 +691,22 @@ export default function ContourDrawToolbar({
     const fit = () => {
       const ph = parent.clientHeight;
       if (!ph) return;
-      const h = box.offsetHeight;
-      if (cols === 1) natH.current = h;
-      if (cols === 1 && h > ph - 16) { setCols(2); return; }
-      if (cols === 2 && natH.current && natH.current <= ph - 16) { setCols(1); return; }
+      // Панель не бывает шире одной колонки: если инструменты не помещаются —
+      // окно инструментов прокручивается (колесо или полоса справа).
+      const inner = innerRef.current, view = viewRef.current;
+      let h = box.offsetHeight;
+      if (inner && view) {
+        const avail = Math.max(160, ph - 16);
+        const total = inner.offsetHeight;
+        const chrome = box.offsetHeight - view.offsetHeight;
+        if (chrome + total > avail) {
+          const viewH = Math.max(80, avail - chrome);
+          setScrollBox((p) => (p && p.box === avail && p.view === viewH && p.total === total ? p : { box: avail, view: viewH, total }));
+          h = avail;
+        } else {
+          setScrollBox((p) => (p ? null : p));
+        }
+      }
       const y = Math.max(0, Math.min(position.y, ph - 8 - h));
       setFitY(y === position.y ? null : y);
       // Окно стало уже (или панель утащили за край) — панель не уходит за правый край.
@@ -703,7 +718,33 @@ export default function ContourDrawToolbar({
     ro.observe(box);
     ro.observe(parent);
     return () => ro.disconnect();
-  }, [compact, cols, position.x, position.y]);
+  }, [compact, position.x, position.y, scrollBox?.box, scrollBox?.view]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Колесо мыши над инструментами прокручивает окно, когда оно включено.
+  const maxScroll = scrollBox ? Math.max(0, scrollBox.total - scrollBox.view) : 0;
+  React.useEffect(() => {
+    const el = viewRef.current;
+    if (!el || !scrollBox) { setScrollTop(0); return undefined; }
+    const onWheel = (e) => {
+      e.preventDefault();
+      setScrollTop((v) => Math.max(0, Math.min(maxScroll, v + e.deltaY)));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [scrollBox, maxScroll]);
+  React.useEffect(() => { setScrollTop((v) => Math.min(v, maxScroll)); }, [maxScroll]);
+  const dragThumb = (e) => {
+    if (!scrollBox || maxScroll <= 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startY = e.clientY, start = scrollTop;
+    const thumbH = Math.max(24, scrollBox.view * scrollBox.view / scrollBox.total);
+    const k = maxScroll / Math.max(1, scrollBox.view - thumbH);
+    const move = (ev) => setScrollTop(Math.max(0, Math.min(maxScroll, start + (ev.clientY - startY) * k)));
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
 
   // Панель перетаскивается за ручку сверху и не выходит за пределы рабочей области.
   const startDrag = (e) => {
@@ -1131,8 +1172,8 @@ export default function ContourDrawToolbar({
     <div
       ref={boxRef}
       data-draw-toolbar=""
-      style={compact ? { left: position.x, top: position.y, maxHeight: `calc(100% - ${position.y + 8}px)` } : { left: fitX ?? position.x, top: fitY ?? position.y }}
-      className={`absolute z-30 flex flex-col items-center gap-1.5 bg-white border border-zinc-300 rounded-lg shadow-lg ${compact ? "overflow-y-auto overscroll-contain p-1.5" : "p-2"} ${showNames ? (cols === 2 ? "w-[290px]" : "w-[150px]") : ""}`}
+      style={compact ? { left: position.x, top: position.y, maxHeight: `calc(100% - ${position.y + 8}px)` } : { left: fitX ?? position.x, top: fitY ?? position.y, ...(scrollBox ? { height: scrollBox.box } : {}) }}
+      className={`absolute z-30 flex flex-col items-center gap-1.5 bg-white border border-zinc-300 rounded-lg shadow-lg ${compact ? "overflow-y-auto overscroll-contain p-1.5" : "p-2"} ${showNames ? "w-[150px]" : ""}`}
     >
       <div
         onPointerDown={startDrag}
@@ -1164,6 +1205,16 @@ export default function ContourDrawToolbar({
         </button>
         )}
       </div>
+      <div
+        ref={viewRef}
+        className={`relative w-full ${scrollBox ? "min-h-0 flex-1" : ""}`}
+        style={scrollBox ? { clipPath: "inset(0 -2000px 0 -2000px)" } : undefined}
+      >
+      <div
+        ref={innerRef}
+        className="flex w-full flex-col items-center gap-1.5"
+        style={scrollBox ? { transform: `translateY(${-scrollTop}px)` } : undefined}
+      >
       <ToolButton
         icon={PenLine}
         name={tr("Выделить")}
@@ -1175,6 +1226,22 @@ export default function ContourDrawToolbar({
       <div className="w-6 h-px bg-zinc-200 my-0.5" />
       <ToolButton icon={Trash2} name={tr("Удалить")} label={shapesOnly ? tr("Удалить выделенные фигуры") : tr("Удалить выбранный объект")} onClick={onDeleteObject} disabled={!hasSelection} />
       {!shapesOnly && <ToolButton icon={Eraser} name={tr("Очистить всё")} label={tr("Очистить всё")} onClick={onClear} />}
+      </div>
+      {scrollBox && maxScroll > 0 && (() => {
+        const thumbH = Math.max(24, scrollBox.view * scrollBox.view / scrollBox.total);
+        const thumbY = (scrollTop / maxScroll) * (scrollBox.view - thumbH);
+        return (
+          <div className="absolute right-[-1px] top-0 z-10 w-1.5 rounded-full bg-zinc-100" style={{ height: scrollBox.view }}>
+            <div
+              onPointerDown={dragThumb}
+              title={tr("Прокрутка панели")}
+              className="absolute left-0 w-full cursor-pointer rounded-full bg-zinc-400 hover:bg-zinc-500"
+              style={{ height: thumbH, top: thumbY }}
+            />
+          </div>
+        );
+      })()}
+      </div>
     </div>
     </ToolNamesContext.Provider>
   );

@@ -618,6 +618,17 @@ function buildShapeRaw(spec, values, options = {}) {
   return { data, name };
 }
 
+// Круг из меню фигур: заливка и ширина кольца W для «Свойств». У усечённого
+// круга контур произвольный, и по нему не видно, что это кольцо. Иначе null.
+export function ringFillInfo(data) {
+  const src = shapeSource(data);
+  if (!src || src.spec.id !== "circle") return null;
+  const d = Number(src.values.d) || 0, w = Number(src.opts.w) || 0;
+  const ring = src.opts.fill === false && w > 0;
+  // Залитый: W, который предлагается при снятии «Залить» (не помещается — четверть диаметра).
+  return { supported: true, circle: true, filled: !ring, d, w: w > 0 && w < d / 2 ? w : Math.round((d / 4) * 10) / 10 };
+}
+
 // Усечённый круг (сектор / дуга-кольцо) из меню фигур: параметры дуги для
 // «Свойств» — радиус, угол, длина дуги, хорда, высота и площадь сегмента,
 // у кольца — то же для внутренней дуги, радиус скругления углов. Иначе null.

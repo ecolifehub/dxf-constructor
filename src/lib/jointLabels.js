@@ -67,10 +67,160 @@ export function pieceJoints(outer = [], cuts = [], tol = 0.6) {
 // Размер надписи (кегль size): половины ширины и высоты на листе.
 const textHalf = (text, size) => ({ hw: 0.3 * size * Math.max(1, String(text).length), hh: 0.38 * size });
 
+// ---- Направление надписи: цифры идут вдоль линий детали, а не поперёк ----
+// Угол, при котором надпись читается (не вверх ногами): (-90, 90].
+export function readableAngle(a) {
+  let v = ((Number(a) || 0) % 180 + 180) % 180;
+  if (v > 90 + 1e-6) v -= 180;
+  return Math.abs(v) < 1e-9 ? 0 : v;
+}
+// Разница направлений линий, 0…90°.
+const lineDiff = (a, b) => { const d = Math.abs(readableAngle(a - b)); return Math.min(d, 180 - d); };
+
+// Луч из (x, y) по (dx, dy): расстояние до контура и направление ребра.
+function rayHit(rings, x, y, dx, dy) {
+  let best = null;
+  for (const ring of rings) {
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      const ex = b.x - a.x, ey = b.y - a.y;
+      const den = dx * ey - dy * ex;
+      if (Math.abs(den) < 1e-12) continue;
+      const t = ((a.x - x) * ey - (a.y - y) * ex) / den;
+      const u = ((a.x - x) * dy - (a.y - y) * dx) / den;
+      if (t > 1e-9 && u >= -1e-9 && u <= 1 + 1e-9 && (!best || t < best.t)) best = { t, angle: (Math.atan2(ey, ex) * 180) / Math.PI };
+    }
+  }
+  return best;
+}
+const inMaterial = (ct, x, y) => inPoly(ct.outer, x, y) && !(ct.holes || []).some((h) => inPoly(h, x, y));
+
+// Помещается ли надпись (прямоугольник, повёрнутый на angle) в материал.
+function boxFits(ct, x, y, angle, hw, hh) {
+  const a = (angle * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const ok = (u, v) => inMaterial(ct, x + u * c - v * s, y + u * s + v * c);
+  const n = Math.max(2, Math.min(24, Math.ceil(hw / Math.max(hh, 0.5)) * 2));
+  for (let i = 0; i <= n; i++) {
+    const u = -hw + (2 * hw * i) / n;
+    if (!ok(u, hh) || !ok(u, -hh)) return false;
+  }
+  return ok(-hw, 0) && ok(hw, 0) && ok(0, 0);
+}
+
+// Серединная линия полосы от стыка вглубь детали: точка на расстоянии dist и
+// направление линий контура в ней (на дуге — касательная).
+function walkIn(ct, joint, dist) {
+  const rings = [ct.outer, ...(ct.holes || [])];
+  let { x, y } = joint.m;
+  let dir = Math.atan2(joint.n.y, joint.n.x);
+  const steps = Math.max(1, Math.min(80, Math.ceil(dist / Math.max(1, joint.len / 5))));
+  const st = dist / steps;
+  for (let i = 0; i < steps; i++) {
+    x += Math.cos(dir) * st; y += Math.sin(dir) * st;
+    if (!inMaterial(ct, x, y)) return null;
+    const px = -Math.sin(dir), py = Math.cos(dir);
+    const l = rayHit(rings, x, y, px, py), r = rayHit(rings, x, y, -px, -py);
+    if (!l || !r || l.t + r.t > joint.len * 1.6) continue; // полоса кончилась / расширилась — прямо
+    const d0 = (dir * 180) / Math.PI;
+    // Обе кромки идут вдоль (примерно параллельно) — направление по ним.
+    if (lineDiff(l.angle, r.angle) < 12 && lineDiff(l.angle, d0) < 40) {
+      dir += ((readableAngle(l.angle - d0) + readableAngle(r.angle - d0)) / 2) * (Math.PI / 180);
+      const k = (l.t - r.t) / 2;
+      x += px * k; y += py * k;
+    }
+  }
+  return { x, y, angle: (dir * 180) / Math.PI };
+}
+
+// Надпись у стыка: ближний край — в edge мм от линии реза, цифры вдоль полосы;
+// не помещается — мельче. → { x, y, size, angle } или null.
+export function placeAtJoint(ct, joint, { text = "", size = 10, edge = 10 } = {}) {
+  const full = Number(size) || 10;
+  for (let s = full; s >= Math.max(1, Math.min(full, full * 0.2)); s *= 0.92) {
+    const { hw, hh } = textHalf(text, s);
+    const at = walkIn(ct, joint, edge + hw);
+    if (at && boxFits(ct, at.x, at.y, at.angle, hw, hh)) return { x: r2(at.x), y: r2(at.y), size: Math.round(s * 10) / 10, angle: r2(readableAngle(at.angle)) };
+  }
+  return null;
+}
+
+// Надпись в заданной точке: по самому длинному направлению вдоль линий контура.
+export function placeAtSpot(ct, spot, { text = "", size = 10 } = {}) {
+  const rings = [ct.outer, ...(ct.holes || [])];
+  const span = (a) => {
+    const c = Math.cos((a * Math.PI) / 180), s = Math.sin((a * Math.PI) / 180);
+    const p = rayHit(rings, spot.x, spot.y, c, s), m = rayHit(rings, spot.x, spot.y, -c, -s);
+    return Math.min(p?.t || 0, m?.t || 0);
+  };
+  // Направления: горизонталь, вертикаль и ближайшая кромка.
+  let near = null, nd = Infinity;
+  for (const ring of rings) {
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      const ex = b.x - a.x, ey = b.y - a.y, L = ex * ex + ey * ey;
+      if (L < 1e-9) continue;
+      const t = Math.max(0, Math.min(1, ((spot.x - a.x) * ex + (spot.y - a.y) * ey) / L));
+      const d = Math.hypot(spot.x - a.x - ex * t, spot.y - a.y - ey * t);
+      if (d < nd) { nd = d; near = (Math.atan2(ey, ex) * 180) / Math.PI; }
+    }
+  }
+  let angle = 0, best = span(0) * 1.1;
+  for (const a of near == null ? [90] : [near, near + 90, 90]) { const v = span(a); if (v > best) { best = v; angle = a; } }
+  let s = Number(size) || 10;
+  const min = Math.max(1, s * 0.2);
+  while (s > min) { const { hw, hh } = textHalf(text, s); if (boxFits(ct, spot.x, spot.y, angle, hw, hh)) break; s *= 0.92; }
+  return { x: r2(spot.x), y: r2(spot.y), size: Math.round(s * 10) / 10, angle: r2(readableAngle(angle)) };
+}
+
+// Конец детали, у которой линия реза не известна: прямая кромка, от которой
+// полоса уходит дальше всего (соседние кромки — под углом внутрь).
+export function endJoint(ct) {
+  const outer = ct.outer || [];
+  const cross = outer.reduce((s, p, i) => { const q = outer[(i + 1) % outer.length]; return s + p.x * q.y - q.x * p.y; }, 0);
+  const ccw = cross > 0 ? 1 : -1;
+  // Вершины без лежащих на прямой.
+  const pts = outer.filter((p, i) => {
+    const a = outer[(i - 1 + outer.length) % outer.length], b = outer[(i + 1) % outer.length];
+    const la = Math.hypot(p.x - a.x, p.y - a.y), lb = Math.hypot(b.x - p.x, b.y - p.y);
+    return la > 1e-6 && (lb < 1e-6 || Math.abs((p.x - a.x) * (b.y - p.y) - (p.y - a.y) * (b.x - p.x)) / (la * lb) > 0.01);
+  });
+  if (pts.length < 3) return null;
+  const rings = [outer, ...(ct.holes || [])];
+  const turn = (a, b, c) => { const v = Math.atan2((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x), (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)); return (v * ccw * 180) / Math.PI; };
+  let best = null, score = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p0 = pts[(i - 1 + pts.length) % pts.length], a = pts[i], b = pts[(i + 1) % pts.length], c = pts[(i + 2) % pts.length];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 4 || turn(p0, a, b) < 50 || turn(a, b, c) < 50) continue;
+    const t = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+    const n = { x: -t.y * ccw, y: t.x * ccw };
+    const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const depth = rayHit(rings, m.x + n.x * 0.01, m.y + n.y * 0.01, n.x, n.y)?.t || 0;
+    // Полоса, а не выступ: ширина чуть глубже — та же.
+    const q = { x: m.x + n.x * len * 0.6, y: m.y + n.y * len * 0.6 };
+    if (depth < len * 0.6) continue;
+    const w = (rayHit(rings, q.x, q.y, t.x, t.y)?.t || 0) + (rayHit(rings, q.x, q.y, -t.x, -t.y)?.t || 0);
+    if (w > len * 1.6) continue;
+    if (depth / len > score * 1.001) { score = depth / len; best = { m, n, t, len }; }
+  }
+  return best;
+}
+
+// Место метки детали: у известного стыка, иначе у конца полосы, иначе — в spot.
+export function labelPlace(ct, { joint = null, spot = null, text = "", size = 10, edge = 10 } = {}) {
+  const e = Math.max(0, Number(edge) || 0);
+  for (const j of [joint, joint ? null : endJoint(ct)]) {
+    const p = j ? placeAtJoint(ct, j, { text, size, edge: e }) : null;
+    if (p) return p;
+  }
+  return spot ? placeAtSpot(ct, spot, { text, size }) : null;
+}
+
 // Место номера у стыка. pieces: [{ outer, holes, text, size }] (координаты
 // листа, size — подобранный кегль); cuts — линии реза в тех же координатах;
 // center — центр всей фигуры (выбор стыка у начала детали); edge — отступ
-// от стыка до ближнего края надписи. Нет подходящего стыка — null.
+// от стыка до ближнего края надписи. Цифры идут вдоль полосы (angle), joint —
+// выбранный стык. Нет подходящего стыка — null.
 export function jointLabelSpots(pieces = [], cuts = [], { edge = 10, center = null, tol = 0.6 } = {}) {
   const e = Math.max(0, Number(edge) || 0);
   return pieces.map((pc) => {
@@ -93,17 +243,7 @@ export function jointLabelSpots(pieces = [], cuts = [], { edge = 10, center = nu
         }
       }
     }
-    let size = Number(pc.size) || 10;
-    const text = pc.text ?? "";
-    // Поперёк стыка надпись должна поместиться в ширину детали.
-    const across = (s) => { const { hw, hh } = textHalf(text, s); return Math.abs(j.t.x) * hw + Math.abs(j.t.y) * hh; };
-    const room = j.len / 2 - 1;
-    if (room > 0 && across(size) > room) size = Math.max(1, size * (room / across(size)));
-    const { hw, hh } = textHalf(text, size);
-    const along = Math.abs(j.n.x) * hw + Math.abs(j.n.y) * hh;
-    const x = j.m.x + j.n.x * (e + along), y = j.m.y + j.n.y * (e + along);
-    const inside = (px, py) => inPoly(outer, px, py) && !holes.some((h) => inPoly(h, px, py));
-    if (!inside(x, y)) return null;
-    return { x: r2(x), y: r2(y), size: Math.round(size * 10) / 10 };
+    const at = placeAtJoint({ outer, holes }, j, { text: pc.text ?? "", size: pc.size, edge: e });
+    return at ? { ...at, joint: j } : null;
   });
 }

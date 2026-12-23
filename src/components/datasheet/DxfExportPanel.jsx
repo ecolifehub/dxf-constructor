@@ -15,6 +15,7 @@ import { getPreviewData, generateHoles, holeGuides, holeParams, baseHoles, holeE
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
 import { pieceGroups } from "@/lib/pieceGroups";
+import { labelText } from "@/lib/figNo";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
 import { evalNumber } from "@/lib/calc";
@@ -60,16 +61,18 @@ export const DEFAULT_EXPORT_STATE = {
   gapOn: false,
   splitNumbers: false,
   numGroups: false,
+  numFig: false,
   showCuts: true,
 };
 
-// Начало свободного разделителя: центр — вертикальный через центр,
-// верх/низ — горизонтальный у края, левый/правый — вертикальный у края.
-export const FREE_STARTS = [["center", "Центр"], ["top", "Верх"], ["bottom", "Низ"], ["right", "Правый"], ["left", "Левый"]];
-const START_AXIS = { center: "x", left: "x", right: "x", top: "y", bottom: "y" };
+// Начало свободного разделителя: центр — вертикальный или горизонтальный через
+// центр, верх/низ — горизонтальный у края, левый/правый — вертикальный у края.
+export const FREE_STARTS = [["center", "Центр, вертикаль"], ["centerH", "Центр, горизонталь"], ["top", "Верх"], ["bottom", "Низ"], ["right", "Правый"], ["left", "Левый"]];
+const START_AXIS = { center: "x", centerH: "y", left: "x", right: "x", top: "y", bottom: "y" };
+const START_SIDE = { centerH: "center" };
 // Перемещение разделителя от его начала: от края (Верх, Низ, Левый, Правый) —
 // внутрь фигуры («Верх 200» — на 200 мм ниже верхнего края); от центра —
-// + вправо/вверх, − влево/вниз. Это и есть shiftInput.
+// + вправо/вверх, − влево/вниз (у горизонтали: + вверх). Это и есть shiftInput.
 export const lineMoveOf = (l) => Math.round((Number(evalNumber(l.shiftInput)) || 0) * 100) / 100;
 export const shiftForMove = (_side, m) => String(Math.round((Number(m) || 0) * 100) / 100);
 export const lineLenOf = (l) => Math.round(Math.abs((Number(evalNumber(l.end2)) || 0) - (Number(evalNumber(l.end1)) || 0)) * 100) / 100;
@@ -105,7 +108,7 @@ const SIDE_LABELS = {
   top: tr("Сверху"), bottom: tr("Снизу"),
 };
 
-export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, noTarget = false, onPieceJointMode = null, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null, detachRef = null, onDetachAvail = null, holesLocked = false }) {
+export default function DxfExportPanel({ data, onExport, onVizChange, onExportReady, interactionRef, state, onChange, figureId, workPlane, figureTransform, interactionMode = "select", onInteractionModeChange, copyCount = 1, onCopyCountChange, copyStep = 100, onCopyStepChange, copyDirX = null, onCopyDirXChange, copyDirY = null, onCopyDirYChange, onHistoryState, onExportBook, bookSheets = 0, multiCount = 0, noTarget = false, onPieceJointMode = null, selection = null, onDetachPieces = null, onGroup = null, onUngroup = null, toolsSlot = null, onOpenTools = null, detachRef = null, onDetachAvail = null, holesLocked = false, figNo = 0 }) {
   // toolsSlot: { split, joint, holes } — узлы окон панели инструментов.
   const slots = toolsSlot || {};
   const es = { ...DEFAULT_EXPORT_STATE, ...(state || {}) };
@@ -665,7 +668,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     const axis = START_AXIS[start] || "x";
     const half = (axis === "y" ? geomW : geomH) / 2 + Math.max(geomW, geomH) * 0.03;
     return {
-      id, axis, side: start, shiftInput: shiftForMove(start, move), angle: 0,
+      id, axis, side: START_SIDE[start] || start, shiftInput: shiftForMove(start, move), angle: 0,
       end1: String(Math.round(-half * 100) / 100),
       end2: String(Math.round(half * 100) / 100),
     };
@@ -858,13 +861,18 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     });
   }, [panelOpen, pendingNew, es.holeGuide, es.showCuts, selHole, params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, lineSeg, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
 
+  // Метка детали: какие части включены и как она будет выглядеть (пример).
+  const anyLabel = (!!es.numFig && figNo > 0) || !!es.splitNumbers || !!es.numGroups;
+  const labelPreview = anyLabel ? labelText({ fig: figNo, serial: 3, group: 1 }, { fig: !!es.numFig && figNo > 0, serial: !!es.splitNumbers, group: !!es.numGroups }) : "";
   // «Применить»: части — отдельные фигуры (с отступом, шип-пазом, отверстиями).
   // Нумерация — против часовой стрелки, первая — деталь у начала фигуры.
   const applySplit = () => {
     const list = detachList();
     if (list.length < 2 || !onDetachPieces) return;
     let numbers = null;
-    if (es.splitNumbers) {
+    // Метка детали: фигура-порядковый-группа (25-3-1) — каждая часть своей галочкой.
+    const parts = { fig: !!es.numFig && figNo > 0, serial: !!es.splitNumbers, group: !!es.numGroups };
+    if (parts.fig || parts.serial || parts.group) {
       const cents = list.map((p) => {
         const pts = p.points || [];
         return { x: pts.reduce((a, q) => a + q.x, 0) / (pts.length || 1), y: pts.reduce((a, q) => a + q.y, 0) / (pts.length || 1) };
@@ -906,8 +914,9 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     onDetachPieces(list, numbers, {
       edge: Math.max(0, Number(evalExpr(es.numEdge ?? 10)) || 0), scale: Math.max(0.1, (Number(evalExpr(es.numScale ?? 100)) || 100) / 100),
       zero, cuts: segments, jointTol: (jointEnabled ? Number(jointSize) || 0 : 0) + 0.6,
-      // Одинаковые детали — общая группа: «52/5» (52 — номер детали, 5 — группа).
-      groups: numbers && es.numGroups ? pieceGroups(list) : null,
+      // Одинаковые детали — общая группа: «25-3-1» (3 — номер детали, 1 — группа).
+      parts,
+      groups: numbers && parts.group ? pieceGroups(list) : null,
     });
   };
 
@@ -1588,7 +1597,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                       >
                         <div className="flex items-center gap-1">
                           <span className="flex-1 truncate text-muted-foreground">
-                            {l.symVertex ? tr("Симметрия") : SIDE_LABELS[l.side]} · {lineMove(l) >= 0 ? "+" : ""}{lineMove(l)} · ∠{l.symVertex ? (() => { const g = lineSeg(l); return Math.round(Math.atan2(g.p1.y - g.p2.y, g.p1.x - g.p2.x) * 1800 / Math.PI) / 10; })() : Math.round((Number(l.angle) || 0) * 10) / 10}° · L {lineLen(l)} {tr("мм")}
+                            {l.symVertex ? tr("Симметрия") : (l.side === "center" ? tr(l.axis === "y" ? "Центр, горизонталь" : "Центр, вертикаль") : SIDE_LABELS[l.side])} · {lineMove(l) >= 0 ? "+" : ""}{lineMove(l)} · ∠{l.symVertex ? (() => { const g = lineSeg(l); return Math.round(Math.atan2(g.p1.y - g.p2.y, g.p1.x - g.p2.x) * 1800 / Math.PI) / 10; })() : Math.round((Number(l.angle) || 0) * 10) / 10}° · L {lineLen(l)} {tr("мм")}
                           </span>
                           <Button size="icon" variant="ghost" className="h-5 w-5 shrink-0" title={tr("Удалить разделитель")} onClick={(e) => { e.stopPropagation(); removeLine(l.id); }}>
                             <Trash2 className="w-3 h-3 text-red-500" />
@@ -1641,24 +1650,27 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                     <CalcInput className="h-7 w-16 text-xs" disabled={!es.gapOn} value={gap} onChange={(e) => set({ gap: e.target.value })} />
                     <span className="text-[10px] text-muted-foreground">{tr("мм")}</span>
                   </div>
+                  <div className="text-[11px] font-medium text-zinc-700" title={tr("Метка детали собирается из отмеченных частей через «-»: фигура-порядковый-группа, например 25-3-1")}>{tr("Метка детали")}{labelPreview ? ` · ${labelPreview}` : ""}</div>
+                  <label className={`flex items-center gap-1.5 pl-2 text-xs ${figNo > 0 ? "cursor-pointer" : "opacity-60"}`} title={figNo > 0 ? tr("Постоянный номер фигуры (клеймо) — виден в «Свойствах», переходит всем деталям") : tr("У этой фигуры нет номера: она создана раньше. Номер получают только новые фигуры.")}>
+                    <Checkbox checked={!!es.numFig && figNo > 0} disabled={!(figNo > 0)} onCheckedChange={(v) => set({ numFig: v === true })} />
+                    {figNo > 0 ? tr("Номер фигуры ({0})", figNo) : tr("Номер фигуры (нет)")}
+                  </label>
+                  <label className="flex items-center gap-1.5 pl-2 text-xs cursor-pointer" title={tr("Номера деталей против часовой стрелки, от начала фигуры")}>
+                    <Checkbox checked={!!es.splitNumbers} onCheckedChange={(v) => set({ splitNumbers: v === true })} />
+                    {tr("Порядковый номер")}
+                  </label>
+                  <label className="flex items-center gap-1.5 pl-2 text-xs cursor-pointer" title={tr("Одинаковые детали (повёрнутые копии) входят в одну группу; порядок групп произвольный.")}>
+                    <Checkbox checked={!!es.numGroups} onCheckedChange={(v) => set({ numGroups: v === true })} />
+                    {tr("Группа одинаковых деталей")}
+                  </label>
                   <div className="flex items-center gap-2">
-                    <label className="flex items-center gap-1.5 text-xs cursor-pointer" title={tr("Номера деталей против часовой стрелки, от начала фигуры")}>
-                      <Checkbox checked={!!es.splitNumbers} onCheckedChange={(v) => set({ splitNumbers: v === true })} />
-                      {tr("Нумерация")}
-                    </label>
-                    <span className="ml-auto text-[10px] text-muted-foreground" title={tr("Расстояние от номера до края детали; номера соседних деталей разносятся как можно дальше друг от друга")}>{tr("от края")}</span>
-                    <CalcInput className="h-7 w-14 text-xs" disabled={!es.splitNumbers} value={es.numEdge ?? 10} onChange={(e) => set({ numEdge: e.target.value })} />
+                    <span className="text-[10px] text-muted-foreground" title={tr("Расстояние от метки до края детали; метки соседних деталей разносятся как можно дальше друг от друга")}>{tr("от края")}</span>
+                    <CalcInput className="h-7 w-14 text-xs" disabled={!anyLabel} value={es.numEdge ?? 10} onChange={(e) => set({ numEdge: e.target.value })} />
                     <span className="text-[10px] text-muted-foreground">{tr("мм")}</span>
-                  </div>
-                  <div className="flex items-center gap-2 pl-6">
-                    <span className="ml-auto text-[10px] text-muted-foreground" title={tr("Размер цифр номеров: 100% — подобранный по ширине детали")}>{tr("Масштаб номеров")}</span>
-                    <CalcInput className="h-7 w-14 text-xs" disabled={!es.splitNumbers} value={es.numScale ?? 100} onChange={(e) => set({ numScale: e.target.value })} />
+                    <span className="ml-auto text-[10px] text-muted-foreground" title={tr("Размер цифр: 100% — подобранный по ширине детали")}>{tr("Масштаб")}</span>
+                    <CalcInput className="h-7 w-14 text-xs" disabled={!anyLabel} value={es.numScale ?? 100} onChange={(e) => set({ numScale: e.target.value })} />
                     <span className="text-[10px] text-muted-foreground">%</span>
                   </div>
-                  <label className="flex items-center gap-1.5 pl-6 text-xs cursor-pointer" title={tr("Номер получает вторую часть через «/» — номер группы: одинаковые детали (повёрнутые копии) входят в одну группу, например 52/5. Порядок групп произвольный.")}>
-                    <Checkbox checked={!!es.numGroups} disabled={!es.splitNumbers} onCheckedChange={(v) => set({ numGroups: v === true })} />
-                    {tr("Группа одинаковых деталей (52/5)")}
-                  </label>
                   <div className="flex gap-1.5">
                     <Button type="button" size="sm" className="flex-1 gap-1.5" onClick={() => { setCreating(false); applySplit(); }}>
                       <Scissors className="h-3.5 w-3.5" /> {tr("Создать детали")}

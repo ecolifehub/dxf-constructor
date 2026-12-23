@@ -26,7 +26,7 @@ await build({
       export { buildSplitPieces, getSplittablePolygon, optimizePieceHoles, cutHoleMinInset } from '@/lib/dxfSplit';
       export { gridCuts, roundCuts, contourArcs } from '@/lib/roundSplit';
       export { spreadLabelSpots } from '@/lib/ribForm';
-      export { jointLabelSpots, pieceJoints, pieceNumberText } from '@/lib/jointLabels';
+      export { jointLabelSpots, pieceJoints, pieceNumberText, labelPlace, endJoint, readableAngle } from '@/lib/jointLabels';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
       export { generateHoles, holeParams, truncCutSegments, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
@@ -39,7 +39,7 @@ await build({
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
       export * as dxft from '@/lib/dxfTemplates';
-      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide, cornerCutContour, shapeEditFields, rebuildShape, truncArcInfo } from '@/lib/startShapes';
+      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide, cornerCutContour, shapeEditFields, rebuildShape, truncArcInfo, ringFillInfo } from '@/lib/startShapes';
       export { gearOutline, rackOutline } from '@/lib/gears';
       export { solveTriangle } from '@/lib/triangle';
       export * as bend from '@/lib/bend';
@@ -2966,6 +2966,36 @@ test('Номер детали — у стыка, отступ от линии р
   assert.equal(g.pieceNumberText(6), '6');
 });
 
+test('Метка детали идёт вдоль линий: полоса по вертикали, дуга, конец без стыка', () => {
+  const ring = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+  // Вертикальная полоса 60×800, стык снизу (y = 0): «25-3-1» читается снизу вверх.
+  const bar = ring(-30, 0, 30, 800);
+  const v = g.jointLabelSpots([{ outer: bar, text: '25-3-1', size: 30 }], [{ p1: { x: -40, y: 0 }, p2: { x: 40, y: 0 } }], { edge: 10 })[0];
+  assert.equal(v.angle, 90);
+  assert.equal(v.size, 30); // поперёк полосы пришлось бы уменьшить
+  assert.ok(Math.abs(v.x) < 0.01 && Math.abs(v.y - (10 + 0.3 * 30 * 6)) < 0.05, JSON.stringify(v));
+  // Дуга R200/R140 от угла 0: метка на средней линии, по касательной.
+  const arc = [];
+  for (let i = 0; i <= 45; i++) arc.push({ x: 200 * Math.cos(i * Math.PI / 90), y: 200 * Math.sin(i * Math.PI / 90) });
+  for (let i = 45; i >= 0; i--) arc.push({ x: 140 * Math.cos(i * Math.PI / 90), y: 140 * Math.sin(i * Math.PI / 90) });
+  const a = g.jointLabelSpots([{ outer: arc, text: '1-1-1', size: 20 }], [{ p1: { x: 130, y: 0 }, p2: { x: 210, y: 0 } }], { edge: 10 })[0];
+  assert.ok(a && Math.abs(Math.hypot(a.x, a.y) - 170) < 2, JSON.stringify(a));
+  const tan = Math.atan2(a.y, a.x) * 180 / Math.PI + 90;
+  assert.ok(Math.abs(g.readableAngle(a.angle - tan)) < 5, `${a.angle} / ${tan}`);
+  // Стык не известен — у конца полосы, вдоль неё.
+  const e = g.labelPlace({ outer: ring(-500, -50, 500, 50), holes: [] }, { text: '7', size: 20, edge: 10 });
+  assert.equal(e.angle, 0);
+  assert.ok(Math.abs(500 - Math.abs(e.x) - (10 + 0.3 * 20)) < 0.05 && Math.abs(e.y) < 0.01, JSON.stringify(e));
+  // Кольцо: концов нет — в материале, по касательной.
+  const circ = (R) => Array.from({ length: 120 }, (_, i) => ({ x: R * Math.cos(i * Math.PI / 60), y: R * Math.sin(i * Math.PI / 60) }));
+  const k = g.labelPlace({ outer: circ(300), holes: [circ(240)] }, { text: '12-4', size: 30, spot: { x: 270, y: 0 } });
+  assert.ok(Math.abs(Math.abs(k.angle) - 90) < 4, JSON.stringify(k));
+  // Надпись не вверх ногами.
+  assert.equal(g.readableAngle(180), 0);
+  assert.equal(g.readableAngle(-90), 90);
+  assert.equal(g.readableAngle(270), 90);
+});
+
 // Рамка 3300×900, разрезанная на 4 уголка 1650×450 (ширина полосы 60): листу
 // 1222×2444 хватает по 2 комплекта; раньше «Пропорционально» клало по 1.
 const lShape = (flipX, flipY) => {
@@ -3082,4 +3112,19 @@ test('PDF: dairəvi deşik/kontur çəkilir (drawHoleMark sonsuz rekursiya etmir
   calls.length = 0;
   g.drawHoleMark(pdf, { pts: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }] }, (x) => x, (y) => y, 1);
   assert.equal(calls.length, 3);
+});
+
+test('Усечённое кольцо: «Свойства» видят ширину W, правка W и диаметра сохраняет дугу', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'circle');
+  const ring = g.buildShape(spec, { d: 1000 }, { fill: false, w: 60, trunc: true, part: '3/5' }).data;
+  const a = g.ringFillInfo(ring);
+  assert.deepEqual([a.filled, a.w, a.d], [false, 60, 1000]);
+  const wide = g.rebuildShape(ring, { fill: false, w: 100 }).data;
+  assert.equal(g.ringFillInfo(wide).w, 100);
+  assert.equal(g.truncArcInfo(wide).inner.r, 400);
+  assert.equal(g.truncArcInfo(wide).sweep, 216);
+  // Залитый сектор: ширины нет, предлагается подходящая.
+  const disk = g.buildShape(spec, { d: 100 }, { fill: true, w: 80, trunc: true, part: '1/2' }).data;
+  assert.deepEqual([g.ringFillInfo(disk).filled, g.ringFillInfo(disk).w], [true, 25]);
+  assert.equal(g.ringFillInfo(g.buildShape(g.START_SHAPES[0], { side: 100, a: 100, b: 100, c: 100 }, {})?.data), null);
 });

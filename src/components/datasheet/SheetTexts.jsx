@@ -8,7 +8,7 @@ import { Lock, LockOpen, Pencil, Trash2, AArrowDown, AArrowUp } from "lucide-rea
 import { tr } from "@/lib/i18n";
 import { notify } from "@/lib/dialogs";
 import { getContours } from "@/lib/dxfHoles";
-import { clampTextSize, defaultTextSize, figureToPlan, makeTextId, pinText, planToFigure, textPlanPoint, unpinText } from "@/lib/sheetTexts";
+import { clampTextSize, defaultTextSize, figureToPlan, makeTextId, pinText, planToFigure, textPlanAngle, textPlanPoint, unpinText } from "@/lib/sheetTexts";
 
 const inPoly = (pts, x, y) => {
   let inside = false;
@@ -119,6 +119,13 @@ export default function SheetTexts({ texts = [], onChange, figures = [], stateRe
         el.style.top = `${s.y}px`;
         el.style.fontSize = `${Math.max(1, t.size * s.ppm)}px`;
         el.style.display = "block";
+        // Мелкие надписи (вид отдалён): замки скрыты — иначе закрывают детали.
+        el.style.setProperty("--lock", t.size * s.ppm < 9 ? "none" : "flex");
+        // Направление надписи — по экрану (вид может быть повёрнут).
+        const ang = (textPlanAngle(t, figs) * Math.PI) / 180;
+        const e = ang ? screenOf({ x: p.x + Math.cos(ang) * 100, y: p.y + Math.sin(ang) * 100 }) : null;
+        const sa = e ? Math.atan2(e.y - s.y, e.x - s.x) : 0;
+        el.style.setProperty("--ta", `${sa}rad`);
         // Закреплённая надпись вне своей фигуры — линия от края фигуры до текста.
         const ln = leaders.current.get(t.id);
         if (!ln) continue;
@@ -129,7 +136,8 @@ export default function SheetTexts({ texts = [], onChange, figures = [], stateRe
         const g = ln.parentNode;
         if (!a) { g.style.display = "none"; continue; }
         // Конец линии — на рамке надписи, а не в её центре.
-        const hw = el.offsetWidth / 2 + 2, hh = el.offsetHeight / 2 + 2;
+        const cw = el.offsetWidth / 2, ch = el.offsetHeight / 2, ca = Math.abs(Math.cos(sa)), si = Math.abs(Math.sin(sa));
+        const hw = cw * ca + ch * si + 2, hh = cw * si + ch * ca + 2;
         const dx = a.x - s.x, dy = a.y - s.y;
         const k = Math.min(Math.abs(dx) > 1e-6 ? hw / Math.abs(dx) : Infinity, Math.abs(dy) > 1e-6 ? hh / Math.abs(dy) : Infinity);
         if (!(k < 1)) { g.style.display = "none"; continue; }
@@ -283,6 +291,8 @@ export default function SheetTexts({ texts = [], onChange, figures = [], stateRe
             className="absolute z-20"
             style={{ display: "none", transform: "translate(-50%, -50%)", lineHeight: 1.15 }}
           >
+            {/* Надпись и её замок поворачиваются вдоль линий детали. */}
+            <div className="relative" style={isEdit ? undefined : { transform: "rotate(var(--ta, 0rad))" }}>
             {isEdit ? (
               <textarea
                 // Надпись видна только после первого кадра — фокус чуть позже.
@@ -319,13 +329,14 @@ export default function SheetTexts({ texts = [], onChange, figures = [], stateRe
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => toggleLock(t)}
-                className="absolute -right-5 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full bg-amber-100 text-amber-700 shadow"
-                style={{ fontSize: 12 }}
+                className="absolute -right-5 top-1/2 h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full bg-amber-100 text-amber-700 shadow"
+                style={{ fontSize: 12, display: "var(--lock, flex)" }}
                 title={tr("Закреплено на фигуре — щёлкните, чтобы открепить")}
               >
                 <Lock className="h-2.5 w-2.5" />
               </button>
             )}
+            </div>
             {isSel && !isEdit && (
               <div
                 className="absolute left-1/2 top-0 z-30 flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-md border border-zinc-200 bg-white p-0.5 text-zinc-700 shadow"

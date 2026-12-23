@@ -60,3 +60,36 @@ export function regionsFromRings(rings = []) {
   });
   return regions;
 }
+
+// ---- Листы рядом ----
+// Вкладка, перетащенная на рабочую область, видна рядом с открытым листом и
+// остаётся в своей книге. table — место листа в ряду (1, 2, 3…).
+
+// Листы, видимые в ряду, по порядку. Меньше двух отмеченных — только открытый.
+export function tableRow(sheets = [], currentId = null) {
+  const on = sheets.filter((x) => Number(x.table) > 0);
+  if (on.length < 2) return sheets.filter((x) => x.id === currentId);
+  const at = (x) => (Number(x.table) > 0 ? Number(x.table) : Infinity);
+  return sheets.filter((x) => Number(x.table) > 0 || x.id === currentId).sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)));
+}
+
+// Поставить листы ids в ряд перед местом at (номер среди остальных листов ряда).
+export function putOnTable(sheets = [], currentId = null, ids = [], at = Infinity) {
+  const known = ids.filter((id) => sheets.some((x) => x.id === id));
+  const rest = tableRow(sheets, currentId).map((x) => x.id).filter((id) => !known.includes(id));
+  const i = Math.max(0, Math.min(rest.length, at));
+  const row = [...rest.slice(0, i), ...known, ...rest.slice(i)];
+  if (!known.length || row.length < 2) return sheets;
+  const place = new Map(row.map((id, k) => [id, k + 1]));
+  return sheets.map((x) => {
+    const { table: _t, ...own } = x;
+    return place.has(x.id) ? { ...own, table: place.get(x.id) } : own;
+  });
+}
+
+// Убрать лист из ряда (сам лист остаётся в книге).
+export const takeOffTable = (sheets = [], id) => sheets.map((x) => {
+  if (x.id !== id || x.table === undefined) return x;
+  const { table: _t, ...own } = x;
+  return own;
+});

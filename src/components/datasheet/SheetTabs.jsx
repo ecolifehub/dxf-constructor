@@ -3,6 +3,7 @@ import { BookOpen, BookPlus, Flag, Pencil, Plus, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { tr } from "@/lib/i18n";
 import { SHEET_COLORS, sheetColor } from "@/lib/sheetColors";
+import { SHEET_DRAG_TYPE, draggedSheets, isSheetDrag } from "@/lib/sheetDrag";
 
 // Выбор цветного флажка вкладки.
 function ColorFlag({ color, onColor, count = 1 }) {
@@ -55,11 +56,8 @@ function ColorFlag({ color, onColor, count = 1 }) {
 // Вкладки внизу экрана в два уровня: сверху книги, под ними — вкладки выбранной
 // книги (каждая — отдельный проект: макеты, рисунок, плоскость).
 // Щелчок — открыть; Ctrl — добавить к выбору; Shift — выбрать подряд.
+// Вкладка, перетащенная на рабочую область, встаёт рядом с открытым листом.
 // Книга сохраняется целиком или выбранными вкладками; вкладки — и в шаблоны.
-const DRAG_TYPE = "application/x-dxf-sheet";
-// Перетаскивается ли сейчас вкладка (в dragover данные недоступны, только тип).
-const isSheetDrag = (e) => Array.from(e.dataTransfer?.types || []).includes(DRAG_TYPE);
-
 function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = false, count = 0, title, onDragStart, onDragEnd, dropTarget = false, onDropSheets, onReorder, onColor, colorCount = 1 }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(sheet.name);
@@ -82,7 +80,7 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = 
     onDragLeave: () => setSide(null),
     onDrop: (e) => {
       setSide(null);
-      const ids = (e.dataTransfer.getData(DRAG_TYPE) || "").split(",").filter(Boolean);
+      const ids = draggedSheets(e);
       if (ids.length) { e.preventDefault(); onReorder(ids, sideOf(e)); }
     },
   } : {};
@@ -109,7 +107,7 @@ function SheetTab({ sheet, active, selected, onClick, onClose, onRename, book = 
       onDragLeave={dropTarget ? () => setOver(false) : undefined}
       onDrop={dropTarget ? (e) => {
         setOver(false);
-        const ids = (e.dataTransfer.getData(DRAG_TYPE) || "").split(",").filter(Boolean);
+        const ids = draggedSheets(e);
         if (ids.length) { e.preventDefault(); onDropSheets?.(ids); }
       } : undefined}
       {...reorderProps}
@@ -227,7 +225,7 @@ export default function SheetTabs({
           onDragLeave={() => setNewBookOver(false)}
           onDrop={(e) => {
             setNewBookOver(false);
-            const ids = (e.dataTransfer.getData(DRAG_TYPE) || "").split(",").filter(Boolean);
+            const ids = draggedSheets(e);
             if (ids.length) { e.preventDefault(); onMoveSheets?.(ids, null); }
           }}
           className={`${newBookOver ? "ring-2 ring-blue-400 " : ""}mb-1 flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-zinc-400 hover:bg-zinc-700 hover:text-white`}
@@ -249,7 +247,7 @@ export default function SheetTabs({
               onDragStart={(e) => {
                 // Выбранные вкладки переносятся вместе, иначе — одна.
                 const ids = chosen.length > 1 && chosen.includes(s.id) ? chosen : [s.id];
-                e.dataTransfer.setData(DRAG_TYPE, ids.join(","));
+                e.dataTransfer.setData(SHEET_DRAG_TYPE, ids.join(","));
                 e.dataTransfer.effectAllowed = "copyMove";
               }}
               onReorder={(ids, where) => onReorderSheets?.(ids, s.id, where)}

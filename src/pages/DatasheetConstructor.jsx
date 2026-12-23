@@ -50,13 +50,13 @@ import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, obj
 import { editDimension, filletAll, unfilletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
-import { validTexts, textPlanPoint, makeTextId, clampTextSize, figureToPlan, textsToSaved, textsFromSaved, isNumberText, planToFigure } from "@/lib/sheetTexts";
+import { validTexts, textPlanPoint, makeTextId, clampTextSize, figureToPlan, textsToSaved, textsFromSaved, isNumberText, textPlanAngle } from "@/lib/sheetTexts";
 import SheetNotes from "@/components/datasheet/SheetNotes";
 import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
 import { mirrorFigure, mirrorDrawObjects } from "@/lib/mirrorFigure";
 import { figureOverlaps } from "@/lib/overlaps";
 import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
-import { splitByWorkspace, flattenWorkspaces, nextWorkspaceName, regionsFromRings, DEFAULT_WS_NAME } from "@/lib/workspaces";
+import { splitByWorkspace, flattenWorkspaces, nextWorkspaceName, regionsFromRings, DEFAULT_WS_NAME, tableRow, putOnTable, takeOffTable } from "@/lib/workspaces";
 import { ViewAngleSelect } from "@/components/datasheet/ConstructionShapeEditor";
 import { readDefaultPlane } from "@/lib/planeSizes";
 import { BOOK_FILE_EXT, bookToFile, downloadText } from "@/lib/bookFile";
@@ -68,7 +68,7 @@ import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { figureLinkObjects, syncLinkedFigures, figureAsCustom, PARAM_ROUNDING, objectsToPolygons, polygonToContour } from '@/lib/dxfLink';
 import { objectsInfo } from '@/lib/objectInfo';
 import { figureFillState, setFigureFill } from '@/lib/figureFill';
-import { shapeEditFields, rebuildShape, truncArcInfo, shapeSource } from '@/lib/startShapes';
+import { shapeEditFields, rebuildShape, truncArcInfo, shapeSource, ringFillInfo } from '@/lib/startShapes';
 import { computeFigureExport } from '@/lib/figureExport';
 import PropertiesPanel from '@/components/datasheet/PropertiesPanel';
 import { scaleObjects as scaleDrawObjects, resizeObjects } from '@/lib/drawAlign';
@@ -107,8 +107,11 @@ import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
-import { packRibs, RIB_FORMS, spreadLabelSpots, labelSpot } from "@/lib/ribForm";
-import { jointLabelSpots, pieceNumberText } from "@/lib/jointLabels";
+import { packRibs, RIB_FORMS, spreadLabelSpots } from "@/lib/ribForm";
+import { jointLabelSpots, labelPlace, placeAtSpot } from "@/lib/jointLabels";
+import { assignFigNos, needsFigNo, maxFigNo, labelText, labelFlagsOf } from "@/lib/figNo";
+import { pieceGroups } from "@/lib/pieceGroups";
+import { nestExtraSheets, leftCounts, extraSheetName, MAX_EXTRA_SHEETS } from "@/lib/nestSheets";
 import { encodeMesh } from "@/lib/meshSlice";
 import { getMesh } from "@/lib/meshStore";
 import { ChevronLeft, ChevronsUpDown, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
@@ -316,6 +319,10 @@ function restoreFigures(list = []) {
     fig.color = f.color ?? null;
     fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
     fig.isReverse = f.isReverse === true;
+    // Номер фигуры (вечное клеймо): в старых данных его нет — 0 (не нумеруются);
+    // null — фигура сохранена до получения номера (получит при появлении контура).
+    fig.figNo = f.figNo === null ? undefined : Number(f.figNo) > 0 ? Math.floor(Number(f.figNo)) : 0;
+    if (f.label) fig.label = f.label;
     if (f.nestFrame) fig.nestFrame = true;
       if (f.group) fig.group = f.group;
     // Связь детали с 3D-конструктором («Форма из панелей»): набор, ключ детали и параметры — переживают перезагрузку и смену листа.
@@ -329,6 +336,7 @@ function restoreFigures(list = []) {
 // keepLoose — пометка «общая» сохраняется только для открытого рабочего места; копии — обычные фигуры.
 const serializeFigures = (figures = [], keepLoose = false) => figures.map((f) => ({
   data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}),
+  figNo: f.figNo === undefined ? null : f.figNo, ...(f.label ? { label: f.label } : {}),
   ...(f.ribSet ? { ribSet: f.ribSet, ribKey: f.ribKey || null, ribMeta: f.ribMeta || null } : {}),
   ...(keepLoose && f.loose ? { loose: true, looseBase: f.looseBase || 0 } : {}),
 }));
@@ -371,11 +379,11 @@ const projectFromSnap = (snap) => ({
 });
 
 // Книги и листы из сохранения (рабочего места или области) → состояния страницы.
-const readBooks = (list = []) => list.filter((x) => x && x.id).map((x) => ({ id: x.id, name: x.name || tr("Книга {0}", 1), auto: x.auto === true, templateId: x.templateId ?? null }));
+const readBooks = (list = []) => list.filter((x) => x && x.id).map((x) => ({ id: x.id, name: x.name || tr("Книга {0}", 1), auto: x.auto === true, templateId: x.templateId ?? null, ...(Number(x.figSeq) > 0 ? { figSeq: Math.floor(Number(x.figSeq)) } : {}) }));
 const readSheets = (list = [], books = []) => {
   const bookIds = new Set(books.map((x) => x.id));
   return list.filter((x) => x && x.id && bookIds.has(x.bookId)).map((x) => ({
-    id: x.id, bookId: x.bookId, name: x.name || tr("Лист {0}", 1), auto: x.auto === true, color: validSheetColor(x.color),
+    id: x.id, bookId: x.bookId, name: x.name || tr("Лист {0}", 1), auto: x.auto === true, color: validSheetColor(x.color), ...(Number(x.table) > 0 ? { table: Number(x.table) } : {}),
     snap: x.project ? snapFromProject(x.project, readDefaultPlane()) : null,
   }));
 };
@@ -511,6 +519,27 @@ export default function DatasheetConstructor() {
   // Последняя открытая вкладка каждой книги: к ней возвращает щелчок по книге.
   const bookLastSheetRef = useRef({});
   bookLastSheetRef.current[currentBookId] = currentSheetId;
+  // Номер фигуры (вечное клеймо) — сквозной по книге: наибольший выданный номер
+  // книги помнится (удалённая фигура не отдаёт номер) и пишется в сохранённую книгу.
+  const figSeqRef = useRef({});
+  const figNoByIdRef = useRef(new Map());
+  const bookSeqField = (book, saved) => {
+    const n = Math.max(Number(book?.figSeq) || 0, Number(saved) || 0, figSeqRef.current[book?.id] || 0);
+    return n > 0 ? { figSeq: n } : {};
+  };
+  useEffect(() => {
+    const empty = (f) => isEmptyFigures([f]);
+    if (!figures.some((f) => needsFigNo(f, empty))) return;
+    const others = sheets.filter((x) => x.bookId === currentBookId && x.id !== currentSheetId).flatMap((x) => x.snap?.figures || []);
+    const floor = Math.max(figSeqRef.current[currentBookId] || 0, Number(books.find((b) => b.id === currentBookId)?.figSeq) || 0, maxFigNo(others));
+    const nums = assignFigNos(figures, floor, empty);
+    if (!nums.size) return;
+    const top = Math.max(...nums.values());
+    figSeqRef.current[currentBookId] = Math.max(figSeqRef.current[currentBookId] || 0, top);
+    for (const [id, n] of nums) figNoByIdRef.current.set(id, n);
+    setFigures((prev) => prev.map((f) => (nums.has(f.id) && f.figNo === undefined ? { ...f, figNo: nums.get(f.id) } : f)));
+    setBooks((prev) => prev.map((b) => (b.id === currentBookId && (Number(b.figSeq) || 0) < top ? { ...b, figSeq: top } : b)));
+  }, [figures]); // eslint-disable-line react-hooks/exhaustive-deps
   // Rəsm hansı macetlərdən qurulub: macetlər dəyişməyibsə rəsm yenidən qurulmur.
   const drawSourceRef = useRef(carry?.drawSynced ? { figures, objects: drawObjects } : { figures: null, objects: null });
   const [drawSelectedIds, setDrawSelectedIds] = useState([]);
@@ -849,6 +878,13 @@ export default function DatasheetConstructor() {
       nf.transform = it.transform;
       nf.color = src.color ?? null;
       nf.exportState = { ...DEFAULT_EXPORT_STATE, splitHold: true, ...(it.drills && it.drills.length ? { fixedHoles: it.drills } : {}), ...(it.joints ? { pieceJoints: it.joints } : {}) };
+      // Номер фигуры переходит всем деталям (у старой фигуры его нет — 0); части метки
+      // детали запоминаются — по ним «Заполнить» собирает метку копий.
+      nf.figNo = src.figNo > 0 ? src.figNo : 0;
+      if (numbers && list.length === pieces.length) {
+        const pf = numOpts.parts || { serial: true, group: !!numOpts.groups };
+        nf.label = { serial: numbers[i] || null, group: numOpts.groups?.[i] || null, parts: ["fig", "serial", "group"].filter((k) => pf[k]) };
+      }
       return nf;
     });
     setFigures((prev) => {
@@ -869,10 +905,12 @@ export default function DatasheetConstructor() {
       const ox = Number(src.transform?.offsetX) || 0, oy = Number(src.transform?.offsetY) || 0;
       const toSheet = (p) => ({ x: p.x * cos - p.y * sin + ox, y: p.x * sin + p.y * cos + oy });
       const sheetOf = (pts) => (pts || []).map(toSheet);
-      // Текст номера: «52» или «52/5» (номер детали / группа одинаковых деталей).
-      const numText = (i) => (numOpts.groups?.[i] ? `${pieceNumberText(numbers[i])}/${pieceNumberText(numOpts.groups[i])}` : pieceNumberText(numbers[i]));
+      // Метка детали: «25-3-1» (фигура-порядковый-группа) — только включённые части.
+      const flagsOf = numOpts.parts || { serial: true, group: !!numOpts.groups };
+      const numText = (i) => labelText({ fig: src.figNo, serial: numbers[i], group: numOpts.groups?.[i] }, flagsOf);
       const spots = spreadLabelSpots(pieces.map((p) => ({ outer: sheetOf(p.points), holes: (p.innerHoles || []).map(sheetOf) })), numOpts.edge ?? 10, numOpts.scale ?? 1);
       // Номер у стыка (на отступе «от края» от линии реза), а не где попало.
+      const contourOf = (i) => ({ outer: sheetOf(pieces[i].points), holes: (pieces[i].innerHoles || []).map(sheetOf) });
       const zero = numOpts.zero || [];
       if (zero.some(Boolean) && numOpts.cuts?.length) {
         const zs = zero.map((z) => (z ? sheetOf(z.points) : []));
@@ -883,15 +921,19 @@ export default function DatasheetConstructor() {
         at.forEach((q, i) => {
           if (!q || !zero[i]) return;
           const dx = zero[i].dx * cos - zero[i].dy * sin, dy = zero[i].dx * sin + zero[i].dy * cos;
-          spots[i] = { ...spots[i], x: q.x + dx, y: q.y + dy, size: q.size };
+          spots[i] = { ...spots[i], x: q.x + dx, y: q.y + dy, size: q.size, angle: q.angle, joint: { ...q.joint, m: { x: q.joint.m.x + dx, y: q.joint.m.y + dy } } };
         });
       }
       const labels = made.map((nf, i) => {
-        if (!numbers[i]) return null;
+        if (!numText(i)) return null;
         const c = { x: Number(nf.transform.offsetX) || 0, y: Number(nf.transform.offsetY) || 0 };
-        const spot = { x: spots[i].x - c.x, y: spots[i].y - c.y };
+        // Нет места у стыка — у конца детали или в самом просторном месте; всегда вдоль линий.
+        const sp = spots[i].joint ? spots[i] : { ...spots[i], ...labelPlace(contourOf(i), { spot: spots[i], text: numText(i), size: spots[i].size, edge: numOpts.edge ?? 10 }) };
+        const j = spots[i].joint;
+        nf.label = { ...nf.label, edge: numOpts.edge ?? 10, scale: Math.round((numOpts.scale ?? 1) * 1000) / 10, ...(j ? { at: { m: { x: j.m.x - c.x, y: j.m.y - c.y }, n: j.n, t: j.t, len: j.len } } : {}) };
+        const spot = { x: sp.x - c.x, y: sp.y - c.y };
         const p = figureToPlan(nf.transform, spot.x, spot.y);
-        return { id: makeTextId(), text: numText(i), x: p.x, y: p.y, size: clampTextSize(spots[i].size), figId: nf.id, lx: spot.x, ly: spot.y };
+        return { id: makeTextId(), text: numText(i), x: p.x, y: p.y, size: clampTextSize(sp.size), figId: nf.id, lx: spot.x, ly: spot.y, la: sp.angle || 0 };
       }).filter(Boolean);
       // Номера прежних попыток (их детали уже отменены) убираются — иначе
       // старый номер остаётся висеть поверх новой детали.
@@ -1267,7 +1309,8 @@ export default function DatasheetConstructor() {
       const it = items[i];
       if (!it.spot || !it.label) return null;
       const p = figureToPlan(f.transform, it.spot.x, it.spot.y);
-      return { id: makeTextId(), text: String(it.label), x: p.x, y: p.y, size: clampTextSize(Math.min(24, Math.max(4, Math.floor(it.spot.clearance * 1.5)))), figId: f.id, lx: it.spot.x, ly: it.spot.y };
+      const sp = placeAtSpot(it.contour, it.spot, { text: String(it.label), size: Math.min(24, Math.max(4, Math.floor(it.spot.clearance * 1.5))) });
+      return { id: makeTextId(), text: String(it.label), x: p.x, y: p.y, size: clampTextSize(sp.size), figId: f.id, lx: it.spot.x, ly: it.spot.y, la: sp.angle };
     }).filter(Boolean);
     setTexts((prev) => [...prev.filter((t) => !removedIds.has(t.figId)), ...labelTexts]);
     if (sheets > 1) notify(tr("Панели заняли {0} листа(ов) рядом друг с другом", sheets), "info");
@@ -1320,6 +1363,8 @@ export default function DatasheetConstructor() {
     for (let k = 1; k <= count; k++) {
       const regroup = new Map();
       for (const f of restoreFigures(serializeFigures(src))) {
+        f.figNo = undefined; // копия — новая фигура: получит свой номер
+        delete f.label;
         f.transform = { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx * k, offsetY: (Number(f.transform?.offsetY) || 0) + dy * k };
         if (f.group) { if (!regroup.has(f.group)) regroup.set(f.group, `g${Date.now().toString(36)}${k}_${regroup.size}`); f.group = regroup.get(f.group); }
         made.push(f);
@@ -1481,7 +1526,7 @@ export default function DatasheetConstructor() {
     const inBox = (p) => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY;
     return texts.map((t) => ({ t, p: textPlanPoint(t, figures) }))
       .filter(({ t, p }) => t.text && pick(t, p, inBox))
-      .map(({ t, p }) => ({ text: t.text, size: t.size, x: p.x - cx, y: p.y - cy, pin: true }));
+      .map(({ t, p }) => ({ text: t.text, size: t.size, x: p.x - cx, y: p.y - cy, pin: true, ...(Number.isFinite(t.la) ? { la: textPlanAngle(t, figures) } : {}) }));
   };
   // Надписи шаблона → тексты листа (fig — фигура шаблона на листе, иначе сдвиг dx/dy).
   const placeTemplateTexts = (template, fig, dx = 0, dy = 0) => {
@@ -1490,7 +1535,7 @@ export default function DatasheetConstructor() {
     const made = list.map((t) => {
       const x = Number(t.x) || 0, y = Number(t.y) || 0;
       const p = fig ? figureToPlan(fig.transform, x, y) : { x: x + dx, y: y + dy };
-      return { id: makeTextId(), text: t.text, size: clampTextSize(t.size), x: p.x, y: p.y, ...(fig ? { figId: fig.id, lx: x, ly: y } : {}) };
+      return { id: makeTextId(), text: t.text, size: clampTextSize(t.size), x: p.x, y: p.y, ...(Number.isFinite(t.la) ? { la: t.la } : {}), ...(fig ? { figId: fig.id, lx: x, ly: y } : {}) };
     });
     setTexts((prev) => [...prev, ...made]);
   };
@@ -1798,7 +1843,31 @@ export default function DatasheetConstructor() {
   // «На чистом листе»: перед раскладкой фигуры листа уходят за его правый край
   // (образцы, в выгрузку не попадают), заполняется весь лист.
   const [nestClean, setNestClean] = useStoredState("dxf.nestClean", false, (v) => typeof v === "boolean");
+  // Заданное количество не поместилось — остаток ложится на новые листы книги.
+  // Такие листы помечены nestOf (лист с образцами) — для «Продолжить» и «Пересчитать».
+  const [nestAutoSheets, setNestAutoSheets] = useStoredState("dxf.nestAutoSheets", true, (v) => typeof v === "boolean");
+  const [nestSheetNo, setNestSheetNo] = useState(0);
+  // Детали, которые не ложатся даже на пустой лист: [{ id, name, w, h, left }].
+  const [nestUnfit, setNestUnfit] = useState([]);
+  useEffect(() => { setNestUnfit([]); }, [nestOpen, workPlane.width, workPlane.height]);
+  const nestExtra = () => sheetsRef.current.filter((x) => x.nestOf === currentSheetId && x.bookId === currentBookId && x.snap);
   const [nestNumbers, setNestNumbers] = useStoredState("dxf.nestNumbers", true, (v) => typeof v === "boolean");
+  // Метка разложенных копий: какие части включены (фигура-порядковый-группа). Части,
+  // уже заданные при делении, включаются сами при открытии панели.
+  const [nestLabel, setNestLabel] = useStoredState("dxf.nestLabel", { fig: false, serial: true, group: false }, (v) => v && typeof v === "object" && typeof v.serial === "boolean");
+  useEffect(() => {
+    if (!nestOpen) return;
+    const on = { fig: false, serial: false, group: false };
+    for (const f of figures) {
+      if (f.nestingGroup || f.nestFrame) continue;
+      const fl = labelFlagsOf(f);
+      on.fig ||= fl.fig; on.serial ||= fl.serial; on.group ||= fl.group;
+    }
+    if (on.fig || on.serial || on.group) setNestLabel((prev) => ({ ...prev, fig: prev.fig || on.fig, serial: prev.serial || on.serial, group: prev.group || on.group }));
+    // «От края» и «Масштаб» — как задано при делении.
+    const made = figures.find((f) => !f.nestingGroup && f.label?.edge != null);
+    if (made) setNestLabel((prev) => ({ ...prev, edge: made.label.edge, scale: made.label.scale ?? 100 }));
+  }, [nestOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   // Количество: "manual" — как в столбце «Кол-во»; "each" — каждого по N;
   // "even" — пропорционально (по очереди, всё место поровну).
   // «Влезет» считается только по галочке (расчёт тяжёлый, нужен не всегда).
@@ -1828,7 +1897,9 @@ export default function DatasheetConstructor() {
   const nestStats = (() => {
     if (!nestOpen || !nestSession?.groups?.length) return null;
     try {
-      const stats = nestStatistics(figures, nestSession.groups, workPlane, figures.filter((f) => nestRoles[f.id] === "target"), nestArea);
+      const grp = new Set(nestSession.groups);
+      const used = [figures, ...nestExtra().map((x) => x.snap.figures)].filter((list) => list.some((f) => grp.has(f.nestingGroup)));
+      const stats = nestStatistics([...figures, ...nestExtra().flatMap((x) => x.snap.figures)], nestSession.groups, workPlane, figures.filter((f) => nestRoles[f.id] === "target"), nestArea, used.length);
       const names = Object.fromEntries(nestItems.map((it) => [it.id, it.name]));
       return { ...stats, rows: stats.rows.map((r) => ({ ...r, name: names[r.id] || tr("Деталь") })) };
     } catch { return null; }
@@ -1931,7 +2002,7 @@ export default function DatasheetConstructor() {
     setNestCounts({});
     // Раскладка уже лежит на листе (панель закрывали) — её можно продолжить
     // или пересчитать заново (старые копии убираются).
-    const laid = figures.filter((f) => f.nestingGroup);
+    const laid = [...figures, ...nestExtra().flatMap((x) => x.snap.figures)].filter((f) => f.nestingGroup);
     if (laid.length) {
       const placedBy = {};
       for (const f of laid) if (f.nestSourceId) placedBy[f.nestSourceId] = (placedBy[f.nestSourceId] || 0) + 1;
@@ -1939,7 +2010,11 @@ export default function DatasheetConstructor() {
     } else setNestSession(null);
     setNestOpen(true);
   };
-  useEffect(() => { setNestOpen(false); }, [drawMode, currentSheetId]);
+  useEffect(() => {
+    setNestOpen(false);
+    // Ушли с листа — идущий расчёт прерывается (иначе лёг бы на другой лист).
+    if (nestTaskRef.current) { nestTaskRef.current.cancel(); nestTaskRef.current = null; setNestBusy(false); }
+  }, [drawMode, currentSheetId]);
   // Пока панель открыта, новая модель на листе (шаблон, «+ Фигура») сразу
   // становится «Что» — так заполнение продолжается по очереди.
   const nestKnownRef = useRef(new Set());
@@ -1968,8 +2043,10 @@ export default function DatasheetConstructor() {
     if (!nestOpen || !nestSession) return;
     setFigures((prev) => {
       const next = applyBridgeFlags(prev, bridgeSettings());
-      return next.every((f, i) => f === prev[i]) ? prev : next;
+      return next.length === prev.length && next.every((f, i) => f === prev[i]) ? prev : next;
     });
+    // Дополнительные листы этой раскладки — с теми же перемычками.
+    if (nestExtra().length) setSheets((prev) => prev.map((x) => (x.nestOf === currentSheetId && x.snap ? { ...x, snap: { ...x.snap, figures: applyBridgeFlags(x.snap.figures, bridgeSettings()) } } : x)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridgeKey]);
   // Аналитика: сколько ещё каждой детали поместится в свободное место при
@@ -2010,6 +2087,88 @@ export default function DatasheetConstructor() {
     setNestBusy(false);
     notify(tr("Раскладка остановлена."), "info");
   };
+  // Метки разложенных копий: → (копии) => надписи листа, закреплённые на них.
+  const nestLabeler = () => {
+    const srcNums = {};
+    if (nestNumbers) for (const t of texts) if (t.figId != null && isNumberText(t) && !srcNums[t.figId]) srcNums[t.figId] = t;
+    // Метка копии — «фигура-порядковый-группа»: что включено галочками. У исходной
+    // детали нет части (не задана при делении) — берётся здесь: порядковый номер из
+    // списка «Заполнить», группа одинаковых — по форме исходных деталей.
+    const flags = nestLabel;
+    const parseLegacy = (t) => { const p = String(t?.text || "").replace(/\./g, "").split(/[-/]/).map(Number); return { serial: p[0] > 0 ? p[0] : 0, group: p.length > 1 && p[1] > 0 ? p[1] : 0 }; };
+    const regionOf = (sid) => {
+      try {
+        const sf = figures.find((f) => f.id === sid);
+        const rg = sf ? figureRegions(sf).sort((x, y) => Math.abs(polygonArea(y.outer)) - Math.abs(polygonArea(x.outer)))[0] : null;
+        return rg ? { outer: rg.outer, innerHoles: rg.holes || [] } : {};
+      } catch { return {}; }
+    };
+    const groupOfSrc = {};
+    if (nestNumbers && flags.group) {
+      // По всем «Что», а не по лежащим на листе: группы одинаковы на всех листах.
+      const ids = figures.filter((f) => nestRoles[f.id] === "source").map((f) => f.id);
+      const gs = pieceGroups(ids.map(regionOf));
+      ids.forEach((id, i) => { groupOfSrc[id] = gs[i] || 0; });
+    }
+    const partsOf = (sid) => {
+      const sf = figures.find((f) => f.id === sid);
+      const old = srcNums[sid] ? parseLegacy(srcNums[sid]) : null;
+      return {
+        fig: sf?.figNo,
+        serial: sf?.label?.serial || old?.serial || (sf ? figures.indexOf(sf) + 1 : 0),
+        group: sf?.label?.group || old?.group || groupOfSrc[sid] || 0,
+      };
+    };
+    // Место метки — у стыка (конца) детали на отступе «от края», цифры вдоль её
+    // линий. У исходной детали уже стоит такая же метка — берётся её место.
+    const edge = Math.max(0, Number(evalNumber(nestLabel.edge ?? 10)) || 0);
+    const scale = Math.max(10, Number(evalNumber(nestLabel.scale ?? 100)) || 100);
+    const spotCache = {};
+    const spotFor = (sid, text) => {
+      if (spotCache[sid] !== undefined) return spotCache[sid];
+      const t = srcNums[sid];
+      const srcFig = figures.find((f) => f.id === sid);
+      const lab = srcFig?.label;
+      let res = null;
+      if (t && Number.isFinite(t.la) && String(t.text).trim() === text && (lab?.edge ?? 10) === edge && (lab?.scale ?? 100) === scale) {
+        res = { lx: Number(t.lx) || 0, ly: Number(t.ly) || 0, la: t.la, size: t.size, mirror: !!t.mirror };
+      } else {
+        try {
+          const rg = srcFig ? figureRegions({ ...srcFig, transform: { offsetX: 0, offsetY: 0, angle: 0 } }).sort((a, b) => Math.abs(polygonArea(b.outer)) - Math.abs(polygonArea(a.outer)))[0] : null;
+          if (rg) {
+            const ct = { outer: rg.outer, holes: rg.holes || [] };
+            const base = spreadLabelSpots([ct], edge, scale / 100)[0];
+            const p = labelPlace(ct, { joint: lab?.at || null, spot: base, text, size: base.size, edge });
+            if (p) res = { lx: p.x, ly: p.y, la: p.angle, size: clampTextSize(p.size), mirror: !!(t?.mirror || srcFig.mirrored) };
+          }
+        } catch { res = null; }
+      }
+      spotCache[sid] = res;
+      return res;
+    };
+    return (list) => (nestNumbers ? list.map((c) => {
+      const text = labelText(partsOf(c.nestSourceId), flags);
+      const sp = text ? spotFor(c.nestSourceId, text) : null;
+      if (!sp) return null;
+      const p = figureToPlan(c.transform, sp.lx, sp.ly);
+      return { id: makeTextId(), text, x: p.x, y: p.y, size: sp.size, figId: c.id, lx: sp.lx, ly: sp.ly, la: sp.la, ...(sp.mirror ? { mirror: true } : {}) };
+    }).filter(Boolean) : []);
+  };
+  // Правка меток в панели после раскладки сразу меняет метки всех копий (и на
+  // дополнительных листах), сама раскладка не пересчитывается.
+  const [relabelTick, setRelabelTick] = useState(0);
+  useEffect(() => {
+    if (!relabelTick || !nestOpen || !nestSession) return;
+    const labelsFor = nestLabeler();
+    const redo = (figs, list) => {
+      const copies = figs.filter((f) => f.nestingGroup && !f.nestFrame);
+      const ids = new Set(copies.map((f) => f.id));
+      return [...(list || []).filter((t) => !(ids.has(t.figId) && isNumberText(t))), ...labelsFor(copies)];
+    };
+    setTexts((prev) => redo(figures, prev));
+    if (nestExtra().length) setSheets((prev) => prev.map((x) => (x.nestOf === currentSheetId && x.snap ? { ...x, snap: { ...x.snap, texts: redo(x.snap.figures, x.snap.texts) } } : x)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [relabelTick]);
   // mode: "continue" — разложенное остаётся препятствием, новое ложится в
   // свободное место; "redo" — копии этой панели убираются и всё (с новыми
   // значениями) раскладывается заново.
@@ -2018,6 +2177,8 @@ export default function DatasheetConstructor() {
   const runNest = async (mode = "continue") => {
     setNestBusy(true);
     setNestError("");
+    setNestSheetNo(0);
+    setNestUnfit([]);
     try {
       await new Promise((resolve) => setTimeout(resolve, 30));
       const counts = Object.fromEntries(Object.entries(nestCounts).map(([k, v]) => [k, evalNumber(v)]));
@@ -2053,15 +2214,54 @@ export default function DatasheetConstructor() {
         moved.shiftFig = shiftFig;
       }
       cancelNestTask("caps");
-      const task = runNestTask("nest", [jobFigures, roles, counts, evalNumber(nestGap), nestArea ? { ...workPlane, area: nestArea } : workPlane, { even: nestQty.mode === "even", seed: mode === "redo" ? ++nestSeedRef.current : 0 }]);
-      nestTaskRef.current = task;
-      const res = await task.promise;
-      if (nestTaskRef.current !== task) return;
-      nestTaskRef.current = null;
-      const total = res.results.length;
+      const seed = mode === "redo" ? ++nestSeedRef.current : 0;
+      // Одна раскладка в фоне; null — её прервали.
+      const runOne = async (figs, rl, cn, plane, even = false) => {
+        const task = runNestTask("nest", [figs, rl, cn, evalNumber(nestGap), plane, { even, seed }]);
+        nestTaskRef.current = task;
+        const out = await task.promise;
+        if (nestTaskRef.current !== task) return null;
+        nestTaskRef.current = null;
+        return out;
+      };
+      const plane0 = nestArea ? { ...workPlane, area: nestArea } : workPlane;
+      const extraOn = nestAutoSheets && !nestArea && !Object.values(roles).includes("target");
+      let res = await runOne(jobFigures, roles, counts, plane0, nestQty.mode === "even");
+      if (!res) return;
+      // «Пропорционально»: полный комплект на лист не помещается — раскладывается
+      // по одному комплекту с переходом на новые листы.
+      if (extraOn && !res.results.length && nestQty.mode === "even") {
+        for (const [id, role] of Object.entries(roles)) if (role === "source" && !(Number(counts[id]) > 0)) counts[id] = 1;
+        res = await runOne(jobFigures, roles, counts, plane0);
+        if (!res) return;
+      }
+      // Не поместилось заданное количество — остаток на дополнительные листы.
+      const left = extraOn ? leftCounts(counts, roles, res.counts) : {};
+      let extra = { pages: [], left: {}, stop: "" };
+      if (Object.keys(left).length) {
+        extra = await nestExtraSheets({
+          sources: figures.filter((f) => left[f.id] !== undefined), left, plane: workPlane,
+          existing: redoGroups ? [] : nestExtra().filter((x) => x.snap.viewMode !== "draw").map((x) => ({ id: x.id, figures: x.snap.figures, plane: x.snap.workPlane })),
+          run: (figs, rl, cn, plane) => runOne(figs, rl, cn, plane),
+          onSheet: setNestSheetNo,
+        });
+        if (!extra) return;
+      }
+      if (extra.stop === "nofit") {
+        const r0 = (v) => Math.round(v);
+        setNestUnfit(Object.entries(extra.left).map(([id, n]) => {
+          const f = figures.find((x) => String(x.id) === id);
+          const pts = f ? figureRegions({ ...f, transform: { offsetX: 0, offsetY: 0, angle: 0 } }).flatMap((r) => r.outer) : [];
+          const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+          return { id: f?.id ?? id, name: nestItems.find((it) => String(it.id) === id)?.name || tr("Деталь"), left: n, w: r0(Math.max(...xs) - Math.min(...xs)), h: r0(Math.max(...ys) - Math.min(...ys)) };
+        }));
+      }
+      const allResults = [...res.results, ...extra.pages.flatMap((p) => p.results)];
+      const total = allResults.length;
+      if (!total && extra.stop === "nofit") throw new Error(tr("Детали не помещаются даже на пустой лист {0} × {1} мм — увеличьте лист или разделите деталь.", workPlane.width, workPlane.height));
       if (!total) throw new Error(Object.values(roles).includes("target") ? tr("Выбранные макеты не помещаются в доступную область основы.") : nestArea ? tr("Выбранные макеты не помещаются в обведённую область.") : tr("Выбранные макеты не помещаются в свободное место рабочей плоскости."));
       const group = `nest-${Date.now()}`;
-      const copies = res.results.map(({ sourceId, targetId, transform }) => {
+      const makeCopies = (list) => list.map(({ sourceId, targetId, transform }) => {
         const source = figures.find((f) => f.id === sourceId);
         const copy = makeFigure(source.data);
         copy.transform = transform;
@@ -2070,44 +2270,51 @@ export default function DatasheetConstructor() {
         if (copy.exportState.bridges?.auto) delete copy.exportState.bridges;
         copy.nestingGroup = group;
         copy.nestSourceId = sourceId;
+        // Копия — та же деталь: номер фигуры и части метки исходной детали.
+        copy.figNo = source.figNo > 0 ? source.figNo : 0;
+        if (source.label) copy.label = source.label;
         copy.nestingTargetId = targetId;
         return copy;
       });
+      const copies = makeCopies(res.results);
       setFigures((prev) => applyBridgeFlags([...(redoGroups ? prev.filter((f) => !redoGroups.has(f.nestingGroup)) : prev).map((f) => (moved ? moved.shiftFig(f) : f)), ...copies], bridgeSettings()));
       // Номера деталей — и на разложенных копиях: тот же номер, размер и место
       // на детали (надпись закреплена на копии и поворачивается с ней).
       const removedIds = new Set(redoGroups ? figures.filter((f) => redoGroups.has(f.nestingGroup)).map((f) => f.id) : []);
-      const isNum = isNumberText;
-      const srcNums = {};
-      if (nestNumbers) for (const t of texts) if (t.figId != null && isNum(t) && !srcNums[t.figId]) srcNums[t.figId] = t;
-      // У исходной детали номера нет — копии получают номер из списка «Заполнить»
-      // (порядковый номер фигуры), цифры стоят в самом просторном месте детали.
-      const fallbackNum = {};
-      const fallbackFor = (sid) => {
-        if (fallbackNum[sid] !== undefined) return fallbackNum[sid];
-        let res = null;
-        try {
-          const srcFig = figures.find((f) => f.id === sid);
-          const rg = srcFig ? figureRegions(srcFig).sort((a, b) => Math.abs(polygonArea(b.outer)) - Math.abs(polygonArea(a.outer)))[0] : null;
-          if (rg) {
-            const sp = labelSpot(rg);
-            const l = planToFigure(srcFig.transform, sp.x, sp.y);
-            res = { text: pieceNumberText(figures.indexOf(srcFig) + 1), lx: l.x, ly: l.y, size: clampTextSize(Math.max(5, Math.min(60, sp.clearance * 1.2))) };
-          }
-        } catch { res = null; }
-        fallbackNum[sid] = res;
-        return res;
-      };
-      const copyNums = nestNumbers ? copies.map((c) => {
-        const t = srcNums[c.nestSourceId] || fallbackFor(c.nestSourceId);
-        if (!t) return null;
-        const lx = Number(t.lx) || 0, ly = Number(t.ly) || 0;
-        const p = figureToPlan(c.transform, lx, ly);
-        return { id: makeTextId(), text: t.text, x: p.x, y: p.y, size: t.size, figId: c.id, lx, ly, ...(t.mirror ? { mirror: true } : {}) };
-      }).filter(Boolean) : [];
+      const labelsFor = nestLabeler();
+      const copyNums = labelsFor(copies);
       if (removedIds.size || copyNums.length) setTexts((prev) => [...prev.filter((t) => !removedIds.has(t.figId)), ...copyNums]);
+      // Дополнительные листы. «Пересчитать»: прежние убираются (если на них
+      // добавили что-то своё — снимаются только разложенные копии).
+      const stale = redoGroups ? new Set(nestExtra().map((x) => x.id)) : new Set();
+      const filled = extra.pages.map((p) => { const list = makeCopies(p.results); return { sheetId: p.sheetId, figs: list, texts: labelsFor(list) }; });
+      if (stale.size || filled.length) {
+        const cur = sheetsRef.current;
+        const kept = cur.flatMap((x) => {
+          if (stale.has(x.id)) {
+            const figs = x.snap.figures.filter((f) => !f.nestingGroup && !f.nestFrame);
+            const ids = new Set(x.snap.figures.filter((f) => f.nestingGroup || f.nestFrame).map((f) => f.id));
+            const snap = { ...x.snap, figures: figs.length ? figs : [makeFigure(EMPTY_DATA)], activeIndex: 0, texts: (x.snap.texts || []).filter((t) => !ids.has(t.figId)), modelHistory: null };
+            return snapIsEmpty(snap) ? [] : [{ ...x, nestOf: undefined, snap }];
+          }
+          const add = filled.filter((p) => p.sheetId === x.id);
+          if (!add.length) return [x];
+          return [{ ...x, snap: { ...x.snap, figures: applyBridgeFlags([...x.snap.figures, ...add.flatMap((p) => p.figs)], bridgeSettings()), texts: [...(x.snap.texts || []), ...add.flatMap((p) => p.texts)], modelHistory: null } }];
+        });
+        const taken = new Set(kept.filter((x) => x.bookId === currentBookId).map((x) => x.name));
+        const baseName = cur.find((x) => x.id === currentSheetId)?.name || tr("Лист {0}", 1);
+        const made = filled.filter((p) => p.sheetId == null).map((p) => {
+          const name = extraSheetName(baseName, taken);
+          taken.add(name);
+          return { id: makeSheetId(), bookId: currentBookId, name, auto: false, nestOf: currentSheetId, snap: { ...emptySnap(), figures: applyBridgeFlags(p.figs, bridgeSettings()), workPlane, viewMode: "all", texts: p.texts } };
+        });
+        // Новые листы — сразу за текущим и его прежними дополнительными.
+        let at = kept.findIndex((x) => x.id === currentSheetId);
+        kept.forEach((x, i) => { if (x.nestOf === currentSheetId) at = Math.max(at, i); });
+        setSheets([...kept.slice(0, at + 1), ...made, ...kept.slice(at + 1)]);
+      }
       const byId = {};
-      for (const r of res.results) byId[r.sourceId] = (byId[r.sourceId] || 0) + 1;
+      for (const r of allResults) byId[r.sourceId] = (byId[r.sourceId] || 0) + 1;
       setNestSession((prev) => {
         if (redoGroups || !prev) return { groups: [group], placed: total, placedBy: byId };
         const placedBy = { ...(prev.placedBy || {}) };
@@ -2115,10 +2322,14 @@ export default function DatasheetConstructor() {
         return { groups: [...prev.groups, group], placed: prev.placed + total, placedBy };
       });
       const notes = [];
+      const addedSheets = filled.filter((p) => p.sheetId == null).length;
+      if (addedSheets) notes.push(tr("Не хватило места — добавлено листов: {0} (вкладки внизу).", addedSheets));
+      if (extra.stop === "nofit") notes.push(tr("Остаток не помещается даже на пустой лист."));
+      if (extra.stop === "max") notes.push(tr("Добавлено {0} листов за раз — для остатка нажмите «Продолжить».", MAX_EXTRA_SHEETS));
       for (const it of nestItems) {
         const want = Number(counts[it.id]) > 0 ? Math.floor(counts[it.id]) : null;
         if (roles[it.id] !== "source") continue;
-        const got = res.counts[it.id] || 0;
+        const got = byId[it.id] || 0;
         notes.push(want && got < want ? tr("«{0}»: поместилось {1} из {2}.", it.name, got, want) : `«${it.name}»: ${got}`);
       }
       if (total > NEST_WARN_COUNT) notes.push(tr("Размещено {0} деталей — работа с листом может замедлиться.", total));
@@ -2128,6 +2339,7 @@ export default function DatasheetConstructor() {
       setNestError(e.message || tr("Не удалось выполнить раскладку."));
     } finally {
       setNestBusy(false);
+      setNestSheetNo(0);
     }
   };
   // Режим DXF: инструменты по контурам фигур и порядок резки.
@@ -2264,7 +2476,8 @@ export default function DatasheetConstructor() {
       caps={nestCaps} capsBusy={nestCapsBusy} onClose={() => setNestOpen(false)}
       area={nestArea} areaPick={nestAreaPick}
       clean={nestClean} onClean={setNestClean}
-      numbers={nestNumbers} onNumbers={setNestNumbers}
+      autoSheets={nestAutoSheets} onAutoSheets={setNestAutoSheets} sheetNo={nestSheetNo} unfit={nestUnfit} plane={workPlane}
+      numbers={nestNumbers} onNumbers={(v) => { setNestNumbers(v); setRelabelTick((n) => n + 1); }} label={nestLabel} onLabel={(patch) => { setNestLabel((prev) => ({ ...prev, ...patch })); setRelabelTick((n) => n + 1); }} hasFigNo={figures.some((f) => f.figNo > 0 && !f.nestingGroup)}
       capsOn={nestCapsOn} onCapsOn={setNestCapsOn} stats={nestStats}
       qty={nestQty} onQty={(patch) => setNestQty((prev) => ({ ...prev, ...patch }))}
       onAreaPick={() => setNestAreaPick((v) => !v)}
@@ -2437,7 +2650,7 @@ export default function DatasheetConstructor() {
       return;
     }
     const list = clip.kind === "figures"
-      ? restoreFigures(clip.figures)
+      ? restoreFigures(clip.figures).map((f) => { f.figNo = undefined; delete f.label; return f; })
       : drawingToFigures(clip.objects, { baseData: DEFAULT_DATA, makeFigure }).figures;
     if (!list.length) { notify(tr("В буфере нет замкнутых контуров — в модель вставить нечего."), "info"); return; }
     const keep = isEmptyFigures(figures) ? [] : figures;
@@ -2719,7 +2932,7 @@ export default function DatasheetConstructor() {
     drawSynced: rawDrawObjects.length > 0 && rawDrawObjects === drawSourceRef.current.objects,
     ...(() => {
       const pack = (list) => list.map((x) => ({
-        id: x.id, bookId: x.bookId, name: x.name, auto: x.auto, ...(x.color ? { color: x.color } : {}),
+        id: x.id, bookId: x.bookId, name: x.name, auto: x.auto, ...(x.color ? { color: x.color } : {}), ...(x.table ? { table: x.table } : {}),
         project: x.id === currentSheetId ? null : projectFromSnap(x.snap || emptySnap()),
       }));
       const flat = flattenWorkspaces(workspaces.map((w) => (w.id === activeWsId
@@ -2975,7 +3188,7 @@ export default function DatasheetConstructor() {
           .filter((t) => t.figId != null && byId.has(t.figId) && isNumberText(t))
           .map((t) => {
             const p = local ? { x: Number(t.lx) || 0, y: Number(t.ly) || 0 } : figureToPlan(byId.get(t.figId).transform, Number(t.lx) || 0, Number(t.ly) || 0);
-            return { text: String(t.text).trim(), x: p.x, y: p.y, size: t.size, mirror: !!t.mirror };
+            return { text: String(t.text).trim(), x: p.x, y: p.y, size: t.size, mirror: !!t.mirror, angle: textPlanAngle(t, local ? [] : list) };
           });
       };
       if (!one && (dropped || sel.length > 1) && (dropped || exportsAllFigures(viewMode, sel.length))) {
@@ -3552,7 +3765,10 @@ export default function DatasheetConstructor() {
     h.at = 0;
     // Детали и линии деления (exportState) у них своя история — остаются текущими.
     const current = new Map(figures.map((f) => [f.id, f]));
-    setFigures(snap.figures.map((f) => {
+    setFigures(snap.figures.map((f0) => {
+      // Номер фигуры не откатывается: снимок мог быть сделан до его присвоения.
+      const f = f0.figNo === undefined && (current.get(f0.id)?.figNo !== undefined || figNoByIdRef.current.has(f0.id))
+        ? { ...f0, figNo: current.get(f0.id)?.figNo ?? figNoByIdRef.current.get(f0.id) } : f0;
       const cur = current.get(f.id);
       if (!cur || cur.exportState === f.exportState) return f;
       // Отверстия — из снимка, остальное (деление, детали) — текущее.
@@ -3715,34 +3931,48 @@ export default function DatasheetConstructor() {
   // последняя открытая вкладка снова становится живой. list — список областей,
   // уже содержащий целевую (новую) область.
   const wsNumberRef = useRef(workspaces.length);
-  // Остальные рабочие области видны рядом: у каждой своё место в ряду (по порядку),
-  // открытая область всегда в центре, остальные сдвинуты относительно неё.
-  const sidePlanes = useMemo(() => {
-    const shown = workspaces.filter((w) => w.id === activeWsId || !w.collapsed);
-    if (shown.length < 2) return null;
+  // Ряд плоскостей: макеты по порядку, у каждого — открытый лист и листы, которые
+  // перетащили на рабочую область. Открытый лист всегда в центре (x = 0), остальные
+  // сдвинуты относительно него. id: макет — его id, дополнительный лист — "sh:" + id листа.
+  const planeRow = useMemo(() => {
     const GAP = 300;
-    const info = shown.map((w) => {
-      const st = w.stash;
-      const sh = st ? (st.sheets.find((x) => x.id === st.activeSheetId) || st.sheets[0]) : null;
-      const snap = sh?.snap;
-      const plane = w.id === activeWsId ? workPlane : (snap?.workPlane || readDefaultPlane());
-      const book = st ? st.books.find((b) => b.id === sh?.bookId) : null;
-      return { w, plane, snap, book: book?.name || "", sheet: sh?.name || "" };
-    });
+    const row = [];
     let pos = 0;
-    const centers = info.map((it) => { const c = pos + (Number(it.plane.width) || 0) / 2; pos += (Number(it.plane.width) || 0) + GAP; return c; });
-    const here = centers[info.findIndex((it) => it.w.id === activeWsId)];
-    return info.map((it, i) => ({ it, x: centers[i] - here })).filter(({ it }) => it.w.id !== activeWsId).map(({ it, x }) => {
+    for (const w of workspaces) {
+      const here = w.id === activeWsId;
+      if (w.collapsed && !here) continue;
+      const own = here ? sheets : w.stash.sheets;
+      const cur = here ? currentSheetId : (own.find((x) => x.id === w.stash.activeSheetId) || own[0])?.id;
+      const list = tableRow(own, cur);
+      for (const sh of list) {
+        const main = sh.id === cur;
+        const plane = here && main ? workPlane : (sh.snap?.workPlane || readDefaultPlane());
+        const width = Number(plane.width) || 0;
+        const book = (here ? books : w.stash.books).find((b) => b.id === sh.bookId);
+        row.push({ id: main ? w.id : `sh:${sh.id}`, wsId: w.id, sheetId: sh.id, main, active: here && main, inRow: list.length > 1, name: main ? w.name : "", plane, width, center: pos + width / 2, snap: sh.snap, book: book?.name || "", sheet: sh.name || "" });
+        pos += width + GAP;
+      }
+    }
+    const zero = row.find((p) => p.active)?.center || 0;
+    return row.map((p) => ({ ...p, x: p.center - zero }));
+  }, [workspaces, activeWsId, workPlane, sheets, books, currentSheetId]);
+  const sideShapesRef = useRef(new WeakMap()); // снимок листа → его контуры (без пересчёта)
+  const sidePlanes = useMemo(() => {
+    if (planeRow.length < 2) return null;
+    const shapesOf = (snap) => {
+      if (!snap) return { rings: [], fills: [] };
+      const ready = sideShapesRef.current.get(snap);
+      if (ready) return ready;
       const rings = [];
-      const shown = it.snap?.viewMode === "draw" ? (it.snap.drawObjects || []) : figuresToObjects(it.snap?.figures || []);
+      const shown = snap.viewMode === "draw" ? (snap.drawObjects || []) : figuresToObjects(snap.figures || []);
       for (const o of shown) {
         if (o.hidden) continue;
         try { const pts = objectPolyline(o); if (pts.length > 1) rings.push(pts); } catch { /* пропуск */ }
       }
       // Фигуры модели — залитые, своим цветом (как на своём листе); рисунок — только контуры.
       const fills = [];
-      if (it.snap?.viewMode !== "draw") {
-        for (const f of it.snap?.figures || []) {
+      if (snap.viewMode !== "draw") {
+        for (const f of snap.figures || []) {
           const own = [];
           for (const o of figuresToObjects([f])) {
             if (o.hidden) continue;
@@ -3751,9 +3981,12 @@ export default function DatasheetConstructor() {
           for (const r of regionsFromRings(own)) fills.push({ ...r, color: f.color || "#3b82f6" });
         }
       }
-      return { id: it.w.id, name: it.w.name, book: it.book, sheet: it.sheet, x, w: Number(it.plane.width) || 0, h: Number(it.plane.height) || 0, rings, fills };
-    });
-  }, [workspaces, activeWsId, workPlane.width]);
+      const made = { rings, fills };
+      sideShapesRef.current.set(snap, made);
+      return made;
+    };
+    return planeRow.filter((p) => !p.active).map((p) => ({ id: p.id, name: p.name, x: p.x, w: p.width, h: Number(p.plane.height) || 0, ...shapesOf(p.snap), ...(p.inRow && viewMode === "all" ? { fills: [], plain: true } : {}) })); // «2D модель» — контуры, как на открытом листе
+  }, [planeRow, viewMode]);
   // Таблица макетов: у каждого название и размер листа (открытого — живой, остальных — из снимка).
   const planeOfWs = (w) => {
     if (w.id === activeWsId) return workPlane;
@@ -3771,19 +4004,7 @@ export default function DatasheetConstructor() {
   };
   // Центр открытого макета в общем ряду: общие фигуры хранят координаты от него
   // (looseBase) и при смене макета/ширины листа остаются на своём месте ряда.
-  const hereX = useMemo(() => {
-    const GAP = 300;
-    let pos = 0, here = 0;
-    for (const w of workspaces) {
-      if (w.collapsed && w.id !== activeWsId) continue;
-      const st = w.stash;
-      const sh = st ? (st.sheets.find((x) => x.id === st.activeSheetId) || st.sheets[0]) : null;
-      const width = Number((w.id === activeWsId ? workPlane : (sh?.snap?.workPlane || readDefaultPlane())).width) || 0;
-      if (w.id === activeWsId) here = pos + width / 2;
-      pos += width + GAP;
-    }
-    return here;
-  }, [workspaces, activeWsId, workPlane.width]);
+  const hereX = planeRow.find((p) => p.active)?.center || 0;
   const hereXRef = useRef(hereX);
   hereXRef.current = hereX;
   useEffect(() => {
@@ -3816,15 +4037,38 @@ export default function DatasheetConstructor() {
     applySheetSnap(cur.snap);
   };
   // Шапки макетов: над каждым — книга и лист; кнопки «свернуть / открыть / закрыть».
-  const planeHeads = [
-    {
-      id: activeWsId, x: 0, w: Number(workPlane.width) || 0, h: Number(workPlane.height) || 0, active: true,
-      name: workspaces.find((w) => w.id === activeWsId)?.name || "",
-      book: books.find((b) => b.id === currentBookId)?.name || "",
-      sheet: sheets.find((x) => x.id === currentSheetId)?.name || "",
-    },
-    ...(sidePlanes || []).map((p) => ({ id: p.id, x: p.x, w: p.w, h: p.h, name: p.name, book: p.book, sheet: p.sheet })),
-  ];
+  const planeHeads = planeRow.map((p) => ({ id: p.id, x: p.x, w: p.width, h: Number(p.plane.height) || 0, active: p.active, name: p.name, book: p.book, sheet: p.sheet, inRow: p.inRow, ...(p.main ? {} : { sheetId: p.sheetId }) }));
+  // Щелчок по соседней плоскости: макет или лист из ряда открывается.
+  const openPlane = (id) => {
+    const p = planeRow.find((x) => x.id === id);
+    if (!p || p.main) { openWorkspace(id); return; }
+    if (p.wsId === activeWsId) { goToSheet(p.sheetId); return; }
+    enterWorkspace(p.wsId, workspaces.map((w) => (w.id === p.wsId ? { ...w, stash: { ...w.stash, activeSheetId: p.sheetId } } : w)));
+  };
+  // «×» у листа из ряда — убрать с рабочей области (лист остаётся в книге); у макета — удалить.
+  const closePlane = (id) => {
+    const p = planeRow.find((x) => x.id === id);
+    if (!p?.inRow) { deleteWorkspace(id); return; }
+    const mates = planeRow.filter((x) => x.wsId === p.wsId);
+    const i = mates.indexOf(p);
+    const near = mates[i + 1] || mates[i - 1];
+    if (p.wsId === activeWsId) {
+      const next = takeOffTable(sheets, p.sheetId);
+      if (p.active) goToSheet(near.sheetId, next); else setSheets(next);
+      return;
+    }
+    setWorkspaces((prev) => prev.map((w) => (w.id === p.wsId && w.stash
+      ? { ...w, stash: { ...w.stash, sheets: takeOffTable(w.stash.sheets, p.sheetId), ...(p.main ? { activeSheetId: near.sheetId } : {}) } } : w)));
+  };
+  // Вкладки брошены на рабочую область (xMm — место от центра открытого листа):
+  // листы встают в ряд слева или справа, книга и вкладки не меняются.
+  const dropSheetsOnTable = (ids, xMm) => {
+    const mates = planeRow.filter((p) => p.wsId === activeWsId && !ids.includes(p.sheetId));
+    const next = putOnTable(sheets, currentSheetId, ids, mates.filter((p) => p.x < xMm).length);
+    if (next === sheets) { notify(tr("Этот лист уже открыт. Перетащите вкладку другого листа — он встанет рядом."), "info"); return false; }
+    setSheets(next);
+    return true;
+  };
   const collapsedPlanes = workspaces.filter((w) => w.collapsed && w.id !== activeWsId).map((w) => ({ id: w.id, name: w.name }));
   const minimizeWorkspace = (id) => {
     if (id !== activeWsId) { setWorkspaces((prev) => prev.map((w) => (w.id === id ? { ...w, collapsed: true } : w))); return; }
@@ -3885,17 +4129,21 @@ export default function DatasheetConstructor() {
   // Фигуры в другую область: ложатся на её открытый лист рядом с тем, что там есть.
   // ids — какие фигуры (перетаскивание); без ids — выделенные.
   const transferFigures = async (targetId, ids = null, drop = null) => {
-    const target = workspaces.find((w) => w.id === targetId);
-    if (!target?.stash || targetId === activeWsId) return;
+    // Цель — макет (его открытый лист) или отдельный лист из ряда.
+    const sid = String(targetId).startsWith("sh:") ? String(targetId).slice(3) : null;
+    const inHere = !!sid && sheets.some((x) => x.id === sid);
+    const ws = workspaces.find((w) => (sid ? w.stash?.sheets.some((x) => x.id === sid) : w.id === targetId));
+    if (!inHere && (!ws?.stash || targetId === activeWsId)) return;
     const picked = ids ? figures.filter((f) => ids.includes(f.id)) : selectedFigureIndices.map((i) => figures[i]);
     const real = picked.filter((f) => f && !isEmptyFigures([f]));
     if (!real.length) { notify(tr("Сначала выберите фигуру."), "info"); return; }
-    const sheet = target.stash.sheets.find((x) => x.id === target.stash.activeSheetId) || target.stash.sheets[0];
+    const sheet = (inHere ? sheets : ws.stash.sheets).find((x) => x.id === (sid || ws.stash.activeSheetId)) || ws.stash.sheets[0];
+    const target = { name: sid ? sheet.name : ws.name };
     const choice = await choiceDialog({
       title: tr("Фигур: {0} → «{1}»", real.length, target.name),
-      description: tr("Фигуры лягут на лист «{0}» этой области.", sheet.name),
+      description: sid ? "" : tr("Фигуры лягут на лист «{0}» этой области.", sheet.name),
       choices: [
-        { value: "move", label: tr("Переместить — убрать из этой области"), primary: true },
+        { value: "move", label: sid ? tr("Переместить — убрать с этого листа") : tr("Переместить — убрать из этой области"), primary: true },
         { value: "copy", label: tr("Копировать — оставить и здесь") },
       ],
     });
@@ -3905,6 +4153,11 @@ export default function DatasheetConstructor() {
     const list = restoreFigures(serializeFigures(real.map((f) => (drop?.at?.has(f.id) && drop.shiftX != null
       ? { ...f, transform: { ...drop.at.get(f.id), offsetX: (Number(drop.at.get(f.id).offsetX) || 0) - drop.shiftX } }
       : f))));
+    // При переносе закреплённые надписи (номера деталей, подписи) уходят вместе с фигурой.
+    const newId = new Map(real.map((f, i) => [f.id, list[i].id]));
+    const carried = choice === "move" ? texts.filter((t) => newId.has(t.figId)).map((t) => ({ ...t, id: makeTextId(), figId: newId.get(t.figId) })) : [];
+    // Копия — новая фигура (свой номер); перенос оставляет номер.
+    if (choice === "copy") for (const f of list) { f.figNo = undefined; delete f.label; }
     const regroup = new Map();
     const fresh = list.map((f) => {
       if (!f.group) return f;
@@ -3912,9 +4165,7 @@ export default function DatasheetConstructor() {
       return { ...f, group: regroup.get(f.group) };
     });
     dirtyBooksRef.current.add(sheet.bookId);
-    setWorkspaces((prev) => prev.map((w) => {
-      if (w.id !== targetId || !w.stash) return w;
-      return { ...w, stash: { ...w.stash, sheets: w.stash.sheets.map((x) => {
+    const putInto = (list) => list.map((x) => {
         if (x.id !== sheet.id) return x;
         const snap = x.snap || emptySnap();
         const keep = isEmptyFigures(snap.figures) ? [] : snap.figures;
@@ -3922,7 +4173,7 @@ export default function DatasheetConstructor() {
         const { dx, dy } = drop && drop.shiftX != null ? { dx: 0, dy: 0 } : placeNear(keep.map(figureBounds).filter(Boolean), own, snap.workPlane, null);
         const placed = fresh.map((f) => ({ ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } }));
         const figs = [...keep, ...placed];
-        const next = { ...snap, figures: figs, activeIndex: figs.length - 1, modelHistory: null };
+        const next = { ...snap, figures: figs, activeIndex: figs.length - 1, texts: [...(snap.texts || []), ...carried], modelHistory: null };
         // Лист открыт в «Рисование»: фигуры ложатся в рисунок (иначе их не видно), рисунок считается согласованным.
         if (snap.viewMode === "draw") {
           const objs = [...(snap.drawObjects || []), ...figuresToObjects(placed)];
@@ -3931,8 +4182,9 @@ export default function DatasheetConstructor() {
           next.drawHistory = null;
         }
         return { ...x, snap: next };
-      }) } };
-    }));
+      });
+    if (inHere) setSheets(putInto);
+    else setWorkspaces((prev) => prev.map((w) => (w.id === ws.id && w.stash ? { ...w, stash: { ...w.stash, sheets: putInto(w.stash.sheets) } } : w)));
     if (choice === "move") {
       const gone = new Set(real.map((f) => f.id));
       setFigures((prev) => {
@@ -4061,11 +4313,11 @@ export default function DatasheetConstructor() {
         const names = new Set(pages.map((pg) => pg.name));
         const whole = existing === linked && chosen.length === own.length;
         const merged = whole ? pages : [...(existing.book.sheets || []).filter((pg) => !names.has(pg.name)), ...pages];
-        saved = await base44.entities.Datasheet.update(existing.id, { model: name, book: { sheets: merged } });
+        saved = await base44.entities.Datasheet.update(existing.id, { model: name, book: { sheets: merged, ...bookSeqField(book, existing.book?.figSeq) } });
       } else {
         saved = await base44.entities.Datasheet.create({
           ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [] }, side_lengths: [], angles: [],
-          name: BOOK_GROUP, model: name, is_template: true, book: { sheets: pages },
+          name: BOOK_GROUP, model: name, is_template: true, book: { sheets: pages, ...bookSeqField(book) },
         });
       }
       setBooks((prev) => prev.map((x) => (x.id === bookId ? { ...x, name, auto: false, templateId: saved?.id ?? existing?.id ?? null } : x)));
@@ -4107,7 +4359,7 @@ export default function DatasheetConstructor() {
     let name = book.name;
     if (id) {
       try {
-        putTemplate(await base44.entities.Datasheet.update(id, { model: name, book: { sheets: pages } }));
+        putTemplate(await base44.entities.Datasheet.update(id, { model: name, book: { sheets: pages, ...bookSeqField(book, templates.find((t) => t.id === id)?.book?.figSeq) } }));
         return true;
       } catch (e) {
         if (!/404|not.?found|tapılmadı/i.test(String(e?.message || e))) throw e;
@@ -4118,7 +4370,7 @@ export default function DatasheetConstructor() {
     for (let n = 2; taken.has(name); n++) name = `${book.name} (${n})`;
     const saved = await base44.entities.Datasheet.create({
       ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [] }, side_lengths: [], angles: [],
-      name: BOOK_GROUP, model: name, is_template: true, book: { sheets: pages },
+      name: BOOK_GROUP, model: name, is_template: true, book: { sheets: pages, ...bookSeqField(book) },
     });
     patchBook(bookId, { name, templateId: saved?.id ?? null });
     putTemplate(saved);
@@ -4227,7 +4479,7 @@ export default function DatasheetConstructor() {
       const copies = live.filter((x) => movingIds.includes(x.id)).map((x) => {
         // У копии своя (пустая) история отмены.
         const snap = x.snap ? { ...x.snap, modelHistory: null, drawHistory: null } : null;
-        return { ...x, id: makeSheetId(), bookId, snap };
+        return { ...x, id: makeSheetId(), bookId, snap, table: undefined };
       });
       next = [...live, ...copies];
     } else {
@@ -4315,7 +4567,7 @@ export default function DatasheetConstructor() {
       activateBook(open.id);
       return;
     }
-    const book = { id: makeSheetId(), name: t.model || tr("Книга"), auto: false, templateId: t.id ?? null };
+    const book = { id: makeSheetId(), name: t.model || tr("Книга"), auto: false, templateId: t.id ?? null, ...(Number(t.book?.figSeq) > 0 ? { figSeq: Math.floor(Number(t.book.figSeq)) } : {}) };
     const added = pages.map((pg) => ({ id: makeSheetId(), bookId: book.id, name: pg.name || nextSheetName(), auto: false, color: validSheetColor(pg.color), snap: snapFromProject(pg.project, workPlane) }));
     const own = sheets.filter((x) => x.bookId === currentBookId);
     const curBook = books.find((x) => x.id === currentBookId);
@@ -4857,6 +5109,13 @@ export default function DatasheetConstructor() {
     const es = one ? { ...DEFAULT_EXPORT_STATE, ...(one.exportState || {}) } : null;
     // Фигура из меню фигур: её параметры (скос, внутренний скос, вырезы, зубья…).
     const oneShape = one ? shapeEditFields(one.data) : null;
+    const ringFill = one ? ringFillInfo(one.data) : null;
+    // Кольцо: W меньше радиуса, иначе внутреннего диаметра не остаётся.
+    const ringFits = (d, w) => {
+      if (w < d / 2) return true;
+      notify(tr("Ширина кольца W должна быть меньше радиуса: не более {0} мм.", Math.round((d / 2 - 0.01) * 100) / 100), "error");
+      return false;
+    };
     const applyShapePatch = (patch) => {
       const res = rebuildShape(one.data, patch);
       if (!res || !res.data) return false;
@@ -4902,6 +5161,8 @@ export default function DatasheetConstructor() {
         info={onSheet(info)}
         group={groupOf(figs.map(figName))}
         name={one ? (one.data?.model || one.data?.name || "") : null}
+        figNo={one && !one.nestFrame ? (one.figNo > 0 ? one.figNo : 0) : null}
+        pieceLabel={one && one.label ? labelText({ fig: one.figNo, serial: one.label.serial, group: one.label.group }, labelFlagsOf(one)) : ""}
         onName={one ? (v) => setFigures((prev) => prev.map((f) => (f.id === one.id ? { ...f, data: { ...f.data, model: v, name: v } } : f))) : null}
         rotation={one ? Number(one.transform?.angle) || 0 : null}
         onRotate={one ? (deg) => updateTransform(oneIdx, { angle: deg }) : null}
@@ -4923,9 +5184,13 @@ export default function DatasheetConstructor() {
         thickness={figs.length ? figureThickness(figs[0].data) : 0}
         onThickness={figs.length ? (v) => { rememberThickness(v); const ids = new Set(figs.map((f) => f.id)); setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, data: { ...f.data, thickness_mm: v } } : f))); } : null}
         shape={oneShape}
-        onShape={oneShape ? (patch) => applyShapePatch(patch) : null}
-        fill={one && figureFillState(one.data).supported ? figureFillState(one.data) : null}
+        onShape={oneShape ? (patch) => {
+          if (ringFill && !ringFill.filled && patch.d > 0 && !ringFits(patch.d, ringFill.w)) return false;
+          return applyShapePatch(patch);
+        } : null}
+        fill={ringFill || (one && figureFillState(one.data).supported ? figureFillState(one.data) : null)}
         onFill={(filled, w) => {
+          if (ringFill && !filled && !ringFits(ringFill.d, w)) return false;
           if (oneShape && applyShapePatch({ fill: filled, w })) return;
           const res = setFigureFill(one.data, filled, w);
           if (res.error) { notify(res.error === "too_wide" ? tr("Рамка шире фигуры — уменьшите W.") : tr("Для этой фигуры заливка не меняется."), "error"); return; }
@@ -5183,11 +5448,12 @@ export default function DatasheetConstructor() {
               planeHeads={planeHeads}
               collapsedPlanes={collapsedPlanes}
               onPlaneMinimize={minimizeWorkspace}
-              onPlaneOpen={openWorkspace}
-              onPlaneClose={deleteWorkspace}
+              onPlaneOpen={openPlane}
+              onPlaneClose={closePlane}
               onPlaneRestore={restoreWorkspace}
               onReturnToModel={ribUsed || previousRibCount > 0 ? () => setRibDialog({ open: true, initial: null, resume: true, focusKey: null, direct: true }) : null}
-              onSidePlaneClick={(id) => enterWorkspace(id)}
+              onSidePlaneClick={openPlane}
+              onDropSheets={isMobile ? null : dropSheetsOnTable}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
               dxfShapeTool={dxfDrawOn && !linked ? dxfDrawTool : null}
@@ -5665,11 +5931,12 @@ export default function DatasheetConstructor() {
               planeHeads={planeHeads}
               collapsedPlanes={collapsedPlanes}
               onPlaneMinimize={minimizeWorkspace}
-              onPlaneOpen={openWorkspace}
-              onPlaneClose={deleteWorkspace}
+              onPlaneOpen={openPlane}
+              onPlaneClose={closePlane}
               onPlaneRestore={restoreWorkspace}
               onReturnToModel={ribUsed || previousRibCount > 0 ? () => setRibDialog({ open: true, initial: null, resume: true, focusKey: null, direct: true }) : null}
-              onSidePlaneClick={(id) => enterWorkspace(id)}
+              onSidePlaneClick={openPlane}
+              onDropSheets={isMobile ? null : dropSheetsOnTable}
               workPlaneName={workspaces.find((w) => w.id === activeWsId)?.name || ""}
               dxfScope={dxfScope}
               dxfShapeTool={dxfDrawOn && !linked ? dxfDrawTool : null}
@@ -5833,6 +6100,7 @@ export default function DatasheetConstructor() {
               copyDirY={copyDirY}
               onCopyDirYChange={setCopyDirY}
               figureId={activeFigure?.id}
+              figNo={activeFigure?.figNo > 0 ? activeFigure.figNo : 0}
               workPlane={workPlane}
               figureTransform={activeFigure?.transform}
               onHistoryState={setDxfHistory}
