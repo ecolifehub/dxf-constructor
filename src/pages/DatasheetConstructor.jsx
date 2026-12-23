@@ -50,7 +50,7 @@ import { copyObjectsWithStep, figuresToObjects, makeDrawObject, moveObjects, obj
 import { editDimension, filletAll, unfilletAll, filletVertex, parseDimensionKey, pointsCenter, rotatePoints } from '@/lib/drawShapes';
 import { bgAiInfo, bgBox, bgCalibrate, bgsForSave, fitBackground, makeBgId, validBg, validBgList } from "@/lib/bgImage";
 import { makeNoteId, validNotes } from "@/lib/sheetNotes";
-import { validTexts, textPlanPoint, makeTextId, clampTextSize, figureToPlan, textsToSaved, textsFromSaved, isNumberText, planToFigure } from "@/lib/sheetTexts";
+import { validTexts, textPlanPoint, makeTextId, clampTextSize, figureToPlan, textsToSaved, textsFromSaved, isNumberText, textPlanAngle } from "@/lib/sheetTexts";
 import SheetNotes from "@/components/datasheet/SheetNotes";
 import CanvasContextMenu from "@/components/datasheet/CanvasContextMenu";
 import { mirrorFigure, mirrorDrawObjects } from "@/lib/mirrorFigure";
@@ -107,8 +107,8 @@ import { appUrl } from "@/lib/appUrl";
 import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
-import { packRibs, RIB_FORMS, spreadLabelSpots, labelSpot } from "@/lib/ribForm";
-import { jointLabelSpots } from "@/lib/jointLabels";
+import { packRibs, RIB_FORMS, spreadLabelSpots } from "@/lib/ribForm";
+import { jointLabelSpots, labelPlace, placeAtSpot } from "@/lib/jointLabels";
 import { assignFigNos, needsFigNo, maxFigNo, labelText, labelFlagsOf } from "@/lib/figNo";
 import { pieceGroups } from "@/lib/pieceGroups";
 import { nestExtraSheets, leftCounts, extraSheetName, MAX_EXTRA_SHEETS } from "@/lib/nestSheets";
@@ -910,6 +910,7 @@ export default function DatasheetConstructor() {
       const numText = (i) => labelText({ fig: src.figNo, serial: numbers[i], group: numOpts.groups?.[i] }, flagsOf);
       const spots = spreadLabelSpots(pieces.map((p) => ({ outer: sheetOf(p.points), holes: (p.innerHoles || []).map(sheetOf) })), numOpts.edge ?? 10, numOpts.scale ?? 1);
       // Номер у стыка (на отступе «от края» от линии реза), а не где попало.
+      const contourOf = (i) => ({ outer: sheetOf(pieces[i].points), holes: (pieces[i].innerHoles || []).map(sheetOf) });
       const zero = numOpts.zero || [];
       if (zero.some(Boolean) && numOpts.cuts?.length) {
         const zs = zero.map((z) => (z ? sheetOf(z.points) : []));
@@ -920,15 +921,19 @@ export default function DatasheetConstructor() {
         at.forEach((q, i) => {
           if (!q || !zero[i]) return;
           const dx = zero[i].dx * cos - zero[i].dy * sin, dy = zero[i].dx * sin + zero[i].dy * cos;
-          spots[i] = { ...spots[i], x: q.x + dx, y: q.y + dy, size: q.size };
+          spots[i] = { ...spots[i], x: q.x + dx, y: q.y + dy, size: q.size, angle: q.angle, joint: { ...q.joint, m: { x: q.joint.m.x + dx, y: q.joint.m.y + dy } } };
         });
       }
       const labels = made.map((nf, i) => {
         if (!numText(i)) return null;
         const c = { x: Number(nf.transform.offsetX) || 0, y: Number(nf.transform.offsetY) || 0 };
-        const spot = { x: spots[i].x - c.x, y: spots[i].y - c.y };
+        // Нет места у стыка — у конца детали или в самом просторном месте; всегда вдоль линий.
+        const sp = spots[i].joint ? spots[i] : { ...spots[i], ...labelPlace(contourOf(i), { spot: spots[i], text: numText(i), size: spots[i].size, edge: numOpts.edge ?? 10 }) };
+        const j = spots[i].joint;
+        nf.label = { ...nf.label, edge: numOpts.edge ?? 10, scale: Math.round((numOpts.scale ?? 1) * 1000) / 10, ...(j ? { at: { m: { x: j.m.x - c.x, y: j.m.y - c.y }, n: j.n, t: j.t, len: j.len } } : {}) };
+        const spot = { x: sp.x - c.x, y: sp.y - c.y };
         const p = figureToPlan(nf.transform, spot.x, spot.y);
-        return { id: makeTextId(), text: numText(i), x: p.x, y: p.y, size: clampTextSize(spots[i].size), figId: nf.id, lx: spot.x, ly: spot.y };
+        return { id: makeTextId(), text: numText(i), x: p.x, y: p.y, size: clampTextSize(sp.size), figId: nf.id, lx: spot.x, ly: spot.y, la: sp.angle || 0 };
       }).filter(Boolean);
       // Номера прежних попыток (их детали уже отменены) убираются — иначе
       // старый номер остаётся висеть поверх новой детали.
@@ -1304,7 +1309,8 @@ export default function DatasheetConstructor() {
       const it = items[i];
       if (!it.spot || !it.label) return null;
       const p = figureToPlan(f.transform, it.spot.x, it.spot.y);
-      return { id: makeTextId(), text: String(it.label), x: p.x, y: p.y, size: clampTextSize(Math.min(24, Math.max(4, Math.floor(it.spot.clearance * 1.5)))), figId: f.id, lx: it.spot.x, ly: it.spot.y };
+      const sp = placeAtSpot(it.contour, it.spot, { text: String(it.label), size: Math.min(24, Math.max(4, Math.floor(it.spot.clearance * 1.5))) });
+      return { id: makeTextId(), text: String(it.label), x: p.x, y: p.y, size: clampTextSize(sp.size), figId: f.id, lx: it.spot.x, ly: it.spot.y, la: sp.angle };
     }).filter(Boolean);
     setTexts((prev) => [...prev.filter((t) => !removedIds.has(t.figId)), ...labelTexts]);
     if (sheets > 1) notify(tr("Панели заняли {0} листа(ов) рядом друг с другом", sheets), "info");
@@ -1520,7 +1526,7 @@ export default function DatasheetConstructor() {
     const inBox = (p) => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY;
     return texts.map((t) => ({ t, p: textPlanPoint(t, figures) }))
       .filter(({ t, p }) => t.text && pick(t, p, inBox))
-      .map(({ t, p }) => ({ text: t.text, size: t.size, x: p.x - cx, y: p.y - cy, pin: true }));
+      .map(({ t, p }) => ({ text: t.text, size: t.size, x: p.x - cx, y: p.y - cy, pin: true, ...(Number.isFinite(t.la) ? { la: textPlanAngle(t, figures) } : {}) }));
   };
   // Надписи шаблона → тексты листа (fig — фигура шаблона на листе, иначе сдвиг dx/dy).
   const placeTemplateTexts = (template, fig, dx = 0, dy = 0) => {
@@ -1529,7 +1535,7 @@ export default function DatasheetConstructor() {
     const made = list.map((t) => {
       const x = Number(t.x) || 0, y = Number(t.y) || 0;
       const p = fig ? figureToPlan(fig.transform, x, y) : { x: x + dx, y: y + dy };
-      return { id: makeTextId(), text: t.text, size: clampTextSize(t.size), x: p.x, y: p.y, ...(fig ? { figId: fig.id, lx: x, ly: y } : {}) };
+      return { id: makeTextId(), text: t.text, size: clampTextSize(t.size), x: p.x, y: p.y, ...(Number.isFinite(t.la) ? { la: t.la } : {}), ...(fig ? { figId: fig.id, lx: x, ly: y } : {}) };
     });
     setTexts((prev) => [...prev, ...made]);
   };
@@ -1854,7 +1860,10 @@ export default function DatasheetConstructor() {
       const fl = labelFlagsOf(f);
       on.fig ||= fl.fig; on.serial ||= fl.serial; on.group ||= fl.group;
     }
-    if (on.fig || on.serial || on.group) setNestLabel((prev) => ({ fig: prev.fig || on.fig, serial: prev.serial || on.serial, group: prev.group || on.group }));
+    if (on.fig || on.serial || on.group) setNestLabel((prev) => ({ ...prev, fig: prev.fig || on.fig, serial: prev.serial || on.serial, group: prev.group || on.group }));
+    // «От края» и «Масштаб» — как задано при делении.
+    const made = figures.find((f) => !f.nestingGroup && f.label?.edge != null);
+    if (made) setNestLabel((prev) => ({ ...prev, edge: made.label.edge, scale: made.label.scale ?? 100 }));
   }, [nestOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   // Количество: "manual" — как в столбце «Кол-во»; "each" — каждого по N;
   // "even" — пропорционально (по очереди, всё место поровну).
@@ -2075,6 +2084,88 @@ export default function DatasheetConstructor() {
     setNestBusy(false);
     notify(tr("Раскладка остановлена."), "info");
   };
+  // Метки разложенных копий: → (копии) => надписи листа, закреплённые на них.
+  const nestLabeler = () => {
+    const srcNums = {};
+    if (nestNumbers) for (const t of texts) if (t.figId != null && isNumberText(t) && !srcNums[t.figId]) srcNums[t.figId] = t;
+    // Метка копии — «фигура-порядковый-группа»: что включено галочками. У исходной
+    // детали нет части (не задана при делении) — берётся здесь: порядковый номер из
+    // списка «Заполнить», группа одинаковых — по форме исходных деталей.
+    const flags = nestLabel;
+    const parseLegacy = (t) => { const p = String(t?.text || "").replace(/\./g, "").split(/[-/]/).map(Number); return { serial: p[0] > 0 ? p[0] : 0, group: p.length > 1 && p[1] > 0 ? p[1] : 0 }; };
+    const regionOf = (sid) => {
+      try {
+        const sf = figures.find((f) => f.id === sid);
+        const rg = sf ? figureRegions(sf).sort((x, y) => Math.abs(polygonArea(y.outer)) - Math.abs(polygonArea(x.outer)))[0] : null;
+        return rg ? { outer: rg.outer, innerHoles: rg.holes || [] } : {};
+      } catch { return {}; }
+    };
+    const groupOfSrc = {};
+    if (nestNumbers && flags.group) {
+      // По всем «Что», а не по лежащим на листе: группы одинаковы на всех листах.
+      const ids = figures.filter((f) => nestRoles[f.id] === "source").map((f) => f.id);
+      const gs = pieceGroups(ids.map(regionOf));
+      ids.forEach((id, i) => { groupOfSrc[id] = gs[i] || 0; });
+    }
+    const partsOf = (sid) => {
+      const sf = figures.find((f) => f.id === sid);
+      const old = srcNums[sid] ? parseLegacy(srcNums[sid]) : null;
+      return {
+        fig: sf?.figNo,
+        serial: sf?.label?.serial || old?.serial || (sf ? figures.indexOf(sf) + 1 : 0),
+        group: sf?.label?.group || old?.group || groupOfSrc[sid] || 0,
+      };
+    };
+    // Место метки — у стыка (конца) детали на отступе «от края», цифры вдоль её
+    // линий. У исходной детали уже стоит такая же метка — берётся её место.
+    const edge = Math.max(0, Number(evalNumber(nestLabel.edge ?? 10)) || 0);
+    const scale = Math.max(10, Number(evalNumber(nestLabel.scale ?? 100)) || 100);
+    const spotCache = {};
+    const spotFor = (sid, text) => {
+      if (spotCache[sid] !== undefined) return spotCache[sid];
+      const t = srcNums[sid];
+      const srcFig = figures.find((f) => f.id === sid);
+      const lab = srcFig?.label;
+      let res = null;
+      if (t && Number.isFinite(t.la) && String(t.text).trim() === text && (lab?.edge ?? 10) === edge && (lab?.scale ?? 100) === scale) {
+        res = { lx: Number(t.lx) || 0, ly: Number(t.ly) || 0, la: t.la, size: t.size, mirror: !!t.mirror };
+      } else {
+        try {
+          const rg = srcFig ? figureRegions({ ...srcFig, transform: { offsetX: 0, offsetY: 0, angle: 0 } }).sort((a, b) => Math.abs(polygonArea(b.outer)) - Math.abs(polygonArea(a.outer)))[0] : null;
+          if (rg) {
+            const ct = { outer: rg.outer, holes: rg.holes || [] };
+            const base = spreadLabelSpots([ct], edge, scale / 100)[0];
+            const p = labelPlace(ct, { joint: lab?.at || null, spot: base, text, size: base.size, edge });
+            if (p) res = { lx: p.x, ly: p.y, la: p.angle, size: clampTextSize(p.size), mirror: !!(t?.mirror || srcFig.mirrored) };
+          }
+        } catch { res = null; }
+      }
+      spotCache[sid] = res;
+      return res;
+    };
+    return (list) => (nestNumbers ? list.map((c) => {
+      const text = labelText(partsOf(c.nestSourceId), flags);
+      const sp = text ? spotFor(c.nestSourceId, text) : null;
+      if (!sp) return null;
+      const p = figureToPlan(c.transform, sp.lx, sp.ly);
+      return { id: makeTextId(), text, x: p.x, y: p.y, size: sp.size, figId: c.id, lx: sp.lx, ly: sp.ly, la: sp.la, ...(sp.mirror ? { mirror: true } : {}) };
+    }).filter(Boolean) : []);
+  };
+  // Правка меток в панели после раскладки сразу меняет метки всех копий (и на
+  // дополнительных листах), сама раскладка не пересчитывается.
+  const [relabelTick, setRelabelTick] = useState(0);
+  useEffect(() => {
+    if (!relabelTick || !nestOpen || !nestSession) return;
+    const labelsFor = nestLabeler();
+    const redo = (figs, list) => {
+      const copies = figs.filter((f) => f.nestingGroup && !f.nestFrame);
+      const ids = new Set(copies.map((f) => f.id));
+      return [...(list || []).filter((t) => !(ids.has(t.figId) && isNumberText(t))), ...labelsFor(copies)];
+    };
+    setTexts((prev) => redo(figures, prev));
+    if (nestExtra().length) setSheets((prev) => prev.map((x) => (x.nestOf === currentSheetId && x.snap ? { ...x, snap: { ...x.snap, texts: redo(x.snap.figures, x.snap.texts) } } : x)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [relabelTick]);
   // mode: "continue" — разложенное остаётся препятствием, новое ложится в
   // свободное место; "redo" — копии этой панели убираются и всё (с новыми
   // значениями) раскладывается заново.
@@ -2177,63 +2268,7 @@ export default function DatasheetConstructor() {
       // Номера деталей — и на разложенных копиях: тот же номер, размер и место
       // на детали (надпись закреплена на копии и поворачивается с ней).
       const removedIds = new Set(redoGroups ? figures.filter((f) => redoGroups.has(f.nestingGroup)).map((f) => f.id) : []);
-      const isNum = isNumberText;
-      const srcNums = {};
-      if (nestNumbers) for (const t of texts) if (t.figId != null && isNum(t) && !srcNums[t.figId]) srcNums[t.figId] = t;
-      // Метка копии — «фигура-порядковый-группа»: что включено галочками. У исходной
-      // детали нет части (не задана при делении) — берётся здесь: порядковый номер из
-      // списка «Заполнить», группа одинаковых — по форме исходных деталей.
-      const flags = nestLabel;
-      const parseLegacy = (t) => { const p = String(t?.text || "").replace(/\./g, "").split(/[-/]/).map(Number); return { serial: p[0] > 0 ? p[0] : 0, group: p.length > 1 && p[1] > 0 ? p[1] : 0 }; };
-      const regionOf = (sid) => {
-        try {
-          const sf = figures.find((f) => f.id === sid);
-          const rg = sf ? figureRegions(sf).sort((x, y) => Math.abs(polygonArea(y.outer)) - Math.abs(polygonArea(x.outer)))[0] : null;
-          return rg ? { outer: rg.outer, innerHoles: rg.holes || [] } : {};
-        } catch { return {}; }
-      };
-      const groupOfSrc = {};
-      if (nestNumbers && flags.group) {
-        // По всем «Что», а не по лежащим на листе: группы одинаковы на всех листах.
-        const ids = figures.filter((f) => nestRoles[f.id] === "source").map((f) => f.id);
-        const gs = pieceGroups(ids.map(regionOf));
-        ids.forEach((id, i) => { groupOfSrc[id] = gs[i] || 0; });
-      }
-      const partsOf = (sid) => {
-        const sf = figures.find((f) => f.id === sid);
-        const old = srcNums[sid] ? parseLegacy(srcNums[sid]) : null;
-        return {
-          fig: sf?.figNo,
-          serial: sf?.label?.serial || old?.serial || (sf ? figures.indexOf(sf) + 1 : 0),
-          group: sf?.label?.group || old?.group || groupOfSrc[sid] || 0,
-        };
-      };
-      // Место метки: у исходной детали уже есть — то же; нет — самое просторное место.
-      const spotCache = {};
-      const spotFor = (sid) => {
-        const t = srcNums[sid];
-        if (t) return { lx: Number(t.lx) || 0, ly: Number(t.ly) || 0, size: t.size, mirror: !!t.mirror };
-        if (spotCache[sid] !== undefined) return spotCache[sid];
-        let res = null;
-        try {
-          const srcFig = figures.find((f) => f.id === sid);
-          const rg = srcFig ? figureRegions(srcFig).sort((a, b) => Math.abs(polygonArea(b.outer)) - Math.abs(polygonArea(a.outer)))[0] : null;
-          if (rg) {
-            const sp = labelSpot(rg);
-            const l = planToFigure(srcFig.transform, sp.x, sp.y);
-            res = { lx: l.x, ly: l.y, size: clampTextSize(Math.max(5, Math.min(60, sp.clearance * 1.2))) };
-          }
-        } catch { res = null; }
-        spotCache[sid] = res;
-        return res;
-      };
-      const labelsFor = (list) => (nestNumbers ? list.map((c) => {
-        const text = labelText(partsOf(c.nestSourceId), flags);
-        const sp = text ? spotFor(c.nestSourceId) : null;
-        if (!sp) return null;
-        const p = figureToPlan(c.transform, sp.lx, sp.ly);
-        return { id: makeTextId(), text, x: p.x, y: p.y, size: sp.size, figId: c.id, lx: sp.lx, ly: sp.ly, ...(sp.mirror ? { mirror: true } : {}) };
-      }).filter(Boolean) : []);
+      const labelsFor = nestLabeler();
       const copyNums = labelsFor(copies);
       if (removedIds.size || copyNums.length) setTexts((prev) => [...prev.filter((t) => !removedIds.has(t.figId)), ...copyNums]);
       // Дополнительные листы. «Пересчитать»: прежние убираются (если на них
@@ -2429,7 +2464,7 @@ export default function DatasheetConstructor() {
       area={nestArea} areaPick={nestAreaPick}
       clean={nestClean} onClean={setNestClean}
       autoSheets={nestAutoSheets} onAutoSheets={setNestAutoSheets} sheetNo={nestSheetNo}
-      numbers={nestNumbers} onNumbers={setNestNumbers} label={nestLabel} onLabel={(patch) => setNestLabel((prev) => ({ ...prev, ...patch }))} hasFigNo={figures.some((f) => f.figNo > 0 && !f.nestingGroup)}
+      numbers={nestNumbers} onNumbers={(v) => { setNestNumbers(v); setRelabelTick((n) => n + 1); }} label={nestLabel} onLabel={(patch) => { setNestLabel((prev) => ({ ...prev, ...patch })); setRelabelTick((n) => n + 1); }} hasFigNo={figures.some((f) => f.figNo > 0 && !f.nestingGroup)}
       capsOn={nestCapsOn} onCapsOn={setNestCapsOn} stats={nestStats}
       qty={nestQty} onQty={(patch) => setNestQty((prev) => ({ ...prev, ...patch }))}
       onAreaPick={() => setNestAreaPick((v) => !v)}
@@ -3140,7 +3175,7 @@ export default function DatasheetConstructor() {
           .filter((t) => t.figId != null && byId.has(t.figId) && isNumberText(t))
           .map((t) => {
             const p = local ? { x: Number(t.lx) || 0, y: Number(t.ly) || 0 } : figureToPlan(byId.get(t.figId).transform, Number(t.lx) || 0, Number(t.ly) || 0);
-            return { text: String(t.text).trim(), x: p.x, y: p.y, size: t.size, mirror: !!t.mirror };
+            return { text: String(t.text).trim(), x: p.x, y: p.y, size: t.size, mirror: !!t.mirror, angle: textPlanAngle(t, local ? [] : list) };
           });
       };
       if (!one && (dropped || sel.length > 1) && (dropped || exportsAllFigures(viewMode, sel.length))) {

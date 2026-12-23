@@ -71,11 +71,18 @@ export function mirrorFigure(f, texts = []) {
     const q = flip(toNew(num(t.lx), num(t.ly)));
     const p = figureToPlan(newT, q.x, q.y);
     const o = { ...t, lx: q.x, ly: q.y, x: round(p.x), y: round(p.y) };
+    if (Number.isFinite(t.la)) o.la = round(-(t.la + angShift));
     if (isNumberText(t)) { if (t.mirror) delete o.mirror; else o.mirror = true; }
     return o;
   });
 
   const figure = { ...f, data, transform: newT, exportState: es };
+  // Стык, у которого стоит метка, — вместе с деталью.
+  if (f.label?.at) {
+    const j = f.label.at, a = (angShift * Math.PI) / 180;
+    const dir = (v) => ({ x: round(-(v.x * Math.cos(a) - v.y * Math.sin(a))), y: round(v.x * Math.sin(a) + v.y * Math.cos(a)) });
+    figure.label = { ...f.label, at: { ...j, m: flip(toNew(num(j.m.x), num(j.m.y))), n: dir(j.n), t: dir(j.t) } };
+  }
   if (f.mirrored) delete figure.mirrored; else figure.mirrored = true;
   return { figure, texts: nextTexts };
 }

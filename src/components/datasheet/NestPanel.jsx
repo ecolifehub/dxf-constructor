@@ -99,6 +99,15 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
               <input type="checkbox" checked={!!label.group} onChange={(e) => onLabel({ group: e.target.checked })} />
               {tr("Группа одинаковых деталей")}
             </label>
+            {/* Те же настройки, что в «Создать детали». */}
+            <div className="flex items-center gap-1.5 pt-0.5">
+              <span className="text-zinc-500" title={tr("От линии реза (конца детали) до метки; цифры идут вдоль линий детали")}>{tr("от края")}</span>
+              <CalcInput aria-label={tr("Метка: от края, мм")} className="h-6 w-14 px-1 text-right text-[11px]" value={label.edge ?? 10} onChange={(e) => onLabel({ edge: e.target.value })} />
+              <span className="text-zinc-500">{tr("мм")}</span>
+              <span className="ml-auto text-zinc-500" title={tr("Размер цифр: 100% — подобранный по ширине детали")}>{tr("Масштаб")}</span>
+              <CalcInput aria-label={tr("Метка: масштаб, %")} className="h-6 w-14 px-1 text-right text-[11px]" value={label.scale ?? 100} onChange={(e) => onLabel({ scale: e.target.value })} />
+              <span className="text-zinc-500">%</span>
+            </div>
           </div>
         )}
         {onCapsOn && (
@@ -114,7 +123,7 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
                 ["each", tr("Каждого по…"), tr("Одинаковое количество всех «Что»")],
                 ["even", tr("Пропорционально"), tr("Всех «Что» поровну — по N каждой, N наибольшее, что помещается на листе")]].map(([m, label, hint]) => (
                 <button key={m} type="button" title={hint} onClick={() => onQty({ mode: m })}
-                  className={`rounded border px-1 py-1 ${qty.mode === m ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 hover:bg-zinc-50"}`}>{label}</button>
+                  className={`rounded border px-0.5 py-1 text-[10px] ${qty.mode === m ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 hover:bg-zinc-50"}`}>{label}</button>
               ))}
             </div>
             {qty.mode === "each" && (

@@ -2,8 +2,11 @@
 // x, y — точка листа в мм (центр надписи), size — высота шрифта в мм (на листе,
 // при увеличении вида растёт вместе с чертежом). Закреплённый текст хранит
 // figId и точку в координатах фигуры (lx, ly): двигается и поворачивается с ней.
+// la — направление надписи, ° (в координатах фигуры, у свободной — листа):
+// метка детали идёт вдоль её линий; нет la — надпись всегда горизонтальна.
 
 import { NUMBER_TEXT_RE } from "./figNo.js";
+import { readableAngle } from "./jointLabels.js";
 
 export const TEXT_LIMIT = 2000;
 export const TEXT_SIZE_MIN = 1;
@@ -36,6 +39,7 @@ export function validTexts(list) {
       y: num(t.y),
       size: clampTextSize(t.size),
       ...(t.mirror ? { mirror: true } : {}),
+      ...(Number.isFinite(t.la) ? { la: t.la } : {}),
       ...(t.figId != null ? { figId: t.figId, lx: num(t.lx), ly: num(t.ly) } : {}),
       ...(Number.isInteger(t.figIdx) && t.figIdx >= 0 ? { figIdx: t.figIdx, lx: num(t.lx), ly: num(t.ly) } : {}),
     }));
@@ -61,16 +65,23 @@ export function textPlanPoint(t, figures = []) {
   return { x: num(t.x), y: num(t.y) };
 }
 
+// Угол надписи на листе, ° (не вверх ногами).
+export function textPlanAngle(t, figures = []) {
+  if (!Number.isFinite(t?.la)) return 0;
+  const f = t.figId != null ? figures.find((g) => g.id === t.figId) : null;
+  return readableAngle(t.la + num(f?.transform?.angle));
+}
+
 // Закрепить на фигуре / открепить (точка остаётся на месте).
 export function pinText(t, fig) {
   const p = textPlanPoint(t, []);
   const l = planToFigure(fig.transform, p.x, p.y);
-  return { ...t, figId: fig.id, lx: l.x, ly: l.y };
+  return { ...t, figId: fig.id, lx: l.x, ly: l.y, ...(Number.isFinite(t.la) ? { la: textPlanAngle({ la: t.la }) - num(fig.transform?.angle) } : {}) };
 }
 export function unpinText(t, figures = []) {
   const p = textPlanPoint(t, figures);
   const { figId: _f, lx: _x, ly: _y, ...rest } = t;
-  return { ...rest, x: p.x, y: p.y };
+  return { ...rest, x: p.x, y: p.y, ...(Number.isFinite(t.la) ? { la: textPlanAngle(t, figures) } : {}) };
 }
 
 // Сохранение: id фигур при чтении создаются заново, поэтому привязка пишется
