@@ -31,7 +31,8 @@ DXF ayrıca layihədir: öz reposu, bazası və deploy-u var, inkişafı əvvəl
   yoxsa test saytında başqasının işi və Mindmap girişi itər.
 - Bazalar birləşdirilmir. Başqa layihənin məlumatı lazımdırsa, server API-si ilə alınır.
 
-Texniki: giriş OAuth kod + PKCE-dir, kimin girə bildiyini Mindmap yoxlayır, sessiya 12 saatdır, istifadəçi adı `<login>@mindmap`. Köhnə
+Texniki: giriş OAuth kod + PKCE-dir, kimin girə bildiyini Mindmap yoxlayır, sessiya ən çox 12 saatdır, istifadəçi adı `<login>@mindmap`. Açıq sessiya
+5 dəqiqədən bir Mindmap-də yoxlanır (`dxf-check`, sessiyadakı `ticket`): bağlanan işçi çıxarılır, Mindmap əlçatmazdırsa sessiya qalır. Köhnə
 parollu giriş (`SITE_USERS`) qalır. Test ünvanı: https://dxf-test.ecolife.az/dxf/ (`workers.dev`-də Mindmap girişi işləmir).
 
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)

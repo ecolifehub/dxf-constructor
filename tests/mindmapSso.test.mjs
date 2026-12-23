@@ -11,23 +11,30 @@ import { handleRequest } from '../worker/app.mjs';
 const ENV = { MINDMAP_URL: 'https://mindmap.test', PUBLIC_ORIGIN: 'https://dxf.test' };
 const employee = { id: 'emp-7', login: 'aqil', name: 'Aqil M.', admin: false };
 
-function createApp({ env = ENV, status = 200, body = { ok: true, employee, mustChange: false }, fail = false } = {}) {
+function createApp({ env = ENV, status = 200, body = { ok: true, employee, mustChange: false, ticket: 'bilet' }, fail = false } = {}) {
   const calls = [];
+  const clock = { now: Date.now() };
+  const check = { status: 200, body: { ok: true, employee } };
   const fetchImpl = async (url, init) => {
-    calls.push({ url, body: JSON.parse(init.body) });
+    const sent = JSON.parse(init.body);
+    calls.push({ url, body: sent });
+    if (sent.action === 'dxf-check') {
+      if (check.fail) throw new Error('offline');
+      return new Response(check.html || JSON.stringify(check.body), { status: check.status });
+    }
     if (fail) throw new Error('offline');
     return new Response(JSON.stringify(body), { status });
   };
   const guard = createGuard();
   const users = parseUsers('aqil:parol-1:admin');
   const deps = {
-    auth: createAuth({ source: { getUsers: () => users, secret: 'test-secret' }, guard, sso: createMindmapSso(env, { fetchImpl }) }),
+    auth: createAuth({ source: { getUsers: () => users, secret: 'test-secret' }, guard, sso: createMindmapSso(env, { fetchImpl, now: () => clock.now, checks: new Map() }) }),
     ai: createAi({ env: {}, guard }),
     assets: { fetch: async () => new Response('app') },
   };
   const app = (url, headers = {}, origin = 'https://dxf.test') =>
     handleRequest(new Request(origin + url, { headers: { host: new URL(origin).host, ...headers } }), deps);
-  return { app, calls };
+  return { app, calls, clock, check };
 }
 
 async function begin(app) {
@@ -76,7 +83,8 @@ test('callback: sessiya açılır, ad və rol Mindmap-dəndir, köhnə eyniadlı
 });
 
 test('Mindmap administratoru DXF-də də administratordur', async () => {
-  const { app } = createApp({ body: { ok: true, employee: { ...employee, admin: true } } });
+  const { app, check } = createApp({ body: { ok: true, employee: { ...employee, admin: true }, ticket: 'bilet' } });
+  check.body = { ok: true, employee: { ...employee, admin: true } };
   const { url, cookie } = await begin(app);
   const response = await app(`/dxf/sso/callback?code=abc&state=${url.searchParams.get('state')}`, { cookie });
   const me = await app('/dxf/api/me', { cookie: response.headers.getSetCookie()[0].split(';')[0] });
@@ -97,7 +105,7 @@ test('yanlış state, cookie-siz və kodsuz qayıdış Mindmap-ə sorğu göndə
 test('xətalar giriş səhifəsində göstərilir, sessiya açılmır', async () => {
   for (const [options, error] of [
     [{ status: 403, body: { ok: false, error: 'inactive' } }, 'inactive'],
-    [{ body: { ok: true, employee, mustChange: true } }, 'password_change'],
+    [{ body: { ok: true, employee, mustChange: true, ticket: 'bilet' } }, 'password_change'],
     [{ status: 500, body: {} }, 'failed'],
     [{ fail: true }, 'unreachable'],
   ]) {
@@ -108,6 +116,58 @@ test('xətalar giriş səhifəsində göstərilir, sessiya açılmır', async ()
     assert.ok(!response.headers.getSetCookie().some((item) => item.startsWith('dxf_session=')));
     assert.match(await (await app(`/dxf/login?sso=${error}`)).text(), /role="alert"/);
   }
+});
+
+async function signIn(created) {
+  const { url, cookie } = await begin(created.app);
+  const response = await created.app(`/dxf/sso/callback?code=abc&state=${url.searchParams.get('state')}`, { cookie });
+  const session = response.headers.getSetCookie()[0].split(';')[0];
+  return async () => (await created.app('/dxf/api/me', { cookie: session })).status;
+}
+const MIN = 60_000;
+
+test('açıq sessiya 5 dəqiqədən bir yoxlanır, bağlanan işçi çıxarılır', async () => {
+  const created = createApp();
+  const me = await signIn(created);
+  const checked = () => created.calls.filter((call) => call.body.action === 'dxf-check').length;
+  assert.equal(await me(), 200);
+  assert.equal(await me(), 200);
+  assert.equal(checked(), 1);
+  assert.equal(created.calls.at(-1).body.ticket, 'bilet');
+  Object.assign(created.check, { status: 403, body: { ok: false, error: 'no_access' } });
+  created.clock.now += 4 * MIN;
+  assert.equal(await me(), 200);
+  created.clock.now += 1 * MIN;
+  assert.equal(await me(), 401);
+  Object.assign(created.check, { status: 200, body: { ok: true, employee } });
+  created.clock.now += 1 * MIN;
+  assert.equal(await me(), 200);
+});
+
+test('Mindmap cavab verməsə sessiya qalır, rədd edilmiş işçi isə açılmır', async () => {
+  const created = createApp();
+  const me = await signIn(created);
+  for (const broken of [{ fail: true }, { fail: false, status: 502, body: {} }, { status: 403, html: '<html>' }]) {
+    Object.assign(created.check, broken);
+    created.clock.now += 6 * MIN;
+    assert.equal(await me(), 200);
+  }
+  Object.assign(created.check, { html: '', status: 401, body: { ok: false, error: 'invalid_ticket' } });
+  created.clock.now += 6 * MIN;
+  assert.equal(await me(), 401);
+  created.check.fail = true;
+  created.clock.now += 6 * MIN;
+  assert.equal(await me(), 401);
+});
+
+test('biletsiz cavabla sessiya açılmır; admin hüququ geri alınanda DXF-də də itir', async () => {
+  const without = createApp({ body: { ok: true, employee, mustChange: false } });
+  const { url, cookie } = await begin(without.app);
+  const response = await without.app(`/dxf/sso/callback?code=abc&state=${url.searchParams.get('state')}`, { cookie });
+  assert.equal(response.headers.get('Location'), '/dxf/login?sso=failed');
+  const sso = createMindmapSso(ENV, { fetchImpl: async () => new Response(JSON.stringify({ ok: true, employee })), checks: new Map() });
+  assert.deepEqual(await sso.check('bilet'), { ok: true, admin: false });
+  assert.deepEqual(await sso.check(undefined), { ok: false });
 });
 
 test('giriş səhifəsi: düymə yalnız sazlananda var və yalnız Mindmap onu çərçivəyə ala bilər', async () => {

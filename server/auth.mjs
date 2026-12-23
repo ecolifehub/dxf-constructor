@@ -241,14 +241,16 @@ export function createAuth({ dataDir, source, guard = createGuard(), sso = null 
     return `${payload}.${expires}.${signMindmap(payload, expires)}`;
   }
 
-  function mindmapUser(payload, expires, signature) {
+  async function mindmapUser(payload, expires, signature) {
     if (!sso || !safeEqual(signature, signMindmap(payload, expires))) return null;
-    const { login, name, admin } = JSON.parse(Buffer.from(payload.slice(MINDMAP_PREFIX.length), 'base64url').toString('utf8'));
+    const { login, name, admin, ticket } = JSON.parse(Buffer.from(payload.slice(MINDMAP_PREFIX.length), 'base64url').toString('utf8'));
+    const access = await sso.check(ticket);
+    if (!access.ok) return null;
     // "@mindmap": eyni adlı köhnə DXF hesabı ilə qarışmır.
-    return { username: `${login}@mindmap`, name, role: admin ? 'admin' : 'user' };
+    return { username: `${login}@mindmap`, name, role: (access.admin ?? admin) ? 'admin' : 'user' };
   }
 
-  function getSessionUser(req) {
+  async function getSessionUser(req) {
     const cookie = (req.headers.cookie || '').split(';').map((item) => item.trim()).find((item) => item.startsWith(`${COOKIE}=`));
     if (!cookie) return null;
     const [name, expires, signature] = cookie.slice(COOKIE.length + 1).split('.');
@@ -367,7 +369,7 @@ export function createAuth({ dataDir, source, guard = createGuard(), sso = null 
       await handleSso(req, res, pathname);
       return true;
     }
-    const user = getSessionUser(req);
+    const user = await getSessionUser(req);
     req.user = user;
 
     if (pathname === '/login') {
