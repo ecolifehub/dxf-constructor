@@ -63,13 +63,14 @@ export const DEFAULT_EXPORT_STATE = {
   showCuts: true,
 };
 
-// Начало свободного разделителя: центр — вертикальный через центр,
-// верх/низ — горизонтальный у края, левый/правый — вертикальный у края.
-export const FREE_STARTS = [["center", "Центр"], ["top", "Верх"], ["bottom", "Низ"], ["right", "Правый"], ["left", "Левый"]];
-const START_AXIS = { center: "x", left: "x", right: "x", top: "y", bottom: "y" };
+// Начало свободного разделителя: центр — вертикальный или горизонтальный через
+// центр, верх/низ — горизонтальный у края, левый/правый — вертикальный у края.
+export const FREE_STARTS = [["center", "Центр, вертикаль"], ["centerH", "Центр, горизонталь"], ["top", "Верх"], ["bottom", "Низ"], ["right", "Правый"], ["left", "Левый"]];
+const START_AXIS = { center: "x", centerH: "y", left: "x", right: "x", top: "y", bottom: "y" };
+const START_SIDE = { centerH: "center" };
 // Перемещение разделителя от его начала: от края (Верх, Низ, Левый, Правый) —
 // внутрь фигуры («Верх 200» — на 200 мм ниже верхнего края); от центра —
-// + вправо/вверх, − влево/вниз. Это и есть shiftInput.
+// + вправо/вверх, − влево/вниз (у горизонтали: + вверх). Это и есть shiftInput.
 export const lineMoveOf = (l) => Math.round((Number(evalNumber(l.shiftInput)) || 0) * 100) / 100;
 export const shiftForMove = (_side, m) => String(Math.round((Number(m) || 0) * 100) / 100);
 export const lineLenOf = (l) => Math.round(Math.abs((Number(evalNumber(l.end2)) || 0) - (Number(evalNumber(l.end1)) || 0)) * 100) / 100;
@@ -665,7 +666,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
     const axis = START_AXIS[start] || "x";
     const half = (axis === "y" ? geomW : geomH) / 2 + Math.max(geomW, geomH) * 0.03;
     return {
-      id, axis, side: start, shiftInput: shiftForMove(start, move), angle: 0,
+      id, axis, side: START_SIDE[start] || start, shiftInput: shiftForMove(start, move), angle: 0,
       end1: String(Math.round(-half * 100) / 100),
       end2: String(Math.round(half * 100) / 100),
     };
@@ -1588,7 +1589,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                       >
                         <div className="flex items-center gap-1">
                           <span className="flex-1 truncate text-muted-foreground">
-                            {l.symVertex ? tr("Симметрия") : SIDE_LABELS[l.side]} · {lineMove(l) >= 0 ? "+" : ""}{lineMove(l)} · ∠{l.symVertex ? (() => { const g = lineSeg(l); return Math.round(Math.atan2(g.p1.y - g.p2.y, g.p1.x - g.p2.x) * 1800 / Math.PI) / 10; })() : Math.round((Number(l.angle) || 0) * 10) / 10}° · L {lineLen(l)} {tr("мм")}
+                            {l.symVertex ? tr("Симметрия") : (l.side === "center" ? tr(l.axis === "y" ? "Центр, горизонталь" : "Центр, вертикаль") : SIDE_LABELS[l.side])} · {lineMove(l) >= 0 ? "+" : ""}{lineMove(l)} · ∠{l.symVertex ? (() => { const g = lineSeg(l); return Math.round(Math.atan2(g.p1.y - g.p2.y, g.p1.x - g.p2.x) * 1800 / Math.PI) / 10; })() : Math.round((Number(l.angle) || 0) * 10) / 10}° · L {lineLen(l)} {tr("мм")}
                           </span>
                           <Button size="icon" variant="ghost" className="h-5 w-5 shrink-0" title={tr("Удалить разделитель")} onClick={(e) => { e.stopPropagation(); removeLine(l.id); }}>
                             <Trash2 className="w-3 h-3 text-red-500" />

@@ -980,6 +980,8 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Центр, вертикаль": "Mərkəz, şaquli",
+  "Центр, горизонталь": "Mərkəz, üfüqi",
   "Выр.": "Kəs.",
   "Вырезов": "Kəsiklər",
   "Длина реза": "Kəsim uzunluğu",
