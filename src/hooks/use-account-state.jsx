@@ -9,7 +9,7 @@ import { useStoredState } from "@/hooks/use-stored-state";
 export function useAccountState(key, initial, isValid = () => true) {
   const [value, setValue] = useStoredState(key, initial, isValid);
   const { user } = useContext(AuthContext) || {};
-  const name = user?.full_name || user?.email || "";
+  const name = user?.email || user?.full_name || "";
   const id = name ? `${key}:${name}`.replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 80) : "";
   const sync = useRef({ id: "", loaded: false, sent: null, exists: false });
   const [loadedId, setLoadedId] = useState("");

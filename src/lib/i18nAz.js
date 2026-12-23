@@ -1,5 +1,6 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Приложения": "Tətbiqlər",
   "Выбрано деталей": "Seçilmiş detallar",
   "Ctrl+клик — добавить или убрать деталь. Delete — удалить выбранные.": "Ctrl+klik — detalı əlavə et və ya çıxar. Delete — seçilmişləri sil.",
   "Модель плоская: выбраны горизонтальные слои по толщине материала. Число слоёв можно поменять.": "Model yastıdır: material qalınlığı üzrə üfüqi laylar seçildi. Layların sayını dəyişmək olar.",

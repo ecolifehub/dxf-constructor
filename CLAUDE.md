@@ -15,6 +15,25 @@
 4. **Canlı sayta yalnız istifadəçi "deploy et" deyəndə** göndərilir: PR `main`-ə merge olunur, workflow canlı saytı avtomatik yeniləyir. Bu sözü deməyibsə, PR merge edilmir.
 5. Merge-dən sonra canlı saytın açıldığını yoxla (`https://ecolife.az/dxf/login`, `https://dxf.ecolife.az/dxf/login`).
 
+## Mindmap ilə birgə iş (məcburi)
+
+DXF ayrıca layihədir: öz reposu, bazası və deploy-u var, inkişafı əvvəlki kimi davam edir. Mindmap onu `mindmap.ecolife.az/dxf`
+ünvanında çərçivədə açır (canlı saytı göstərir, kodunu saxlamır), ona görə buradakı deploy Mindmap daxilində də dərhal görünür.
+
+- **Müqavilə hissəsi** — aşağıdakıları Mindmap tərəfi (`ecolifehub/mindmap`) ilə razılaşdırmadan silmə, adını və formatını dəyişmə:
+  - `server/mindmapSso.mjs`, `server/auth.mjs`-də `/dxf/sso/start` və `/dxf/sso/callback`, `wrangler.jsonc`-də `MINDMAP_URL`, `PUBLIC_ORIGIN`;
+  - giriş səhifəsinin CSP-si: `frame-ancestors` yalnız öz Mindmap-imizdir, genişləndirmə;
+  - `src/lib/hub.js` və loqo düyməsi (kompüter: `DatasheetConstructor.jsx`, telefon: `MobileTopBar.jsx`): Mindmap-ə qayıtmağın yolu budur.
+    Avtomatik testi yoxdur: başlıq dəyişəndə Mindmap daxilində əl ilə yoxla.
+- Qalan hər şey sərbəst dəyişdirilə bilər. Müqavilə dəyişməlidirsə: hər iki repoda PR, **əvvəl Mindmap, sonra DXF** deploy olunur.
+- Mindmap girişi kodda qalmalıdır: `npm test` (`tests/mindmapSso.test.mjs`) uğursuzdursa merge etmə, testi silmə və söndürmə.
+- **Test saytı birdir**: hər PR əvvəlkinin üstünə yazılır. Açıq PR-ı yeniləməzdən əvvəl `main`-i branch-a birləşdir (force-push yox),
+  yoxsa test saytında başqasının işi və Mindmap girişi itər.
+- Bazalar birləşdirilmir. Başqa layihənin məlumatı lazımdırsa, server API-si ilə alınır.
+
+Texniki: giriş OAuth kod + PKCE-dir, kimin girə bildiyini Mindmap yoxlayır, sessiya 12 saatdır, istifadəçi adı `<login>@mindmap`. Köhnə
+parollu giriş (`SITE_USERS`) qalır. Test ünvanı: https://dxf-test.ecolife.az/dxf/ (`workers.dev`-də Mindmap girişi işləmir).
+
 ## Yeni sessiya / hesab dəyişəndə (əvvəlcə oxu)
 İstifadəçi əlavə izah verməyəcək — vəziyyət və alətlər buradadır.
 - **İndiki vəziyyət (2026-12-22, PR #88-dən sonra):** `main` canlıdadır (PR #3, #4, #5, #7, #8, #10, #11, #12, #13, #14, #15, #16, #17, #19, #21, #22, #23, #24, #26, #27, #28, #29, #30, #31, #32, #33, #34, #35, #36, #37, #38, #39, #40, #41, #42, #43, #45, #46, #47, #48, #49, #50, #51, #52, #53, #54, #55, #56, #57, #58, #59, #60, #62, #63, #64, #65, #66, #68, #69, #61, #71, #67, #72, #73, #74, #75, #76, #78, #79, #80, #81, #82, #83, #84, #85, #86, #87, #88). Açıq PR: #25 (helper agents, başqa sessiya). Kod, testlər, skriptlər və sənədlər hamısı repodadır; repodan kənarda saxlanan iş yoxdur.
