@@ -4153,6 +4153,9 @@ export default function DatasheetConstructor() {
     const list = restoreFigures(serializeFigures(real.map((f) => (drop?.at?.has(f.id) && drop.shiftX != null
       ? { ...f, transform: { ...drop.at.get(f.id), offsetX: (Number(drop.at.get(f.id).offsetX) || 0) - drop.shiftX } }
       : f))));
+    // При переносе закреплённые надписи (номера деталей, подписи) уходят вместе с фигурой.
+    const newId = new Map(real.map((f, i) => [f.id, list[i].id]));
+    const carried = choice === "move" ? texts.filter((t) => newId.has(t.figId)).map((t) => ({ ...t, id: makeTextId(), figId: newId.get(t.figId) })) : [];
     // Копия — новая фигура (свой номер); перенос оставляет номер.
     if (choice === "copy") for (const f of list) { f.figNo = undefined; delete f.label; }
     const regroup = new Map();
@@ -4170,7 +4173,7 @@ export default function DatasheetConstructor() {
         const { dx, dy } = drop && drop.shiftX != null ? { dx: 0, dy: 0 } : placeNear(keep.map(figureBounds).filter(Boolean), own, snap.workPlane, null);
         const placed = fresh.map((f) => ({ ...f, transform: { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx, offsetY: (Number(f.transform?.offsetY) || 0) + dy } }));
         const figs = [...keep, ...placed];
-        const next = { ...snap, figures: figs, activeIndex: figs.length - 1, modelHistory: null };
+        const next = { ...snap, figures: figs, activeIndex: figs.length - 1, texts: [...(snap.texts || []), ...carried], modelHistory: null };
         // Лист открыт в «Рисование»: фигуры ложатся в рисунок (иначе их не видно), рисунок считается согласованным.
         if (snap.viewMode === "draw") {
           const objs = [...(snap.drawObjects || []), ...figuresToObjects(placed)];
