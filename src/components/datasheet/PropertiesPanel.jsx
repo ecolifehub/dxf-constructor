@@ -67,7 +67,7 @@ const Row = ({ label, children }) => (
 // «Свойства»: всё о выделенном (фигура или объекты рисунка) и правка
 // положения, размера, поворота; у фигуры — название и отверстия вдоль контура.
 // rotation === null — у объектов рисунка нет своего угла: поле «Повернуть на».
-export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, arc = null, onFillet, fill, onFill, shape, onShape, holes, onHoles, splits = null, onSplits, thickness, onThickness, group = null, onClose, compact = false }) {
+export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, arc = null, onFillet, fill, onFill, shape, onShape, holes, onHoles, splits = null, onSplits, thickness, onThickness, group = null, onClose, compact = false, figNo = null, pieceLabel = "" }) {
   const [nameText, setNameText] = useState(name || "");
   useEffect(() => { setNameText(name || ""); }, [name]);
   // Панель перетаскивается за заголовок; место запоминается (null — справа сверху).
@@ -160,6 +160,19 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                 className="w-full rounded border border-zinc-300 px-2 py-1 text-xs focus:border-blue-600 focus:outline-none"
               />
             </label>
+          )}
+          {figNo !== null && (
+            // Постоянный номер фигуры — клеймо: переходит всем деталям при делении.
+            <div className="flex items-center justify-between gap-2 rounded border border-zinc-200 bg-zinc-50 px-2 py-1" title={tr("Номер присваивается при создании фигуры, сквозной по книге, не меняется и наследуется деталями")}>
+              <span className="text-zinc-500">{tr("Номер фигуры")}</span>
+              <span className="font-semibold text-zinc-800">{figNo > 0 ? `№ ${figNo}` : tr("нет (создана раньше)")}</span>
+            </div>
+          )}
+          {pieceLabel && (
+            <div className="flex items-center justify-between gap-2 rounded border border-zinc-200 bg-zinc-50 px-2 py-1" title={tr("Фигура-порядковый-группа")}>
+              <span className="text-zinc-500">{tr("Метка детали")}</span>
+              <span className="font-semibold text-zinc-800">{pieceLabel}</span>
+            </div>
           )}
           {group && (
             // Несколько фигур: сколько, каких и какую площадь занимают.

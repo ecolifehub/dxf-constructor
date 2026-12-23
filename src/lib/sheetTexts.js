@@ -3,6 +3,8 @@
 // при увеличении вида растёт вместе с чертежом). Закреплённый текст хранит
 // figId и точку в координатах фигуры (lx, ly): двигается и поворачивается с ней.
 
+import { NUMBER_TEXT_RE } from "./figNo.js";
+
 export const TEXT_LIMIT = 2000;
 export const TEXT_SIZE_MIN = 1;
 export const TEXT_SIZE_MAX = 2000;
@@ -19,9 +21,9 @@ export function defaultTextSize(wMm, hMm) {
   return m > 0 ? clampTextSize(Math.round(m / 40)) : 20;
 }
 
-// Номер детали: «52», «9.» или с группой одинаковых деталей «52/5», «9./3».
+// Метка детали: «52», «9.», «52-5» (+ группа) или «25-3-1» (+ номер фигуры); прежний «52/5» тоже.
 // Номера зеркалятся вместе с деталью (цифры не читаются), остальные надписи — нет.
-export const isNumberText = (t) => /^\d+\.?(\/\d+\.?)?$/.test(String(t?.text ?? "").trim());
+export const isNumberText = (t) => NUMBER_TEXT_RE.test(String(t?.text ?? "").trim());
 
 export function validTexts(list) {
   if (!Array.isArray(list)) return [];

@@ -14,7 +14,7 @@ const BRIDGE_MODES = [
   ["all", "Все + рамка", "Все детали (внутри основы, если она выбрана) и рамка вокруг них с отступом, как зазор: детали держатся и за рамку"],
 ];
 
-export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, onStop, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean, numbers = true, onNumbers, qty = { mode: "manual", each: "" }, onQty, capsOn = false, onCapsOn, stats = null }) {
+export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, onStop, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean, numbers = true, onNumbers, label = { fig: false, serial: true, group: false }, onLabel, hasFigNo = false, qty = { mode: "manual", each: "" }, onQty, capsOn = false, onCapsOn, stats = null }) {
   const sources = items.filter((it) => roles[it.id] === "source");
   const targets = items.filter((it) => roles[it.id] === "target");
   const rows = items; // уже по площади, большие сверху
@@ -77,6 +77,23 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
             <input type="checkbox" checked={numbers} onChange={(e) => onNumbers(e.target.checked)} />
             {tr("Нумеровать разложенные детали")}
           </label>
+        )}
+        {onNumbers && numbers && onLabel && (
+          <div className="space-y-1 rounded-md border border-zinc-200 px-2 py-1.5 text-[11px]" title={tr("Метка собирается из отмеченных частей через «-»: фигура-порядковый-группа, например 25-3-1. Часть, не заданную при делении, можно добавить здесь.")}>
+            <div className="font-medium text-zinc-700">{tr("Метка детали")}</div>
+            <label className={`flex items-center gap-1.5 ${hasFigNo ? "cursor-pointer" : "opacity-60"}`} title={hasFigNo ? tr("Постоянный номер фигуры (клеймо) — из «Свойств»") : tr("У этих фигур нет номера: они созданы раньше.")}>
+              <input type="checkbox" checked={!!label.fig && hasFigNo} disabled={!hasFigNo} onChange={(e) => onLabel({ fig: e.target.checked })} />
+              {tr("Номер фигуры")}
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={!!label.serial} onChange={(e) => onLabel({ serial: e.target.checked })} />
+              {tr("Порядковый номер")}
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer" title={tr("Одинаковые детали (повёрнутые копии) входят в одну группу; зеркальные пары — разные группы")}>
+              <input type="checkbox" checked={!!label.group} onChange={(e) => onLabel({ group: e.target.checked })} />
+              {tr("Группа одинаковых деталей")}
+            </label>
+          </div>
         )}
         {onCapsOn && (
           <label className="flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-[11px] cursor-pointer" title={tr("Сколько ещё поместится каждой детали — считается после каждого изменения; выключено — раскладка без лишних расчётов")}>

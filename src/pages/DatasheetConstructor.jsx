@@ -108,7 +108,9 @@ import { LANGUAGES, getLanguage, setLanguage, tr } from "@/lib/i18n";
 import { choiceDialog, confirmDialog, notify, promptDialog } from "@/lib/dialogs";
 import { placeBeside, placeBox, placeNear, unionBounds, figureBounds } from "@/lib/placement";
 import { packRibs, RIB_FORMS, spreadLabelSpots, labelSpot } from "@/lib/ribForm";
-import { jointLabelSpots, pieceNumberText } from "@/lib/jointLabels";
+import { jointLabelSpots } from "@/lib/jointLabels";
+import { assignFigNos, needsFigNo, maxFigNo, labelText, labelFlagsOf } from "@/lib/figNo";
+import { pieceGroups } from "@/lib/pieceGroups";
 import { encodeMesh } from "@/lib/meshSlice";
 import { getMesh } from "@/lib/meshStore";
 import { ChevronLeft, ChevronsUpDown, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
@@ -316,6 +318,10 @@ function restoreFigures(list = []) {
     fig.color = f.color ?? null;
     fig.exportState = { ...DEFAULT_EXPORT_STATE, ...(f.exportState || {}) };
     fig.isReverse = f.isReverse === true;
+    // Номер фигуры (вечное клеймо): в старых данных его нет — 0 (не нумеруются);
+    // null — фигура сохранена до получения номера (получит при появлении контура).
+    fig.figNo = f.figNo === null ? undefined : Number(f.figNo) > 0 ? Math.floor(Number(f.figNo)) : 0;
+    if (f.label) fig.label = f.label;
     if (f.nestFrame) fig.nestFrame = true;
       if (f.group) fig.group = f.group;
     // Связь детали с 3D-конструктором («Форма из панелей»): набор, ключ детали и параметры — переживают перезагрузку и смену листа.
@@ -329,6 +335,7 @@ function restoreFigures(list = []) {
 // keepLoose — пометка «общая» сохраняется только для открытого рабочего места; копии — обычные фигуры.
 const serializeFigures = (figures = [], keepLoose = false) => figures.map((f) => ({
   data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}),
+  figNo: f.figNo === undefined ? null : f.figNo, ...(f.label ? { label: f.label } : {}),
   ...(f.ribSet ? { ribSet: f.ribSet, ribKey: f.ribKey || null, ribMeta: f.ribMeta || null } : {}),
   ...(keepLoose && f.loose ? { loose: true, looseBase: f.looseBase || 0 } : {}),
 }));
@@ -371,7 +378,7 @@ const projectFromSnap = (snap) => ({
 });
 
 // Книги и листы из сохранения (рабочего места или области) → состояния страницы.
-const readBooks = (list = []) => list.filter((x) => x && x.id).map((x) => ({ id: x.id, name: x.name || tr("Книга {0}", 1), auto: x.auto === true, templateId: x.templateId ?? null }));
+const readBooks = (list = []) => list.filter((x) => x && x.id).map((x) => ({ id: x.id, name: x.name || tr("Книга {0}", 1), auto: x.auto === true, templateId: x.templateId ?? null, ...(Number(x.figSeq) > 0 ? { figSeq: Math.floor(Number(x.figSeq)) } : {}) }));
 const readSheets = (list = [], books = []) => {
   const bookIds = new Set(books.map((x) => x.id));
   return list.filter((x) => x && x.id && bookIds.has(x.bookId)).map((x) => ({
@@ -511,6 +518,27 @@ export default function DatasheetConstructor() {
   // Последняя открытая вкладка каждой книги: к ней возвращает щелчок по книге.
   const bookLastSheetRef = useRef({});
   bookLastSheetRef.current[currentBookId] = currentSheetId;
+  // Номер фигуры (вечное клеймо) — сквозной по книге: наибольший выданный номер
+  // книги помнится (удалённая фигура не отдаёт номер) и пишется в сохранённую книгу.
+  const figSeqRef = useRef({});
+  const figNoByIdRef = useRef(new Map());
+  const bookSeqField = (book, saved) => {
+    const n = Math.max(Number(book?.figSeq) || 0, Number(saved) || 0, figSeqRef.current[book?.id] || 0);
+    return n > 0 ? { figSeq: n } : {};
+  };
+  useEffect(() => {
+    const empty = (f) => isEmptyFigures([f]);
+    if (!figures.some((f) => needsFigNo(f, empty))) return;
+    const others = sheets.filter((x) => x.bookId === currentBookId && x.id !== currentSheetId).flatMap((x) => x.snap?.figures || []);
+    const floor = Math.max(figSeqRef.current[currentBookId] || 0, Number(books.find((b) => b.id === currentBookId)?.figSeq) || 0, maxFigNo(others));
+    const nums = assignFigNos(figures, floor, empty);
+    if (!nums.size) return;
+    const top = Math.max(...nums.values());
+    figSeqRef.current[currentBookId] = Math.max(figSeqRef.current[currentBookId] || 0, top);
+    for (const [id, n] of nums) figNoByIdRef.current.set(id, n);
+    setFigures((prev) => prev.map((f) => (nums.has(f.id) && f.figNo === undefined ? { ...f, figNo: nums.get(f.id) } : f)));
+    setBooks((prev) => prev.map((b) => (b.id === currentBookId && (Number(b.figSeq) || 0) < top ? { ...b, figSeq: top } : b)));
+  }, [figures]); // eslint-disable-line react-hooks/exhaustive-deps
   // Rəsm hansı macetlərdən qurulub: macetlər dəyişməyibsə rəsm yenidən qurulmur.
   const drawSourceRef = useRef(carry?.drawSynced ? { figures, objects: drawObjects } : { figures: null, objects: null });
   const [drawSelectedIds, setDrawSelectedIds] = useState([]);
@@ -849,6 +877,13 @@ export default function DatasheetConstructor() {
       nf.transform = it.transform;
       nf.color = src.color ?? null;
       nf.exportState = { ...DEFAULT_EXPORT_STATE, splitHold: true, ...(it.drills && it.drills.length ? { fixedHoles: it.drills } : {}), ...(it.joints ? { pieceJoints: it.joints } : {}) };
+      // Номер фигуры переходит всем деталям (у старой фигуры его нет — 0); части метки
+      // детали запоминаются — по ним «Заполнить» собирает метку копий.
+      nf.figNo = src.figNo > 0 ? src.figNo : 0;
+      if (numbers && list.length === pieces.length) {
+        const pf = numOpts.parts || { serial: true, group: !!numOpts.groups };
+        nf.label = { serial: numbers[i] || null, group: numOpts.groups?.[i] || null, parts: ["fig", "serial", "group"].filter((k) => pf[k]) };
+      }
       return nf;
     });
     setFigures((prev) => {
@@ -869,8 +904,9 @@ export default function DatasheetConstructor() {
       const ox = Number(src.transform?.offsetX) || 0, oy = Number(src.transform?.offsetY) || 0;
       const toSheet = (p) => ({ x: p.x * cos - p.y * sin + ox, y: p.x * sin + p.y * cos + oy });
       const sheetOf = (pts) => (pts || []).map(toSheet);
-      // Текст номера: «52» или «52/5» (номер детали / группа одинаковых деталей).
-      const numText = (i) => (numOpts.groups?.[i] ? `${pieceNumberText(numbers[i])}/${pieceNumberText(numOpts.groups[i])}` : pieceNumberText(numbers[i]));
+      // Метка детали: «25-3-1» (фигура-порядковый-группа) — только включённые части.
+      const flagsOf = numOpts.parts || { serial: true, group: !!numOpts.groups };
+      const numText = (i) => labelText({ fig: src.figNo, serial: numbers[i], group: numOpts.groups?.[i] }, flagsOf);
       const spots = spreadLabelSpots(pieces.map((p) => ({ outer: sheetOf(p.points), holes: (p.innerHoles || []).map(sheetOf) })), numOpts.edge ?? 10, numOpts.scale ?? 1);
       // Номер у стыка (на отступе «от края» от линии реза), а не где попало.
       const zero = numOpts.zero || [];
@@ -887,7 +923,7 @@ export default function DatasheetConstructor() {
         });
       }
       const labels = made.map((nf, i) => {
-        if (!numbers[i]) return null;
+        if (!numText(i)) return null;
         const c = { x: Number(nf.transform.offsetX) || 0, y: Number(nf.transform.offsetY) || 0 };
         const spot = { x: spots[i].x - c.x, y: spots[i].y - c.y };
         const p = figureToPlan(nf.transform, spot.x, spot.y);
@@ -1320,6 +1356,8 @@ export default function DatasheetConstructor() {
     for (let k = 1; k <= count; k++) {
       const regroup = new Map();
       for (const f of restoreFigures(serializeFigures(src))) {
+        f.figNo = undefined; // копия — новая фигура: получит свой номер
+        delete f.label;
         f.transform = { ...f.transform, offsetX: (Number(f.transform?.offsetX) || 0) + dx * k, offsetY: (Number(f.transform?.offsetY) || 0) + dy * k };
         if (f.group) { if (!regroup.has(f.group)) regroup.set(f.group, `g${Date.now().toString(36)}${k}_${regroup.size}`); f.group = regroup.get(f.group); }
         made.push(f);
@@ -1799,6 +1837,19 @@ export default function DatasheetConstructor() {
   // (образцы, в выгрузку не попадают), заполняется весь лист.
   const [nestClean, setNestClean] = useStoredState("dxf.nestClean", false, (v) => typeof v === "boolean");
   const [nestNumbers, setNestNumbers] = useStoredState("dxf.nestNumbers", true, (v) => typeof v === "boolean");
+  // Метка разложенных копий: какие части включены (фигура-порядковый-группа). Части,
+  // уже заданные при делении, включаются сами при открытии панели.
+  const [nestLabel, setNestLabel] = useStoredState("dxf.nestLabel", { fig: false, serial: true, group: false }, (v) => v && typeof v === "object" && typeof v.serial === "boolean");
+  useEffect(() => {
+    if (!nestOpen) return;
+    const on = { fig: false, serial: false, group: false };
+    for (const f of figures) {
+      if (f.nestingGroup || f.nestFrame) continue;
+      const fl = labelFlagsOf(f);
+      on.fig ||= fl.fig; on.serial ||= fl.serial; on.group ||= fl.group;
+    }
+    if (on.fig || on.serial || on.group) setNestLabel((prev) => ({ fig: prev.fig || on.fig, serial: prev.serial || on.serial, group: prev.group || on.group }));
+  }, [nestOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   // Количество: "manual" — как в столбце «Кол-во»; "each" — каждого по N;
   // "even" — пропорционально (по очереди, всё место поровну).
   // «Влезет» считается только по галочке (расчёт тяжёлый, нужен не всегда).
@@ -2070,6 +2121,9 @@ export default function DatasheetConstructor() {
         if (copy.exportState.bridges?.auto) delete copy.exportState.bridges;
         copy.nestingGroup = group;
         copy.nestSourceId = sourceId;
+        // Копия — та же деталь: номер фигуры и части метки исходной детали.
+        copy.figNo = source.figNo > 0 ? source.figNo : 0;
+        if (source.label) copy.label = source.label;
         copy.nestingTargetId = targetId;
         return copy;
       });
@@ -2080,11 +2134,39 @@ export default function DatasheetConstructor() {
       const isNum = isNumberText;
       const srcNums = {};
       if (nestNumbers) for (const t of texts) if (t.figId != null && isNum(t) && !srcNums[t.figId]) srcNums[t.figId] = t;
-      // У исходной детали номера нет — копии получают номер из списка «Заполнить»
-      // (порядковый номер фигуры), цифры стоят в самом просторном месте детали.
-      const fallbackNum = {};
-      const fallbackFor = (sid) => {
-        if (fallbackNum[sid] !== undefined) return fallbackNum[sid];
+      // Метка копии — «фигура-порядковый-группа»: что включено галочками. У исходной
+      // детали нет части (не задана при делении) — берётся здесь: порядковый номер из
+      // списка «Заполнить», группа одинаковых — по форме исходных деталей.
+      const flags = nestLabel;
+      const parseLegacy = (t) => { const p = String(t?.text || "").replace(/\./g, "").split(/[-/]/).map(Number); return { serial: p[0] > 0 ? p[0] : 0, group: p.length > 1 && p[1] > 0 ? p[1] : 0 }; };
+      const regionOf = (sid) => {
+        try {
+          const sf = figures.find((f) => f.id === sid);
+          const rg = sf ? figureRegions(sf).sort((x, y) => Math.abs(polygonArea(y.outer)) - Math.abs(polygonArea(x.outer)))[0] : null;
+          return rg ? { outer: rg.outer, innerHoles: rg.holes || [] } : {};
+        } catch { return {}; }
+      };
+      const groupOfSrc = {};
+      if (nestNumbers && flags.group) {
+        const ids = [...new Set(copies.map((c) => c.nestSourceId))];
+        const gs = pieceGroups(ids.map(regionOf));
+        ids.forEach((id, i) => { groupOfSrc[id] = gs[i] || 0; });
+      }
+      const partsOf = (sid) => {
+        const sf = figures.find((f) => f.id === sid);
+        const old = srcNums[sid] ? parseLegacy(srcNums[sid]) : null;
+        return {
+          fig: sf?.figNo,
+          serial: sf?.label?.serial || old?.serial || (sf ? figures.indexOf(sf) + 1 : 0),
+          group: sf?.label?.group || old?.group || groupOfSrc[sid] || 0,
+        };
+      };
+      // Место метки: у исходной детали уже есть — то же; нет — самое просторное место.
+      const spotCache = {};
+      const spotFor = (sid) => {
+        const t = srcNums[sid];
+        if (t) return { lx: Number(t.lx) || 0, ly: Number(t.ly) || 0, size: t.size, mirror: !!t.mirror };
+        if (spotCache[sid] !== undefined) return spotCache[sid];
         let res = null;
         try {
           const srcFig = figures.find((f) => f.id === sid);
@@ -2092,18 +2174,18 @@ export default function DatasheetConstructor() {
           if (rg) {
             const sp = labelSpot(rg);
             const l = planToFigure(srcFig.transform, sp.x, sp.y);
-            res = { text: pieceNumberText(figures.indexOf(srcFig) + 1), lx: l.x, ly: l.y, size: clampTextSize(Math.max(5, Math.min(60, sp.clearance * 1.2))) };
+            res = { lx: l.x, ly: l.y, size: clampTextSize(Math.max(5, Math.min(60, sp.clearance * 1.2))) };
           }
         } catch { res = null; }
-        fallbackNum[sid] = res;
+        spotCache[sid] = res;
         return res;
       };
       const copyNums = nestNumbers ? copies.map((c) => {
-        const t = srcNums[c.nestSourceId] || fallbackFor(c.nestSourceId);
-        if (!t) return null;
-        const lx = Number(t.lx) || 0, ly = Number(t.ly) || 0;
-        const p = figureToPlan(c.transform, lx, ly);
-        return { id: makeTextId(), text: t.text, x: p.x, y: p.y, size: t.size, figId: c.id, lx, ly, ...(t.mirror ? { mirror: true } : {}) };
+        const text = labelText(partsOf(c.nestSourceId), flags);
+        const sp = text ? spotFor(c.nestSourceId) : null;
+        if (!sp) return null;
+        const p = figureToPlan(c.transform, sp.lx, sp.ly);
+        return { id: makeTextId(), text, x: p.x, y: p.y, size: sp.size, figId: c.id, lx: sp.lx, ly: sp.ly, ...(sp.mirror ? { mirror: true } : {}) };
       }).filter(Boolean) : [];
       if (removedIds.size || copyNums.length) setTexts((prev) => [...prev.filter((t) => !removedIds.has(t.figId)), ...copyNums]);
       const byId = {};
@@ -2264,7 +2346,7 @@ export default function DatasheetConstructor() {
       caps={nestCaps} capsBusy={nestCapsBusy} onClose={() => setNestOpen(false)}
       area={nestArea} areaPick={nestAreaPick}
       clean={nestClean} onClean={setNestClean}
-      numbers={nestNumbers} onNumbers={setNestNumbers}
+      numbers={nestNumbers} onNumbers={setNestNumbers} label={nestLabel} onLabel={(patch) => setNestLabel((prev) => ({ ...prev, ...patch }))} hasFigNo={figures.some((f) => f.figNo > 0 && !f.nestingGroup)}
       capsOn={nestCapsOn} onCapsOn={setNestCapsOn} stats={nestStats}
       qty={nestQty} onQty={(patch) => setNestQty((prev) => ({ ...prev, ...patch }))}
       onAreaPick={() => setNestAreaPick((v) => !v)}
@@ -2437,7 +2519,7 @@ export default function DatasheetConstructor() {
       return;
     }
     const list = clip.kind === "figures"
-      ? restoreFigures(clip.figures)
+      ? restoreFigures(clip.figures).map((f) => { f.figNo = undefined; delete f.label; return f; })
       : drawingToFigures(clip.objects, { baseData: DEFAULT_DATA, makeFigure }).figures;
     if (!list.length) { notify(tr("В буфере нет замкнутых контуров — в модель вставить нечего."), "info"); return; }
     const keep = isEmptyFigures(figures) ? [] : figures;
@@ -3552,7 +3634,10 @@ export default function DatasheetConstructor() {
     h.at = 0;
     // Детали и линии деления (exportState) у них своя история — остаются текущими.
     const current = new Map(figures.map((f) => [f.id, f]));
-    setFigures(snap.figures.map((f) => {
+    setFigures(snap.figures.map((f0) => {
+      // Номер фигуры не откатывается: снимок мог быть сделан до его присвоения.
+      const f = f0.figNo === undefined && (current.get(f0.id)?.figNo !== undefined || figNoByIdRef.current.has(f0.id))
+        ? { ...f0, figNo: current.get(f0.id)?.figNo ?? figNoByIdRef.current.get(f0.id) } : f0;
       const cur = current.get(f.id);
       if (!cur || cur.exportState === f.exportState) return f;
       // Отверстия — из снимка, остальное (деление, детали) — текущее.
@@ -3905,6 +3990,8 @@ export default function DatasheetConstructor() {
     const list = restoreFigures(serializeFigures(real.map((f) => (drop?.at?.has(f.id) && drop.shiftX != null
       ? { ...f, transform: { ...drop.at.get(f.id), offsetX: (Number(drop.at.get(f.id).offsetX) || 0) - drop.shiftX } }
       : f))));
+    // Копия — новая фигура (свой номер); перенос оставляет номер.
+    if (choice === "copy") for (const f of list) { f.figNo = undefined; delete f.label; }
     const regroup = new Map();
     const fresh = list.map((f) => {
       if (!f.group) return f;
@@ -4061,11 +4148,11 @@ export default function DatasheetConstructor() {
         const names = new Set(pages.map((pg) => pg.name));
         const whole = existing === linked && chosen.length === own.length;
         const merged = whole ? pages : [...(existing.book.sheets || []).filter((pg) => !names.has(pg.name)), ...pages];
-        saved = await base44.entities.Datasheet.update(existing.id, { model: name, book: { sheets: merged } });
+        saved = await base44.entities.Datasheet.update(existing.id, { model: name, book: { sheets: merged, ...bookSeqField(book, existing.book?.figSeq) } });
       } else {
         saved = await base44.entities.Datasheet.create({
           ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [] }, side_lengths: [], angles: [],
-          name: BOOK_GROUP, model: name, is_template: true, book: { sheets: pages },
+          name: BOOK_GROUP, model: name, is_template: true, book: { sheets: pages, ...bookSeqField(book) },
         });
       }
       setBooks((prev) => prev.map((x) => (x.id === bookId ? { ...x, name, auto: false, templateId: saved?.id ?? existing?.id ?? null } : x)));
@@ -4107,7 +4194,7 @@ export default function DatasheetConstructor() {
     let name = book.name;
     if (id) {
       try {
-        putTemplate(await base44.entities.Datasheet.update(id, { model: name, book: { sheets: pages } }));
+        putTemplate(await base44.entities.Datasheet.update(id, { model: name, book: { sheets: pages, ...bookSeqField(book, templates.find((t) => t.id === id)?.book?.figSeq) } }));
         return true;
       } catch (e) {
         if (!/404|not.?found|tapılmadı/i.test(String(e?.message || e))) throw e;
@@ -4118,7 +4205,7 @@ export default function DatasheetConstructor() {
     for (let n = 2; taken.has(name); n++) name = `${book.name} (${n})`;
     const saved = await base44.entities.Datasheet.create({
       ...DEFAULT_DATA, construction_type: "custom", custom_contour: { polygons: [] }, side_lengths: [], angles: [],
-      name: BOOK_GROUP, model: name, is_template: true, book: { sheets: pages },
+      name: BOOK_GROUP, model: name, is_template: true, book: { sheets: pages, ...bookSeqField(book) },
     });
     patchBook(bookId, { name, templateId: saved?.id ?? null });
     putTemplate(saved);
@@ -4315,7 +4402,7 @@ export default function DatasheetConstructor() {
       activateBook(open.id);
       return;
     }
-    const book = { id: makeSheetId(), name: t.model || tr("Книга"), auto: false, templateId: t.id ?? null };
+    const book = { id: makeSheetId(), name: t.model || tr("Книга"), auto: false, templateId: t.id ?? null, ...(Number(t.book?.figSeq) > 0 ? { figSeq: Math.floor(Number(t.book.figSeq)) } : {}) };
     const added = pages.map((pg) => ({ id: makeSheetId(), bookId: book.id, name: pg.name || nextSheetName(), auto: false, color: validSheetColor(pg.color), snap: snapFromProject(pg.project, workPlane) }));
     const own = sheets.filter((x) => x.bookId === currentBookId);
     const curBook = books.find((x) => x.id === currentBookId);
@@ -4902,6 +4989,8 @@ export default function DatasheetConstructor() {
         info={onSheet(info)}
         group={groupOf(figs.map(figName))}
         name={one ? (one.data?.model || one.data?.name || "") : null}
+        figNo={one && !one.nestFrame ? (one.figNo > 0 ? one.figNo : 0) : null}
+        pieceLabel={one && one.label ? labelText({ fig: one.figNo, serial: one.label.serial, group: one.label.group }, labelFlagsOf(one)) : ""}
         onName={one ? (v) => setFigures((prev) => prev.map((f) => (f.id === one.id ? { ...f, data: { ...f.data, model: v, name: v } } : f))) : null}
         rotation={one ? Number(one.transform?.angle) || 0 : null}
         onRotate={one ? (deg) => updateTransform(oneIdx, { angle: deg }) : null}
@@ -5833,6 +5922,7 @@ export default function DatasheetConstructor() {
               copyDirY={copyDirY}
               onCopyDirYChange={setCopyDirY}
               figureId={activeFigure?.id}
+              figNo={activeFigure?.figNo > 0 ? activeFigure.figNo : 0}
               workPlane={workPlane}
               figureTransform={activeFigure?.transform}
               onHistoryState={setDxfHistory}
