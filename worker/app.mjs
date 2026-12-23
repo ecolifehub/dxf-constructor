@@ -37,7 +37,11 @@ function createRes() {
     body: null,
     writeHead(status, extra = {}) {
       res.status = status;
-      for (const [name, value] of Object.entries(extra)) headers.set(name, String(value));
+      for (const [name, value] of Object.entries(extra)) {
+        // Bir cavabda iki cookie ola bilər (Node-da olduğu kimi massiv verilir).
+        if (Array.isArray(value)) value.forEach((item) => headers.append(name, item));
+        else headers.set(name, String(value));
+      }
     },
     end(body = null) {
       res.body = body;

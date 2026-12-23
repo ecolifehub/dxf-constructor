@@ -8,6 +8,11 @@ import { createGuard } from './guard.mjs';
 
 export const BASE_PATH = '/dxf';
 const COOKIE = 'dxf_session';
+const SSO_COOKIE = 'dxf_sso';
+const SSO_SECONDS = 10 * 60;
+// Mindmap ilə giriş: Mindmap-də bağlanan hesab DXF-də ən çoxu bu müddətdən sonra çıxır.
+const MINDMAP_SECONDS = 12 * 60 * 60;
+const MINDMAP_PREFIX = 'mm-';
 // «Yadda saxla» seçilməyibsə cookie brauzer bağlananda silinir və giriş 1 gün etibarlıdır.
 const SESSION_SECONDS = 24 * 60 * 60;
 const REMEMBER_SECONDS = 30 * 24 * 60 * 60;
@@ -70,12 +75,24 @@ const LOGIN_TEXT = {
     title: 'Giriş - DXF Konstruktor', heading: 'DXF Konstruktor', subtitle: 'Davam etmək üçün daxil olun',
     username: 'İstifadəçi adı', password: 'Parol', submit: 'Daxil ol', remember: 'Məni yadda saxla',
     tooLarge: 'Sorğu çox böyükdür.', locked: 'Çox sayda uğursuz cəhd. 15 dəqiqədən sonra təkrarlayın.',
+    mindmap: 'Mindmap ilə daxil ol', or: 'və ya parolla',
+    sso: {
+      expired: 'Giriş vaxtı bitdi. Yenidən cəhd edin.', inactive: 'Mindmap hesabınız aktiv deyil.',
+      busy: 'Çox sayda cəhd edildi. Bir az sonra təkrarlayın.', password_change: 'Əvvəlcə Mindmap-də parolunuzu dəyişin.',
+      unreachable: 'Mindmap cavab vermir. Bir az sonra təkrarlayın.', failed: 'Mindmap ilə giriş alınmadı. Yenidən cəhd edin.',
+    },
     wrong: 'İstifadəçi adı və ya parol yanlışdır.', noUsers: 'Hələ istifadəçi yoxdur. data\\users.txt faylına hesab əlavə edin.',
   },
   ru: {
     title: 'Вход - DXF Конструктор', heading: 'DXF Конструктор', subtitle: 'Войдите, чтобы продолжить',
     username: 'Имя пользователя', password: 'Пароль', submit: 'Войти', remember: 'Запомнить меня',
     tooLarge: 'Слишком большой запрос.', locked: 'Слишком много неудачных попыток. Повторите через 15 минут.',
+    mindmap: 'Войти через Mindmap', or: 'или по паролю',
+    sso: {
+      expired: 'Время входа истекло. Попробуйте снова.', inactive: 'Ваша учётная запись Mindmap не активна.',
+      busy: 'Слишком много попыток. Повторите позже.', password_change: 'Сначала смените пароль в Mindmap.',
+      unreachable: 'Mindmap не отвечает. Повторите позже.', failed: 'Не удалось войти через Mindmap. Попробуйте снова.',
+    },
     wrong: 'Неверное имя пользователя или пароль.', noUsers: 'Пользователей пока нет. Добавьте учётную запись в файл data\\users.txt.',
   },
 };
@@ -92,7 +109,7 @@ export function loginLanguage(req) {
   return LOGIN_TEXT[saved] ? saved : 'az';
 }
 
-function loginPage({ error = '', notice = '', lang = 'az' }) {
+function loginPage({ error = '', notice = '', lang = 'az', mindmap = false }) {
   const t = LOGIN_TEXT[lang] || LOGIN_TEXT.az;
   const message = error || notice;
   const langLink = (code, label) => (code === lang
@@ -123,6 +140,9 @@ function loginPage({ error = '', notice = '', lang = 'az' }) {
   button:hover { background: #3f3f46; }
   label.remember { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-weight: 400; cursor: pointer; }
   label.remember input { display: inline-block; width: 16px; height: 16px; margin: 0; accent-color: #18181b; }
+  .sso { display: grid; place-items: center; height: 42px; border-radius: 8px; background: #fcd757; color: #18181b; font-weight: 600; text-decoration: none; }
+  .sso:hover { filter: brightness(.95); }
+  .or { margin: 14px 0; text-align: center; font-size: 12px; }
   .message { margin-bottom: 16px; padding: 10px 12px; color: #b91c1c; background: #fef2f2; border-radius: 8px; }
   .lang { position: absolute; top: 28px; right: 28px; display: flex; gap: 2px; padding: 2px; border: 1px solid #e4e4e7; border-radius: 8px; font-size: 12px; font-weight: 600; }
   .lang a, .lang span { padding: 3px 8px; border-radius: 6px; text-decoration: none; color: #52525b; }
@@ -137,9 +157,11 @@ function loginPage({ error = '', notice = '', lang = 'az' }) {
   <h1>${t.heading}</h1>
   <p>${t.subtitle}</p>
   ${message ? `<div class="message" role="alert">${message}</div>` : ''}
+  ${mindmap ? `<a class="sso" href="${BASE_PATH}/sso/start">${t.mindmap}</a>
+  <p class="or">${t.or}</p>` : ''}
   <form method="post" action="${BASE_PATH}/login">
     <label>${t.username}
-      <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+      <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required${mindmap ? '' : ' autofocus'}>
     </label>
     <label>${t.password}
       <input name="password" type="password" autocomplete="current-password" required>
@@ -195,7 +217,8 @@ function createFileSource(dataDir) {
 }
 
 // source verilməsə data/ qovluğundakı fayllar (lokal dev server) işlədilir; Worker öz mənbəyini və limit sayğacını verir.
-export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
+// sso — server/mindmapSso.mjs; verilməsə yalnız parolla giriş var.
+export function createAuth({ dataDir, source, guard = createGuard(), sso = null } = {}) {
   const { getUsers, secret } = source || createFileSource(dataDir);
 
   // Şifrə imzaya daxildir: dəyişəndə həmin istifadəçinin bütün sessiyaları etibarsız olur.
@@ -208,11 +231,29 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
     return `${name}.${expires}.${sign(user, expires)}`;
   }
 
+  // Mindmap hesabı: kimlik tokenin özündədir. İmza mətni parol sessiyasınınkından fərqlidir, biri digərinin yerinə keçmir.
+  const signMindmap = (payload, expires) =>
+    createHmac('sha256', secret).update(`mindmap-session\n${payload}\n${expires}`).digest('base64url');
+
+  function createMindmapToken(user) {
+    const expires = Math.floor(Date.now() / 1000) + MINDMAP_SECONDS;
+    const payload = MINDMAP_PREFIX + Buffer.from(JSON.stringify(user), 'utf8').toString('base64url');
+    return `${payload}.${expires}.${signMindmap(payload, expires)}`;
+  }
+
+  function mindmapUser(payload, expires, signature) {
+    if (!sso || !safeEqual(signature, signMindmap(payload, expires))) return null;
+    const { login, name, admin } = JSON.parse(Buffer.from(payload.slice(MINDMAP_PREFIX.length), 'base64url').toString('utf8'));
+    // "@mindmap": eyni adlı köhnə DXF hesabı ilə qarışmır.
+    return { username: `${login}@mindmap`, name, role: admin ? 'admin' : 'user' };
+  }
+
   function getSessionUser(req) {
     const cookie = (req.headers.cookie || '').split(';').map((item) => item.trim()).find((item) => item.startsWith(`${COOKIE}=`));
     if (!cookie) return null;
     const [name, expires, signature] = cookie.slice(COOKIE.length + 1).split('.');
     if (!name || !expires || !signature || Number(expires) < Date.now() / 1000) return null;
+    if (name.startsWith(MINDMAP_PREFIX)) return mindmapUser(name, expires, signature);
     const user = getUsers().get(Buffer.from(name, 'base64url').toString('utf8'));
     return user && safeEqual(signature, sign(user, expires)) ? user : null;
   }
@@ -234,9 +275,9 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
       ...(chosen ? { 'Set-Cookie': `${LANG_COOKIE}=${lang}; Path=${BASE_PATH}; SameSite=Lax; Max-Age=31536000` } : {}),
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
-      'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+      'Content-Security-Policy': `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors ${sso ? `'self' ${sso.mindmap}` : "'none'"}`,
     });
-    res.end(loginPage({ ...options, lang }));
+    res.end(loginPage({ ...options, lang, mindmap: Boolean(sso) }));
   }
 
   function redirect(res, location, headers = {}) {
@@ -249,6 +290,34 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
     const age = maxAge === undefined ? '' : `; Max-Age=${maxAge}`;
     return `${COOKIE}=${value}; Path=${BASE_PATH}; HttpOnly; SameSite=Strict${age}${secure}`;
+  }
+
+  // SameSite=Lax: Mindmap-dən qayıdışda da göndərilir.
+  function ssoCookie(req, value, maxAge) {
+    const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+    return `${SSO_COOKIE}=${value}; Path=${BASE_PATH}/sso; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+  }
+
+  async function handleSso(req, res, pathname) {
+    const url = new URL(req.url, 'http://localhost');
+    if (pathname === '/sso/start') {
+      // Cookie və callback eyni ünvanda olmalıdır: ecolife.az/dxf-dən başlayan giriş əsas ünvana keçir.
+      if (new URL(sso.publicOrigin).host !== req.headers.host) {
+        redirect(res, `${sso.publicOrigin}${BASE_PATH}/sso/start`);
+        return;
+      }
+      const { location, cookie } = sso.start();
+      redirect(res, location, { 'Set-Cookie': ssoCookie(req, cookie, SSO_SECONDS) });
+      return;
+    }
+    const result = await sso.finish(url.searchParams, readCookie(req, SSO_COOKIE));
+    if (result.error) {
+      redirect(res, `${BASE_PATH}/login?sso=${result.error}`, { 'Set-Cookie': ssoCookie(req, '', 0) });
+      return;
+    }
+    redirect(res, `${BASE_PATH}/`, {
+      'Set-Cookie': [cookieHeader(req, createMindmapToken(result.user), MINDMAP_SECONDS), ssoCookie(req, '', 0)],
+    });
   }
 
   async function handleLogin(req, res) {
@@ -294,6 +363,10 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
       return true;
     }
     if (PUBLIC_PATHS.has(pathname)) return false;
+    if (sso && req.method === 'GET' && (pathname === '/sso/start' || pathname === '/sso/callback')) {
+      await handleSso(req, res, pathname);
+      return true;
+    }
     const user = getSessionUser(req);
     req.user = user;
 
@@ -303,8 +376,11 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
       } else if (user) {
         redirect(res, `${BASE_PATH}/`);
       } else {
-        const notice = getUsers().size === 0 ? LOGIN_TEXT[loginLanguage(req)].noUsers : '';
-        sendLogin(req, res, 200, { notice });
+        const lang = loginLanguage(req);
+        const failure = new URL(req.url, 'http://localhost').searchParams.get('sso');
+        const error = Object.hasOwn(LOGIN_TEXT[lang].sso, failure || '') ? LOGIN_TEXT[lang].sso[failure] : '';
+        const notice = !sso && getUsers().size === 0 ? LOGIN_TEXT[lang].noUsers : '';
+        sendLogin(req, res, 200, { error, notice });
       }
       return true;
     }
@@ -316,7 +392,7 @@ export function createAuth({ dataDir, source, guard = createGuard() } = {}) {
 
     if (pathname === '/api/me') {
       res.writeHead(user ? 200 : 401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify(user ? { username: user.username, role: user.role } : { error: 'unauthorized' }));
+      res.end(JSON.stringify(user ? { username: user.username, role: user.role, ...(user.name ? { name: user.name } : {}) } : { error: 'unauthorized' }));
       return true;
     }
 
