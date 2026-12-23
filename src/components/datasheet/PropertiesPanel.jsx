@@ -249,7 +249,8 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                     onCommit={(v) => onShape({ [f.key]: f.integer ? Math.max(1, Math.round(v)) : v })}
                   />
                 ))}
-                {fill && onFill && !fill.filled && <NumField stack label={tr("Ширина рамки, W")} value={fill.w} onCommit={(v) => onFill(false, v)} />}
+                {fill && onFill && !fill.filled && <NumField stack label={fill.circle ? tr("Ширина кольца (W)") : tr("Ширина рамки, W")} value={fill.w} onCommit={(v) => onFill(false, v)} />}
+                {fill && fill.circle && !fill.filled && <NumField stack disabled label={tr("Внутренний диаметр (расчёт)")} value={Math.round((fill.d - 2 * fill.w) * 1000) / 1000} />}
                 {onFillet && (info.corners > 0 || shapeR) && (
                   <NumField stack label={shapeR ? tr("Радиус углов (− внутрь)") : tr("Скругление углов, R")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={shapeR} onCommit={(v) => onFillet(v)} />
                 )}

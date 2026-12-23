@@ -68,7 +68,7 @@ import { drawingToFigures, drawRegions } from '@/lib/drawToModel';
 import { figureLinkObjects, syncLinkedFigures, figureAsCustom, PARAM_ROUNDING, objectsToPolygons, polygonToContour } from '@/lib/dxfLink';
 import { objectsInfo } from '@/lib/objectInfo';
 import { figureFillState, setFigureFill } from '@/lib/figureFill';
-import { shapeEditFields, rebuildShape, truncArcInfo, shapeSource } from '@/lib/startShapes';
+import { shapeEditFields, rebuildShape, truncArcInfo, shapeSource, ringFillInfo } from '@/lib/startShapes';
 import { computeFigureExport } from '@/lib/figureExport';
 import PropertiesPanel from '@/components/datasheet/PropertiesPanel';
 import { scaleObjects as scaleDrawObjects, resizeObjects } from '@/lib/drawAlign';
@@ -4944,6 +4944,13 @@ export default function DatasheetConstructor() {
     const es = one ? { ...DEFAULT_EXPORT_STATE, ...(one.exportState || {}) } : null;
     // Фигура из меню фигур: её параметры (скос, внутренний скос, вырезы, зубья…).
     const oneShape = one ? shapeEditFields(one.data) : null;
+    const ringFill = one ? ringFillInfo(one.data) : null;
+    // Кольцо: W меньше радиуса, иначе внутреннего диаметра не остаётся.
+    const ringFits = (d, w) => {
+      if (w < d / 2) return true;
+      notify(tr("Ширина кольца W должна быть меньше радиуса: не более {0} мм.", Math.round((d / 2 - 0.01) * 100) / 100), "error");
+      return false;
+    };
     const applyShapePatch = (patch) => {
       const res = rebuildShape(one.data, patch);
       if (!res || !res.data) return false;
@@ -5012,9 +5019,13 @@ export default function DatasheetConstructor() {
         thickness={figs.length ? figureThickness(figs[0].data) : 0}
         onThickness={figs.length ? (v) => { rememberThickness(v); const ids = new Set(figs.map((f) => f.id)); setFigures((prev) => prev.map((f) => (ids.has(f.id) ? { ...f, data: { ...f.data, thickness_mm: v } } : f))); } : null}
         shape={oneShape}
-        onShape={oneShape ? (patch) => applyShapePatch(patch) : null}
-        fill={one && figureFillState(one.data).supported ? figureFillState(one.data) : null}
+        onShape={oneShape ? (patch) => {
+          if (ringFill && !ringFill.filled && patch.d > 0 && !ringFits(patch.d, ringFill.w)) return false;
+          return applyShapePatch(patch);
+        } : null}
+        fill={ringFill || (one && figureFillState(one.data).supported ? figureFillState(one.data) : null)}
         onFill={(filled, w) => {
+          if (ringFill && !filled && !ringFits(ringFill.d, w)) return false;
           if (oneShape && applyShapePatch({ fill: filled, w })) return;
           const res = setFigureFill(one.data, filled, w);
           if (res.error) { notify(res.error === "too_wide" ? tr("Рамка шире фигуры — уменьшите W.") : tr("Для этой фигуры заливка не меняется."), "error"); return; }

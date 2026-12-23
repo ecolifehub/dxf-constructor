@@ -39,7 +39,7 @@ await build({
       export * as notes from '@/lib/sheetNotes';
       export * as bookFile from '@/lib/bookFile';
       export * as dxft from '@/lib/dxfTemplates';
-      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide, cornerCutContour, shapeEditFields, rebuildShape, truncArcInfo } from '@/lib/startShapes';
+      export { START_SHAPE_SPECS as START_SHAPES, buildShape, parseCirclePart, inscribedSide, cornerCutContour, shapeEditFields, rebuildShape, truncArcInfo, ringFillInfo } from '@/lib/startShapes';
       export { gearOutline, rackOutline } from '@/lib/gears';
       export { solveTriangle } from '@/lib/triangle';
       export * as bend from '@/lib/bend';
@@ -3082,4 +3082,19 @@ test('PDF: dairəvi deşik/kontur çəkilir (drawHoleMark sonsuz rekursiya etmir
   calls.length = 0;
   g.drawHoleMark(pdf, { pts: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }] }, (x) => x, (y) => y, 1);
   assert.equal(calls.length, 3);
+});
+
+test('Усечённое кольцо: «Свойства» видят ширину W, правка W и диаметра сохраняет дугу', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'circle');
+  const ring = g.buildShape(spec, { d: 1000 }, { fill: false, w: 60, trunc: true, part: '3/5' }).data;
+  const a = g.ringFillInfo(ring);
+  assert.deepEqual([a.filled, a.w, a.d], [false, 60, 1000]);
+  const wide = g.rebuildShape(ring, { fill: false, w: 100 }).data;
+  assert.equal(g.ringFillInfo(wide).w, 100);
+  assert.equal(g.truncArcInfo(wide).inner.r, 400);
+  assert.equal(g.truncArcInfo(wide).sweep, 216);
+  // Залитый сектор: ширины нет, предлагается подходящая.
+  const disk = g.buildShape(spec, { d: 100 }, { fill: true, w: 80, trunc: true, part: '1/2' }).data;
+  assert.deepEqual([g.ringFillInfo(disk).filled, g.ringFillInfo(disk).w], [true, 25]);
+  assert.equal(g.ringFillInfo(g.buildShape(g.START_SHAPES[0], { side: 100, a: 100, b: 100, c: 100 }, {})?.data), null);
 });
