@@ -37,6 +37,7 @@ import { NEST_WARN_COUNT } from '@/lib/autoNest';
 import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
 import { useIsMobile } from '@/hooks/use-mobile';
 import MobileBottomSheet from '@/components/datasheet/MobileBottomSheet';
+import { hubReady, inHub, openHubSwitcher } from '@/lib/hub';
 import MobileTopBar from '@/components/datasheet/MobileTopBar';
 import ScreenPen from '@/components/datasheet/ScreenPen';
 import AddFigureMenu from '@/components/datasheet/AddFigureMenu';
@@ -110,7 +111,7 @@ import { packRibs, RIB_FORMS, spreadLabelSpots, labelSpot } from "@/lib/ribForm"
 import { jointLabelSpots, pieceNumberText } from "@/lib/jointLabels";
 import { encodeMesh } from "@/lib/meshSlice";
 import { getMesh } from "@/lib/meshStore";
-import { ChevronLeft, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronsUpDown, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
 import { getPreviewData, holeOutline, holeShapeOf, holeParams as holeParamsOf, edgeNotchHoles } from "@/lib/dxfHoles";
 import { notchOf, plainData } from "@/lib/edgeNotches";
@@ -601,6 +602,7 @@ export default function DatasheetConstructor() {
   const [layouts, setLayouts] = useState([]);
   const [layoutsLoading, setLayoutsLoading] = useState(true);
   const isMobile = useIsMobile();
+  useEffect(hubReady, []);
   const leftPanelRef = useRef(null);
   const rightPanelRef = useRef(null);
   const [rightWidth, setRightWidth] = useStoredState("dxf.rightPanelWidth", null,
@@ -5283,7 +5285,14 @@ export default function DatasheetConstructor() {
       <div className={isMobile ? "hidden" : "h-screen w-screen flex flex-col bg-zinc-100 overflow-hidden"}>
       <header className="shrink-0 border-b border-zinc-200 bg-white/90 backdrop-blur px-4 py-1.5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <img src={appUrl("/ecolife-logo.png")} alt="Ecolife" className="h-8 w-auto" />
+          {inHub ? (
+            <button type="button" onClick={openHubSwitcher} title={tr("Приложения")} aria-label={tr("Приложения")} aria-haspopup="dialog" className="-m-1 flex items-center gap-1.5 rounded-lg p-1 hover:bg-zinc-100">
+              <img src={appUrl("/dxf-favicon.png")} alt="" className="h-8 w-8 flex-none" />
+              <ChevronsUpDown className="h-4 w-4 text-zinc-400" />
+            </button>
+          ) : (
+            <img src={appUrl("/ecolife-logo.png")} alt="Ecolife" className="h-8 w-auto" />
+          )}
           <div className="border-l border-zinc-200 pl-3">
             <h1 className="flex items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight text-zinc-900">
               {tr("DXF Конструктор")}

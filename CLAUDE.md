@@ -230,5 +230,5 @@
 
 `server/mindmapSso.mjs`: «Mindmap ilə daxil ol» (OAuth kod + PKCE), `MINDMAP_URL` + `PUBLIC_ORIGIN` (`wrangler.jsonc`) verilsə
 işləyir. Kimin girə bildiyini Mindmap yoxlayır, sessiya 12 saatdır, ad `<login>@mindmap`. Səhifəni çərçivəyə yalnız həmin Mindmap
-ala bilər. Köhnə parollu giriş (`SITE_USERS`) qalır. Test ünvanı: https://dxf-test.ecolife.az/dxf/ (workers.dev-də Mindmap girişi
+ala bilər. Mindmap daxilində loqo tətbiq seçicini açır (`src/lib/hub.js`). Köhnə parollu giriş (`SITE_USERS`) qalır. Test ünvanı: https://dxf-test.ecolife.az/dxf/ (workers.dev-də Mindmap girişi
 işləmir). Testlər: `tests/mindmapSso.test.mjs`.
