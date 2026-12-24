@@ -70,13 +70,19 @@ async function serveAsset(request, url, pathname, assets) {
   return result;
 }
 
-export async function handleRequest(request, { auth, ai, assets, apis = [] }) {
+export async function handleRequest(request, { auth, ai, assets, apis = [], hub = null }) {
   const url = new URL(request.url);
   if (url.pathname === '/healthz') return text(200, 'ok');
   if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES) return text(413, 'Payload Too Large');
 
   const body = Buffer.from(await request.arrayBuffer());
   if (body.length > MAX_BODY_BYTES) return text(413, 'Payload Too Large');
+  // Mindmap bileti ilə gələn sorğu: sessiya cookie-si ilə işləmir, girişi özü yoxlayır.
+  if (hub && url.pathname === '/dxf/api/hub') {
+    const response = await hub.handle({ method: request.method, headers: request.headers, body });
+    for (const [name, value] of Object.entries(BASE_HEADERS)) response.headers.set(name, value);
+    return response;
+  }
   const req = createReq(request, url, body);
   const res = createRes();
 

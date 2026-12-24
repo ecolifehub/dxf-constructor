@@ -7,7 +7,7 @@ import { isSupabaseConfigured } from "@/lib/supabase";
 import { base44 } from "@/api/base44Client";
 import BookTrash from "@/components/datasheet/BookTrash";
 import { Button } from "@/components/ui/button";
-import { Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, FlipHorizontal, Users, LogOut, Settings, Undo2, Redo2, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter, Layers, Box } from "lucide-react";
+import { Building2, Disc, Save, Plus, EyeOff, Eye, ChevronDown, FlipHorizontal2, FlipHorizontal, Users, LogOut, Settings, Undo2, Redo2, Paintbrush, FoldVertical, Puzzle, CircleDot, Flame, X, Highlighter, Layers, Box } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import MechanicalParameterForm from "@/components/datasheet/MechanicalParameterForm";
 import ModelViewer3D from "@/components/datasheet/ModelViewer3D";
@@ -37,7 +37,7 @@ import { NEST_WARN_COUNT } from '@/lib/autoNest';
 import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
 import { useIsMobile } from '@/hooks/use-mobile';
 import MobileBottomSheet from '@/components/datasheet/MobileBottomSheet';
-import { hubReady, inHub, linkedBookId, openHubSwitcher, showBookInUrl } from '@/lib/hub';
+import { hubReady, inHub, linkedBookId, onHub, openHubSearch, openHubSwitcher, openInHub, showBookInUrl } from '@/lib/hub';
 import MobileTopBar from '@/components/datasheet/MobileTopBar';
 import ScreenPen from '@/components/datasheet/ScreenPen';
 import AddFigureMenu from '@/components/datasheet/AddFigureMenu';
@@ -4587,18 +4587,39 @@ export default function DatasheetConstructor() {
   };
   // Книга по ссылке (?book=…) открывается рядом с уже открытыми: рабочие области и несохранённые листы не трогаем.
   const linkPendingRef = useRef(Boolean(linkedBookId));
-  const openLinkedBook = async () => {
-    const area = workspaces.find((w) => w.stash?.books.some((x) => x.templateId === linkedBookId));
+  const openLinkedBook = async (id) => {
+    const area = workspaces.find((w) => w.stash?.books.some((x) => x.templateId === id));
     if (area) { enterWorkspace(area.id); return; }
-    const t = templates.find((x) => x.id === linkedBookId) || await base44.entities.Datasheet.get(linkedBookId).catch(() => null);
+    const t = templates.find((x) => x.id === id) || await base44.entities.Datasheet.get(id).catch(() => null);
     if (t?.book) openBook(t);
     else notify(tr("Книга из ссылки не найдена."), "error");
   };
   useEffect(() => {
     if (loading || !linkPendingRef.current) return;
     linkPendingRef.current = false;
-    openLinkedBook();
+    openLinkedBook(linkedBookId);
   }, [loading]);
+  // Mindmap: открыть книгу по ссылке из другого приложения; проекты Servis, к которым привязана открытая книга.
+  const [linkedProjects, setLinkedProjects] = useState({ book: null, items: [] });
+  const openLinkedBookRef = useRef(openLinkedBook);
+  openLinkedBookRef.current = openLinkedBook;
+  useEffect(() => onHub({
+    go: ({ path }) => {
+      const id = new URL(path, window.location.origin).searchParams.get('book');
+      if (id) openLinkedBookRef.current(id);
+    },
+    projects: ({ book, items }) => setLinkedProjects({ book, items }),
+  }), []);
+  useEffect(() => {
+    if (!inHub) return undefined;
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.code !== 'KeyK') return;
+      e.preventDefault();
+      openHubSearch();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const shownBookId = books.find((x) => x.id === currentBookId)?.templateId ?? null;
   useEffect(() => {
     if (!linkPendingRef.current) showBookInUrl(shownBookId);
@@ -5592,6 +5613,15 @@ export default function DatasheetConstructor() {
             </h1>
             <p className="hidden whitespace-nowrap text-[11px] leading-tight text-zinc-500 2xl:block">{tr("Модель · механические параметры")}</p>
           </div>
+          {shownBookId && linkedProjects.book === shownBookId && linkedProjects.items.slice(0, 2).map((p) => (
+            <button key={p.id} type="button" onClick={() => openInHub("servis", `/stores/${p.id}`)} title={`${tr("Открыть проект")}: ${p.name}`} className="flex h-8 max-w-[160px] items-center gap-1.5 rounded-lg border border-zinc-200 px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100">
+              <Building2 className="h-3.5 w-3.5 flex-none text-zinc-400" />
+              <span className="truncate">{p.name}</span>
+            </button>
+          ))}
+          {shownBookId && linkedProjects.book === shownBookId && linkedProjects.items.length > 2 && (
+            <span title={linkedProjects.items.slice(2).map((p) => p.name).join("\n")} className="text-xs text-zinc-500">+{linkedProjects.items.length - 2}</span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <div className="flex items-center">

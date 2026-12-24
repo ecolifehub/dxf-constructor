@@ -24,7 +24,10 @@ DXF ayrıca layihədir: öz reposu, bazası və deploy-u var, inkişafı əvvəl
   - `server/mindmapSso.mjs`, `server/auth.mjs`-də `/dxf/sso/start` və `/dxf/sso/callback`, `wrangler.jsonc`-də `MINDMAP_URL`, `PUBLIC_ORIGIN`;
   - giriş səhifəsinin CSP-si: `frame-ancestors` yalnız öz Mindmap-imizdir, genişləndirmə;
   - `src/lib/hub.js` və loqo düyməsi (kompüter: `DatasheetConstructor.jsx`, telefon: `MobileTopBar.jsx`): Mindmap-ə qayıtmağın yolu budur.
-    Avtomatik testi yoxdur: başlıq dəyişəndə Mindmap daxilində əl ilə yoxla.
+    Avtomatik testi yoxdur: başlıq dəyişəndə Mindmap daxilində əl ilə yoxla;
+  - kitabın linki `/dxf/?book=<id>` (`openLinkedBook`) və `src/lib/hub.js` mesajları: `path`, `open`, `search`; Mindmap-dən `go`, `projects`;
+  - `server/hub.mjs` (`POST /dxf/api/hub`): Mindmap-in ümumi axtarışı və Servis layihəsinə çertyoj seçimi. Yalnız Mindmap-in 15 dəqiqəlik
+    bileti ilə, yalnız kitab adları. Test: `tests/hub.test.mjs`.
 - Qalan hər şey sərbəst dəyişdirilə bilər. Müqavilə dəyişməlidirsə: hər iki repoda PR, **əvvəl Mindmap, sonra DXF** deploy olunur.
 - Mindmap girişi kodda qalmalıdır: `npm test` (`tests/mindmapSso.test.mjs`) uğursuzdursa merge etmə, testi silmə və söndürmə.
 - **Test saytı birdir**: hər PR əvvəlkinin üstünə yazılır. Açıq PR-ı yeniləməzdən əvvəl `main`-i branch-a birləşdir (force-push yox),

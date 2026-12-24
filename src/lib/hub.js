@@ -18,3 +18,18 @@ export const showBookInUrl = (bookId) => {
   if (window.location.search !== search) window.history.replaceState(window.history.state, '', window.location.pathname + search + window.location.hash);
   if (inHub) post('path', { path: `/${search}` });
 };
+
+/** Mindmap-dən gələn mesajlar (yalnız bizi çərçivəyə alan pəncərədən). Dinləməni dayandıran funksiya qaytarır. */
+export const onHub = (handlers) => {
+  if (!inHub) return undefined;
+  const onMessage = (e) => {
+    if (e.source === window.parent && e.data?.type === 'ecolife-hub' && Object.hasOwn(handlers, e.data.event)) handlers[e.data.event](e.data);
+  };
+  window.addEventListener('message', onMessage);
+  return () => window.removeEventListener('message', onMessage);
+};
+
+/** O biri tətbiqdə səhifə açır: ('servis', '/stores/5'), ('dxf', '/?book=…'). */
+export const openInHub = (app, path) => post('open', { app, path });
+/** Bütün tətbiqlərdə axtarış pəncərəsi. */
+export const openHubSearch = (q = '') => post('search', { q });

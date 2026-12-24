@@ -86,7 +86,7 @@ export function createMindmapSso(env, { fetchImpl = fetch, now = Date.now, check
     },
 
     /**
-     * İşçinin girişi hələ açıqdırmı: { ok, admin? }. Yalnız Mindmap-in öz rədd cavabı (401/403 + ok:false) girişi bağlayır;
+     * İşçinin girişi hələ açıqdırmı: { ok, admin? } (admin yalnız Mindmap bileti tanıyanda gəlir). Yalnız Mindmap-in öz rədd cavabı (401/403 + ok:false) girişi bağlayır;
      * şəbəkə xətası və başqa cavablar bağlamır.
      */
     async check(ticket) {

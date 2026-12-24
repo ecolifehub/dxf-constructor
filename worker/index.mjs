@@ -5,6 +5,7 @@ import { createCloudflareSecrets } from '../server/cfSecrets.mjs';
 import { createAuth, usersFromEnv } from '../server/auth.mjs';
 import { createEmail } from '../server/email.mjs';
 import { createGuard } from '../server/guard.mjs';
+import { createHub } from '../server/hub.mjs';
 import { createMindmapSso } from '../server/mindmapSso.mjs';
 import { createStorage } from '../server/storage.mjs';
 import { handleRequest } from './app.mjs';
@@ -55,13 +56,16 @@ export default {
     if (!env.SESSION_SECRET) return new Response('Server sazlanmayib', { status: 503 });
     const guard = env.GUARD.get(env.GUARD.idFromName('main'));
     const users = usersFromEnv(env);
+    const sso = createMindmapSso(env);
+    const storage = env.DB ? createStorage(env.DB) : null;
     return handleRequest(request, {
-      auth: createAuth({ source: { getUsers: () => users, secret: env.SESSION_SECRET }, guard, sso: createMindmapSso(env) }),
+      auth: createAuth({ source: { getUsers: () => users, secret: env.SESSION_SECRET }, guard, sso }),
       // Administrator AI ayarlarını dəyişəndə onlar bu Worker-in secret-lərinə yazılır.
       ai: createAi({ env, guard, store: createCloudflareSecrets(env) }),
       assets: env.ASSETS,
       // DB bağlanmayıbsa saxlama API-si yoxdur və brauzer öz yaddaşından istifadə edir.
-      apis: [...(env.DB ? [createStorage(env.DB)] : []), createEmail(env)],
+      apis: [...(storage ? [storage] : []), createEmail(env)],
+      hub: sso && storage ? createHub({ sso, storage }) : null,
     });
   },
 };

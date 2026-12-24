@@ -52,6 +52,32 @@ export function createStorage(db) {
     return JSON.parse(results.map((row) => row.data).join(''));
   }
 
+  const pointer = (n, item) => JSON.stringify({ __chunks: n, id: item.id, ...(item.book ? { model: String(item.model || '').slice(0, 200) } : {}) });
+
+  /** Kitabların adları (məzmunsuz), son dəyişəndən başlayaraq. */
+  async function bookNames() {
+    await init();
+    const { results } = await db.prepare(
+      `SELECT id, updated, json_extract(data, '$.model') AS model, json_extract(data, '$.__chunks') AS chunks,
+              CASE WHEN json_type(data, '$.book') = 'object' THEN 1 ELSE 0 END AS book
+         FROM entities WHERE entity = 'Datasheet' ORDER BY updated DESC LIMIT ?`,
+    ).bind(MAX_ITEMS).all();
+    const books = [];
+    for (const row of results) {
+      let name = row.model;
+      if (row.chunks && name === null) {
+        // Köhnə böyük kitab: göstəricisində ad yoxdur. Bir dəfə oxunur və ad göstəriciyə yazılır.
+        const old = JSON.stringify({ __chunks: row.chunks, id: row.id });
+        const item = await parseRow('Datasheet', old).catch(() => null);
+        if (!item?.book) continue;
+        name = item.model || '';
+        await db.prepare("UPDATE entities SET data = ? WHERE entity = 'Datasheet' AND id = ? AND data = ?").bind(pointer(row.chunks, item), row.id, old).run();
+      } else if (!row.chunks && !row.book) continue;
+      books.push({ id: row.id, name: name || row.id, updated: row.updated });
+    }
+    return books;
+  }
+
   async function list(entity) {
     const { results } = await db.prepare('SELECT data FROM entities WHERE entity = ? ORDER BY updated DESC LIMIT ?').bind(entity, MAX_ITEMS).all();
     const items = await Promise.all(results.map((row) => parseRow(entity, row.data).catch(() => null)));
@@ -74,7 +100,7 @@ export function createStorage(db) {
         stmts.push(db.prepare('INSERT INTO entity_chunks (entity, id, n, data) VALUES (?, ?, ?, ?)')
           .bind(entity, item.id, i, data.slice(i * CHUNK_CHARS, (i + 1) * CHUNK_CHARS)));
       }
-      row = JSON.stringify({ __chunks: n, id: item.id });
+      row = pointer(n, item);
     }
     stmts.push(db.prepare('INSERT OR REPLACE INTO entities (entity, id, data, updated) VALUES (?, ?, ?, ?)')
       .bind(entity, item.id, row, item.updated_date));
@@ -160,5 +186,5 @@ export function createStorage(db) {
     return json(405, { error: 'method_not_allowed' });
   }
 
-  return { handle };
+  return { handle, bookNames };
 }
