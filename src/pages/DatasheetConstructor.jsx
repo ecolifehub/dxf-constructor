@@ -5087,6 +5087,10 @@ export default function DatasheetConstructor() {
         }}
         onFillet={(r) => {
           // Фигура из меню — перестраивается со своим радиусом (минус — внутрь).
+          if (oneShape && oneShape.roundMax != null && r > oneShape.roundMax) {
+            notify(tr("Скругление не больше {0} мм: дальше концы уже полностью круглые или не помещается.", oneShape.roundMax), "error");
+            return false;
+          }
           if (oneShape && oneShape.round != null && applyShapePatch({ radius: r })) return;
           // Параметрическая фигура — её «Скругление углов»; произвольный контур — дугами в углах.
           const ids = new Set(figs.map((f) => f.id));

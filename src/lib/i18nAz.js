@@ -980,6 +980,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Скругление не больше {0} мм: дальше концы уже полностью круглые или не помещается.": "Yumrulanma {0} mm-dən çox ola bilməz: bundan sonra uclar artıq tam dairəvidir və ya yerləşmir.",
   "Отпустите — лист встанет рядом с открытым": "Buraxın — vərəq açıq vərəqin yanında duracaq",
   "Открыть лист": "Vərəqi aç",
   "Убрать с рабочей области (лист остаётся в книге)": "İş sahəsindən götür (vərəq kitabda qalır)",

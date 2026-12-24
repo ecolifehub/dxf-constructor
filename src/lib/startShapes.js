@@ -450,10 +450,33 @@ export function rebuildShape(data, patch = {}) {
   if ("chamferSize" in patch && !("innerChamfer" in patch)) opts.innerChamfer = null;
   if ("radius" in patch) { opts.round = Number(patch.radius) !== 0; if (opts.round) { opts.chamfer = false; opts.cornerCut = false; } }
   if ("chamferSize" in patch) { opts.chamfer = Number(patch.chamferSize) > 0; if (opts.chamfer) { opts.round = false; opts.cornerCut = false; } }
+  // Усечённый круг: скругление концов не больше половины ширины кольца. Концы были
+  // полностью круглыми (R = W/2) — при новой ширине остаются круглыми.
+  if (src.spec.canTrunc && opts.trunc) {
+    const was = truncRound(src), max = truncRoundMax({ values, opts });
+    if ("radius" in patch) opts.cap = false;
+    else if (was.r > 0 && ("w" in patch || "d" in patch || "fill" in patch)) {
+      opts.cap = false;
+      opts.radius = was.ring && was.r >= was.max - 1e-6 && opts.fill === false ? max : Math.min(was.r, max);
+    }
+  }
   const relief = [0, 1, 2, 3].map((i) => (`rel${i}` in patch ? Number(patch[`rel${i}`]) || 0 : (opts.relief || [])[i] || 0));
   opts.relief = relief;
   for (let i = 0; i < 4; i++) delete opts[`rel${i}`];
   return buildShape(src.spec, values, opts);
+}
+
+// Наибольшее скругление концов усечённого круга: у кольца — W/2 (круглые торцы),
+// у сектора — треть радиуса. src — { values, opts }.
+export function truncRoundMax({ values, opts }) {
+  const R = (Number(values.d) || 0) / 2, w = opts.fill === false ? Number(opts.w) || 0 : 0;
+  return Math.round((w > 0 && w < R ? w / 2 : R / 3) * 1000) / 1000;
+}
+// Скругление, которое действует на самом деле (заданное больше — уменьшается).
+function truncRound({ values, opts }) {
+  const max = truncRoundMax({ values, opts });
+  const ring = opts.fill === false && Number(opts.w) > 0;
+  return { ring, max, r: ring && opts.cap ? max : opts.round ? Math.min(Math.max(0, Number(opts.radius) || 0), max) : 0 };
 }
 
 // Поля «Параметры фигуры» в «Свойствах»: размеры фигуры и включённые варианты.
@@ -487,6 +510,11 @@ export function shapeEditFields(data) {
     } else {
       fields.push({ key: "chamferSize", label: "Скос углов", value: 0, unit: "мм", allowZero: true });
     }
+  }
+  // Усечённый круг / дуга-кольцо: скругление концов (только наружу, до max).
+  if (spec.canTrunc && o.trunc) {
+    const t = truncRound({ values, opts: o });
+    return { title: spec.label, fields, round: t.r, roundMax: t.max, star: false };
   }
   return { title: kind ? `${spec.label} · ${kind.label}` : spec.label, fields, round: spec.canRound && !o.cornerCut ? (o.round ? Number(o.radius) || 0 : 0) : null, star: !!spec.star };
 }
@@ -610,10 +638,11 @@ function buildShapeRaw(spec, values, options = {}) {
     const w = Number(data.width_mm) || 0;
     // Дуга-кольцо: круглые концы (D = W) только по явному cap; иначе — радиус «Скруглить углы».
     const capRound = w > 0 && o.cap;
-    data = truncatedCircle(R, sweep, w, capRound ? w / 2 : o.round ? Number(o.radius) || 0 : 0);
+    const ends = Math.min(Number(o.radius) || 0, w > 0 && w < R ? w / 2 : R / 3); // больше не помещается
+    data = truncatedCircle(R, sweep, w, capRound ? w / 2 : o.round ? ends : 0);
     name += ` ${String(o.part).includes("/") ? String(o.part).replace(/\s+/g, "") : `${Math.round(sweep * 100) / 100}°`}`;
     if (capRound) name += ` ${tr("круглые концы")}`;
-    else if (o.round && Number(o.radius) > 0) name += ` R${o.radius}`;
+    else if (o.round && ends > 0) name += ` R${r2(ends)}`;
   }
   return { data, name };
 }
@@ -644,6 +673,6 @@ export function truncArcInfo(data) {
     r, len: r * t, chord: 2 * r * Math.sin(t / 2), height: r * (1 - Math.cos(t / 2)),
     segArea: (r * r * (t - Math.sin(t))) / 2, sectorArea: (r * r * t) / 2,
   });
-  const round = w > 0 && src.opts.cap ? w / 2 : src.opts.round ? Number(src.opts.radius) || 0 : 0;
+  const round = truncRound(src).r;
   return { sweep, outer: arc(R), inner: w > 0 && R - w > 0 ? arc(R - w) : null, w, round };
 }

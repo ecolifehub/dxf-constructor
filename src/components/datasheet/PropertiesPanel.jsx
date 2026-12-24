@@ -79,6 +79,7 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
   // Пропорции ширины и высоты (по умолчанию сохраняются); снят — каждая отдельно.
   const [keepRatio, setKeepRatio] = useStoredState("dxf.propsKeepRatio", true, (v) => typeof v === "boolean");
   const shapeR = !!(shape && onShape && shape.round != null);
+  const signedR = shapeR && shape.roundMax == null; // усечённый круг: только наружу
   const startDrag = (e) => {
     if (e.button !== 0 || e.target.closest("button")) return;
     const box = boxRef.current, parent = box?.offsetParent;
@@ -120,7 +121,7 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                 </>
               )}
               {showFillet && (
-                <NumField stack label={shapeR ? tr("Радиус углов (− внутрь)") : tr("Радиус углов")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={shapeR} onCommit={(v) => onFillet(v)} />
+                <NumField stack label={signedR ? tr("Радиус углов (− внутрь)") : tr("Радиус углов")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={signedR} onCommit={(v) => onFillet(v)} />
               )}
               {onRotate && rotation != null && <NumField stack label={tr("Поворот")} value={Math.round(rotation * 100) / 100} unit="°" signed onCommit={(v) => onRotate(v)} />}
             </Grid>
@@ -252,7 +253,7 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                 {fill && onFill && !fill.filled && <NumField stack label={fill.circle ? tr("Ширина кольца (W)") : tr("Ширина рамки, W")} value={fill.w} onCommit={(v) => onFill(false, v)} />}
                 {fill && fill.circle && !fill.filled && <NumField stack disabled label={tr("Внутренний диаметр (расчёт)")} value={Math.round((fill.d - 2 * fill.w) * 1000) / 1000} />}
                 {onFillet && (info.corners > 0 || shapeR) && (
-                  <NumField stack label={shapeR ? tr("Радиус углов (− внутрь)") : tr("Скругление углов, R")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={shapeR} onCommit={(v) => onFillet(v)} />
+                  <NumField stack label={signedR ? tr("Радиус углов (− внутрь)") : tr("Скругление углов, R")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={signedR} onCommit={(v) => onFillet(v)} />
                 )}
               </Grid>
               <p className="text-[10px] leading-snug text-zinc-400">{shape && onShape
