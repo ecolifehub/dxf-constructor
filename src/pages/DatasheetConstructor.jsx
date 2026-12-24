@@ -87,7 +87,6 @@ const segDist = (p, a, b) => {
 import { splitObjectsWithLines, splitLineForBox, symmetricCuts } from '@/lib/drawDividers';
 import DrawSplitPanel from '@/components/datasheet/DrawSplitPanel';
 import ContourObjectsList from '@/components/datasheet/ContourObjectsList';
-import LayoutList from '@/components/datasheet/LayoutList';
 import ObjectDimensions from '@/components/datasheet/ObjectDimensions';
 import { useStoredState } from '@/hooks/use-stored-state';
 import ContourDrawToolbar from '@/components/datasheet/ContourDrawToolbar';
@@ -182,44 +181,6 @@ function startPanelResize(e, panel, setWidth, dir = 1) {
   window.addEventListener("pointerup", up);
 }
 
-
-// Макет из режима рисования: один выделенный замкнутый контур даёт заполненный
-// макет, два (один внутри другого) — макет между внешним и внутренним контурами.
-// Точки переносятся в собственные координаты макета (центр — в нуле).
-function polygonArea(pts = []) {
-  let a = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i], q = pts[(i + 1) % pts.length];
-    a += p.x * q.y - q.x * p.y;
-  }
-  return Math.abs(a) / 2;
-}
-
-function buildLayoutDraft(objects = [], selectedIds = []) {
-  const closed = objects
-    .filter((o) => selectedIds.includes(o.id) && o.closed && (o.points || []).length >= 2)
-    .map((o) => objectPolyline(o))
-    .filter((pts) => pts.length >= 3);
-  let outer = null, inner = null, kind = "filled";
-  if (closed.length === 1) {
-    outer = closed[0];
-  } else if (closed.length === 2) {
-    const [a, b] = closed;
-    const aInB = pointInPolygon(a[0], b);
-    const bInA = pointInPolygon(b[0], a);
-    if (aInB && !bInA) { outer = b; inner = a; }
-    else if (bInA && !aInB) { outer = a; inner = b; }
-    else if (aInB && bInA) { outer = polygonArea(a) >= polygonArea(b) ? a : b; inner = outer === a ? b : a; }
-    else return null;
-    kind = "ring";
-  } else {
-    return null;
-  }
-  const cx = outer.reduce((s, p) => s + p.x, 0) / outer.length;
-  const cy = outer.reduce((s, p) => s + p.y, 0) / outer.length;
-  const shift = (pts) => pts.map((p) => ({ x: Math.round((p.x - cx) * 100) / 100, y: Math.round((p.y - cy) * 100) / 100 }));
-  return { kind, polygons: [{ outer: shift(outer), holes: inner ? [shift(inner)] : [] }] };
-}
 
 const DRAW_GROUP = "Рисование";
 
@@ -628,8 +589,7 @@ export default function DatasheetConstructor() {
   const [startHidden, setStartHidden] = useState({});
   const [bgCalibrating, setBgCalibrating] = useState(false);
   const aiRequestRef = useRef(null);
-  const [layouts, setLayouts] = useState([]);
-  const [layoutsLoading, setLayoutsLoading] = useState(true);
+
   const isMobile = useIsMobile();
   useEffect(hubReady, []);
   const leftPanelRef = useRef(null);
@@ -1413,18 +1373,6 @@ export default function DatasheetConstructor() {
   const patchTemplate = useCallback((id, patch) => setTemplates((prev) => prev.map((x) => (x.id === id ? { ...x, ...patch } : x))), []);
   const [trashKey, setTrashKey] = useState(0);
   const dropTemplate = useCallback((id) => setTemplates((prev) => prev.filter((x) => x.id !== id)), []);
-
-  const loadLayouts = useCallback(async () => {
-    try {
-      setLayouts(await base44.entities.Layout.list("-created_date", 100));
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLayoutsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { loadLayouts(); }, [loadLayouts]);
 
   // Готовые шаблоны: новые названия и удаление — общие для всех (сущность Preset,
   // id = id готового шаблона).
@@ -3347,65 +3295,6 @@ export default function DatasheetConstructor() {
     setMeasurements([]);
     setTexts([]);
   };
-
-  const layoutDraft = buildLayoutDraft(drawObjects, drawSelectedIds);
-
-  // Создать макет из выделения — он сразу сохраняется в автосохранённые.
-  const handleCreateLayout = useCallback(async () => {
-    const draft = buildLayoutDraft(drawObjects, drawSelectedIds);
-    if (!draft) return;
-    try {
-      await base44.entities.Layout.create({
-        name: tr("Макет {0}", layouts.length + 1),
-        kind: draft.kind,
-        polygons: draft.polygons,
-      });
-      await loadLayouts();
-      notify(tr("Макет сохранён в «Автосохранённые»"), "success");
-    } catch (e) {
-      notify(tr("Не удалось сохранить макет: ") + (e.message || e), "error");
-    }
-  }, [drawObjects, drawSelectedIds, layouts.length, loadLayouts]);
-
-  const handleLoadLayout = useCallback((layout) => {
-    const next = {
-      ...data,
-      construction_type: "custom",
-      custom_contour: { polygons: layout.polygons || [] },
-      model: layout.name,
-      name: layout.name,
-      side_lengths: [],
-      angles: [],
-      filled: true,
-    };
-    setData(next);
-    if (drawMode) {
-      openAsDrawing(next);
-      return;
-    }
-    setViewMode(keep2d);
-    setViewResetVersion((v) => v + 1);
-    setCustomView(false);
-  }, [data, setData, drawMode, openAsDrawing]);
-
-  const handleRenameLayout = useCallback(async (layout, name) => {
-    try {
-      await base44.entities.Layout.update(layout.id, { name });
-      await loadLayouts();
-    } catch (e) {
-      notify(tr("Не удалось переименовать: ") + (e.message || e), "error");
-    }
-  }, [loadLayouts]);
-
-  const handleDeleteLayout = useCallback(async (layout) => {
-    if (!await confirmDialog({ title: tr("Удалить макет «{0}»?", layout.name), confirmText: tr("Удалить"), destructive: true })) return;
-    try {
-      await base44.entities.Layout.delete(layout.id);
-      await loadLayouts();
-    } catch (e) {
-      notify(tr("Не удалось удалить макет: ") + (e.message || e), "error");
-    }
-  }, [loadLayouts]);
 
   // Экспорт книги: PDF — страница на лист, Excel — сводка и лист на каждый лист.
   const fileSafe = (name) => String(name || "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim() || "book";
@@ -6107,16 +5996,7 @@ export default function DatasheetConstructor() {
             />
             )}
           </div>
-          <LibrarySection id="layouts" title={tr("Автосохранённые")} count={layouts.length} className="border-t border-zinc-200">
-            <LayoutList
-              layouts={layouts}
-              loading={layoutsLoading}
-              onLoad={handleLoadLayout}
-              onDelete={handleDeleteLayout}
-              onRename={handleRenameLayout}
-            />
-          </LibrarySection>
-          <LibrarySection id="builtin" title={tr("Готовые шаблоны")} count={builtinDxfTemplates().filter((t) => !presets[t.id]?.deleted).length + dxfTemplates.length}>
+          <LibrarySection id="builtin" className="border-t border-zinc-200" title={tr("Готовые шаблоны")} count={builtinDxfTemplates().filter((t) => !presets[t.id]?.deleted).length + dxfTemplates.length}>
             <BuiltinTemplateList {...builtinProps} onLoad={handleLoadBuiltin} />
           </LibrarySection>
           <LibrarySection id="templates" title={tr("Книги")} count={bookTemplates.length}>
