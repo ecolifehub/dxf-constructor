@@ -19,6 +19,8 @@ const MAX_CHECKED = 2000;
 const sharedChecks = new Map();
 
 const token = () => randomBytes(32).toString('base64url');
+/** Girişdən sonra açılan səhifə: yalnız ana səhifə və onun ?parametrləri (məs. ?book=…). */
+const safeNext = (value) => (/^\/\?[\w=&%.:+~-]{1,400}$/.test(value || '') ? value : '/');
 const sha256 = (value) => createHash('sha256').update(value).digest();
 
 function httpsOrigin(value) {
@@ -50,19 +52,19 @@ export function createMindmapSso(env, { fetchImpl = fetch, now = Date.now, check
     publicOrigin,
 
     /** { location, cookie }: cookie dəyəri yalnız bu brauzerdə, 10 dəqiqə yaşayır. */
-    start() {
+    start(next) {
       const state = token();
       const verifier = token();
       const url = new URL(`${mindmap}/sso/dxf`);
       url.searchParams.set('state', state);
       url.searchParams.set('return', callback);
       url.searchParams.set('challenge', sha256(verifier).toString('base64url'));
-      return { location: url.toString(), cookie: `${state}.${verifier}` };
+      return { location: url.toString(), cookie: `${state}.${verifier}.${Buffer.from(safeNext(next)).toString('base64url')}` };
     },
 
-    /** { user } və ya { error }: expired | inactive | busy | password_change | unreachable | failed. */
+    /** { user, next } və ya { error }: expired | inactive | busy | password_change | unreachable | failed. */
     async finish(params, cookie) {
-      const [state, verifier, extra] = String(cookie || '').split('.');
+      const [state, verifier, next, extra] = String(cookie || '').split('.');
       const given = params.get('state') || '';
       if (extra !== undefined || !TOKEN.test(state) || !TOKEN.test(verifier || '') || !timingSafeEqual(sha256(given), sha256(state))) return { error: 'expired' };
       const code = params.get('code') || '';
@@ -79,7 +81,8 @@ export function createMindmapSso(env, { fetchImpl = fetch, now = Date.now, check
       const employee = data?.employee;
       if (status !== 200 || !data?.ok || typeof employee?.id !== 'string' || !employee.id || typeof data.ticket !== 'string') return { error: ERRORS[data?.error] || 'failed' };
       if (data.mustChange) return { error: 'password_change' };
-      return { user: { id: employee.id, login: String(employee.login || employee.id), name: String(employee.name || ''), admin: employee.admin === true, ticket: data.ticket } };
+      return { user: { id: employee.id, login: String(employee.login || employee.id), name: String(employee.name || ''), admin: employee.admin === true, ticket: data.ticket },
+        next: safeNext(Buffer.from(next || '', 'base64url').toString('utf8')) };
     },
 
     /**

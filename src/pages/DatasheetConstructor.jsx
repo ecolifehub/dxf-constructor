@@ -37,7 +37,7 @@ import { NEST_WARN_COUNT } from '@/lib/autoNest';
 import NestedFigureEditor from '@/components/datasheet/NestedFigureEditor';
 import { useIsMobile } from '@/hooks/use-mobile';
 import MobileBottomSheet from '@/components/datasheet/MobileBottomSheet';
-import { hubReady, inHub, openHubSwitcher } from '@/lib/hub';
+import { hubReady, inHub, linkedBookId, openHubSwitcher, showBookInUrl } from '@/lib/hub';
 import MobileTopBar from '@/components/datasheet/MobileTopBar';
 import ScreenPen from '@/components/datasheet/ScreenPen';
 import AddFigureMenu from '@/components/datasheet/AddFigureMenu';
@@ -4585,6 +4585,24 @@ export default function DatasheetConstructor() {
     nameCurrentSheet(t?.model || t?.name);
     handleLoadTemplate(t);
   };
+  // Книга по ссылке (?book=…) открывается рядом с уже открытыми: рабочие области и несохранённые листы не трогаем.
+  const linkPendingRef = useRef(Boolean(linkedBookId));
+  const openLinkedBook = async () => {
+    const area = workspaces.find((w) => w.stash?.books.some((x) => x.templateId === linkedBookId));
+    if (area) { enterWorkspace(area.id); return; }
+    const t = templates.find((x) => x.id === linkedBookId) || await base44.entities.Datasheet.get(linkedBookId).catch(() => null);
+    if (t?.book) openBook(t);
+    else notify(tr("Книга из ссылки не найдена."), "error");
+  };
+  useEffect(() => {
+    if (loading || !linkPendingRef.current) return;
+    linkPendingRef.current = false;
+    openLinkedBook();
+  }, [loading]);
+  const shownBookId = books.find((x) => x.id === currentBookId)?.templateId ?? null;
+  useEffect(() => {
+    if (!linkPendingRef.current) showBookInUrl(shownBookId);
+  }, [shownBookId, loading]);
   useEffect(() => {
     const handler = (e) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;

@@ -1902,6 +1902,7 @@ export const AZ = {
   "Каждая из {0} вкладок станет отдельным шаблоном с именем вкладки.": "{0} vərəqin hər biri vərəqin adı ilə ayrıca şablon olacaq.",
   "Сохранено шаблонов: {0}": "Saxlanan şablonlar: {0}",
   "Книга пуста.": "Kitab boşdur.",
+  "Книга из ссылки не найдена.": "Linkdəki kitab tapılmadı.",
   "Книга «{0}» открыта: вкладок — {1}": "«{0}» kitabı açıldı: vərəqlər — {1}",
   "Новая вкладка — текущая остаётся внизу": "Yeni vərəq — cari vərəq aşağıda qalır",
   "листов: {0}": "vərəq: {0}",

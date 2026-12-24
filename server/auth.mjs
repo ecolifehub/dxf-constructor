@@ -305,10 +305,10 @@ export function createAuth({ dataDir, source, guard = createGuard(), sso = null 
     if (pathname === '/sso/start') {
       // Cookie və callback eyni ünvanda olmalıdır: ecolife.az/dxf-dən başlayan giriş əsas ünvana keçir.
       if (new URL(sso.publicOrigin).host !== req.headers.host) {
-        redirect(res, `${sso.publicOrigin}${BASE_PATH}/sso/start`);
+        redirect(res, `${sso.publicOrigin}${BASE_PATH}/sso/start${url.search}`);
         return;
       }
-      const { location, cookie } = sso.start();
+      const { location, cookie } = sso.start(url.searchParams.get('next'));
       redirect(res, location, { 'Set-Cookie': ssoCookie(req, cookie, SSO_SECONDS) });
       return;
     }
@@ -317,7 +317,7 @@ export function createAuth({ dataDir, source, guard = createGuard(), sso = null 
       redirect(res, `${BASE_PATH}/login?sso=${result.error}`, { 'Set-Cookie': ssoCookie(req, '', 0) });
       return;
     }
-    redirect(res, `${BASE_PATH}/`, {
+    redirect(res, `${BASE_PATH}${result.next}`, {
       'Set-Cookie': [cookieHeader(req, createMindmapToken(result.user), MINDMAP_SECONDS), ssoCookie(req, '', 0)],
     });
   }

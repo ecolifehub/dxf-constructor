@@ -82,6 +82,16 @@ test('callback: sessiya açılır, ad və rol Mindmap-dəndir, köhnə eyniadlı
   assert.equal((await app('/dxf/api/me', { cookie: `dxf_session=${payload}.${Number(expires) + 9999}.${signature}` })).status, 401);
 });
 
+test('linkdəki kitab girişdən sonra açılır, başqa ünvan qəbul olunmur', async () => {
+  const { app } = createApp();
+  for (const [next, location] of [['/?book=datasheet_1', '/dxf/?book=datasheet_1'], ['//evil.com', '/dxf/'], ['https://evil.com', '/dxf/'], ['/?x=1\r\nSet-Cookie:a', '/dxf/'], ['/api/me', '/dxf/']]) {
+    const start = await app(`/dxf/sso/start?next=${encodeURIComponent(next)}`);
+    const state = new URL(start.headers.get('Location')).searchParams.get('state');
+    const response = await app(`/dxf/sso/callback?code=abc&state=${state}`, { cookie: start.headers.get('Set-Cookie').split(';')[0] });
+    assert.equal(response.headers.get('Location'), location);
+  }
+});
+
 test('Mindmap administratoru DXF-də də administratordur', async () => {
   const { app, check } = createApp({ body: { ok: true, employee: { ...employee, admin: true }, ticket: 'bilet' } });
   check.body = { ok: true, employee: { ...employee, admin: true } };
