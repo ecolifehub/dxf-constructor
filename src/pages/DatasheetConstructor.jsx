@@ -5397,9 +5397,9 @@ export default function DatasheetConstructor() {
           )}
           {isMobile && !activeTab && mPanel === "props" && propsPanel}
         </main>
-        {/* Телефон: окно инструмента (отверстия / шип-паз / деление) — под листом,
+        {/* Телефон: окно инструмента («Разделить» с вкладками «Отверстия» и «Шип/паз») — под листом,
             а не поверх: лист сжимается и фигура остаётся видна. */}
-        {isMobile && !activeTab && ["holes", "joint", "split"].includes(mPanel) && (
+        {isMobile && !activeTab && mPanel === "split" && (
           <div className="relative z-30 flex max-h-[52dvh] shrink-0 flex-col border-t border-zinc-200 bg-white text-sm shadow-[0_-4px_12px_rgba(0,0,0,0.06)] [&_input]:text-base" onPointerDown={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-1.5">
               <span className="flex-1 font-semibold">{tr(FIG_PANEL_TITLES[mPanel])}</span>
