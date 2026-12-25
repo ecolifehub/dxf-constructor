@@ -17,6 +17,7 @@ import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
 import { pieceGroups } from "@/lib/pieceGroups";
 import { labelText } from "@/lib/figNo";
 import { tr } from "@/lib/i18n";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { CalcInput } from "@/components/ui/calc-input";
 import { evalNumber } from "@/lib/calc";
 
@@ -354,6 +355,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
   const [creating, setCreating] = useState(false);
   // Вкладка окна «Разделить на части»: split / holes / joint.
   const [splitTab, setSplitTab] = useState("split");
+  const isMobile = useIsMobile();
   const viewGap = creating ? gapEff : 0;
 
   const piecesPreview = useMemo(() => {
@@ -1425,7 +1427,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
           {!cutLines.length && (
             <p className="text-[10px] text-amber-700">{tr("Шипы ставятся на разделители: добавьте их на вкладке «Разделить».")}</p>
           )}
-          <p className="text-[10px] text-muted-foreground">{tr("Убрать папу или маму у готовой детали — инструмент «Шип-паз».")}</p>
+          {!isMobile && <p className="text-[10px] text-muted-foreground">{tr("Убрать папу или маму у готовой детали — инструмент «Шип-паз».")}</p>}
         </>
       )}
     </div>

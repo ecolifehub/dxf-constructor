@@ -3128,3 +3128,28 @@ test('Усечённое кольцо: «Свойства» видят шири�
   assert.deepEqual([g.ringFillInfo(disk).filled, g.ringFillInfo(disk).w], [true, 25]);
   assert.equal(g.ringFillInfo(g.buildShape(g.START_SHAPES[0], { side: 100, a: 100, b: 100, c: 100 }, {})?.data), null);
 });
+
+test('Усечённый круг: скругление концов правится в «Свойствах»', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'circle');
+  const ring = g.buildShape(spec, { d: 1000 }, { fill: false, w: 60, trunc: true, part: '3/5', round: true, radius: 30 }).data;
+  const f = g.shapeEditFields(ring);
+  assert.deepEqual([f.round, f.roundMax], [30, 30]);
+  const pts = (d) => d.custom_contour.polygons[0].outer.length;
+  const off = g.rebuildShape(ring, { radius: 0 });
+  assert.equal(g.shapeEditFields(off.data).round, 0);
+  assert.equal(pts(off.data), 4); // острые концы
+  assert.ok(!/ R/.test(off.name));
+  const ten = g.rebuildShape(off.data, { radius: 10 });
+  assert.equal(g.shapeEditFields(ten.data).round, 10);
+  assert.equal(pts(ten.data), 8);
+  assert.match(ten.name, / R10$/);
+  // Круглые концы остаются круглыми при новой ширине, меньший радиус не меняется.
+  assert.equal(g.shapeEditFields(g.rebuildShape(ring, { fill: false, w: 100 }).data).round, 50);
+  assert.equal(g.shapeEditFields(g.rebuildShape(ten.data, { fill: false, w: 100 }).data).round, 10);
+  assert.equal(g.shapeEditFields(g.rebuildShape(ten.data, { fill: false, w: 12 }).data).round, 6);
+  assert.equal(g.truncArcInfo(ten.data).round, 10);
+  // Сектор — до трети радиуса; целый круг скругления не имеет.
+  const sec = g.buildShape(spec, { d: 600 }, { fill: true, trunc: true, part: '1/2' }).data;
+  assert.deepEqual([g.shapeEditFields(sec).round, g.shapeEditFields(sec).roundMax], [0, 100]);
+  assert.equal(g.shapeEditFields(g.buildShape(spec, { d: 600 }, { fill: true }).data).round, null);
+});
