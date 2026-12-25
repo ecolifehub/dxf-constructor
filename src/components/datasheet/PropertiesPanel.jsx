@@ -46,7 +46,7 @@ function NumField({ label, value, unit = "мм", onCommit, signed = false, disab
 function Group({ id, title, open, onToggle, children, first = false }) {
   return (
     <div className={first ? "" : "border-t border-zinc-100 pt-2"}>
-      <button type="button" onClick={() => onToggle(id)} className="flex w-full items-center gap-1 text-left text-[10px] font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-600">
+      <button type="button" onClick={() => onToggle(id)} className="flex w-full items-center gap-1 py-0.5 text-left text-[10px] max-md:py-2 max-md:text-xs font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-600">
         <ChevronDown className={`h-3 w-3 transition-transform ${open ? "" : "-rotate-90"}`} />
         <span className="truncate">{title}</span>
       </button>
@@ -94,57 +94,21 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
-  // Телефон: только размеры и радиусы — ширина, высота, R (круг / кольцо), радиус углов, поворот.
-  if (compact) {
-    const showFillet = !group && onFillet && info && (info.corners > 0 || shapeR);
-    return (
-      <div ref={boxRef} className="absolute inset-x-2 bottom-2 z-30 flex max-h-[70%] flex-col rounded-lg border border-zinc-200 bg-white text-sm shadow-xl [&_input]:py-1.5 [&_input]:text-base" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
-          <Info className="h-4 w-4" />
-          <span className="min-w-0 flex-1 truncate font-semibold">{title || tr("Свойства")}</span>
-          <button type="button" onClick={onClose} className="rounded p-1 text-zinc-400 active:bg-zinc-100" aria-label={tr("Закрыть")}><X className="h-5 w-5" /></button>
-        </div>
-        {!info ? (
-          <p className="px-3 py-4 text-zinc-500">{tr("Выделите фигуру — здесь появятся её размеры и радиусы.")}</p>
-        ) : (
-          <div className="space-y-2 overflow-auto px-3 py-3">
-            <Grid>
-              {round && onRound ? (
-                <>
-                  <NumField stack label={tr("R внешний")} value={round.R} onCommit={(v) => onRound(v, round.r)} />
-                  <NumField stack label={tr("R внутренний")} value={round.r} allowZero onCommit={(v) => onRound(round.R, v)} />
-                </>
-              ) : (
-                <>
-                  <NumField stack label={tr("Ширина")} value={info.width} disabled={!(info.width > 0)} onCommit={(v) => onScale(v / info.width)} />
-                  <NumField stack label={tr("Высота")} value={info.height} disabled={!(info.height > 0)} onCommit={(v) => onScale(v / info.height)} />
-                </>
-              )}
-              {showFillet && (
-                <NumField stack label={signedR ? tr("Радиус углов (− внутрь)") : tr("Радиус углов")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={signedR} onCommit={(v) => onFillet(v)} />
-              )}
-              {onRotate && rotation != null && <NumField stack label={tr("Поворот")} value={Math.round(rotation * 100) / 100} unit="°" signed onCommit={(v) => onRotate(v)} />}
-            </Grid>
-            {!group && arc && <div className="text-[11px] text-zinc-500">{tr("Радиус дуги")}: R{fmt(arc.outer.r, 2)}{arc.inner ? ` / R${fmt(arc.inner.r, 2)}` : ""} {tr("мм")}</div>}
-          </div>
-        )}
-      </div>
-    );
-  }
   return (
     <div
       ref={boxRef}
       style={!compact && pos ? { left: pos.x, top: pos.y, maxHeight: `calc(100% - ${pos.y + 12}px)` } : undefined}
       className={compact
-        ? "absolute inset-x-2 bottom-2 z-30 flex max-h-[70%] flex-col rounded-lg border border-zinc-200 bg-white text-sm shadow-xl"
+        // Телефон: те же группы, что на компьютере; поля и заголовки крупнее под палец.
+        ? "relative z-30 flex max-h-[52dvh] shrink-0 flex-col border-t border-zinc-200 bg-white text-sm shadow-[0_-4px_12px_rgba(0,0,0,0.06)] [&_input:not([type=checkbox])]:py-1.5 [&_input:not([type=checkbox])]:text-base"
         : `absolute z-30 flex w-72 flex-col rounded-lg border border-zinc-200 bg-white text-xs shadow-xl ${pos ? "" : "right-3 top-3 max-h-[calc(100%-24px)]"}`}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <div onPointerDown={startDrag} onDoubleClick={() => setPos(null)} title={tr("Перетащите панель. Двойной щелчок — на место")} className="flex cursor-grab touch-none select-none items-center gap-2 border-b border-zinc-100 px-3 py-2 active:cursor-grabbing">
+      <div onPointerDown={compact ? undefined : startDrag} onDoubleClick={compact ? undefined : () => setPos(null)} title={compact ? undefined : tr("Перетащите панель. Двойной щелчок — на место")} className={`flex select-none items-center gap-2 border-b border-zinc-100 px-3 py-2 ${compact ? "" : "cursor-grab touch-none active:cursor-grabbing"}`}>
         <Info className="h-4 w-4" />
-        <GripHorizontal className="h-3.5 w-3.5 text-zinc-300" />
+        {!compact && <GripHorizontal className="h-3.5 w-3.5 text-zinc-300" />}
         <span className="min-w-0 flex-1 truncate font-semibold">{title || tr("Свойства")}</span>
-        <button type="button" onClick={onClose} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Закрыть")}><X className="h-4 w-4" /></button>
+        <button type="button" onClick={onClose} className={`rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 ${compact ? "p-1" : "p-0.5"}`} aria-label={tr("Закрыть")}><X className={compact ? "h-5 w-5" : "h-4 w-4"} /></button>
       </div>
       {!info ? (
         <p className="px-3 py-4 text-zinc-500">{tr("Выделите фигуру или объект — здесь появятся его размеры, площадь, углы и параметры.")}</p>
