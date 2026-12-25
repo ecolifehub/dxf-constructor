@@ -5395,8 +5395,9 @@ export default function DatasheetConstructor() {
               onEditDimension={handleEditDimensionLabel}
             />
           )}
-          {isMobile && !activeTab && mPanel === "props" && propsPanel}
         </main>
+        {/* Телефон: «Свойства» — тоже под листом, чтобы фигура была видна во время правки. */}
+        {isMobile && !activeTab && mPanel === "props" && propsPanel}
         {/* Телефон: окно инструмента («Разделить» с вкладками «Отверстия» и «Шип/паз») — под листом,
             а не поверх: лист сжимается и фигура остаётся видна. */}
         {isMobile && !activeTab && mPanel === "split" && (
