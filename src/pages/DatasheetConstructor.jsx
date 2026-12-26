@@ -4008,10 +4008,13 @@ export default function DatasheetConstructor() {
       const ready = sideShapesRef.current.get(snap);
       if (ready) return ready;
       const rings = [];
-      const shown = snap.viewMode === "draw" ? (snap.drawObjects || []) : figuresToObjects(snap.figures || []);
-      for (const o of shown) {
+      // Отзеркаленные — красным, как на своём листе.
+      const flipped = (snap.figures || []).filter((f) => f.mirrored);
+      const lists = snap.viewMode === "draw" ? [[snap.drawObjects || [], false]]
+        : [[figuresToObjects((snap.figures || []).filter((f) => !f.mirrored)), false], [flipped.length ? figuresToObjects(flipped) : [], true]];
+      for (const [shown, red] of lists) for (const o of shown) {
         if (o.hidden) continue;
-        try { const pts = objectPolyline(o); if (pts.length > 1) rings.push(pts); } catch { /* пропуск */ }
+        try { const pts = objectPolyline(o); if (pts.length > 1) { if (red) pts.red = true; rings.push(pts); } } catch { /* пропуск */ }
       }
       // Фигуры модели — залитые, своим цветом (как на своём листе); рисунок — только контуры.
       const fills = [];
