@@ -52,7 +52,8 @@ await build({
       export * as dedupe from '@/lib/drawDedupe';
       export * as nest from '@/lib/autoNest';
       export * as bridges from '@/lib/bridges';
-      export { modelNestJob, nestCapacities, applyBridgeFlags, cleanSheetShift } from '@/lib/nestFill';
+      export { intersectRegions } from '@/lib/polygonDifference';
+      export { modelNestJob, mirroredCopy, nestCapacities, applyBridgeFlags, sheetsUse } from '@/lib/nestFill';
       export * as link from '@/lib/dxfLink';
       export * as info from '@/lib/objectInfo';
       export * as fill from '@/lib/figureFill';
@@ -997,7 +998,8 @@ test('doldurma: «Пропорционально» — eyni detallar yeri bərab
   const sq = (w, h) => [{ outer: [{ x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 }, { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 }], holes: [] }];
   const items = ['a', 'b', 'c', 'd'].map((key) => ({ key, regions: sq(100, 100), count: null }));
   const plain = g.nest.nestRegions(items, [{ key: 'T', regions: sq(800, 400) }], 0);
-  assert.equal(plain.counts.a, 32, 'adi rejimdə birinci hamısını tutur');
+  // Sayı verilməyən eyni detallar yeri adi rejimdə də bərabər bölür.
+  for (const k of ['a', 'b', 'c', 'd']) assert.equal(plain.counts[k], 8, `${k}: ${plain.counts[k]}`);
   const even = g.nest.nestRegions(items, [{ key: 'T', regions: sq(800, 400) }], 0, { even: true });
   for (const k of ['a', 'b', 'c', 'd']) assert.equal(even.counts[k], 8, `${k}: ${even.counts[k]}`);
   // Müxtəlif ölçülər: hamısından eyni sayda, sığan ən çox.
@@ -1021,22 +1023,6 @@ test('doldurma: dairə qövsü (R200/R100) ixtiyari vektorlu şəbəkə ilə sı
   // Şəbəkə vektorları hər hansı istiqamətdə ola bilər (diaqonal yığın).
   const L = g.nest.latticeFor(arc, 0, 2);
   assert.ok(L.some((l) => Math.abs(l.uy) > 1 && l.cell < 29000), JSON.stringify(L.map((l) => Math.round(l.cell))));
-});
-
-test('doldurma «На чистом листе»: vərəqdən çıxmış detallar da qrupla köçür, qrup dağılmır', () => {
-  const plane = { width: 1222, height: 2444 };
-  const at = (id, w, h, x, y) => ({ ...rectFigure(id, w, h), transform: { offsetX: x, offsetY: y, angle: 0 } });
-  // Uzun çərçivənin hissələri: ortadakılar vərəqin üstündə, uc detallar tam vərəqdən kənarda.
-  const figs = [at('L', 1000, 900, -1650, 0), at('M', 1000, 300, 0, 300), at('R', 1000, 900, 1650, 0)];
-  const sh = g.cleanSheetShift(figs, plane);
-  assert.deepEqual(sh.ids.sort(), ['L', 'M', 'R'], 'hamısı köçür, uc detallar da');
-  const minX = Math.min(...figs.map((f) => f.transform.offsetX - 500)) + sh.dx;
-  assert.ok(Math.abs(minX - (611 + 100)) < 1e-6, `sol kənar vərəqin sağından 100 mm: ${minX}`);
-  // Qrup artıq tam vərəqdən kənardadırsa (əvvəlki işə salmadan qalan nümunələr) — toxunulmur.
-  const done = figs.map((f) => ({ ...f, transform: { ...f.transform, offsetX: f.transform.offsetX + sh.dx, offsetY: f.transform.offsetY + sh.dy } }));
-  assert.equal(g.cleanSheetShift(done, plane), null);
-  // Doldurma surətləri qrupa daxil deyil.
-  assert.deepEqual(g.cleanSheetShift([...figs, { ...at('c', 100, 100, 0, 0), nestingGroup: 'n' }], plane).ids.sort(), ['L', 'M', 'R']);
 });
 
 test('doldurma: düzgün altıbucaqlı pətək kimi düzülür, dairələr şahmat', () => {
@@ -3152,4 +3138,54 @@ test('Усечённый круг: скругление концов прави�
   const sec = g.buildShape(spec, { d: 600 }, { fill: true, trunc: true, part: '1/2' }).data;
   assert.deepEqual([g.shapeEditFields(sec).round, g.shapeEditFields(sec).roundMax], [0, 100]);
   assert.equal(g.shapeEditFields(g.buildShape(spec, { d: 600 }, { fill: true }).data).round, null);
+});
+
+// ---- Sıx düzülüş: ucları üst-üstə düşən detallar, eyni formaların birləşməsi, güzgü ----
+const cornerPart = (id, sx, sy) => {
+  const R = 200, w = 50, n = 24, cx = 1000 - R, cy = 400 - R, out = [], inn = [];
+  for (let i = 0; i <= n; i++) { const a = (Math.PI / 2) * (1 - i / n); out.push({ x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) }); inn.push({ x: cx + (R - w) * Math.cos(a), y: cy + (R - w) * Math.sin(a) }); }
+  let ring = [{ x: 0, y: 400 }, ...out, { x: 1000, y: 0 }, { x: 950, y: 0 }, ...inn.reverse(), { x: 0, y: 350 }].map((p) => ({ x: p.x * sx, y: p.y * sy }));
+  if (sx * sy < 0) ring = ring.reverse();
+  return { id, data: { construction_type: 'custom', filled: true, custom_contour: { polygons: [{ outer: ring, holes: [] }] } }, transform: { offsetX: 1e6, offsetY: 0, angle: 0 } };
+};
+const cornerParts = () => [cornerPart('A', 1, 1), cornerPart('B', -1, 1), cornerPart('C', -1, -1), cornerPart('D', 1, -1)];
+const SHEET = { width: 1222, height: 2444 };
+const laidRegions = (figs, results) => results.map((r) => {
+  const f = figs.find((x) => x.id === r.sourceId);
+  return g.figureRegions(r.mirrored ? g.mirroredCopy(f, r).figure : { ...f, transform: r.transform });
+});
+const overlapSum = (L) => {
+  const ar = (r) => Math.abs(r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
+  let sum = 0;
+  for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) sum += g.intersectRegions(L[i], L[j]).reduce((s, r) => s + ar(r.outer), 0);
+  return sum;
+};
+const outside = (L) => L.flatMap((rg) => rg.flatMap((r) => r.outer)).filter((p) => Math.abs(p.x) > SHEET.width / 2 + 0.02 || Math.abs(p.y) > SHEET.height / 2 + 0.02).length;
+
+test('doldurma: aralıq 0 — detallar üst-üstə düşmür (eyni enli zolaqların ucları da)', () => {
+  const figs = cornerParts();
+  const res = g.modelNestJob(figs, { A: 'source', B: 'source', C: 'source', D: 'source' }, { A: 6, B: 6, C: 6, D: 6 }, 0, SHEET, { thinkMs: 1500 });
+  const L = laidRegions(figs, res.results);
+  assert.ok(L.length >= 20, String(L.length));
+  assert.ok(overlapSum(L) < 1, String(overlapSum(L)));
+  assert.equal(outside(L), 0);
+});
+test('doldurma: «Разрешить отзеркаливание» — güzgü detallar yalnız icazə ilə, vərəqin içində, üst-üstə düşmür', () => {
+  const figs = cornerParts();
+  const roles = { A: 'source', B: 'source', C: 'source', D: 'source' }, counts = { A: 10, B: 10, C: 10, D: 10 };
+  const plain = g.modelNestJob(figs, roles, counts, 2, SHEET, { thinkMs: 1500 });
+  assert.ok(!plain.results.some((r) => r.mirrored), 'icazəsiz güzgü yoxdur');
+  const mir = g.modelNestJob(figs, roles, counts, 2, SHEET, { thinkMs: 2500, mirror: true });
+  assert.ok(mir.results.length >= plain.results.length, `${mir.results.length} >= ${plain.results.length}`);
+  const L = laidRegions(figs, mir.results);
+  assert.equal(outside(L), 0);
+  assert.ok(overlapSum(L) < 1, String(overlapSum(L)));
+  for (const k of Object.keys(roles)) assert.ok((mir.counts[k] || 0) <= 10);
+});
+test('doldurma: eyni forma — dönmə və sürüşmə tapılır, güzgü ayrıca formadır', () => {
+  const [A, B, C] = cornerParts().map((f) => f.data.custom_contour.polygons[0].outer);
+  const m = g.nest.sameShape(A, C);
+  assert.ok(m && Math.abs(m.rot - 180) < 1e-6);
+  assert.equal(g.nest.sameShape(A, B), null);
+  assert.ok(g.nest.sameShape(A, g.nest.flipRegions([{ outer: B }])[0].outer));
 });

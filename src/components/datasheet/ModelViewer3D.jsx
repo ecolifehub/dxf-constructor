@@ -3220,9 +3220,10 @@ export default function ModelViewer3D({
           } catch { /* контур без площади */ }
         }
         const lm = new THREE.LineBasicMaterial({ color: sp.plain ? 0x334155 : 0x2563eb, depthTest: false, depthWrite: false });
+        const redLine = (sp.rings || []).some((r) => r.red) ? new THREE.LineBasicMaterial({ color: 0xdc2626, depthTest: false, depthWrite: false }) : null;
         for (const ring of sp.rings || []) {
           if (ring.length < 2) continue;
-          const ln = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ring.map((q) => new THREE.Vector3(cx + q.x * commonScale, wpY + 0.4, q.y * commonScale))), lm);
+          const ln = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ring.map((q) => new THREE.Vector3(cx + q.x * commonScale, wpY + 0.4, q.y * commonScale))), ring.red ? redLine : lm);
           ln.renderOrder = 2;
           wpGroup.add(ln);
         }

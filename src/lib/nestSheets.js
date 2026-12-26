@@ -1,5 +1,5 @@
-// «Заполнить»: деталям с заданным количеством не хватило листа — остаток
-// раскладывается по дополнительным листам, пока не закончится.
+// «Заполнить» на новые листы: детали остаются на своём листе, раскладка — на
+// листах раскроя выбранного размера, их столько, сколько нужно.
 
 export const MAX_EXTRA_SHEETS = 50;
 
@@ -61,9 +61,79 @@ export async function nestExtraSheets({ sources, left: start, plane, existing = 
   return { pages, left, stop };
 }
 
-// Свободное имя листа: «Имя · 2», «Имя · 3»… (в книге имена не повторяются).
-export function extraSheetName(base, taken) {
-  let n = 2;
-  while (taken.has(`${base} · ${n}`)) n += 1;
-  return `${base} · ${n}`;
+// Имя листа раскроя: «Раскрой 1 · 1222×2444» (в книге номера не повторяются).
+export function nestSheetName(word, plane, taken) {
+  let n = 1;
+  while ([...taken].some((t) => t === `${word} ${n}` || t.startsWith(`${word} ${n} `))) n += 1;
+  return `${word} ${n} · ${plane.width}×${plane.height}`;
 }
+
+// Раскладка по листам раскроя. sources — детали («Что»); counts { id: n }
+// (нет числа — сколько поместится на один лист); existing — листы раскроя, на
+// которых есть место: [{ id, figures, plane }]; even — всех поровну.
+// → { pages, left, stop } как у nestExtraSheets | null (прервано).
+export async function nestOnSheets({ sources, counts, plane, existing = [], run, even = false, max = MAX_EXTRA_SHEETS, onSheet = null }) {
+  const has = (id) => Number(counts[id]) > 0;
+  const open = sources.filter((f) => !has(f.id));
+  const roles = Object.fromEntries(sources.map((f) => [f.id, "source"]));
+  const away = sources.map((f) => ({ ...f, transform: { ...(f.transform || {}), offsetX: 1e7, offsetY: 0 } }));
+  const pages = [];
+  let own = { ...counts };
+  let rest = existing;
+  if (open.length || even) {
+    // Есть детали без количества (или всех поровну) — заполняется один лист:
+    // первый со свободным местом, иначе новый.
+    let res = null, at = null;
+    for (const sh of [...existing, null]) {
+      onSheet?.(1);
+      res = await run([...(sh?.figures || []), ...away], roles, own, sh?.plane || plane, even);
+      if (!res) return null;
+      at = sh;
+      if (res.results.length) break;
+    }
+    if (!res.results.length && even) {
+      // Полный комплект на лист не помещается — по одному, с переходом на новые листы.
+      own = Object.fromEntries(sources.map((f) => [f.id, has(f.id) ? counts[f.id] : 1]));
+    } else if (!res.results.length) {
+      return { pages, left: Object.fromEntries(sources.map((f) => [f.id, has(f.id) ? counts[f.id] : 1])), stop: "nofit" };
+    } else {
+      pages.push({ sheetId: at ? at.id : null, results: res.results });
+      own = leftCounts(own, roles, res.counts);
+      rest = existing.filter((x) => x !== at);
+    }
+  }
+  const left = leftCounts(own, roles, {});
+  if (!Object.keys(left).length) return { pages, left: {}, stop: "" };
+  const more = await nestExtraSheets({ sources: sources.filter((f) => left[f.id] !== undefined), left, plane, existing: rest, run, max: Math.max(0, max - pages.filter((p) => p.sheetId == null).length), onSheet: onSheet ? (n) => onSheet(n + pages.length) : null });
+  return more && { ...more, pages: [...pages, ...more.pages] };
+}
+
+// Копия стоит не там, куда её положила раскладка, — её передвинули (повернули) вручную.
+export function movedByHand(f) {
+  const at = f?.nestAt;
+  if (!f?.nestingGroup || !at) return false;
+  const t = f.transform || {};
+  const da = Math.abs((((Number(t.angle) || 0) - at.a) % 360 + 540) % 360 - 180);
+  return Math.abs((Number(t.offsetX) || 0) - at.x) > 0.05 || Math.abs((Number(t.offsetY) || 0) - at.y) > 0.05 || da > 0.01;
+}
+export const nestAtOf = (t) => ({ x: Number(t.offsetX) || 0, y: Number(t.offsetY) || 0, a: Number(t.angle) || 0 });
+
+// Что перекладывает «Пересчитать»: выделенные вручную (копии или их исходные
+// детали), ничего не выделено (или выделены все «Что») — всё. Передвинутые
+// вручную остаются на месте (keepMoved).
+// → { ids: Set, partial, moved: сколько останется на месте как передвинутые }
+export function redoPlan(copies, { selected = [], sourceIds = [], keepMoved = true } = {}) {
+  const sel = new Set(selected);
+  const picked = sourceIds.filter((id) => sel.has(id));
+  const bySource = picked.length && picked.length < sourceIds.length ? new Set(picked) : new Set();
+  const isMoved = (f) => keepMoved && movedByHand(f);
+  const chosen = copies.filter((f) => (sel.has(f.id) || bySource.has(f.nestSourceId)) && !isMoved(f));
+  const all = copies.filter((f) => !isMoved(f));
+  // Выделены только что передвинутые — пересчитываются остальные вокруг них.
+  const partial = chosen.length > 0 && chosen.length < all.length;
+  const ids = new Set((partial ? chosen : all).map((f) => f.id));
+  return { ids, partial, moved: copies.filter(isMoved).length };
+}
+
+// Меньше листов, потом меньше занятая полоса (sheetsUse, nestFill.js) — плотнее.
+export const denserOrSame = (a, b) => a.sheets < b.sheets || (a.sheets === b.sheets && a.used <= b.used * 1.001);
