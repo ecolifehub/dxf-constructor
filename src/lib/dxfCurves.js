@@ -1,4 +1,5 @@
 import { numberField as n } from '@/lib/dxfDocument';
+import { splinePath } from '@/lib/cadSpline';
 import { tr } from "@/lib/i18n";
 
 const TAU = Math.PI * 2;
@@ -27,16 +28,21 @@ function polyline(vertices, closed, scale) {
   if (!closed && vertices.length) points.push({ x: vertices.at(-1).x, y: vertices.at(-1).y });
   return { points, closed };
 }
+// Вершины старой полилинии; у сглаженной управляющие точки (флаг 16) не лежат на линии.
+const polyVertices = (e) => e.vertices.filter((v) => !(n(v, 70) & 16)).map((v) => ({ x: n(v, 10), y: n(v, 20), bulge: n(v, 42) }));
+const flatVertices = (list) => list.every((v) => Math.abs(n(v, 30) - n(list[0], 30)) < 1e-6);
 export function entityPath(e, scale) {
   if (e.type === 'LINE') {
-    if (Math.abs(n(e, 30) - n(e, 31)) > 1e-8) throw new Error(tr("Объёмные линии не поддерживаются. Спроецируйте контур в плоскость XY в CAD."));
+    // Перепад высоты до 0,1 % длины — погрешность черчения, больше — 3D-линия.
+    const dz = Math.abs(n(e, 30) - n(e, 31));
+    if (dz > 1e-8 && dz > 1e-3 * Math.hypot(n(e, 10) - n(e, 11), n(e, 20) - n(e, 21))) throw new Error(tr("Объёмные линии не поддерживаются. Спроецируйте контур в плоскость XY в CAD."));
     return { points: [{ x: n(e, 10), y: n(e, 20) }, { x: n(e, 11), y: n(e, 21) }], closed: false };
   }
   if (e.type === 'LWPOLYLINE' || e.type === 'POLYLINE') {
     let vertices = [];
     if (e.type === 'POLYLINE') {
-      if (n(e, 70) & (8 | 16 | 64)) throw new Error(tr("Объёмные полилинии и сетки не поддерживаются. Нужен плоский контур XY."));
-      vertices = e.vertices.map((v) => ({ x: n(v, 10), y: n(v, 20), bulge: n(v, 42) }));
+      if (n(e, 70) & (16 | 64) || ((n(e, 70) & 8) && !flatVertices(e.vertices))) throw new Error(tr("Объёмные полилинии и сетки не поддерживаются. Нужен плоский контур XY."));
+      vertices = polyVertices(e);
     } else {
       for (const [code, value] of e.values) {
         if (code === 10) vertices.push({ x: Number(value), y: 0, bulge: 0 });
@@ -47,6 +53,10 @@ export function entityPath(e, scale) {
     if (vertices.some((v) => !Number.isFinite(v.x + v.y + v.bulge))) throw new Error(tr("Некорректная полилиния DXF."));
     return polyline(vertices, !!(n(e, 70) & 1), scale);
   }
+  if (e.type === 'SPLINE') {
+    const s = splinePath(e, scale);
+    return s && polyline(s.points, s.closed, scale);
+  }
   if (['CIRCLE', 'ARC', 'ELLIPSE'].includes(e.type)) {
     let rx = n(e, 40), ry = rx, rotation = 0, start = e.type === 'ARC' ? n(e, 50) * Math.PI / 180 : 0, sweep = TAU;
     if (e.type === 'ARC') sweep = ((n(e, 51) * Math.PI / 180 - start) % TAU + TAU) % TAU || TAU;
@@ -56,6 +66,8 @@ export function entityPath(e, scale) {
     }
     if (!(rx > 0 && ry > 0)) throw new Error(tr("Радиус дуги должен быть положительным."));
     const closed = Math.abs(sweep - TAU) < 1e-8;
+    // Эллипс с нормалью вниз обходится в обратную сторону.
+    if (e.type === 'ELLIPSE' && n(e, 230, 1) < 0) ry = -ry;
     const points = sampleArc(n(e, 10), n(e, 20), rx, ry, rotation, start, sweep, scale);
     if (closed) points.pop();
     return { points, closed };
@@ -64,12 +76,12 @@ export function entityPath(e, scale) {
 }
 // Для режима «Рисование»: тот же объект, но дуги остаются дугами (bulge на
 // начальной точке отрезка), а не разбиваются на точки. null — объект нужно
-// разложить в точки (эллипс, сплайн).
-export function entityDrawPath(e) {
+// разложить в точки (эллипс).
+export function entityDrawPath(e, scale = 1) {
   if (e.type === 'LINE') return { points: [{ x: n(e, 10), y: n(e, 20) }, { x: n(e, 11), y: n(e, 21) }], closed: false };
   if (e.type === 'LWPOLYLINE' || e.type === 'POLYLINE') {
     let vertices = [];
-    if (e.type === 'POLYLINE') vertices = e.vertices.map((v) => ({ x: n(v, 10), y: n(v, 20), bulge: n(v, 42) }));
+    if (e.type === 'POLYLINE') vertices = polyVertices(e);
     else {
       for (const [code, value] of e.values) {
         if (code === 10) vertices.push({ x: Number(value), y: 0, bulge: 0 });
@@ -81,6 +93,7 @@ export function entityDrawPath(e) {
     const points = vertices.map((v, i) => (v.bulge && (closed || i < vertices.length - 1) ? { x: v.x, y: v.y, bulge: v.bulge } : { x: v.x, y: v.y }));
     return { points, closed };
   }
+  if (e.type === 'SPLINE') return splinePath(e, scale);
   if (e.type === 'CIRCLE') {
     const cx = n(e, 10), cy = n(e, 20), r = n(e, 40);
     return { points: [{ x: cx + r, y: cy, bulge: 1 }, { x: cx - r, y: cy, bulge: 1 }], closed: true };

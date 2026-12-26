@@ -15,7 +15,7 @@ import DxfExportPanel from "@/components/datasheet/DxfExportPanel";
 import TemplateList from "@/components/datasheet/TemplateList";
 import { piecesToFigures } from "@/lib/detachPieces";
 import { buildDrawDxf, buildDxf, exportDxf, exportDxfMulti, exportDrawObjects, exportsAllFigures } from "@/lib/exportDxf";
-import { importDxf } from "@/lib/importDxf";
+import { importCadFile } from "@/lib/importDwg";
 import { validSheetColor } from "@/lib/sheetColors";
 import { SITE, SITE_COLOR } from "@/lib/siteStage";
 import { insertAt, loadStashed, stashImages, takeStashed } from "@/lib/imageStash";
@@ -1501,10 +1501,8 @@ export default function DatasheetConstructor() {
     const errors = [];
     for (const file of files) {
       const name = file.name.replace(/\.(dxf|dwg)$/i, "");
-      if (/\.dwg$/i.test(file.name)) { errors.push(tr("«{0}»: DWG пока не поддерживается — сохраните как DXF.", file.name)); continue; }
       try {
-        const text = await file.text();
-        const result = importDxf(text, "auto");
+        const result = await importCadFile(file);
         // Незамкнутые линии / несколько фигур — шаблон сохраняется как рисунок.
         const dxfText = result.open
           ? buildDrawDxf(result.drawPaths.map((p) => makeDrawObject(p.points, { closed: p.closed })))

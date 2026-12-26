@@ -10,13 +10,14 @@
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc -p ./jsconfig.json",
     "preview": "vite preview",
-    "test": "node --test tests/export.test.mjs tests/ai.test.mjs tests/geometry.test.mjs tests/storage.test.mjs tests/placement.test.mjs tests/worker.test.mjs tests/mindmapSso.test.mjs tests/bgImage.test.mjs tests/ribForm.test.mjs tests/meshSlice.test.mjs tests/workspaces.test.mjs tests/sheetTexts.test.mjs tests/figNo.test.mjs tests/nestSheets.test.mjs",
+    "test": "node --test tests/export.test.mjs tests/ai.test.mjs tests/geometry.test.mjs tests/storage.test.mjs tests/placement.test.mjs tests/worker.test.mjs tests/mindmapSso.test.mjs tests/bgImage.test.mjs tests/ribForm.test.mjs tests/meshSlice.test.mjs tests/workspaces.test.mjs tests/sheetTexts.test.mjs tests/figNo.test.mjs tests/nestSheets.test.mjs tests/dwg.test.mjs",
     "deploy:test": "vite build && wrangler deploy --env test",
     "deploy": "vite build && wrangler deploy"
   },
   "dependencies": {
     "@hello-pangea/dnd": "^17.0.0",
     "@hookform/resolvers": "^4.1.2",
+    "@node-projects/acad-ts": "3.11.0",
     "@radix-ui/react-accordion": "^1.2.3",
     "@radix-ui/react-alert-dialog": "^1.1.6",
     "@radix-ui/react-aspect-ratio": "^1.1.2",
