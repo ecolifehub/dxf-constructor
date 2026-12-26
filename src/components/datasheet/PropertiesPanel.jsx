@@ -67,6 +67,9 @@ const Row = ({ label, children }) => (
 // «Свойства»: всё о выделенном (фигура или объекты рисунка) и правка
 // положения, размера, поворота; у фигуры — название и отверстия вдоль контура.
 // rotation === null — у объектов рисунка нет своего угла: поле «Повернуть на».
+// Поля углов — после ширины рамки и радиуса.
+const CORNER_KEYS = ["innerRadius", "chamferSize", "innerChamfer"];
+
 export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, arc = null, onFillet, fill, onFill, shape, onShape, holes, onHoles, splits = null, onSplits, thickness, onThickness, group = null, onClose, compact = false, figNo = null, pieceLabel = "" }) {
   const [nameText, setNameText] = useState(name || "");
   useEffect(() => { setNameText(name || ""); }, [name]);
@@ -80,6 +83,13 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
   const [keepRatio, setKeepRatio] = useStoredState("dxf.propsKeepRatio", true, (v) => typeof v === "boolean");
   const shapeR = !!(shape && onShape && shape.round != null);
   const signedR = shapeR && shape.roundMax == null; // усечённый круг: только наружу
+  const isFrame = !!(fill && onFill && !fill.filled && !fill.circle);
+  const shapeFields = (which) => (shape && onShape ? shape.fields.filter(which).map((f) => (
+    <NumField
+      stack key={f.key} label={tr(f.label)} value={f.value} unit={f.unit} allowZero={f.allowZero} signed={!!f.signed}
+      onCommit={(v) => onShape({ [f.key]: f.integer ? Math.max(1, Math.round(v)) : v })}
+    />
+  )) : null);
   const startDrag = (e) => {
     if (e.button !== 0 || e.target.closest("button")) return;
     const box = boxRef.current, parent = box?.offsetParent;
@@ -208,20 +218,22 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                 </label>
               )}
               <Grid>
-                {shape && onShape && shape.fields.map((f) => (
-                  <NumField
-                    stack key={f.key} label={tr(f.label)} value={f.value} unit={f.unit} allowZero={f.allowZero} signed={!!f.signed}
-                    onCommit={(v) => onShape({ [f.key]: f.integer ? Math.max(1, Math.round(v)) : v })}
-                  />
-                ))}
+                {/* По порядку: размеры → ширина рамки → радиус (снаружи, внутри) → скос. */}
+                {shapeFields((f) => !CORNER_KEYS.includes(f.key))}
                 {fill && onFill && !fill.filled && <NumField stack label={fill.circle ? tr("Ширина кольца (W)") : tr("Ширина рамки, W")} value={fill.w} onCommit={(v) => onFill(false, v)} />}
                 {fill && fill.circle && !fill.filled && <NumField stack disabled label={tr("Внутренний диаметр (расчёт)")} value={Math.round((fill.d - 2 * fill.w) * 1000) / 1000} />}
                 {onFillet && (info.corners > 0 || shapeR) && (
-                  <NumField stack label={signedR ? tr("Радиус углов (− внутрь)") : tr("Скругление углов, R")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={signedR} onCommit={(v) => onFillet(v)} />
+                  <NumField stack label={signedR ? (isFrame ? tr("Радиус снаружи (− внутрь)") : tr("Радиус углов (− внутрь)")) : tr("Скругление углов, R")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={signedR} onCommit={(v) => onFillet(v)} />
                 )}
+                {shapeFields((f) => CORNER_KEYS.includes(f.key))}
               </Grid>
               <p className="text-[10px] leading-snug text-zinc-400">{shape && onShape
-                ? tr("Внутренние углы рамки предлагаются сами — можно изменить. Скос и радиус — одно из двух (0 — выключить). Контур изменён другим инструментом — параметры фигуры скрываются.")
+                ? [
+                  shape.fields.some((f) => f.key === "innerRadius") && tr("Радиус внутри считается сам, можно ввести свой."),
+                  shape.fields.some((f) => f.key === "innerChamfer") && tr("Скос внутри считается сам, можно ввести свой."),
+                  shape.fields.some((f) => f.key === "chamferSize") && tr("Углы: радиус или скос, 0 — острые."),
+                  tr("Если изменить контур другим инструментом, эти поля исчезнут."),
+                ].filter(Boolean).join(" ")
                 : tr("Скругление: 0 — острые углы. Ширина и высота меняются пропорционально. Можно считать: 600*2, 1000/3.")}</p>
             </Group>
           )}
