@@ -30,7 +30,7 @@ import { createReverseContour, figureOffPlane, figureOnPlane } from '@/lib/rever
 import DxfImportDialog, { readPicture } from '@/components/datasheet/DxfImportDialog';
 import NestPanel from '@/components/datasheet/NestPanel';
 import CutToolsPanel from '@/components/datasheet/CutToolsPanel';
-import { applyBridgeFlags, cleanSheetShift, figureCenter, nestMarksFor, nestStatistics } from '@/lib/nestFill';
+import { applyBridgeFlags, figureCenter, mirroredCopy, nestMarksFor, nestStatistics, sheetsUse } from '@/lib/nestFill';
 import { runNestTask, cancelNestTask } from '@/lib/nestRunner';
 import { figureRegions } from '@/lib/reverseContour';
 import { NEST_WARN_COUNT } from '@/lib/autoNest';
@@ -58,7 +58,7 @@ import { figureOverlaps } from "@/lib/overlaps";
 import WorkPlaneSize from "@/components/datasheet/WorkPlaneSize";
 import { splitByWorkspace, flattenWorkspaces, nextWorkspaceName, regionsFromRings, DEFAULT_WS_NAME, tableRow, putOnTable, takeOffTable } from "@/lib/workspaces";
 import { ViewAngleSelect } from "@/components/datasheet/ConstructionShapeEditor";
-import { readDefaultPlane } from "@/lib/planeSizes";
+import { readDefaultPlane, validPlane } from "@/lib/planeSizes";
 import { BOOK_FILE_EXT, bookToFile, downloadText } from "@/lib/bookFile";
 import MoveCopyPanel from "@/components/datasheet/MoveCopyPanel";
 import BackgroundImagePanel from "@/components/datasheet/BackgroundImagePanel";
@@ -110,7 +110,7 @@ import { packRibs, RIB_FORMS, spreadLabelSpots } from "@/lib/ribForm";
 import { jointLabelSpots, labelPlace, placeAtSpot } from "@/lib/jointLabels";
 import { assignFigNos, needsFigNo, maxFigNo, labelText, labelFlagsOf } from "@/lib/figNo";
 import { pieceGroups } from "@/lib/pieceGroups";
-import { nestExtraSheets, leftCounts, extraSheetName, MAX_EXTRA_SHEETS } from "@/lib/nestSheets";
+import { nestOnSheets, nestSheetName, redoPlan, nestAtOf, movedByHand, denserOrSame, MAX_EXTRA_SHEETS } from "@/lib/nestSheets";
 import { encodeMesh } from "@/lib/meshSlice";
 import { getMesh } from "@/lib/meshStore";
 import { ChevronLeft, ChevronsUpDown, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
@@ -285,6 +285,11 @@ function restoreFigures(list = []) {
     fig.figNo = f.figNo === null ? undefined : Number(f.figNo) > 0 ? Math.floor(Number(f.figNo)) : 0;
     if (f.label) fig.label = f.label;
     if (f.nestFrame) fig.nestFrame = true;
+    if (f.mirrored) fig.mirrored = true;
+    // Раскрой: ключ исходной детали и её копии (номера фигур при загрузке новые —
+    // связь восстанавливается по ключу, linkNestSources).
+    if (f.nestKey) fig.nestKey = f.nestKey;
+    if (f.nest?.g) { fig.nestingGroup = f.nest.g; fig.nestSourceKey = f.nest.k || null; fig.nestSourceId = null; if (f.nest.at) fig.nestAt = f.nest.at; if (f.nest.b != null) fig.nestBase = f.nest.b; }
       if (f.group) fig.group = f.group;
     // Связь детали с 3D-конструктором («Форма из панелей»): набор, ключ детали и параметры — переживают перезагрузку и смену листа.
     if (f.ribSet) { fig.ribSet = f.ribSet; fig.ribKey = f.ribKey || null; fig.ribMeta = f.ribMeta || null; }
@@ -295,9 +300,12 @@ function restoreFigures(list = []) {
 }
 
 // keepLoose — пометка «общая» сохраняется только для открытого рабочего места; копии — обычные фигуры.
-const serializeFigures = (figures = [], keepLoose = false) => figures.map((f) => ({
+// keepNest — связь копий раскроя с исходными деталями (рабочее место и книги, не шаблоны и буфер).
+const serializeFigures = (figures = [], keepLoose = false, keepNest = false) => figures.map((f) => ({
   data: f.data, transform: f.transform, color: f.color ?? null, exportState: f.exportState, isReverse: f.isReverse === true, ...(f.nestFrame ? { nestFrame: true } : {}), ...(f.group ? { group: f.group } : {}),
-  figNo: f.figNo === undefined ? null : f.figNo, ...(f.label ? { label: f.label } : {}),
+  figNo: f.figNo === undefined ? null : f.figNo, ...(f.label ? { label: f.label } : {}), ...(f.mirrored ? { mirrored: true } : {}),
+  ...(keepNest && f.nestKey ? { nestKey: f.nestKey } : {}),
+  ...(keepNest && f.nestingGroup ? { nest: { g: f.nestingGroup, k: f.nestSourceKey || null, ...(f.nestAt ? { at: f.nestAt } : {}), ...(f.nestBase != null ? { b: f.nestBase } : {}) } } : {}),
   ...(f.ribSet ? { ribSet: f.ribSet, ribKey: f.ribKey || null, ribMeta: f.ribMeta || null } : {}),
   ...(keepLoose && f.loose ? { loose: true, looseBase: f.looseBase || 0 } : {}),
 }));
@@ -326,7 +334,7 @@ function snapFromProject(p, fallbackPlane) {
 }
 
 const projectFromSnap = (snap) => ({
-  figures: serializeFigures(snap.figures),
+  figures: serializeFigures(snap.figures, false, true),
   activeIndex: snap.activeIndex,
   workPlane: snap.workPlane,
   viewMode: snap.viewMode,
@@ -344,7 +352,7 @@ const readBooks = (list = []) => list.filter((x) => x && x.id).map((x) => ({ id:
 const readSheets = (list = [], books = []) => {
   const bookIds = new Set(books.map((x) => x.id));
   return list.filter((x) => x && x.id && bookIds.has(x.bookId)).map((x) => ({
-    id: x.id, bookId: x.bookId, name: x.name || tr("Лист {0}", 1), auto: x.auto === true, color: validSheetColor(x.color), ...(Number(x.table) > 0 ? { table: Number(x.table) } : {}),
+    id: x.id, bookId: x.bookId, name: x.name || tr("Лист {0}", 1), auto: x.auto === true, color: validSheetColor(x.color), ...(Number(x.table) > 0 ? { table: Number(x.table) } : {}), ...(x.nestOf ? { nestOf: x.nestOf } : {}),
     snap: x.project ? snapFromProject(x.project, readDefaultPlane()) : null,
   }));
 };
@@ -1784,21 +1792,51 @@ export default function DatasheetConstructor() {
   useEffect(() => { setBendOpen(false); }, [drawMode, currentSheetId]);
   const [nestRoles, setNestRoles] = useState({});
   const [nestCounts, setNestCounts] = useState({});
-  const [nestGap, setNestGap] = useState(2);
+  const [nestGap, setNestGap] = useStoredState("dxf.nestGap", 2, (v) => typeof v === "number" || typeof v === "string");
   // Перемычки на разложенных деталях (при зазоре > 0): количество и ширина, мм.
   const [nestBridges, setNestBridges] = useStoredState("dxf.nestBridges2", { count: "1", width: "0.5" }, (v) => v && typeof v === "object");
   const [nestBusy, setNestBusy] = useState(false);
-  // «На чистом листе»: перед раскладкой фигуры листа уходят за его правый край
-  // (образцы, в выгрузку не попадают), заполняется весь лист.
-  const [nestClean, setNestClean] = useStoredState("dxf.nestClean", false, (v) => typeof v === "boolean");
-  // Заданное количество не поместилось — остаток ложится на новые листы книги.
-  // Такие листы помечены nestOf (лист с образцами) — для «Продолжить» и «Пересчитать».
-  const [nestAutoSheets, setNestAutoSheets] = useStoredState("dxf.nestAutoSheets", true, (v) => typeof v === "boolean");
+  // Куда раскладывать: "sheets" — на новые листы этой книги выбранного размера
+  // (детали остаются на своих местах), "here" — на этом листе: в фигуру «Куда»,
+  // обведённую область или свободное место.
+  const [nestDest, setNestDest] = useStoredState("dxf.nestDest", "sheets", (v) => ["sheets", "here"].includes(v));
+  const [nestPlaneSaved, setNestPlane] = useStoredState("dxf.nestPlane", null, (v) => v === null || typeof v === "object");
+  const nestPlane = validPlane(nestPlaneSaved) ? { width: Number(nestPlaneSaved.width), height: Number(nestPlaneSaved.height) } : readDefaultPlane();
+  // Материал двусторонний — детали можно переворачивать ради плотности.
+  const [nestMirror, setNestMirror] = useStoredState("dxf.nestMirror", false, (v) => typeof v === "boolean");
+  // «Пересчитать» не трогает детали, передвинутые вручную.
+  const [nestKeepMoved, setNestKeepMoved] = useState(true);
+  // Листы раскроя помечены nestOf — id листа с деталями. Панель работает и на
+  // листе с деталями, и на его листах раскроя (выделить детали и пересчитать).
+  const [nestHomeId, setNestHomeId] = useState(null);
+  const homeOfSheet = (id) => { const sh = sheets.find((x) => x.id === id); return sh?.nestOf && sheets.some((x) => x.id === sh.nestOf && x.snap && x.bookId === sh.bookId) ? sh.nestOf : id; };
+  const nestHome = nestOpen && nestHomeId ? nestHomeId : homeOfSheet(currentSheetId);
+  const nestHere = nestHome === currentSheetId;
+  const nestHomeSnap = nestHere ? null : sheets.find((x) => x.id === nestHome)?.snap;
+  const nestFigures = nestHere ? figures : nestHomeSnap?.figures || [];
+  const nestTexts = nestHere ? texts : nestHomeSnap?.texts || [];
+  const nestMode = nestHere ? nestDest : "sheets";
+  // Лист раскроя без листа с деталями (его удалили) — копии сами служат деталями.
+  const nestOrphan = nestHere && !figures.some((f) => !f.nestingGroup && !f.nestFrame && !isEmptyFigures([f]));
+  const isNestSource = (f) => !f.nestFrame && (nestOrphan || !f.nestingGroup);
   const [nestSheetNo, setNestSheetNo] = useState(0);
   // Детали, которые не ложатся даже на пустой лист: [{ id, name, w, h, left }].
   const [nestUnfit, setNestUnfit] = useState([]);
-  useEffect(() => { setNestUnfit([]); }, [nestOpen, workPlane.width, workPlane.height]);
-  const nestExtra = () => sheetsRef.current.filter((x) => x.nestOf === currentSheetId && x.bookId === currentBookId && x.snap);
+  useEffect(() => { setNestUnfit([]); }, [nestOpen, nestPlane.width, nestPlane.height, nestMode]);
+  // Листы раскроя этой книги; открытый — с живыми данными.
+  const nestExtra = () => sheetsRef.current.filter((x) => x.nestOf === nestHome && x.id !== nestHome && x.bookId === currentBookId && (x.snap || x.id === currentSheetId))
+    .map((x) => (x.id === currentSheetId ? { ...x, snap: { ...(x.snap || {}), figures, texts, workPlane, viewMode } } : x));
+  // Правка всех листов раскроя: fn(figures, texts) → { figures?, texts? }.
+  const updateNestSheets = (fn) => {
+    if (sheetsRef.current.some((x) => x.nestOf === nestHome && x.snap && x.id !== currentSheetId)) {
+      setSheets((prev) => prev.map((x) => (x.nestOf === nestHome && x.snap && x.id !== currentSheetId ? { ...x, snap: { ...x.snap, ...fn(x.snap.figures, x.snap.texts || []) } } : x)));
+    }
+    if (!nestHere) {
+      const next = fn(figures, texts);
+      if (next.figures && next.figures !== figures) setFigures(next.figures);
+      if (next.texts) setTexts(next.texts);
+    }
+  };
   const [nestNumbers, setNestNumbers] = useStoredState("dxf.nestNumbers", true, (v) => typeof v === "boolean");
   // Метка разложенных копий: какие части включены (фигура-порядковый-группа). Части,
   // уже заданные при делении, включаются сами при открытии панели.
@@ -1806,14 +1844,14 @@ export default function DatasheetConstructor() {
   useEffect(() => {
     if (!nestOpen) return;
     const on = { fig: false, serial: false, group: false };
-    for (const f of figures) {
+    for (const f of nestFigures) {
       if (f.nestingGroup || f.nestFrame) continue;
       const fl = labelFlagsOf(f);
       on.fig ||= fl.fig; on.serial ||= fl.serial; on.group ||= fl.group;
     }
     if (on.fig || on.serial || on.group) setNestLabel((prev) => ({ ...prev, fig: prev.fig || on.fig, serial: prev.serial || on.serial, group: prev.group || on.group }));
     // «От края» и «Масштаб» — как задано при делении.
-    const made = figures.find((f) => !f.nestingGroup && f.label?.edge != null);
+    const made = nestFigures.find((f) => !f.nestingGroup && f.label?.edge != null);
     if (made) setNestLabel((prev) => ({ ...prev, edge: made.label.edge, scale: made.label.scale ?? 100 }));
   }, [nestOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   // Количество: "manual" — как в столбце «Кол-во»; "each" — каждого по N;
@@ -1821,21 +1859,36 @@ export default function DatasheetConstructor() {
   // «Влезет» считается только по галочке (расчёт тяжёлый, нужен не всегда).
   const [nestCapsOn, setNestCapsOn] = useStoredState("dxf.nestCapsOn", false, (v) => typeof v === "boolean");
   const [nestQty, setNestQty] = useStoredState("dxf.nestQty", { mode: "manual", each: "" }, (v) => v && typeof v === "object" && ["manual", "each", "even"].includes(v.mode));
-  // Раскладки, сделанные с этой открытой панелью: группы копий и сколько
-  // разложено — для «Продолжить» / «Пересчитать всё».
-  const [nestSession, setNestSession] = useState(null);
-  useEffect(() => { if (!nestOpen) setNestSession(null); }, [nestOpen]);
+  // Уже разложенное — по копиям, лежащим на листах сейчас (удалённые вручную не
+  // считаются): для «Продолжить», «Пересчитать» и статистики.
+  const nestLaid = !nestOpen ? [] : (nestMode === "sheets"
+    ? nestExtra().map((x) => ({ id: x.id, plane: x.snap.workPlane, figures: x.snap.figures.filter((f) => f.nestingGroup && !f.nestFrame) }))
+    : [{ id: nestHome, plane: workPlane, figures: nestOrphan ? [] : figures.filter((f) => f.nestingGroup && !f.nestFrame) }]).filter((x) => x.figures.length);
+  const nestSession = (() => {
+    const list = nestLaid.flatMap((x) => x.figures);
+    if (!list.length) return null;
+    const placedBy = {};
+    for (const f of list) if (f.nestSourceId != null) placedBy[f.nestSourceId] = (placedBy[f.nestSourceId] || 0) + 1;
+    return { groups: [...new Set(list.map((f) => f.nestingGroup))], placed: list.length, placedBy };
+  })();
+  // Выделение, с которым панель открыли, — это «что раскладывать», а не «что
+  // пересчитать»: на листе с деталями учитывается только новое выделение.
+  const [nestSelBase, setNestSelBase] = useState("");
+  const nestRedo = redoPlan(nestLaid.flatMap((x) => x.figures), {
+    selected: !nestOpen || nothingSelected || (nestHere && selectedFigureIdList.join() === nestSelBase) ? [] : selectedFigureIdList, keepMoved: nestKeepMoved,
+    sourceIds: nestHere ? nestFigures.filter((f) => nestRoles[f.id] === "source").map((f) => f.id) : [],
+  });
   const [nestError, setNestError] = useState("");
   const nestItems = (() => {
     if (!nestOpen || drawMode) return [];
-    return figures
+    return nestFigures
       .map((f, i) => ({ f, i }))
-      .filter(({ f }) => !f.nestingGroup && !f.nestFrame)
+      .filter(({ f }) => isNestSource(f))
       .map(({ f, i }) => {
         let area = 0;
         try { area = figureRegions(f).reduce((s, r) => s + Math.abs(polygonArea(r.outer)) - (r.holes || []).reduce((h, x) => h + Math.abs(polygonArea(x)), 0), 0); } catch { /* пусто */ }
         // Номер детали (52, 52/5) виден в списке — понятно, что заполнять.
-        const num = texts.find((t) => t.figId === f.id && isNumberText(t));
+        const num = nestTexts.find((t) => t.figId === f.id && isNumberText(t));
         return { id: f.id, name: `${num ? String(num.text).trim() : `${i + 1}.`} ${f.data?.model || f.data?.name || tr("Фигура {0}", i + 1)}`, center: figureCenter(f), area };
       })
       // Порядок постоянный — по площади, самая большая сверху; от ролей не зависит.
@@ -1845,14 +1898,13 @@ export default function DatasheetConstructor() {
   const nestStats = (() => {
     if (!nestOpen || !nestSession?.groups?.length) return null;
     try {
-      const grp = new Set(nestSession.groups);
-      const used = [figures, ...nestExtra().map((x) => x.snap.figures)].filter((list) => list.some((f) => grp.has(f.nestingGroup)));
-      const stats = nestStatistics([...figures, ...nestExtra().flatMap((x) => x.snap.figures)], nestSession.groups, workPlane, figures.filter((f) => nestRoles[f.id] === "target"), nestArea, used.length);
+      const copies = nestLaid.flatMap((x) => x.figures);
+      const stats = nestStatistics([...nestFigures.filter((f) => !f.nestingGroup), ...copies], nestSession.groups, workPlane, nestMode === "here" ? figures.filter((f) => nestRoles[f.id] === "target") : [], nestMode === "here" ? nestArea : null, nestLaid.length, nestMode === "sheets" ? nestLaid.map((x) => x.plane) : null);
       const names = Object.fromEntries(nestItems.map((it) => [it.id, it.name]));
       return { ...stats, rows: stats.rows.map((r) => ({ ...r, name: names[r.id] || tr("Деталь") })) };
     } catch { return null; }
   })();
-  const nestMarks = nestOpen ? nestMarksFor(nestItems, nestRoles) : [];
+  const nestMarks = nestOpen && nestHere ? nestMarksFor(nestItems, nestRoles) : [];
   // Зеркальные фигуры: пересечения закрашиваются, пары ближе зазора отмечаются.
   const overlapGap = evalNumber(nestGap) || 0;
   const overlapInfo = useMemo(() => {
@@ -1926,54 +1978,69 @@ export default function DatasheetConstructor() {
       return next;
     });
   };
+  // Копии после загрузки помнят исходную деталь по ключу — находим её номер.
+  const linkNestSources = () => {
+    const home = homeOfSheet(currentSheetId);
+    const src = home === currentSheetId ? figures : sheets.find((x) => x.id === home)?.snap?.figures || [];
+    const byKey = new Map(src.filter((f) => f.nestKey).map((f) => [f.nestKey, f.id]));
+    const all = [...figures, ...sheets.filter((x) => (x.nestOf === home || x.id === home) && x.snap).flatMap((x) => x.snap.figures)];
+    for (const f of all) if (f.nestingGroup && f.nestSourceKey && byKey.has(f.nestSourceKey)) f.nestSourceId = byKey.get(f.nestSourceKey);
+    return { home, src };
+  };
   const openNest = () => {
     setNestError("");
-    // Выделенные сразу становятся «что раскладывать».
-    // Единственная фигура на листе — сразу «Что» (куда — рабочая плоскость).
-    const own = figures.filter((f) => !f.nestingGroup && !f.nestFrame);
-    const ids = selectedFigureIdList.length ? selectedFigureIdList : (own.length === 1 ? [own[0].id] : []);
+    const { home, src } = linkNestSources();
+    const here = home === currentSheetId;
+    const own = src.filter(isNestSource);
+    // Выделенные сразу становятся «что раскладывать»; единственная фигура — тоже.
+    // На листе раскроя — детали, которые на нём и соседних листах уже разложены.
+    const laidIds = new Set(here ? [] : [...figures, ...sheets.filter((x) => x.nestOf === home && x.snap).flatMap((x) => x.snap.figures)].map((f) => f.nestSourceId).filter((id) => id != null));
+    const ids = !here ? own.filter((f) => laidIds.has(f.id)).map((f) => f.id)
+      : selectedFigureIdList.length ? selectedFigureIdList.filter((id) => own.some((f) => f.id === id)) : (own.length === 1 ? [own[0].id] : []);
     const roles = Object.fromEntries(ids.map((id) => [id, "source"]));
-    // Куда: негативы (после «Реверса») сразу основа; иначе — самая крупная
-    // из невыделенных фигур.
-    const free = figures.filter((f) => !f.nestingGroup && !f.nestFrame && !roles[f.id]);
+    // «На этом листе» — куда: негативы (после «Реверса») сразу основа; иначе —
+    // самая крупная из невыделенных фигур.
+    const free = here && nestDest === "here" ? own.filter((f) => !roles[f.id]) : [];
     const negatives = free.filter((f) => f.isReverse);
     if (negatives.length) negatives.forEach((f) => { roles[f.id] = "target"; });
     else if (free.length && ids.length) {
       // Самая крупная — основа, только если она заметно больше деталей
       // (вчетверо по габариту); иначе «Куда» пусто — свободная рабочая плоскость.
-      const size = (f) => { try { const r = figureRegions(f).flatMap((x) => x.outer); const xs = r.map((p) => p.x), ys = r.map((p) => p.y); return (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys)); } catch { return 0; } };
-      const big = [...free].sort((a, b) => size(b) - size(a))[0];
+      const size = (f) => { try { const pts = figureRegions(f).flatMap((x) => x.outer); const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y); return (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys)); } catch { return 0; } };
+      const big = [...free].sort((p, q) => size(q) - size(p))[0];
       const biggestSource = Math.max(0, ...figures.filter((f) => roles[f.id]).map(size));
       if (big && size(big) >= 4 * biggestSource) roles[big.id] = "target";
     }
     setNestRoles(roles);
-    setNestCounts({});
-    // Раскладка уже лежит на листе (панель закрывали) — её можно продолжить
-    // или пересчитать заново (старые копии убираются).
-    const laid = [...figures, ...nestExtra().flatMap((x) => x.snap.figures)].filter((f) => f.nestingGroup);
-    if (laid.length) {
-      const placedBy = {};
-      for (const f of laid) if (f.nestSourceId) placedBy[f.nestSourceId] = (placedBy[f.nestSourceId] || 0) + 1;
-      setNestSession({ groups: [...new Set(laid.map((f) => f.nestingGroup))], placed: laid.length, placedBy });
-    } else setNestSession(null);
+    // Та же раскладка (панель закрывали) — количества остаются.
+    if (nestHomeId !== home) setNestCounts({});
+    setNestHomeId(home);
+    setNestSelBase(selectedFigureIdList.join());
+    setNestKeepMoved(true);
     setNestOpen(true);
   };
   useEffect(() => {
-    setNestOpen(false);
+    // Переход между листом с деталями и его листами раскроя панель не закрывает.
+    const home = homeOfSheet(currentSheetId);
+    if (drawMode || home !== nestHomeId) setNestOpen(false);
+    // На листе раскроя сразу ничего не выделено — «Пересчитать» относится ко всему.
+    if (!drawMode && home !== currentSheetId) { setFigSelIds([]); setNoSelId(figures[activeIndex]?.id ?? null); }
     // Ушли с листа — идущий расчёт прерывается (иначе лёг бы на другой лист).
     if (nestTaskRef.current) { nestTaskRef.current.cancel(); nestTaskRef.current = null; setNestBusy(false); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawMode, currentSheetId]);
   // Пока панель открыта, новая модель на листе (шаблон, «+ Фигура») сразу
   // становится «Что» — так заполнение продолжается по очереди.
-  const nestKnownRef = useRef(new Set());
+  const nestKnownRef = useRef({ sheet: null, ids: new Set() });
   useEffect(() => {
     const ids = figures.filter((f) => !f.nestingGroup && !f.nestFrame).map((f) => f.id);
-    if (nestOpen) {
-      const fresh = ids.filter((id) => !nestKnownRef.current.has(id));
+    if (nestOpen && nestHere && nestKnownRef.current.sheet === currentSheetId) {
+      const fresh = ids.filter((id) => !nestKnownRef.current.ids.has(id));
       if (fresh.length) setNestRoles((prev) => ({ ...prev, ...Object.fromEntries(fresh.map((id) => [id, "source"])) }));
     }
-    nestKnownRef.current = new Set(ids);
-  }, [figures, nestOpen]);
+    nestKnownRef.current = { sheet: currentSheetId, ids: new Set(ids) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [figures, nestOpen, currentSheetId]);
   // Перемычки: режим и отметки в таблице; после раскладки правка настроек
   // сразу меняет перемычки на листе.
   const [nestBridgeItems, setNestBridgeItems] = useState({});
@@ -1989,12 +2056,13 @@ export default function DatasheetConstructor() {
   const bridgeKey = JSON.stringify([nestBridges, nestBridgeItems, nestGap, nestRoles]);
   useEffect(() => {
     if (!nestOpen || !nestSession) return;
-    setFigures((prev) => {
-      const next = applyBridgeFlags(prev, bridgeSettings());
-      return next.length === prev.length && next.every((f, i) => f === prev[i]) ? prev : next;
-    });
-    // Дополнительные листы этой раскладки — с теми же перемычками.
-    if (nestExtra().length) setSheets((prev) => prev.map((x) => (x.nestOf === currentSheetId && x.snap ? { ...x, snap: { ...x.snap, figures: applyBridgeFlags(x.snap.figures, bridgeSettings()) } } : x)));
+    const flag = (list) => {
+      const next = applyBridgeFlags(list, bridgeSettings());
+      return next.length === list.length && next.every((f, i) => f === list[i]) ? list : next;
+    };
+    // На листах раскроя или на этом листе — где лежат копии.
+    if (nestMode === "sheets") updateNestSheets((figs) => ({ figures: flag(figs) }));
+    else setFigures(flag);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridgeKey]);
   // Аналитика: сколько ещё каждой детали поместится в свободное место при
@@ -2002,7 +2070,7 @@ export default function DatasheetConstructor() {
   // и после раскладки (с задержкой — расчёт тяжёлый).
   const [nestCaps, setNestCaps] = useState({});
   const [nestCapsBusy, setNestCapsBusy] = useState(false);
-  const nestCapsKey = nestOpen ? JSON.stringify([nestRoles, nestCounts, nestGap, nestSession?.placedBy || null, figures.map((f) => [f.id, f.transform?.offsetX, f.transform?.offsetY, f.transform?.angle]), nestItems.map((it) => it.id), workPlane, nestArea]) : "";
+  const nestCapsKey = nestOpen ? JSON.stringify([nestRoles, nestCounts, nestGap, nestSession?.placedBy || null, nestMode === "here" ? figures.map((f) => [f.id, f.transform?.offsetX, f.transform?.offsetY, f.transform?.angle]) : nestPlane, nestItems.map((it) => it.id), workPlane, nestArea, nestMode, nestMirror]) : "";
   useEffect(() => {
     if (!nestOpen || !nestCapsOn) { setNestCaps({}); setNestCapsBusy(false); return undefined; }
     // Пока идёт раскладка, «Влезет» не считается (не мешает ей).
@@ -2019,7 +2087,13 @@ export default function DatasheetConstructor() {
         const n = evalNumber(v);
         if (Number(n) > 0) { const left = Math.floor(n) - (done[k] || 0); if (left > 0) counts[k] = left; }
       }
-      task = runNestTask("caps", [figures, nestRoles, counts, evalNumber(nestGap), ids, nestArea ? { ...workPlane, area: nestArea } : workPlane]);
+      // Новые листы: сколько ляжет на один чистый лист.
+      const onSheet = nestMode === "sheets";
+      const away = (f) => ({ ...f, transform: { ...(f.transform || {}), offsetX: 1e7, offsetY: 0 } });
+      const onlySources = Object.fromEntries(Object.entries(nestRoles).filter(([, v]) => v === "source"));
+      task = runNestTask("caps", onSheet
+        ? [nestFigures.filter(isNestSource).map(away), onlySources, counts, evalNumber(nestGap), ids, nestPlane, { mirror: nestMirror }]
+        : [figures, nestRoles, counts, evalNumber(nestGap), ids, nestArea ? { ...workPlane, area: nestArea } : workPlane, { mirror: nestMirror }]);
       task.promise
         .then((caps) => { if (alive) setNestCaps(caps || {}); }, () => { if (alive) setNestCaps({}); })
         .finally(() => { if (alive) setNestCapsBusy(false); });
@@ -2038,7 +2112,7 @@ export default function DatasheetConstructor() {
   // Метки разложенных копий: → (копии) => надписи листа, закреплённые на них.
   const nestLabeler = () => {
     const srcNums = {};
-    if (nestNumbers) for (const t of texts) if (t.figId != null && isNumberText(t) && !srcNums[t.figId]) srcNums[t.figId] = t;
+    if (nestNumbers) for (const t of nestTexts) if (t.figId != null && isNumberText(t) && !srcNums[t.figId]) srcNums[t.figId] = t;
     // Метка копии — «фигура-порядковый-группа»: что включено галочками. У исходной
     // детали нет части (не задана при делении) — берётся здесь: порядковый номер из
     // списка «Заполнить», группа одинаковых — по форме исходных деталей.
@@ -2046,7 +2120,7 @@ export default function DatasheetConstructor() {
     const parseLegacy = (t) => { const p = String(t?.text || "").replace(/\./g, "").split(/[-/]/).map(Number); return { serial: p[0] > 0 ? p[0] : 0, group: p.length > 1 && p[1] > 0 ? p[1] : 0 }; };
     const regionOf = (sid) => {
       try {
-        const sf = figures.find((f) => f.id === sid);
+        const sf = nestFigures.find((f) => f.id === sid);
         const rg = sf ? figureRegions(sf).sort((x, y) => Math.abs(polygonArea(y.outer)) - Math.abs(polygonArea(x.outer)))[0] : null;
         return rg ? { outer: rg.outer, innerHoles: rg.holes || [] } : {};
       } catch { return {}; }
@@ -2054,16 +2128,16 @@ export default function DatasheetConstructor() {
     const groupOfSrc = {};
     if (nestNumbers && flags.group) {
       // По всем «Что», а не по лежащим на листе: группы одинаковы на всех листах.
-      const ids = figures.filter((f) => nestRoles[f.id] === "source").map((f) => f.id);
+      const ids = nestFigures.filter((f) => nestRoles[f.id] === "source").map((f) => f.id);
       const gs = pieceGroups(ids.map(regionOf));
       ids.forEach((id, i) => { groupOfSrc[id] = gs[i] || 0; });
     }
     const partsOf = (sid) => {
-      const sf = figures.find((f) => f.id === sid);
+      const sf = nestFigures.find((f) => f.id === sid);
       const old = srcNums[sid] ? parseLegacy(srcNums[sid]) : null;
       return {
         fig: sf?.figNo,
-        serial: sf?.label?.serial || old?.serial || (sf ? figures.indexOf(sf) + 1 : 0),
+        serial: sf?.label?.serial || old?.serial || (sf ? nestFigures.indexOf(sf) + 1 : 0),
         group: sf?.label?.group || old?.group || groupOfSrc[sid] || 0,
       };
     };
@@ -2075,7 +2149,7 @@ export default function DatasheetConstructor() {
     const spotFor = (sid, text) => {
       if (spotCache[sid] !== undefined) return spotCache[sid];
       const t = srcNums[sid];
-      const srcFig = figures.find((f) => f.id === sid);
+      const srcFig = nestFigures.find((f) => f.id === sid);
       const lab = srcFig?.label;
       let res = null;
       if (t && Number.isFinite(t.la) && String(t.text).trim() === text && (lab?.edge ?? 10) === edge && (lab?.scale ?? 100) === scale) {
@@ -2094,10 +2168,21 @@ export default function DatasheetConstructor() {
       spotCache[sid] = res;
       return res;
     };
+    // Зеркальная копия: место и поворот метки — от зеркала исходной детали.
+    const mirrorCache = {};
+    const mirrorSpot = (sid, sp, base) => {
+      const k = `${sid}|${base}`;
+      if (mirrorCache[k]) return mirrorCache[k];
+      const src = nestFigures.find((f) => f.id === sid);
+      const m = src && mirrorFigure({ ...src, transform: { offsetX: 0, offsetY: 0, angle: base } }, [{ id: "m", figId: sid, text: "1", lx: sp.lx, ly: sp.ly, la: sp.la, size: sp.size, ...(sp.mirror ? { mirror: true } : {}) }]);
+      const t = m?.texts?.[0];
+      return (mirrorCache[k] = t ? { ...sp, lx: t.lx, ly: t.ly, la: t.la, mirror: !!t.mirror } : sp);
+    };
     return (list) => (nestNumbers ? list.map((c) => {
       const text = labelText(partsOf(c.nestSourceId), flags);
-      const sp = text ? spotFor(c.nestSourceId, text) : null;
-      if (!sp) return null;
+      const sp0 = text ? spotFor(c.nestSourceId, text) : null;
+      if (!sp0) return null;
+      const sp = c.nestBase != null ? mirrorSpot(c.nestSourceId, sp0, c.nestBase) : sp0;
       const p = figureToPlan(c.transform, sp.lx, sp.ly);
       return { id: makeTextId(), text, x: p.x, y: p.y, size: sp.size, figId: c.id, lx: sp.lx, ly: sp.ly, la: sp.la, ...(sp.mirror ? { mirror: true } : {}) };
     }).filter(Boolean) : []);
@@ -2113,15 +2198,82 @@ export default function DatasheetConstructor() {
       const ids = new Set(copies.map((f) => f.id));
       return [...(list || []).filter((t) => !(ids.has(t.figId) && isNumberText(t))), ...labelsFor(copies)];
     };
-    setTexts((prev) => redo(figures, prev));
-    if (nestExtra().length) setSheets((prev) => prev.map((x) => (x.nestOf === currentSheetId && x.snap ? { ...x, snap: { ...x.snap, texts: redo(x.snap.figures, x.snap.texts) } } : x)));
+    if (nestMode === "sheets") updateNestSheets((figs, list) => ({ texts: redo(figs, list) }));
+    else setTexts((prev) => redo(figures, prev));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [relabelTick]);
-  // mode: "continue" — разложенное остаётся препятствием, новое ложится в
-  // свободное место; "redo" — копии этой панели убираются и всё (с новыми
-  // значениями) раскладывается заново.
-  // Номер попытки «Пересчитать всё заново»: каждое нажатие — другая раскладка.
+  // mode: "continue" — разложенное остаётся, докладывается недостающее;
+  // "redo" — выбранные копии (nestRedo: выделенные вручную или все, кроме
+  // передвинутых) убираются и раскладываются заново, поиск дольше.
+  // Номер попытки «Пересчитать»: каждое нажатие — новый поиск.
   const nestSeedRef = useRef(0);
+  const nestLastRef = useRef(null); // значения последней раскладки — для сравнения «стало ли плотнее»
+  const changeNestDest = (v) => { setNestDest(v); setNestError(""); if (v === "sheets") { setNestArea(null); setNestAreaPick(false); } };
+  // Записать раскладку на листы раскроя. relay — копии, которые убираются;
+  // pages — [{ sheetId | null, figs, texts }]; новые листы занимают опустевшие.
+  const applyNestSheets = (relay, pages, { keepEmpty = false } = {}) => {
+    const cur = sheetsRef.current;
+    const own = nestExtra();
+    const restOf = new Map(own.map((x) => [x.id, x.snap.figures.filter((f) => !relay.has(f.id) && !f.nestFrame && !isEmptyFigures([f]))]));
+    const other = (x) => (x.snap.notes || []).length || (x.snap.bgImages || []).length || (x.snap.drawObjects || []).length || (x.snap.texts || []).some((t) => t.figId == null);
+    const used = new Set(pages.map((p) => p.sheetId).filter(Boolean));
+    const slots = own.filter((x) => !restOf.get(x.id).length && !used.has(x.id) && x.snap.viewMode !== "draw").map((x) => x.id);
+    const taken = new Set(cur.filter((x) => x.bookId === currentBookId).map((x) => x.name));
+    const nameFor = (id) => { if (id) taken.delete(cur.find((x) => x.id === id)?.name); const n = nestSheetName(tr("Раскрой"), nestPlane, taken); taken.add(n); return n; };
+    const put = new Map(); // id листа → страницы
+    const made = [];
+    for (const p of pages) {
+      const id = p.sheetId || slots.shift();
+      if (id) { if (!put.has(id)) put.set(id, { list: [], fresh: !p.sheetId }); put.get(id).list.push(p); continue; }
+      made.push({ id: makeSheetId(), bookId: currentBookId, name: nameFor(null), auto: false, nestOf: nestHome, snap: { ...emptySnap(), figures: applyBridgeFlags(p.figs, bridgeSettings()), workPlane: nestPlane, viewMode: "all", texts: p.texts } });
+    }
+    let live = null, gone = false;
+    const kept = cur.flatMap((x) => {
+      const me = own.find((q) => q.id === x.id);
+      if (!me) return [x];
+      const add = put.get(x.id);
+      const removed = me.snap.figures.some((f) => relay.has(f.id));
+      if (!add && !removed) return [x];
+      const figs = applyBridgeFlags([...restOf.get(x.id), ...(add?.list.flatMap((p) => p.figs) || [])], bridgeSettings());
+      const list = [...(me.snap.texts || []).filter((t) => !relay.has(t.figId)), ...(add?.list.flatMap((p) => p.texts) || [])];
+      if (!figs.length && !other(me) && !keepEmpty) { if (x.id === currentSheetId) gone = true; return []; }
+      const next = { figures: figs.length ? figs : [makeFigure(EMPTY_DATA)], texts: list, workPlane: add?.fresh ? nestPlane : me.snap.workPlane };
+      const meta = { ...x, ...(figs.length ? {} : { nestOf: undefined }), ...(add?.fresh ? { name: nameFor(x.id) } : {}) };
+      if (x.id === currentSheetId) { live = next; return [meta]; }
+      return [{ ...meta, snap: { ...x.snap, ...next, activeIndex: 0, modelHistory: null } }];
+    });
+    // Новые листы — вкладками сразу за листом с деталями и прежними листами
+    // раскроя; первые пять встают рядом на рабочей области.
+    let at = kept.findIndex((x) => x.id === nestHome);
+    kept.forEach((x, i) => { if (x.nestOf === nestHome) at = Math.max(at, i); });
+    let next = [...kept.slice(0, at + 1), ...made, ...kept.slice(at + 1)];
+    const shown = kept.filter((x) => x.nestOf === nestHome && (x.table || x.id === currentSheetId)).length;
+    const beside = made.slice(0, Math.max(0, 5 - shown)).map((x) => x.id);
+    if (beside.length && !isMobile) next = putOnTable(next, gone ? nestHome : currentSheetId, beside);
+    dirtyBooksRef.current.add(currentBookId);
+    if (gone) goToSheet(nestHome, next, false);
+    else {
+      setSheets(next);
+      if (live) { setFigures(withLoose(live.figures)); setTexts(live.texts); setWorkPlane(live.workPlane); setActiveIndex(0); }
+    }
+    return { added: made.length, live: gone ? null : live };
+  };
+  // Убрать раскрой: все разложенные копии и листы, где кроме них ничего нет.
+  const removeNest = async () => {
+    const copies = nestLaid.flatMap((x) => x.figures);
+    if (!copies.length) return;
+    const ok = await confirmDialog({
+      title: tr("Убрать раскрой?"),
+      description: nestMode === "sheets" ? tr("Разложенные детали ({0}) и листы раскроя будут удалены. Исходные детали остаются.", copies.length) : tr("Разложенные детали ({0}) будут удалены. Исходные детали остаются.", copies.length),
+      confirmText: tr("Убрать"),
+    });
+    if (!ok) return;
+    const ids = new Set(copies.map((f) => f.id));
+    nestLastRef.current = null;
+    if (nestMode === "sheets") { applyNestSheets(ids, []); return; }
+    setFigures((prev) => { const rest = prev.filter((f) => !ids.has(f.id) && !f.nestFrame); return rest.length ? rest : [makeFigure(EMPTY_DATA)]; });
+    setTexts((prev) => prev.filter((t) => !ids.has(t.figId)));
+  };
   const runNest = async (mode = "continue") => {
     setNestBusy(true);
     setNestError("");
@@ -2129,159 +2281,155 @@ export default function DatasheetConstructor() {
     setNestUnfit([]);
     try {
       await new Promise((resolve) => setTimeout(resolve, 30));
-      const counts = Object.fromEntries(Object.entries(nestCounts).map(([k, v]) => [k, evalNumber(v)]));
-      if (nestQty.mode === "each") {
+      const gap = Math.max(0, Number(evalNumber(nestGap)) || 0);
+      const onSheets = nestMode === "sheets";
+      const redo = mode === "redo";
+      const copies = nestLaid.flatMap((x) => x.figures);
+      const relay = redo ? nestRedo.ids : new Set();
+      const partial = redo && nestRedo.partial;
+      const tally = (list) => { const m = {}; for (const f of list) m[f.nestSourceId ?? f.id] = (m[f.nestSourceId ?? f.id] || 0) + 1; return m; };
+      const stay = tally(copies.filter((f) => !relay.has(f.id)));
+      const want = Object.fromEntries(Object.entries(nestCounts).map(([k, v]) => [k, evalNumber(v)]));
+      if (nestQty.mode === "each" && !partial) {
         const n = evalNumber(nestQty.each);
         if (!(Number(n) > 0)) throw new Error(tr("Укажите, сколько раскладывать каждой детали."));
-        for (const [id, role] of Object.entries(nestRoles)) if (role === "source") counts[id] = n;
+        for (const f of nestFigures) if (nestRoles[f.id] === "source") want[f.id] = n;
       }
-      // «Пересчитать всё заново»: убираются все разложенные копии листа.
-      const redoGroups = mode === "redo" ? new Set([...(nestSession?.groups || []), ...figures.filter((f) => f.nestingGroup).map((f) => f.nestingGroup)]) : null;
-      const base = redoGroups ? figures.filter((f) => !redoGroups.has(f.nestingGroup)) : figures;
-      // «Продолжить»: из заданного количества вычитается уже разложенное этой
-      // панелью — докладывается остаток; «Что» без количества заполняет
-      // оставшееся место.
-      const done = !redoGroups && nestSession ? nestSession.placedBy || {} : {};
-      const roles = { ...nestRoles };
-      for (const [id, role] of Object.entries(nestRoles)) {
-        if (role !== "source" || !(Number(counts[id]) > 0)) continue;
-        const left = Math.floor(counts[id]) - (done[id] || 0);
-        if (left > 0) counts[id] = left; else delete roles[id];
+      // Что раскладываем и сколько: заданное количество минус то, что уже лежит.
+      const counts = {};
+      let sources = nestFigures.filter((f) => nestRoles[f.id] === "source" && isNestSource(f));
+      if (partial) {
+        const again = copies.filter((f) => relay.has(f.id));
+        const n = tally(again);
+        // Исходной детали уже нет — образцом служит сама копия.
+        sources = Object.keys(n).map((id) => nestFigures.find((f) => String(f.id) === id) || again.find((f) => String(f.nestSourceId ?? f.id) === id));
+        sources.forEach((f, i) => { counts[f.id] = n[Object.keys(n)[i]]; });
+      } else {
+        sources = sources.filter((f) => {
+          if (!(Number(want[f.id]) > 0)) return true;
+          const left = Math.floor(want[f.id]) - (stay[f.id] || 0);
+          if (left > 0) counts[f.id] = left;
+          return left > 0;
+        });
       }
-      if (!Object.values(roles).includes("source")) throw new Error(tr("Заданное количество уже разложено — увеличьте его, добавьте модель или нажмите «Пересчитать всё заново»."));
-      let jobFigures = base;
-      let moved = null;
-      if (nestClean && !nestArea && !Object.values(roles).includes("target")) {
-        // Все фигуры листа — одним переносом за правый край листа (как
-        // перетаскивание выделения): взаимное расположение сохраняется.
-        moved = {};
-        const shift = cleanSheetShift(base, workPlane);
-        if (shift) for (const id of shift.ids) moved[id] = { dx: shift.dx, dy: shift.dy };
-        const shiftFig = (f) => (moved[f.id] ? { ...f, transform: { ...(f.transform || {}), offsetX: (Number(f.transform?.offsetX) || 0) + moved[f.id].dx, offsetY: (Number(f.transform?.offsetY) || 0) + moved[f.id].dy } } : f);
-        jobFigures = base.map(shiftFig);
-        moved.shiftFig = shiftFig;
-      }
+      if (!sources.length) throw new Error(tr("Заданное количество уже разложено — увеличьте его, добавьте модель или нажмите «Пересчитать»."));
+      for (const f of sources) if (!f.nestKey && !f.nestingGroup) f.nestKey = `k${Date.now().toString(36)}_${f.id}`;
       cancelNestTask("caps");
-      const seed = mode === "redo" ? ++nestSeedRef.current : 0;
+      const seed = redo ? ++nestSeedRef.current : 0;
+      const even = nestQty.mode === "even" && !partial;
+      // Время поиска: первая раскладка — быстро, «Пересчитать» — думает дольше.
+      const t0 = Date.now();
+      const thinkMs = () => { const left = (redo ? 60000 : 25000) - (Date.now() - t0); return Math.max(redo ? 2500 : 1500, Math.min(redo ? 15000 : 5000, left / 2)); };
       // Одна раскладка в фоне; null — её прервали.
-      const runOne = async (figs, rl, cn, plane, even = false) => {
-        const task = runNestTask("nest", [figs, rl, cn, evalNumber(nestGap), plane, { even, seed }]);
+      const runOne = async (figs, rl, cn, plane, evenly = false) => {
+        const task = runNestTask("nest", [figs, rl, cn, gap, plane, { even: evenly, seed, mirror: nestMirror, thinkMs: thinkMs(), ...(redo ? { patience: 160 } : {}) }]);
         nestTaskRef.current = task;
         const out = await task.promise;
         if (nestTaskRef.current !== task) return null;
         nestTaskRef.current = null;
         return out;
       };
-      const plane0 = nestArea ? { ...workPlane, area: nestArea } : workPlane;
-      const extraOn = nestAutoSheets && !nestArea && !Object.values(roles).includes("target");
-      let res = await runOne(jobFigures, roles, counts, plane0, nestQty.mode === "even");
+      const isTarget = (f) => nestRoles[f.id] === "target";
+      let res = null;
+      if (onSheets) {
+        const existing = nestExtra().filter((x) => x.snap.viewMode !== "draw")
+          .map((x) => ({ id: x.id, plane: x.snap.workPlane, figures: x.snap.figures.filter((f) => !relay.has(f.id) && !f.nestFrame && !isEmptyFigures([f])) }))
+          .filter((x) => x.figures.length)
+          .sort((p, q) => (q.id === currentSheetId) - (p.id === currentSheetId));
+        res = await nestOnSheets({ sources, counts, plane: nestPlane, existing, even, run: runOne, onSheet: setNestSheetNo });
+      } else {
+        const roles = { ...Object.fromEntries(figures.filter(isTarget).map((f) => [f.id, "target"])), ...Object.fromEntries(sources.map((f) => [f.id, "source"])) };
+        const one = await runOne([...figures.filter((f) => !relay.has(f.id)), ...sources.filter((f) => relay.has(f.id)).map((f) => ({ ...f, transform: { ...f.transform, offsetX: 1e7 } }))], roles, counts, nestArea ? { ...workPlane, area: nestArea } : workPlane, even);
+        res = one && { pages: [{ sheetId: currentSheetId, results: one.results }], left: {}, stop: "" };
+      }
       if (!res) return;
-      // «Пропорционально»: полный комплект на лист не помещается — раскладывается
-      // по одному комплекту с переходом на новые листы.
-      if (extraOn && !res.results.length && nestQty.mode === "even") {
-        for (const [id, role] of Object.entries(roles)) if (role === "source" && !(Number(counts[id]) > 0)) counts[id] = 1;
-        res = await runOne(jobFigures, roles, counts, plane0);
-        if (!res) return;
-      }
-      // Не поместилось заданное количество — остаток на дополнительные листы.
-      const left = extraOn ? leftCounts(counts, roles, res.counts) : {};
-      let extra = { pages: [], left: {}, stop: "" };
-      if (Object.keys(left).length) {
-        extra = await nestExtraSheets({
-          sources: figures.filter((f) => left[f.id] !== undefined), left, plane: workPlane,
-          existing: redoGroups ? [] : nestExtra().filter((x) => x.snap.viewMode !== "draw").map((x) => ({ id: x.id, figures: x.snap.figures, plane: x.snap.workPlane })),
-          run: (figs, rl, cn, plane) => runOne(figs, rl, cn, plane),
-          onSheet: setNestSheetNo,
-        });
-        if (!extra) return;
-      }
-      if (extra.stop === "nofit") {
+      if (res.stop === "nofit") {
         const r0 = (v) => Math.round(v);
-        setNestUnfit(Object.entries(extra.left).map(([id, n]) => {
-          const f = figures.find((x) => String(x.id) === id);
+        setNestUnfit(Object.entries(res.left).map(([id, n]) => {
+          const f = sources.find((x) => String(x.id) === id);
           const pts = f ? figureRegions({ ...f, transform: { offsetX: 0, offsetY: 0, angle: 0 } }).flatMap((r) => r.outer) : [];
           const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
           return { id: f?.id ?? id, name: nestItems.find((it) => String(it.id) === id)?.name || tr("Деталь"), left: n, w: r0(Math.max(...xs) - Math.min(...xs)), h: r0(Math.max(...ys) - Math.min(...ys)) };
         }));
       }
-      const allResults = [...res.results, ...extra.pages.flatMap((p) => p.results)];
-      const total = allResults.length;
-      if (!total && extra.stop === "nofit") throw new Error(tr("Детали не помещаются даже на пустой лист {0} × {1} мм — увеличьте лист или разделите деталь.", workPlane.width, workPlane.height));
-      if (!total) throw new Error(Object.values(roles).includes("target") ? tr("Выбранные макеты не помещаются в доступную область основы.") : nestArea ? tr("Выбранные макеты не помещаются в обведённую область.") : tr("Выбранные макеты не помещаются в свободное место рабочей плоскости."));
+      const total = res.pages.reduce((n, p) => n + p.results.length, 0);
+      if (!total && onSheets) throw new Error(tr("Детали не помещаются даже на пустой лист {0} × {1} мм — увеличьте лист или разделите деталь.", nestPlane.width, nestPlane.height));
+      if (!total) throw new Error(figures.some(isTarget) ? tr("Выбранные макеты не помещаются в доступную область основы.") : nestArea ? tr("Выбранные макеты не помещаются в обведённую область.") : tr("Выбранные макеты не помещаются в свободное место рабочей плоскости."));
       const group = `nest-${Date.now()}`;
-      const makeCopies = (list) => list.map(({ sourceId, targetId, transform }) => {
-        const source = figures.find((f) => f.id === sourceId);
-        const copy = makeFigure(source.data);
-        copy.transform = transform;
+      const byId = {};
+      const makeCopies = (list) => list.map((r) => {
+        const source = sources.find((f) => f.id === r.sourceId);
+        let copy = makeFigure(source.data);
+        copy.transform = r.transform;
         copy.color = source.color;
         copy.exportState = { ...(source.exportState || DEFAULT_EXPORT_STATE) };
         if (copy.exportState.bridges?.auto) delete copy.exportState.bridges;
+        if (source.mirrored) copy.mirrored = true;
+        if (source.label) copy.label = source.label;
+        if (r.mirrored) {
+          const m = mirroredCopy(copy, r);
+          if (m) { copy = m.figure; copy.nestBase = r.base || 0; }
+        }
         copy.nestingGroup = group;
-        copy.nestSourceId = sourceId;
+        copy.nestSourceId = source.nestingGroup ? source.nestSourceId ?? source.id : source.id;
+        copy.nestSourceKey = source.nestingGroup ? source.nestSourceKey || null : source.nestKey;
+        copy.nestAt = nestAtOf(copy.transform);
         // Копия — та же деталь: номер фигуры и части метки исходной детали.
         copy.figNo = source.figNo > 0 ? source.figNo : 0;
-        if (source.label) copy.label = source.label;
-        copy.nestingTargetId = targetId;
+        copy.nestingTargetId = r.targetId;
+        byId[r.sourceId] = (byId[r.sourceId] || 0) + 1;
         return copy;
       });
-      const copies = makeCopies(res.results);
-      setFigures((prev) => applyBridgeFlags([...(redoGroups ? prev.filter((f) => !redoGroups.has(f.nestingGroup)) : prev).map((f) => (moved ? moved.shiftFig(f) : f)), ...copies], bridgeSettings()));
-      // Номера деталей — и на разложенных копиях: тот же номер, размер и место
-      // на детали (надпись закреплена на копии и поворачивается с ней).
-      const removedIds = new Set(redoGroups ? figures.filter((f) => redoGroups.has(f.nestingGroup)).map((f) => f.id) : []);
       const labelsFor = nestLabeler();
-      const copyNums = labelsFor(copies);
-      if (removedIds.size || copyNums.length) setTexts((prev) => [...prev.filter((t) => !removedIds.has(t.figId)), ...copyNums]);
-      // Дополнительные листы. «Пересчитать»: прежние убираются (если на них
-      // добавили что-то своё — снимаются только разложенные копии).
-      const stale = redoGroups ? new Set(nestExtra().map((x) => x.id)) : new Set();
-      const filled = extra.pages.map((p) => { const list = makeCopies(p.results); return { sheetId: p.sheetId, figs: list, texts: labelsFor(list) }; });
-      if (stale.size || filled.length) {
-        const cur = sheetsRef.current;
-        const kept = cur.flatMap((x) => {
-          if (stale.has(x.id)) {
-            const figs = x.snap.figures.filter((f) => !f.nestingGroup && !f.nestFrame);
-            const ids = new Set(x.snap.figures.filter((f) => f.nestingGroup || f.nestFrame).map((f) => f.id));
-            const snap = { ...x.snap, figures: figs.length ? figs : [makeFigure(EMPTY_DATA)], activeIndex: 0, texts: (x.snap.texts || []).filter((t) => !ids.has(t.figId)), modelHistory: null };
-            return snapIsEmpty(snap) ? [] : [{ ...x, nestOf: undefined, snap }];
-          }
-          const add = filled.filter((p) => p.sheetId === x.id);
-          if (!add.length) return [x];
-          return [{ ...x, snap: { ...x.snap, figures: applyBridgeFlags([...x.snap.figures, ...add.flatMap((p) => p.figs)], bridgeSettings()), texts: [...(x.snap.texts || []), ...add.flatMap((p) => p.texts)], modelHistory: null } }];
-        });
-        const taken = new Set(kept.filter((x) => x.bookId === currentBookId).map((x) => x.name));
-        const baseName = cur.find((x) => x.id === currentSheetId)?.name || tr("Лист {0}", 1);
-        const made = filled.filter((p) => p.sheetId == null).map((p) => {
-          const name = extraSheetName(baseName, taken);
-          taken.add(name);
-          return { id: makeSheetId(), bookId: currentBookId, name, auto: false, nestOf: currentSheetId, snap: { ...emptySnap(), figures: applyBridgeFlags(p.figs, bridgeSettings()), workPlane, viewMode: "all", texts: p.texts } };
-        });
-        // Новые листы — сразу за текущим и его прежними дополнительными.
-        let at = kept.findIndex((x) => x.id === currentSheetId);
-        kept.forEach((x, i) => { if (x.nestOf === currentSheetId) at = Math.max(at, i); });
-        setSheets([...kept.slice(0, at + 1), ...made, ...kept.slice(at + 1)]);
-      }
-      const byId = {};
-      for (const r of allResults) byId[r.sourceId] = (byId[r.sourceId] || 0) + 1;
-      setNestSession((prev) => {
-        if (redoGroups || !prev) return { groups: [group], placed: total, placedBy: byId };
-        const placedBy = { ...(prev.placedBy || {}) };
-        for (const [k, n] of Object.entries(byId)) placedBy[k] = (placedBy[k] || 0) + n;
-        return { groups: [...prev.groups, group], placed: prev.placed + total, placedBy };
-      });
+      const pages = res.pages.filter((p) => p.results.length).map((p) => { const figs = makeCopies(p.results); return { sheetId: p.sheetId, figs, texts: labelsFor(figs) }; });
       const notes = [];
-      const addedSheets = filled.filter((p) => p.sheetId == null).length;
-      if (addedSheets) notes.push(tr("Не хватило места — добавлено листов: {0} (вкладки внизу).", addedSheets));
-      if (extra.stop === "nofit") notes.push(tr("Остаток не помещается даже на пустой лист."));
-      if (extra.stop === "max") notes.push(tr("Добавлено {0} листов за раз — для остатка нажмите «Продолжить».", MAX_EXTRA_SHEETS));
-      for (const it of nestItems) {
-        const want = Number(counts[it.id]) > 0 ? Math.floor(counts[it.id]) : null;
-        if (roles[it.id] !== "source") continue;
-        const got = byId[it.id] || 0;
-        notes.push(want && got < want ? tr("«{0}»: поместилось {1} из {2}.", it.name, got, want) : `«${it.name}»: ${got}`);
+      let added = 0;
+      if (onSheets) {
+        // «Пересчитать» всё с теми же значениями: новая раскладка заменяет
+        // прежнюю, только если она не хуже (меньше листов или занятая полоса).
+        const key = JSON.stringify([counts, gap, nestPlane, nestMirror, sources.map((f) => [f.id, f.transform?.angle || 0])]);
+        const pct = (u) => `${Math.round(u.share * 100)}`;
+        const was = sheetsUse(nestLaid.map((x) => ({ figures: x.figures, plane: x.plane })));
+        const now = sheetsUse(pages.map((p) => ({ figures: p.figs, plane: nestPlane })));
+        if (redo && !partial && relay.size === copies.length) {
+          if (nestLastRef.current === key && total <= copies.length && !copies.some(movedByHand) && (total < copies.length || !denserOrSame(now, was))) {
+            notify(tr("Плотнее не получилось — оставлена прежняя раскладка (листов: {0}, занято {1} %). Нажмите «Пересчитать» ещё раз — поиск пойдёт другим путём.", was.sheets, pct(was)), "info");
+            return;
+          }
+          notes.push(tr("Было: листов {0}, занято {1} %. Стало: листов {2}, занято {3} %.", was.sheets, pct(was), now.sheets, pct(now)));
+        }
+        nestLastRef.current = partial ? null : key;
+        const done = applyNestSheets(relay, pages);
+        added = done.added;
+        // Пересчитанные вручную выбранные остаются выделенными — можно повторить.
+        const mine = partial && done.live ? done.live.figures.filter((f) => f.nestingGroup === group).map((f) => f.id) : [];
+        setFigSelIds(mine.length > 1 ? mine : []);
+        if (!nestHere && done.live) {
+          setNoSelId(mine.length ? null : done.live.figures[0]?.id ?? null);
+          if (mine.length) setActiveIndex(done.live.figures.findIndex((f) => f.id === mine[0]));
+        }
+      } else {
+        const figs = pages.flatMap((p) => p.figs);
+        setFigures((prev) => applyBridgeFlags([...prev.filter((f) => !relay.has(f.id)), ...figs], bridgeSettings()));
+        setTexts((prev) => [...prev.filter((t) => !relay.has(t.figId)), ...pages.flatMap((p) => p.texts)]);
+        const mine = partial ? figs.map((f) => f.id) : [];
+        if (partial) setFigSelIds(mine.length > 1 ? mine : []);
       }
+      if (!partial) setNestSelBase(selectedFigureIdList.join());
+      if (added) notes.push(tr("Добавлено листов: {0} — рядом и во вкладках внизу.", added));
+      if (partial) notes.push(tr("Пересчитаны только выделенные, остальные на своих местах."));
+      if (redo && nestRedo.moved) notes.push(tr("Передвинутые вручную остались на месте: {0}.", nestRedo.moved));
+      if (res.stop === "nofit") notes.push(tr("Остаток не помещается даже на пустой лист."));
+      if (res.stop === "max") notes.push(tr("Добавлено {0} листов за раз — для остатка нажмите «Продолжить».", MAX_EXTRA_SHEETS));
+      for (const f of sources) {
+        const need = Number(counts[f.id]) > 0 ? Math.floor(counts[f.id]) : null, got = byId[f.id] || 0;
+        const name = nestItems.find((it) => it.id === f.id)?.name || tr("Деталь");
+        if (sources.length <= 6 || (need && got < need)) notes.push(need && got < need ? tr("«{0}»: поместилось {1} из {2}.", name, got, need) : `«${name}»: ${got}`);
+      }
+      const flipped = pages.flatMap((p) => p.figs).filter((f) => f.nestBase != null).length;
+      if (flipped) notes.push(tr("Отзеркалено деталей: {0} (красный контур).", flipped));
       if (total > NEST_WARN_COUNT) notes.push(tr("Размещено {0} деталей — работа с листом может замедлиться.", total));
-      notify([tr("Размещено деталей: {0}.", total), ...notes, tr("Значения остаются: измените их или добавьте модель и нажмите «Продолжить» (в свободное место) или «Пересчитать всё».")].join("\n"), "success");
+      notify([tr("Размещено деталей: {0}.", total), ...notes].join("\n"), "success");
       // Панель остаётся открытой, роли и количества не сбрасываются.
     } catch (e) {
       setNestError(e.message || tr("Не удалось выполнить раскладку."));
@@ -2416,16 +2564,22 @@ export default function DatasheetConstructor() {
       onMarkSelected={markNestSelected}
       selectedCount={selectedFigureIdList.length}
       selectedIds={selectedFigureIdList}
-      onPick={(id, add) => { const fi = figures.findIndex((f) => f.id === id); if (fi >= 0) pickFigure(fi, add ? "toggle" : "single"); }}
+      onPick={(id, add) => {
+        // На листе раскроя выделяются копии этой детали — их можно пересчитать отдельно.
+        if (!nestHere) { const own = figures.filter((f) => f.nestSourceId === id).map((f) => f.id); setFigSelIds((prev) => (add ? [...new Set([...prev, ...own])] : own)); return; }
+        const fi = figures.findIndex((f) => f.id === id); if (fi >= 0) pickFigure(fi, add ? "toggle" : "single");
+      }}
       gap={nestGap} onGap={setNestGap}
       bridges={nestBridges} onBridges={setNestBridges}
       bridgeItems={nestBridgeItems} onBridgeItem={(id, on) => setNestBridgeItems((prev) => ({ ...prev, [id]: on }))}
       busy={nestBusy} error={nestError} onRun={runNest} onStop={stopNest} session={nestSession}
       caps={nestCaps} capsBusy={nestCapsBusy} onClose={() => setNestOpen(false)}
       area={nestArea} areaPick={nestAreaPick}
-      clean={nestClean} onClean={setNestClean}
-      autoSheets={nestAutoSheets} onAutoSheets={setNestAutoSheets} sheetNo={nestSheetNo} unfit={nestUnfit} plane={workPlane}
-      numbers={nestNumbers} onNumbers={(v) => { setNestNumbers(v); setRelabelTick((n) => n + 1); }} label={nestLabel} onLabel={(patch) => { setNestLabel((prev) => ({ ...prev, ...patch })); setRelabelTick((n) => n + 1); }} hasFigNo={figures.some((f) => f.figNo > 0 && !f.nestingGroup)}
+      dest={nestMode} onDest={nestHere ? changeNestDest : undefined} sheetPlane={nestPlane} onSheetPlane={setNestPlane}
+      mirror={nestMirror} onMirror={setNestMirror} redo={nestRedo} movedCount={nestLaid.flatMap((x) => x.figures).filter(movedByHand).length} keepMoved={nestKeepMoved} onKeepMoved={setNestKeepMoved}
+      onRemove={removeNest} home={nestHere}
+      sheetNo={nestSheetNo} unfit={nestUnfit} plane={nestMode === "sheets" ? nestPlane : workPlane}
+      numbers={nestNumbers} onNumbers={(v) => { setNestNumbers(v); setRelabelTick((n) => n + 1); }} label={nestLabel} onLabel={(patch) => { setNestLabel((prev) => ({ ...prev, ...patch })); setRelabelTick((n) => n + 1); }} hasFigNo={nestFigures.some((f) => f.figNo > 0 && !f.nestingGroup)}
       capsOn={nestCapsOn} onCapsOn={setNestCapsOn} stats={nestStats}
       qty={nestQty} onQty={(patch) => setNestQty((prev) => ({ ...prev, ...patch }))}
       onAreaPick={() => setNestAreaPick((v) => !v)}
@@ -2434,7 +2588,7 @@ export default function DatasheetConstructor() {
   ) : null;
   // Заполнение — только в модели (DXF); в «Рисовании» кнопки нет.
   // Одной фигуры достаточно: без «Куда» она раскладывается по рабочей плоскости.
-  const nestButtonDisabled = drawMode || !figures.some((f) => !f.nestingGroup && !f.nestFrame);
+  const nestButtonDisabled = drawMode || !(nestHere ? figures : nestFigures).some(isNestSource);
 
   // Сохранённое из рисования открывается обратно в рисовании: контуры снова
   // становятся независимыми объектами, режим не переключается на 3D-модель.
@@ -2875,12 +3029,12 @@ export default function DatasheetConstructor() {
 
   // Всё открытое: текущий лист — живыми данными, остальные — снимками.
   const workspaceSnapshot = () => ({
-    figures: serializeFigures(figures, true),
+    figures: serializeFigures(figures, true, true),
     activeIndex, workPlane, viewMode, drawObjects: rawDrawObjects, projectTemplateId,
     drawSynced: rawDrawObjects.length > 0 && rawDrawObjects === drawSourceRef.current.objects,
     ...(() => {
       const pack = (list) => list.map((x) => ({
-        id: x.id, bookId: x.bookId, name: x.name, auto: x.auto, ...(x.color ? { color: x.color } : {}), ...(x.table ? { table: x.table } : {}),
+        id: x.id, bookId: x.bookId, name: x.name, auto: x.auto, ...(x.color ? { color: x.color } : {}), ...(x.table ? { table: x.table } : {}), ...(x.nestOf ? { nestOf: x.nestOf } : {}),
         project: x.id === currentSheetId ? null : projectFromSnap(x.snap || emptySnap()),
       }));
       const flat = flattenWorkspaces(workspaces.map((w) => (w.id === activeWsId
@@ -3319,7 +3473,7 @@ export default function DatasheetConstructor() {
       if (formats.book) {
         const own = sheets.filter((x) => x.bookId === currentBookId && !snapIsEmpty(sheetSnap(x)));
         if (!own.length) { notify(tr("Во вкладках нечего сохранять."), "info"); return; }
-        downloadText(bookToFile(bookName, own.map((x) => ({ name: x.name, ...(x.color ? { color: x.color } : {}), project: projectFromSnap(sheetSnap(x)) }))), `${fileSafe(bookName)}${BOOK_FILE_EXT}`);
+        downloadText(bookToFile(bookName, own.map((x) => ({ name: x.name, ...(x.color ? { color: x.color } : {}), ...nestPageLink(x), project: projectFromSnap(sheetSnap(x)) }))), `${fileSafe(bookName)}${BOOK_FILE_EXT}`);
       }
     } catch (e) {
       notify(tr("Ошибка экспорта: ") + (e.message || e), "error");
@@ -3727,6 +3881,7 @@ export default function DatasheetConstructor() {
     drawSource: { figures: null, objects: null }, projectTemplateId: null, measurements: [], bgImages: [], notes: [], texts: [],
   });
   const snapIsEmpty = (snap) => !snap || (isEmptyFigures(snap.figures) && !(snap.drawObjects || []).length && !(snap.bgImages || []).length && !(snap.notes || []).length && !(snap.texts || []).length);
+  const nestPageLink = (x) => { const home = x.nestOf ? sheets.find((q) => q.id === x.nestOf && q.bookId === x.bookId) : null; return home ? { nestOf: home.name } : {}; };
   const sheetSnap = (sheet) => (sheet.id === currentSheetId ? captureSheet() : sheet.snap || emptySnap());
   const applySheetSnap = (snap) => {
     const x = snap || emptySnap();
@@ -4041,7 +4196,7 @@ export default function DatasheetConstructor() {
     // Брошенная на область фигура ложится туда, где её отпустили (координаты области — от её центра).
     const list = restoreFigures(serializeFigures(real.map((f) => (drop?.at?.has(f.id) && drop.shiftX != null
       ? { ...f, transform: { ...drop.at.get(f.id), offsetX: (Number(drop.at.get(f.id).offsetX) || 0) - drop.shiftX } }
-      : f))));
+      : f)), false, choice === "move"));
     // При переносе закреплённые надписи (номера деталей, подписи) уходят вместе с фигурой.
     const newId = new Map(real.map((f, i) => [f.id, list[i].id]));
     const carried = choice === "move" ? texts.filter((t) => newId.has(t.figId)).map((t) => ({ ...t, id: makeTextId(), figId: newId.get(t.figId) })) : [];
@@ -4195,7 +4350,7 @@ export default function DatasheetConstructor() {
     }
     setSaving(true);
     try {
-      const pages = chosen.map((x) => ({ name: x.name, ...(x.color ? { color: x.color } : {}), project: projectFromSnap(sheetSnap(x)) }));
+      const pages = chosen.map((x) => ({ name: x.name, ...(x.color ? { color: x.color } : {}), ...nestPageLink(x), project: projectFromSnap(sheetSnap(x)) }));
       const existing = linked || templates.find((t) => t.book && (t.model || "").trim() === name);
       let saved;
       if (existing) {
@@ -4243,7 +4398,7 @@ export default function DatasheetConstructor() {
     if (!book) return true;
     const chosen = (inOther ? inOther.stash.sheets : sheets).filter((x) => x.bookId === bookId && !snapIsEmpty(sheetSnap(x)));
     if (!chosen.length) return true;
-    const pages = chosen.map((x) => ({ name: x.name, ...(x.color ? { color: x.color } : {}), project: projectFromSnap(sheetSnap(x)) }));
+    const pages = chosen.map((x) => ({ name: x.name, ...(x.color ? { color: x.color } : {}), ...nestPageLink(x), project: projectFromSnap(sheetSnap(x)) }));
     let id = book.templateId;
     let name = book.name;
     if (id) {
@@ -4458,6 +4613,7 @@ export default function DatasheetConstructor() {
     }
     const book = { id: makeSheetId(), name: t.model || tr("Книга"), auto: false, templateId: t.id ?? null, ...(Number(t.book?.figSeq) > 0 ? { figSeq: Math.floor(Number(t.book.figSeq)) } : {}) };
     const added = pages.map((pg) => ({ id: makeSheetId(), bookId: book.id, name: pg.name || nextSheetName(), auto: false, color: validSheetColor(pg.color), snap: snapFromProject(pg.project, workPlane) }));
+    pages.forEach((pg, i) => { const home = pg.nestOf ? pages.findIndex((q) => q.name === pg.nestOf) : -1; if (home >= 0 && home !== i) added[i].nestOf = added[home].id; });
     const own = sheets.filter((x) => x.bookId === currentBookId);
     const curBook = books.find((x) => x.id === currentBookId);
     const replace = curBook?.auto && !curBook.templateId && own.every((x) => snapIsEmpty(sheetSnap(x)));

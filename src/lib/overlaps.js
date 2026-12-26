@@ -47,6 +47,7 @@ function ringsNearest(r1, r2) {
 }
 
 // → null (нет зеркальных фигур) или { zones: [регион], near: [{a, b, d}], overlapPairs, nearPairs }.
+const ringArea = (ring) => Math.abs(ring.reduce((t, p, i) => { const q = ring[(i + 1) % ring.length]; return t + p.x * q.y - q.x * p.y; }, 0)) / 2;
 export function figureOverlaps(figures = [], gap = 0) {
   if (!figures.some((f) => f.mirrored)) return null;
   const g = Math.max(0, Number(gap) || 0);
@@ -60,7 +61,8 @@ export function figureOverlaps(figures = [], gap = 0) {
       if (A.box.x1 + g < B.box.x0 || B.box.x1 + g < A.box.x0 || A.box.y1 + g < B.box.y0 || B.box.y1 + g < A.box.y0) continue;
       let hit = [];
       try { hit = intersectRegions(A.regions, B.regions); } catch { hit = []; }
-      hit = hit.filter((r) => r.outer && r.outer.length >= 3);
+      // Детали вплотную (зазор 0): полоска в сотые доли мм — это касание.
+      hit = hit.filter((r) => r.outer && r.outer.length >= 3 && ringArea(r.outer) > 0.5);
       if (hit.length) { zones.push(...hit); overlapPairs++; continue; }
       if (g > 0) {
         let best = { d: Infinity };
@@ -68,7 +70,7 @@ export function figureOverlaps(figures = [], gap = 0) {
           const n = ringsNearest(ra.outer, rb.outer);
           if (n.d < best.d) best = n;
         }
-        if (best.d < g - 1e-3) { near.push(best); nearPairs++; }
+        if (best.d < g - 0.01) { near.push(best); nearPairs++; }
       }
     }
   }

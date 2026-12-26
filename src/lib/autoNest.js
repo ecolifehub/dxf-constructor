@@ -1,5 +1,6 @@
 import { figureRegions } from '@/lib/reverseContour';
 import { contains, segmentDistance } from '@/lib/polygonRegion';
+import { rasterBase, rasterCache, rasterPack } from '@/lib/rasterNest';
 import { tr } from "@/lib/i18n";
 
 const EPS = 1e-6;
@@ -72,8 +73,12 @@ export function prepTarget(regions) {
     const b = { minX: Math.min(e.a.x, e.b.x), maxX: Math.max(e.a.x, e.b.x), minY: Math.min(e.a.y, e.b.y), maxY: Math.max(e.a.y, e.b.y) };
     for (const k of keysOf(b)) (grid.get(k) || grid.set(k, []).get(k)).push(e);
   }
+  // Прямоугольный лист: без вырезов рядом хватает сравнения габаритов.
+  const o = regions.length === 1 ? regions[0].outer : [];
+  const sheet = o.length === 4 && o.every((p) => (p.x === tb.minX || p.x === tb.maxX) && (p.y === tb.minY || p.y === tb.maxY)) && Math.abs(ringArea(o) - (tb.maxX - tb.minX) * (tb.maxY - tb.minY)) < 1e-6 * ringArea(o) ? tb : null;
   return {
     regions: regs,
+    sheet,
     near(b) {
       const set = new Set();
       for (const k of keysOf(b)) for (const e of grid.get(k) || []) set.add(e);
@@ -86,6 +91,11 @@ const inMaterialP = (p, prep) => prep.regions.some((r) => inBox(p, r.box) && (co
 
 function fits(candidate, prep, gap = 0) {
   const cb = bounds(candidate);
+  if (prep.sheet) {
+    const t = prep.sheet, lim = gap > 0 ? gap - SLACK : -EPS;
+    if (cb.minX < t.minX + lim || cb.maxX > t.maxX - lim || cb.minY < t.minY + lim || cb.maxY > t.maxY - lim) return false;
+    if (!prep.regions[0].holes.some((h) => boxesMeet(cb, h.box, gap))) return true;
+  }
   const nearEdges = [...prep.near(gap > 0 ? { minX: cb.minX - gap, maxX: cb.maxX + gap, minY: cb.minY - gap, maxY: cb.maxY + gap } : cb)];
   for (const region of candidate) {
     for (const p of region.outer) if (!inMaterialP(p, prep)) return false;
@@ -104,6 +114,7 @@ function fits(candidate, prep, gap = 0) {
     }
     // Вырез основы целиком внутри детали (рёбра не пересекаются) — тоже нельзя.
     for (const r of prep.regions) for (const h of r.holes) {
+      if (!(gap > 0) && boxesMeet(cb, h.box, 0) && insideByParts(region.outer, h.ring)) return false;
       if (h.box.minX >= cb.minX && h.box.maxX <= cb.maxX && h.box.minY >= cb.minY && h.box.maxY <= cb.maxY && contains(h.ring[0], region.outer)) return false;
     }
   }
@@ -170,6 +181,47 @@ const boxesMeet = (a, b, pad) => !(a.maxX + pad < b.minX || b.maxX + pad < a.min
 const SLACK = 1e-4;
 // Два контура не пересекаются, не вложены и (gap > 0) стоят не ближе gap.
 // Проверяются только рёбра в зоне встречи — у соседей это одна сторона.
+// Касание вплотную (зазор 0): рёбра могут пересекаться ровно в вершинах или
+// идти по одной линии — ни пересечение рёбер, ни отдельные точки этого не
+// ловят. Каждое ребро делится в точках встречи с другим контуром, середина
+// каждого куска не должна лежать внутри него.
+const TOUCH = 1e-3;
+function insideByParts(A, B) {
+  const ab = ringBox(A), bb = ringBox(B);
+  const zone = { minX: Math.max(ab.minX, bb.minX), maxX: Math.min(ab.maxX, bb.maxX), minY: Math.max(ab.minY, bb.minY), maxY: Math.min(ab.maxY, bb.maxY) };
+  if (zone.maxX - zone.minX < TOUCH || zone.maxY - zone.minY < TOUCH) return false;
+  const deep = (p, ring) => contains(p, ring) && !edges(ring).some((e) => segmentDistance(p, e.a, e.b) <= TOUCH);
+  for (const [X, Y] of [[A, B], [B, A]]) {
+    const ys = edges(Y).filter((e) => boxesMeet(edgeBox(e), zone, TOUCH));
+    for (const e of edges(X)) {
+      const eb = edgeBox(e);
+      if (!boxesMeet(eb, zone, 0)) continue;
+      const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, len = Math.hypot(dx, dy);
+      if (len < TOUCH) continue;
+      const cuts = [0, 1];
+      for (const f of ys) {
+        if (!boxesMeet(eb, edgeBox(f), TOUCH)) continue;
+        for (const p of [f.a, f.b]) {
+          const t = ((p.x - e.a.x) * dx + (p.y - e.a.y) * dy) / (len * len);
+          if (t > 0 && t < 1 && Math.hypot(p.x - e.a.x - dx * t, p.y - e.a.y - dy * t) <= TOUCH) cuts.push(t);
+        }
+        const fx = f.b.x - f.a.x, fy = f.b.y - f.a.y, det = dx * fy - dy * fx;
+        if (Math.abs(det) > 1e-9) {
+          const t = ((f.a.x - e.a.x) * fy - (f.a.y - e.a.y) * fx) / det;
+          if (t > 0 && t < 1) cuts.push(t);
+        }
+      }
+      cuts.sort((p, q) => p - q);
+      for (let i = 0; i + 1 < cuts.length; i++) {
+        if ((cuts[i + 1] - cuts[i]) * len < 2 * TOUCH) continue;
+        const t = (cuts[i] + cuts[i + 1]) / 2;
+        const m = { x: e.a.x + dx * t, y: e.a.y + dy * t };
+        if (m.x >= zone.minX && m.x <= zone.maxX && m.y >= zone.minY && m.y <= zone.maxY && deep(m, Y)) return true;
+      }
+    }
+  }
+  return false;
+}
 function ringsClear(A, B, gap) {
   const ab = ringBox(A), bb = ringBox(B);
   if (!boxesMeet(ab, bb, gap)) return true;
@@ -190,6 +242,7 @@ function ringsClear(A, B, gap) {
       if (contains(q, A) && !onRing(q, A) && contains(q, B) && !onRing(q, B)) return false;
     }
   }
+  if (!(gap > 0)) return !insideByParts(A, B);
   if (gap > 0) {
     const lim = gap - SLACK;
     for (const x of ea) for (const y of eb) {
@@ -632,6 +685,87 @@ function seededRandom(seed) {
   let a = (seed * 2654435761) >>> 0;
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
+// Зеркало детали: x → −x (обход контура разворачивается).
+export const flipRegions = (regions) => regions.map((r) => ({ outer: r.outer.map((p) => ({ x: -p.x, y: p.y })).reverse() }));
+const ringPerim = (ring) => ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length]; return s + Math.hypot(q.x - p.x, q.y - p.y); }, 0);
+const centroid = (ring) => {
+  let a = 0, x = 0, y = 0;
+  for (let i = 0; i < ring.length; i++) { const p = ring[i], q = ring[(i + 1) % ring.length], k = p.x * q.y - q.x * p.y; a += k; x += (p.x + q.x) * k; y += (p.y + q.y) * k; }
+  return { x: x / (3 * a), y: y / (3 * a) };
+};
+// Поворот, при котором B совпадает с A: A = R(rot)·B + t. null — разные формы.
+const SAME_TOL = 0.05;
+export function sameShape(A, B) {
+  const aa = ringArea(A), ba = ringArea(B);
+  if (!(aa > 0) || Math.abs(aa - ba) > aa * 2e-3 || Math.abs(ringPerim(A) - ringPerim(B)) > ringPerim(A) * 2e-3) return null;
+  const ca = centroid(A), cb = centroid(B);
+  const far = (ring, c) => ring.reduce((m, p) => Math.max(m, Math.hypot(p.x - c.x, p.y - c.y)), 0);
+  const fa = far(A, ca);
+  if (Math.abs(fa - far(B, cb)) > SAME_TOL * 2) return null;
+  const match = (rot) => {
+    const q = rotate(cb, rot), t = { x: ca.x - q.x, y: ca.y - q.y };
+    const near = (P, ring, f) => P.every((p) => { const m = f(p); return edges(ring).some((e) => segmentDistance(m, e.a, e.b) <= SAME_TOL); });
+    return near(B, A, (p) => { const m = rotate(p, rot); return { x: m.x + t.x, y: m.y + t.y }; })
+      && near(A, B, (p) => rotate({ x: p.x - t.x, y: p.y - t.y }, -rot)) ? { rot, t } : null;
+  };
+  for (const rot of [0, 90, 180, 270]) { const m = match(rot); if (m) return m; }
+  const pa = A.find((p) => Math.hypot(p.x - ca.x, p.y - ca.y) > fa - 1e-6);
+  const aAng = Math.atan2(pa.y - ca.y, pa.x - ca.x);
+  let tries = 0;
+  for (const p of B) {
+    if (Math.hypot(p.x - cb.x, p.y - cb.y) < fa - SAME_TOL) continue;
+    if (++tries > 24) break;
+    const m = match(((aAng - Math.atan2(p.y - cb.y, p.x - cb.x)) * 180) / Math.PI);
+    if (m) return m;
+  }
+  return null;
+}
+// Одинаковые детали (повёрнутые, а с зеркалом — и зеркальные) раскладываются
+// как одна форма: ряды не прерываются на границе «кончились первые».
+// → [{ key, regions, count, members: [{ it, rot, t, mirrored }] }]
+function mergeSame(items, mirror) {
+  const classes = [];
+  for (const it of items) {
+    const ring = it.regions.length === 1 && it.regions[0].outer.length <= 600 ? it.regions[0].outer : null;
+    let home = null;
+    if (ring) for (const c of classes) {
+      if (!c.ring) continue;
+      const m = sameShape(c.ring, ring);
+      if (m) { home = { c, m: { it, ...m, mirrored: false } }; break; }
+      if (!mirror) continue;
+      const f = sameShape(c.ring, flipRegions(it.regions)[0].outer);
+      if (f) { home = { c, m: { it, ...f, mirrored: true } }; break; }
+    }
+    if (home) home.c.members.push(home.m);
+    else classes.push({ ring, key: `c${classes.length}`, regions: it.regions, members: [{ it, rot: 0, t: { x: 0, y: 0 }, mirrored: false }] });
+  }
+  return classes.map(({ ring: _r, ...c }) => ({ ...c, count: c.members.reduce((s, m) => s + (Number(m.it.count) > 0 ? Math.floor(Number(m.it.count)) : Infinity), 0) }));
+}
+// Места общей формы → места исходных деталей: сначала заданные количества
+// (по очереди), остальное — деталям без количества.
+function splitSame(classes, placements) {
+  const out = [];
+  for (const c of classes) {
+    const mine = placements.filter((p) => p.itemKey === c.key);
+    const left = c.members.map((m) => (Number(m.it.count) > 0 ? Math.floor(Number(m.it.count)) : Infinity));
+    const finite = c.members.map((_, i) => i).filter((i) => Number.isFinite(left[i]));
+    const open = c.members.map((_, i) => i).filter((i) => !Number.isFinite(left[i]));
+    let k = 0, o = 0;
+    for (const p of mine) {
+      let i = -1;
+      for (let g = 0; g < finite.length && i < 0; g++) { const n = finite[(k + g) % finite.length]; if (left[n] > 0) { i = n; k = (k + g + 1) % finite.length; } }
+      if (i < 0) { if (!open.length) continue; i = open[o++ % open.length]; } else left[i] -= 1;
+      const m = c.members[i];
+      // Форма: q = R(rot)·p + t; на листе: R(angle)·q + (x, y).
+      const flip = !!p.mirrored;
+      // Зеркало формы целиком: M·q = R(−rot)·M·p + M·t.
+      const rot = flip ? -m.rot : m.rot, t = flip ? { x: -m.t.x, y: m.t.y } : m.t;
+      const d = rotate(t, p.angle);
+      out.push({ itemKey: m.it.key, targetKey: p.targetKey, x: Math.round((p.x + d.x) * 1000) / 1000, y: Math.round((p.y + d.y) * 1000) / 1000, angle: (((p.angle + rot) % 360) + 360) % 360, ...(flip !== m.mirrored ? { mirrored: true } : {}) });
+    }
+  }
+  return out;
+}
 const longSide = (it) => { const b = bounds(it.regions); return Math.max(b.maxX - b.minX, b.maxY - b.minY); };
 function orderItems(list, v) {
   const out = [...list];
@@ -641,21 +775,40 @@ function orderItems(list, v) {
   if (v.order === "long") return out.sort((a, b) => longSide(b) - longSide(a));
   return out.sort((a, b) => longSide(a) - longSide(b));
 }
+// opts.mirror — детали можно переворачивать (placements[].mirrored).
+// opts.thinkMs — сколько искать плотную раскладку «по карте мест», мс.
+const better = (a, b) => (!!a.full && !b.full) || (!!a.full === !!b.full && (a.area > b.area + 1e-6 || (Math.abs(a.area - b.area) <= 1e-6 && a.spread < b.spread * 0.999)));
+// Тяга вниз / влево против прилегания к соседям — от «ровными рядами» до «в карман».
+const PULLS = [{ y: 0.5, x: 0.2 }, { y: 1, x: 0.3 }, { y: 0.2, x: 0.1 }, { y: 0.2, x: 0.8 }, { y: 0.08, x: 0.05 }, { y: 2, x: 0.5 }, { y: 1, x: 1 }, { y: 0.05, x: 0.3 }];
+// Карты мест (rasterNest) живут в потоке: следующий лист той же раскладки
+// и «Пересчитать» берут готовые.
 export function nestRegions(items, targets, gap = 2, opts = {}) {
   if (opts.even && items.length > 1) return nestEqual(items, targets, gap, opts);
+  const usable = items.filter((it) => it.regions && it.regions.length);
+  if (!opts.merged && usable.length) {
+    // Без зеркала и (если разрешено) с зеркалом: зеркало берётся, только когда с ним лучше.
+    const runs = [];
+    const think = Number(opts.thinkMs) || 5000;
+    for (const mirror of opts.mirror ? [false, true] : [false]) {
+      const classes = mergeSame(usable, mirror);
+      runs.push({ classes, res: nestRegions(classes, targets, gap, { ...opts, merged: true, mirror, thinkMs: think * (!opts.mirror ? 1 : mirror ? 0.65 : 0.35) }) });
+    }
+    const pick = runs.length > 1 && better(runs[1].res, runs[0].res) ? runs[1] : runs[0];
+    const placements = splitSame(pick.classes, pick.res.placements);
+    const counts = {};
+    for (const p of placements) counts[p.itemKey] = (counts[p.itemKey] || 0) + 1;
+    return { placements, counts, full: pick.res.full, area: pick.res.area, spread: pick.res.spread };
+  }
   const even = !!opts.interleave && items.length > 1;
   const clearance = Math.max(0, Number(gap) || 0);
   const seed = Math.floor(Number(opts.seed) || 0);
-  const list0 = items.filter((it) => it.regions && it.regions.length);
-  // Заданное количество всех деталей («Как указано», «Каждого по…») — глубокий поиск.
-  const deep = !!opts.deep || seed > 0 || (list0.length > 1 && list0.every((it) => Number(it.count) > 0));
   const list = items.filter((it) => it.regions && it.regions.length).map((it) => ({ ...it, area: regionsArea(it.regions), limit: Number(it.count) > 0 ? Math.floor(Number(it.count)) : Infinity }));
   const bases = targets.filter((t) => t.regions && t.regions.length);
   const allFinite = list.every((it) => Number.isFinite(it.limit));
   if (!list.length || !bases.length) throw new Error(tr("Для раскладки нужны замкнутые контуры."));
   const cell = Math.max(...list.map((it) => cellFor(it.regions, clearance)));
   const variants = [];
-  for (const angles of deep ? [[0, 90], [0, 90, 180, 270], [90]] : [[0, 90], [0], [90]]) {
+  for (const angles of [[0, 90], [0], [90]]) {
     // Решётка (соты, шахматка) — если хоть одна деталь от неё выигрывает.
     const nLat = Math.max(0, ...list.map((it) => latticeCount(it.regions, angles, clearance)));
     for (const mode of [...(even ? [] : Array.from({ length: nLat }, (_, k) => k)), false]) {
@@ -663,44 +816,10 @@ export function nestRegions(items, targets, gap = 2, opts = {}) {
       for (const order of list.length > 1 ? ORDERS : ["big"]) variants.push({ angles, order, lattice: mode });
     }
   }
-  // Позиции только рядом с лежащими деталями (без сетки) — для разнородных деталей.
-  if (deep) for (const pick of ["first", "best"]) for (const angles of [[0, 90], [0, 90, 180, 270]]) for (const order of list.length > 1 ? ORDERS : ["big"]) variants.push({ angles, order, lattice: false, epOnly: true, pick });
-  // Глубокий поиск: если обычные варианты не уложили всё, пробуются порядки
-  // деталей — все перестановки (до 5 деталей) или случайные. Порядок сильно влияет:
-  // зеркальные уголки должны чередоваться, чтобы вкладываться друг в друга.
-  if (deep && seed === 0 && list.length > 1) {
-    const n = list.length;
-    const orders = [];
-    if (n <= 5) {
-      const idx = list.map((_, i) => i);
-      const permute = (a, k) => { if (k === a.length) { orders.push([...a]); return; } for (let i = k; i < a.length; i++) { [a[k], a[i]] = [a[i], a[k]]; permute(a, k + 1); [a[k], a[i]] = [a[i], a[k]]; } };
-      permute(idx, 0);
-    } else {
-      const rand = seededRandom(7);
-      for (let k = 0; k < 16; k++) orders.push(list.map((_, i) => i).sort(() => rand() - 0.5));
-    }
-    for (const angles of [[0, 90], [0, 90, 180, 270]]) for (const perm of orders) variants.push({ angles, order: "perm", shuffle: perm.map((_, i) => perm.indexOf(i)), lattice: false, epOnly: false });
-  }
-  // «Пересчитать» (seed > 0): перебор начинается с другого варианта — при равном
-  // результате получается другая раскладка (каждое нажатие — новая).
-  if (seed > 0 && variants.length > 1) {
-    const k = seed % variants.length;
-    variants.push(...variants.splice(0, k));
-  }
   const preps = new Map(bases.map((t) => [t.key, prepTarget(t.regions)]));
   let best = null;
-  // Случайные порядки и параметры, пока не выйдет время (только «Пропорционально»,
-  // «Каждого по…» и «Пересчитать»): заданное количество должно лечь целиком.
-  const stopAt = Date.now() + (Number(opts.randomMs) || 0);
-  const deadline = opts.deadline || Date.now() + 15000;
-  const randV = seededRandom(1000 + seed);
-  const nextRandom = () => ({ angles: randV() < 0.5 ? [0, 90] : [0, 90, 180, 270], order: "rnd", shuffle: list.map(() => randV()), lattice: false, epOnly: randV() < 0.5, pick: randV() < 0.5 ? "best" : "first" });
-  for (let vi = 0; ; vi++) {
-    let v = variants[vi];
-    if (!v) {
-      if (!(deep && allFinite && !(best && best.full) && Date.now() < stopAt && list.length > 1)) break;
-      v = nextRandom();
-    }
+  const deadline = opts.deadline || Date.now() + 10000 + (Number(opts.thinkMs) || 5000);
+  for (const v of variants) {
     if (best && Date.now() > deadline) break;
     const left = new Map(list.map((it) => [it.key, it.limit]));
     const placements = [];
@@ -721,7 +840,7 @@ export function nestRegions(items, targets, gap = 2, opts = {}) {
           for (const it of order) {
             const limit = left.get(it.key);
             if (!(limit > 0) || dead.has(it.key)) continue;
-            const got = packInto(it.regions, t.regions, clearance, v.angles, placed, 1, preps.get(t.key), false, !!v.epOnly, deep, v.pick || "first");
+            const got = packInto(it.regions, t.regions, clearance, v.angles, placed, 1, preps.get(t.key), false, false, true);
             if (!got.length) { dead.add(it.key); continue; }
             more = true;
             left.set(it.key, limit - got.length);
@@ -733,28 +852,126 @@ export function nestRegions(items, targets, gap = 2, opts = {}) {
       for (const it of order) {
         const limit = left.get(it.key);
         if (!(limit > 0)) continue;
-        const got = packInto(it.regions, t.regions, clearance, v.angles, placed, limit, preps.get(t.key), v.lattice, !!v.epOnly, deep, v.pick || "first");
+        const got = packInto(it.regions, t.regions, clearance, v.angles, placed, limit, preps.get(t.key), v.lattice);
         // После решётки — досыпка: края и щели заполняются обычными позициями
         // с прижатием вниз-влево.
         // Досыпке можно и перевернуть деталь (+180°): у краёв «лесенки»
         // перевёрнутые уголки заходят навстречу, как при ручной раскладке.
-        if (v.lattice !== false && limit - got.length > 0) got.push(...packInto(it.regions, t.regions, clearance, [...v.angles, ...v.angles.map((a) => a + 180)], placed, limit - got.length, preps.get(t.key), false, false, deep));
+        if (v.lattice !== false && limit - got.length > 0) got.push(...packInto(it.regions, t.regions, clearance, [...v.angles, ...v.angles.map((a) => a + 180)], placed, limit - got.length, preps.get(t.key), false));
         left.set(it.key, limit - got.length);
         take(it, t, got);
       }
     }
-    // Больше площади — лучше; при равной — компактнее (меньше общий габарит).
-    const spread = placements.length ? (box.maxX - box.minX) * (box.maxY - box.minY) : 0;
-    // Заданное количество каждой детали легло целиком — лучше любой другой раскладки
-    // (для «Пропорционально» и «Каждого по…»); дальше варианты не перебираются.
-    const full = allFinite && list.every((it) => (placements.filter((p) => p.itemKey === it.key).length) >= it.limit);
-    if (!best || (full && !best.full) || (full === best.full && (area > best.area + 1e-6 || (Math.abs(area - best.area) <= 1e-6 && spread < best.spread * 0.999)))) best = { area, spread, placements, full };
-    if (full && opts.firstFull) break;
+    consider(placements, area, box);
+    if (best.full && opts.firstFull) break;
     // Все варианты сравниваются: при одинаковом количестве важна компактность.
   }
+  if (!even && !(best.full && opts.firstFull)) densePack();
   const counts = {};
   for (const p of best.placements) counts[p.itemKey] = (counts[p.itemKey] || 0) + 1;
-  return { placements: best.placements, counts };
+  return { placements: best.placements, counts, full: best.full, area: best.area, spread: best.spread };
+
+  // Больше площади — лучше; при равной — компактнее (меньше общий габарит).
+  // full — заданное количество каждой детали легло целиком.
+  function consider(placements, area, box) {
+    const spread = placements.length ? (box.maxX - box.minX) * (box.maxY - box.minY) : 0;
+    const full = allFinite && list.every((it) => (placements.filter((p) => p.itemKey === it.key).length) >= it.limit);
+    const cand = { area, spread, placements, full };
+    if (!best || better(cand, best)) { best = cand; return true; }
+    return false;
+  }
+  // Раскладка «по карте мест»: перебираются порядок деталей и тяга, пока есть
+  // время; без улучшений подряд — раньше.
+  function densePack() {
+    const free = bases.reduce((q, t) => q + regionsArea(t.regions), 0);
+    // Решётка уже заняла почти всё (прямоугольники, шестигранники) — искать нечего.
+    if (!best.full && best.area > free * 0.93) return;
+    const variantsOf = (it) => [{ regions: it.regions, mirrored: false }, ...(opts.mirror ? [{ regions: flipRegions(it.regions), mirrored: true }] : [])];
+    const caches = new Map();
+    for (const t of bases) { const rb = rasterBase(t.regions, clearance, opts.mirror ? 8 : 4); if (rb) caches.set(t.key, rasterCache(rb)); }
+    if (!caches.size) return;
+    const until = Math.min(deadline, Date.now() + (Number(opts.thinkMs) || 5000));
+    const rand = seededRandom(1000 + seed);
+    const flips = new Map(list.map((it) => [it.key, variantsOf(it)]));
+    const areaOfKey = new Map(list.map((it) => [it.key, it.area]));
+    // Одна раскладка: start — детали, остающиеся на месте (по основам).
+    const layout = (order, weights, noise, start = null) => {
+      const left = new Map(list.map((it) => [it.key, it.limit]));
+      const out = { byBase: new Map(), placements: [], area: 0, box: { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity } };
+      const keep = (t) => (start?.get(t.key) || []).map((it) => ({ ...it, blocked: false }));
+      for (const t of bases) for (const it of keep(t)) left.set(it.key, left.get(it.key) - 1);
+      for (const t of bases) {
+        const cache = caches.get(t.key);
+        if (!cache) continue;
+        const prep = preps.get(t.key), placed = makePlaced(cell);
+        const laid = rasterPack(cache, order.filter((it) => left.get(it.key) > 0).map((it) => ({ key: it.key, variants: flips.get(it.key), limit: left.get(it.key) })), {
+          weights, noise, start: keep(t),
+          turned: transformed,
+          place: (sh, x, y) => sh.local.map((ring) => ({ outer: ring.map((p) => ({ x: p.x + x, y: p.y + y })) })),
+          ok: (regions) => fits(regions, prep, clearance) && !overlaps(regions, placed, clearance),
+          onPlace: (it) => placed.add({ regions: it.regions, bounds: bounds(it.regions) }),
+          stop: () => Date.now() > until + 1500,
+        });
+        out.byBase.set(t.key, laid);
+        const kept = start?.get(t.key)?.length || 0;
+        laid.forEach((it, i) => {
+          if (i >= kept) left.set(it.key, left.get(it.key) - 1);
+          out.area += areaOfKey.get(it.key);
+          const b = bounds(it.regions);
+          out.box = { minX: Math.min(out.box.minX, b.minX), maxX: Math.max(out.box.maxX, b.maxX), minY: Math.min(out.box.minY, b.minY), maxY: Math.max(out.box.maxY, b.maxY) };
+          out.placements.push({ itemKey: it.key, targetKey: t.key, x: Math.round(it.x * 1000) / 1000, y: Math.round(it.y * 1000) / 1000, angle: it.angle, ...(it.mirrored ? { mirrored: true } : {}) });
+        });
+      }
+      return out;
+    };
+    const spreadOf = (l) => (l.placements.length ? (l.box.maxX - l.box.minX) * (l.box.maxY - l.box.minY) : 0);
+    // Сумма высот: из раскладок с тем же количеством лучше та, где детали ниже —
+    // сверху остаётся место.
+    const sink = (l) => { let q = 0; for (const laid of l.byBase.values()) for (const it of laid) { const b = bounds(it.regions); q += ((b.minY + b.maxY) / 2 + b.maxY) * areaOfKey.get(it.key); } return q; };
+    let cur = null;
+    const starts = opts.starts || 18;
+    for (let n = 0; n < starts && Date.now() < until; n++) {
+      const base = PULLS[(n + seed * 3) % PULLS.length];
+      const wild = n >= PULLS.length || seed > 0;
+      const weights = wild ? { y: base.y * (0.4 + 1.6 * rand()), x: base.x * (0.4 + 1.6 * rand()) } : base;
+      const v = list.length === 1 ? { order: "big" } : wild && rand() < 0.7 ? { shuffle: list.map(() => rand()) } : { order: ORDERS[n % ORDERS.length] };
+      const l = layout(orderItems(list, v), weights, wild ? () => rand() * 0.06 : null);
+      consider(l.placements, l.area, l.box);
+      if (!cur || l.area > cur.area + 1e-6 || (l.area > cur.area - 1e-6 && spreadOf(l) < spreadOf(cur))) cur = l;
+      if (best.full && opts.firstFull) return;
+    }
+    if (!cur) return;
+    // Дораскладка: из текущей раскладки вынимается часть деталей (соседние или
+    // верхние) и укладывается заново; не хуже — остаётся.
+    const b2y = (it) => bounds(it.regions).maxY;
+    let idle = 0, curSink = sink(cur);
+    const patience = opts.patience || 60;
+    while (Date.now() < until && idle < patience) {
+      const start = new Map();
+      // Всё поместилось — опускаем верхние детали: сверху останется целый кусок.
+      const near = best.full ? 0.25 : 0.55;
+      const share = 0.15 + 0.45 * rand();
+      for (const t of bases) {
+        const laid = cur.byBase.get(t.key) || [];
+        const mode = rand();
+        const pivot = laid[Math.floor(rand() * laid.length)];
+        const mid = (it) => { const b = bounds(it.regions); return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }; };
+        const c = pivot ? mid(pivot) : { x: 0, y: 0 };
+        const rank = laid.map((it) => { const m = mid(it); return { it, d: mode < near ? Math.hypot(m.x - c.x, m.y - c.y) : mode < 0.85 ? -b2y(it) : rand() }; }).sort((p, q) => p.d - q.d);
+        const drop = new Set(rank.slice(0, Math.max(1, Math.round(laid.length * share))).map((r) => r.it));
+        start.set(t.key, laid.filter((it) => !drop.has(it)));
+      }
+      const base = PULLS[Math.floor(rand() * PULLS.length)];
+      const weights = { y: Math.max(best.full ? 0.4 : 0, base.y) * (0.3 + 1.7 * rand()), x: base.x * (0.3 + 1.7 * rand()) };
+      const l = layout(orderItems(list, list.length === 1 ? { order: "big" } : rand() < 0.5 ? { order: ORDERS[Math.floor(rand() * 4)] } : { shuffle: list.map(() => rand()) }), weights, () => rand() * 0.08, start);
+      const s1 = sink(l);
+      idle += 1;
+      if (l.area > cur.area + 1e-6) idle = 0;
+      if (l.area > cur.area + 1e-6 || (l.area > cur.area - 1e-6 && (s1 <= curSink || rand() < 0.15))) { cur = l; curSink = s1; }
+      if (consider(l.placements, l.area, l.box)) idle = Math.min(idle, patience / 2);
+      if (best.full && opts.firstFull) return;
+    }
+  }
 }
 
 // «Пропорционально»: наибольшее N, при котором помещается по N каждой детали.
@@ -765,7 +982,7 @@ function nestEqual(items, targets, gap, opts = {}) {
   const need = (it, n) => Math.min(n, lim(it));
   const seed = opts.seed;
   const deadline = Date.now() + (Number(opts.timeBudget) || 15000);
-  const run = (n, interleave, deep = true) => nestRegions(items.map((it) => ({ ...it, count: need(it, n) })), targets, gap, { interleave, seed, deep, randomMs: deep ? 1500 : 0, deadline, firstFull: true });
+  const run = (n, interleave, deep = true) => nestRegions(items.map((it) => ({ ...it, count: need(it, n) })), targets, gap, { interleave, seed, mirror: opts.mirror, thinkMs: deep ? 2500 : 1, deadline, firstFull: true });
   const ok = (res, n) => items.every((it) => (res.counts[it.key] || 0) >= need(it, n));
   const trim = (res, n) => {
     const left = new Map(items.map((it) => [it.key, need(it, n)]));

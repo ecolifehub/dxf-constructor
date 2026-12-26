@@ -1,8 +1,35 @@
 import React from "react";
-import { LayoutGrid, Loader2, X, SquareDashed } from "lucide-react";
+import { FlipHorizontal2, LayoutGrid, Loader2, Trash2, X, SquareDashed } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CalcInput } from "@/components/ui/calc-input";
+import { useStoredState } from "@/hooks/use-stored-state";
+import { PLANE_CUSTOM_KEY, planeKey, planeList, samePlane, validPlane } from "@/lib/planeSizes";
 import { tr } from "@/lib/i18n";
+
+// Размер листа материала для раскроя: список размеров и свой Ш × В.
+function SheetSize({ plane, onChange }) {
+  const [custom] = useStoredState(PLANE_CUSTOM_KEY, [], Array.isArray);
+  const list = planeList(custom);
+  const known = list.some((p) => samePlane(p, plane));
+  const side = (key, value) => { const next = { ...plane, [key]: Number(value) || 0 }; if (validPlane(next)) onChange(next); };
+  return (
+    <div className="space-y-1 rounded-md border border-sky-200 bg-sky-50/60 p-2" data-nest-size>
+      <div className="flex items-center gap-1.5">
+        <span className="flex-1 font-medium text-zinc-700">{tr("Размер листа, мм")}</span>
+        <CalcInput aria-label={tr("Лист раскроя: ширина, мм")} className="h-7 w-16 bg-white px-1 text-right text-xs" value={plane.width} onChange={(e) => side("width", e.target.value)} />
+        <span className="text-zinc-400">×</span>
+        <CalcInput aria-label={tr("Лист раскроя: высота, мм")} className="h-7 w-16 bg-white px-1 text-right text-xs" value={plane.height} onChange={(e) => side("height", e.target.value)} />
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {list.map((p) => (
+          <button key={planeKey(p)} type="button" onClick={() => onChange({ width: p.width, height: p.height })}
+            className={`rounded border px-1.5 py-0.5 text-[10px] tabular-nums ${known && samePlane(p, plane) ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 bg-white hover:bg-zinc-50"}`}>{p.width}×{p.height}</button>
+        ))}
+      </div>
+      <p className="text-[10px] leading-snug text-zinc-500">{tr("Детали остаются на своих местах, раскладка — на новых листах этой книги.")}</p>
+    </div>
+  );
+}
 
 // Панель «Заполнить» (модель и рисунок): голубой — что раскладываем (с
 // количеством; пусто — сколько поместится), фиолетовый — куда (несколько основ
@@ -14,9 +41,10 @@ const BRIDGE_MODES = [
   ["all", "Все + рамка", "Все детали (внутри основы, если она выбрана) и рамка вокруг них с отступом, как зазор: детали держатся и за рамку"],
 ];
 
-export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, onStop, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, clean = false, onClean, numbers = true, onNumbers, label = { fig: false, serial: true, group: false }, onLabel, hasFigNo = false, qty = { mode: "manual", each: "" }, onQty, capsOn = false, onCapsOn, stats = null, autoSheets = true, onAutoSheets, sheetNo = 0, unfit = [], plane = null }) {
+export default function NestPanel({ items, roles, counts, onRole, onCount, onMarkSelected, selectedCount, selectedIds = [], onPick, gap, onGap, bridges = { count: "1", width: "0.5" }, onBridges, bridgeItems = {}, onBridgeItem, busy, error, onRun, onStop, session = null, caps = {}, capsBusy = false, onClose, area = null, areaPick = false, onAreaPick, onAreaClear, dest = "sheets", onDest, sheetPlane = null, onSheetPlane, mirror = false, onMirror, redo = { partial: false, ids: new Set(), moved: 0 }, movedCount = 0, keepMoved = true, onKeepMoved, onRemove, home = true, numbers = true, onNumbers, label = { fig: false, serial: true, group: false }, onLabel, hasFigNo = false, qty = { mode: "manual", each: "" }, onQty, capsOn = false, onCapsOn, stats = null, sheetNo = 0, unfit = [], plane = null }) {
   const sources = items.filter((it) => roles[it.id] === "source");
-  const targets = items.filter((it) => roles[it.id] === "target");
+  const here = dest === "here";
+  const targets = here ? items.filter((it) => roles[it.id] === "target") : [];
   const rows = items; // уже по площади, большие сверху
   const pickBridges = Number(String(gap).replace(",", ".")) > 0 && (bridges.mode || "nest") === "selected";
   const roleBtn = (it, role) => {
@@ -39,17 +67,29 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
         <button type="button" onClick={onClose} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Закрыть")}><X className="h-4 w-4" /></button>
       </div>
       <div className="space-y-2 overflow-auto px-3 py-2">
+        {onDest && (
+          <div className="flex overflow-hidden rounded-md border border-zinc-300">
+            {[["sheets", tr("На новые листы"), tr("Детали остаются на своих местах, в книге создаются листы выбранного размера")],
+              ["here", tr("На этом листе"), tr("В фигуру «Куда», обведённую область или свободное место этого листа")]].map(([v, label, hint]) => (
+              <button key={v} type="button" title={hint} aria-pressed={dest === v} onClick={() => onDest(v)}
+                className={`flex-1 border-l border-zinc-300 px-1 py-1 text-[11px] first:border-l-0 ${dest === v ? "bg-zinc-900 text-white" : "bg-white text-zinc-700 hover:bg-zinc-50"}`}>{label}</button>
+            ))}
+          </div>
+        )}
+        {!home && <p className="rounded-md bg-sky-50 px-2 py-1 text-[11px] text-sky-900">{tr("Это лист раскроя. Выделите детали, чтобы пересчитать только их, или передвиньте вручную — остальные лягут вокруг.")}</p>}
+        {!here && sheetPlane && <SheetSize plane={sheetPlane} onChange={onSheetPlane} />}
         <p className="text-[11px] leading-snug text-zinc-500">
-          <span className="mr-1 inline-block h-2.5 w-2.5 rounded-full border-2 border-sky-500 align-middle" />{tr("голубой — что раскладывать")} ·{" "}
-          <span className="mr-1 inline-block h-2.5 w-2.5 rounded-full border-2 border-purple-600 align-middle" />{tr("фиолетовый — куда")}.{" "}
-          {tr("Количество пусто — сколько поместится.")}{" "}
-          {tr("«Куда» не выбрано — свободное место рабочей плоскости.")}
+          <span className="mr-1 inline-block h-2.5 w-2.5 rounded-full border-2 border-sky-500 align-middle" />{tr("голубой — что раскладывать")}
+          {here && <> · <span className="mr-1 inline-block h-2.5 w-2.5 rounded-full border-2 border-purple-600 align-middle" />{tr("фиолетовый — куда")}</>}.{" "}
+          {here ? <>{tr("Количество пусто — сколько поместится.")}{" "}{tr("«Куда» не выбрано — свободное место рабочей плоскости.")}</> : tr("Количество пусто — заполняется один лист.")}
         </p>
-        <div className="flex gap-1.5">
-          <button type="button" disabled={!selectedCount} onClick={() => onMarkSelected("source")} className="flex-1 rounded-md border border-sky-300 px-2 py-1 text-[11px] text-sky-700 hover:bg-sky-50 disabled:opacity-40">{tr("Что ← выделенные")}</button>
-          <button type="button" disabled={!selectedCount} onClick={() => onMarkSelected("target")} className="flex-1 rounded-md border border-purple-300 px-2 py-1 text-[11px] text-purple-700 hover:bg-purple-50 disabled:opacity-40">{tr("Куда ← выделенные")}</button>
-        </div>
-        {onAreaPick && (
+        {home && (
+          <div className="flex gap-1.5">
+            <button type="button" disabled={!selectedCount} onClick={() => onMarkSelected("source")} className="flex-1 rounded-md border border-sky-300 px-2 py-1 text-[11px] text-sky-700 hover:bg-sky-50 disabled:opacity-40">{tr("Что ← выделенные")}</button>
+            {here && <button type="button" disabled={!selectedCount} onClick={() => onMarkSelected("target")} className="flex-1 rounded-md border border-purple-300 px-2 py-1 text-[11px] text-purple-700 hover:bg-purple-50 disabled:opacity-40">{tr("Куда ← выделенные")}</button>}
+          </div>
+        )}
+        {here && onAreaPick && (
           <button type="button" onClick={onAreaPick} aria-pressed={areaPick}
             className={`flex w-full items-center justify-center gap-1.5 rounded-md border px-2 py-1 text-[11px] ${areaPick ? "border-purple-600 bg-purple-600 text-white" : "border-dashed border-purple-400 text-purple-700 hover:bg-purple-50"}`}
             title={tr("Обведите на листе область, куда раскладывать: левой кнопкой — прямоугольник, с нажатой правой — лассо")}>
@@ -57,25 +97,20 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
             {areaPick ? tr("Обведите область: ЛКМ — прямоугольник, ПКМ — лассо (Esc — отмена)") : tr("Куда ← обвести область")}
           </button>
         )}
-        {!targets.length && area && (
+        {here && !targets.length && area && (
           <p className="flex items-center gap-1 rounded-md bg-purple-50 px-2 py-1 text-[11px] text-purple-800">
             <span className="flex-1">{tr("Куда: обведённая область (свободное место в ней)")}</span>
             <button type="button" onClick={onAreaClear} className="rounded p-0.5 text-purple-500 hover:bg-purple-100" aria-label={tr("Убрать область")} title={tr("Убрать область")}><X className="h-3.5 w-3.5" /></button>
           </p>
         )}
-        {!targets.length && !area && sources.length > 0 && (
-          <p className="rounded-md bg-purple-50 px-2 py-1 text-[11px] text-purple-800">{clean ? tr("Куда: весь лист (фигуры уйдут за его край)") : tr("Куда: свободное место рабочей плоскости")}</p>
+        {here && !targets.length && !area && sources.length > 0 && (
+          <p className="rounded-md bg-purple-50 px-2 py-1 text-[11px] text-purple-800">{tr("Куда: свободное место рабочей плоскости")}</p>
         )}
-        {onClean && !targets.length && !area && (
-          <label className="flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-[11px] cursor-pointer" title={tr("Фигуры листа переносятся за его правый край и служат образцами; лист заполняется с нуля")}>
-            <input type="checkbox" checked={clean} onChange={(e) => onClean(e.target.checked)} />
-            {tr("На чистом листе — фигуры за край листа, заполнить весь лист")}
-          </label>
-        )}
-        {onAutoSheets && !targets.length && !area && (
-          <label className="flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-[11px] cursor-pointer" title={tr("Если заданное количество не помещается, остаток раскладывается на новых листах этой книги (того же размера). Без количества («макс.») заполняется только текущий лист.")}>
-            <input type="checkbox" checked={autoSheets} onChange={(e) => onAutoSheets(e.target.checked)} />
-            {tr("Добавлять листы, если не хватило места")}
+        {onMirror && (
+          <label className="flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-[11px] cursor-pointer" title={tr("Детали можно переворачивать, если так они ложатся плотнее. Перевёрнутые — с красным контуром. Для одностороннего материала не включайте.")}>
+            <input type="checkbox" checked={mirror} onChange={(e) => onMirror(e.target.checked)} />
+            <FlipHorizontal2 className="h-3.5 w-3.5 text-red-600" />
+            {tr("Разрешить отзеркаливание")}
           </label>
         )}
         {onNumbers && (
@@ -138,7 +173,7 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
         <div className="flex justify-end gap-1.5 px-2 text-[10px] text-zinc-400">
           <span className="w-16 text-right">{tr("Кол-во")}</span>
           {pickBridges && <span className="w-4 text-center" title={tr("Перемычки у разложенных копий этой детали")}>П</span>}
-          {capsOn && <span className="w-10 text-right" title={tr("Ещё поместится в свободное место (с учётом количеств остальных «Что»)")}>{tr("Влезет")}</span>}
+          {capsOn && <span className="w-10 text-right" title={here ? tr("Ещё поместится в свободное место (с учётом количеств остальных «Что»)") : tr("Поместится на один чистый лист (с учётом количеств остальных «Что»)")}>{tr("Влезет")}</span>}
         </div>
         <div className="divide-y divide-zinc-100 rounded-md border border-zinc-200">
           {rows.map((it) => (
@@ -150,7 +185,7 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
                 title={tr("Показать на столе: {0}", it.name)}
               >{it.name}</button>
               {roleBtn(it, "source")}
-              {roleBtn(it, "target")}
+              {here && roleBtn(it, "target")}
               {roles[it.id] === "source" ? (
                 <CalcInput
                   aria-label={tr("Количество: {0}", it.name)}
@@ -225,9 +260,9 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
         )}
         {(() => {
           const blocked = busy || !sources.length;
-          const busyText = sheetNo > 0 ? tr("Раскладка… доп. лист {0}", sheetNo) : tr("Раскладка…");
+          const busyText = sheetNo > 0 ? tr("Раскладка… лист {0}", sheetNo) : tr("Раскладка…");
           const label = !sources.length ? tr("Отметьте, что раскладывать") : null;
-          const where = targets.length ? String(targets.length) : area ? tr("область") : tr("рабочая плоскость");
+          const where = !here ? `${sheetPlane?.width}×${sheetPlane?.height}` : targets.length ? String(targets.length) : area ? tr("область") : tr("рабочая плоскость");
           // Идёт раскладка (в фоновом потоке) — можно остановить.
           const stop = busy && onStop ? (
             <Button variant="outline" className="w-full gap-1.5" onClick={onStop} title={tr("Прервать расчёт раскладки")}>
@@ -282,14 +317,28 @@ export default function NestPanel({ items, roles, counts, onRole, onCount, onMar
                   </div>
                 );
               })()}
-              <p className="text-[11px] text-zinc-500">{tr("Разложено: {0}. Измените значения или добавьте модель:", session.placed)}</p>
-              <Button className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("continue")} title={tr("Разложенное остаётся, новые детали ложатся в свободное место")}>
+              <p className="text-[11px] text-zinc-500">{tr("Разложено: {0}. Можно передвинуть детали вручную, затем пересчитать остальные.", session.placed)}</p>
+              {movedCount > 0 && (
+                <label className="flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] text-amber-900 cursor-pointer" title={tr("Выключите, чтобы «Пересчитать» разложил и их")}>
+                  <input type="checkbox" checked={keepMoved} onChange={(e) => onKeepMoved(e.target.checked)} />
+                  {tr("Передвинутые вручную ({0}) оставить на месте", movedCount)}
+                </label>
+              )}
+              <Button className="w-full gap-1.5" disabled={busy || !redo.ids.size} onClick={() => onRun("redo")}
+                title={redo.partial ? tr("Заново раскладываются только выделенные детали, остальные остаются на своих местах") : tr("Прежний результат убирается, ищется более плотная раскладка (до минуты). Чтобы пересчитать часть — выделите детали")}>
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                {busy ? busyText : label || tr("Продолжить с места остановки")}
+                {busy ? busyText : redo.partial ? tr("Пересчитать выделенные ({0})", redo.ids.size) : tr("Пересчитать всё заново")}
               </Button>
-              <Button variant="outline" className="w-full gap-1.5" disabled={blocked} onClick={() => onRun("redo")} title={tr("Разложенное этой панелью убирается, всё раскладывается заново с текущими значениями")}>
-                {tr("Пересчитать всё заново")}
-              </Button>
+              <div className="flex gap-1.5">
+                <Button variant="outline" className="flex-1 gap-1.5" disabled={blocked} onClick={() => onRun("continue")} title={tr("Разложенное остаётся, недостающие детали ложатся в свободное место и на новые листы")}>
+                  {label || tr("Продолжить")}
+                </Button>
+                {onRemove && (
+                  <Button variant="outline" className="gap-1.5 text-red-700 hover:text-red-800" disabled={busy} onClick={onRemove} title={tr("Удалить разложенные копии и листы раскроя; исходные детали остаются")}>
+                    <Trash2 className="h-4 w-4" />{tr("Убрать раскрой")}
+                  </Button>
+                )}
+              </div>
               {stop}
             </>
           );
