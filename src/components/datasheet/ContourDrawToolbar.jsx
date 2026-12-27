@@ -1151,16 +1151,20 @@ export default function ContourDrawToolbar({
     const folders = [];
     const singles = [];
     const done = new Set();
+    const splitGroup = shown.some((t) => t.id === "split") ? groupOf.split : null;
     for (const t of shown) {
       const gid = groupOf[t.id];
       if (!gid) { singles.push(t.el); continue; }
+      if (splitGroup === gid && !SPLIT_WINDOW_TOOLS.includes(t.id)) { singles.push(t.el); continue; }
       if (done.has(gid)) continue;
       done.add(gid);
       const g = toolGroups.find((x) => x.id === gid);
-      const members = shown.filter((x) => groupOf[x.id] === gid);
+      const inFolder = shown.filter((x) => groupOf[x.id] === gid);
       // Папка с «Разделить» открывает сразу его окно: «Отверстия» и «Шип-паз» —
-      // вкладки этого окна, промежуточное меню не нужно.
-      const direct = members.some((m) => m.id === "split") && members.every((m) => SPLIT_WINDOW_TOOLS.includes(m.id));
+      // вкладки этого окна, промежуточное меню не нужно. Остальные инструменты
+      // такой папки («Фаска», «Резка») — обычными кнопками на панели.
+      const direct = inFolder.some((m) => m.id === "split");
+      const members = direct ? inFolder.filter((m) => SPLIT_WINDOW_TOOLS.includes(m.id)) : inFolder;
       folders.push({ name: g.name || "", el: (
         <ToolGroupButton key={`g-${gid}`} group={{ ...g, titles: members.map((m) => m.name).join(", ") }} boundRef={boxRef}
           active={members.some((m) => activeOf[m.id])} open={!direct && openGroup === gid}
