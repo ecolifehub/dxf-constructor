@@ -23,13 +23,13 @@ await build({
       export * as shapes from '@/lib/drawShapes';
       export * as align from '@/lib/drawAlign';
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
-      export { buildSplitPieces, getSplittablePolygon, optimizePieceHoles, cutHoleMinInset } from '@/lib/dxfSplit';
+      export { buildSplitPieces, splitBySegments, cutRowAdvice, cutRowCount, cutSpanLengths, getSplittablePolygon, optimizePieceHoles, cutHoleMinInset } from '@/lib/dxfSplit';
       export { gridCuts, roundCuts, contourArcs } from '@/lib/roundSplit';
       export { spreadLabelSpots } from '@/lib/ribForm';
       export { jointLabelSpots, pieceJoints, pieceNumberText, labelPlace, endJoint, readableAngle } from '@/lib/jointLabels';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
-      export { generateHoles, holeParams, truncCutSegments, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, cutHoleOpts, truncCutSegments, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
@@ -3235,4 +3235,80 @@ test('doldurma: eyni forma — dönmə və sürüşmə tapılır, güzgü ayrıc
   assert.ok(m && Math.abs(m.rot - 180) < 1e-6);
   assert.equal(g.nest.sameShape(A, B), null);
   assert.ok(g.nest.sameShape(A, g.nest.flipRegions([{ outer: B }])[0].outer));
+});
+
+test('«У линий реза» — müstəqil funksiya: sıralar, addım, say, tiplər; kontur deşikləri olmadan', () => {
+  const segs = [{ p1: { x: 0, y: -150 }, p2: { x: 0, y: 150 } }];
+  const cut = (es) => {
+    const full = { optimizeHoles: true, optAddInset: 10, optDiameter: 6, ...es };
+    return g.buildSplitPieces(panel, segs, g.generateHoles(panel, g.holeParams(full)), 0, null, g.cutHoleOpts(full));
+  };
+  const H = g.getSplittablePolygon(panel).outer.reduce((m, p) => Math.max(m, p.y), 0) * 2;
+  // Susmaya görə — hər detalda kəsiyin uclarında 2 deşik.
+  for (const p of cut({})) {
+    assert.equal(p.holes.length, 2);
+    for (const h of p.holes) { assert.ok(Math.abs(Math.abs(h.cx) - 10) < 1e-6); assert.ok(Math.abs(Math.abs(h.cy) - (H / 2 - 10)) < 1e-6); }
+  }
+  // Say: 5 deşik, bərabər aralıqla; «От края» ayrıca.
+  for (const p of cut({ optCount: 5, optEnd: 20 })) {
+    const ys = p.holes.map((h) => h.cy).sort((a, b) => a - b);
+    assert.equal(ys.length, 5);
+    assert.ok(Math.abs(ys[0] + H / 2 - 20) < 1e-6 && Math.abs(ys[4] - H / 2 + 20) < 1e-6);
+    ys.slice(1).forEach((y, i) => assert.ok(Math.abs(y - ys[i] - (H - 40) / 4) < 1e-6));
+  }
+  // Addım ortadan: ortada deşik var, iki detalda deşiklər üz-üzədir.
+  const st = cut({ optMode: 'step', optStep: 30, optStart: 'center' });
+  const ys = st.map((p) => p.holes.map((h) => Math.round(h.cy * 1000) / 1000).sort((a, b) => a - b));
+  assert.deepEqual(ys[0], ys[1]);
+  assert.ok(ys[0].includes(0) && ys[0].includes(30) && ys[0].includes(-30));
+  // Sürüşmə bütün sıranı aparır; şaquli kəsikdə müsbət — aşağı.
+  const sh = cut({ optCount: 1, optShift: 25 });
+  for (const p of sh) assert.ok(Math.abs(p.holes[0].cy + 25) < 1e-6);
+  // İkinci sıra: öz tipi, ölçüsü, məsafəsi; düzbucaqlı kəsik boyuncadır.
+  for (const p of cut({ optRows: [{ shape: 'rect', diameter: 20, size2: 6, inset: 40, count: 3 }] })) {
+    const r = p.holes.filter((h) => h.cut === 1);
+    assert.equal(r.length, 3);
+    for (const h of r) {
+      assert.equal(h.shape, 'rect');
+      const b = g.holeOutline(h);
+      assert.ok(Math.abs(Math.max(...b.map((q) => q.y)) - Math.min(...b.map((q) => q.y)) - 20) < 1e-6, 'uzunu kəsik boyunca');
+      assert.ok(Math.abs(Math.abs(h.cx) - 40) < 1e-6);
+    }
+  }
+  // Düzbucaqlı kəsiyə köndələn: uzunu X boyunca, kəsiyə yaxın kənarı ≥ boşluq.
+  for (const p of cut({ optHoleShape: 'rect', optDiameter: 40, optSize2: 6, optAcross: true, optAddInset: 4, optCount: 1 })) {
+    assert.equal(p.holes.length, 1);
+    const xs = g.holeOutline(p.holes[0]).map((q) => Math.abs(q.x));
+    assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 40) < 1e-6 && Math.abs(Math.min(...xs) - 1) < 1e-6);
+  }
+  // Köndələn deşikdə «От края» öz dəyəridir (kəsikdən məsafə ilə böyümür): addımla bir neçə deşik.
+  const ac = cut({ optHoleShape: 'rect', optDiameter: 200, optSize2: 10, optAcross: true, optMode: 'step', optStep: 30, optAddInset: 4 });
+  for (const p of ac) assert.equal(p.holes.length, Math.floor((H - 12) / 30) + 1);
+  // «Зазор» yoxdur: 2-dən çox deşik bərabər aralıqla, sıx da olsa — əsas odur ki, kəsişməsin.
+  const n7 = Math.floor((H - 40) / 5.2) + 1;
+  for (const p of cut({ optHoleShape: 'square', optDiameter: 5, optAddInset: 20, optCount: n7 })) {
+    assert.equal(p.holes.length, n7);
+    assert.deepEqual(g.overlappingHoles(p.holes), []);
+    const cy = p.holes.map((h) => h.cy).sort((a, b) => a - b);
+    cy.slice(1).forEach((y, i) => assert.ok(Math.abs(y - cy[i] - (H - 40) / (n7 - 1)) < 1e-6));
+  }
+  assert.equal(g.cutRowCount(50, { diameter: 5, shape: 'square', inset: 20, end: 20, count: 5 }, 0), 2);
+  assert.equal(g.cutRowCount(50, { diameter: 5, shape: 'square', inset: 20, end: 5, count: 5 }, 0), 5);
+  // Üst-üstə düşəndə tövsiyə: hər təklif olunan dəyər özü problemi həll edir.
+  const row = { diameter: 5, shape: 'square', inset: 20, end: 20, count: 5 };
+  const adv = g.cutRowAdvice(50, row);
+  assert.equal(adv.fits, 2);
+  assert.equal(g.cutRowAdvice(50, { ...row, count: adv.fits }), null);
+  assert.equal(g.cutRowAdvice(50, { ...row, diameter: adv.size }), null);
+  assert.equal(g.cutRowAdvice(50, { ...row, end: adv.end }), null);
+  assert.ok(g.cutRowAdvice(50, { ...row, end: adv.end + 0.2 }));
+  for (const ends of [false, true]) {
+    const st = { diameter: 5, inset: 5, end: 5, mode: 'step', step: 3, ends };
+    const a2 = g.cutRowAdvice(50, st);
+    assert.equal(g.cutRowAdvice(50, { ...st, step: a2.step }), null);
+    assert.equal(g.cutRowAdvice(50, { ...st, diameter: a2.size }), null);
+    assert.equal(g.cutRowAdvice(50, { ...st, step: 10 }), null);
+  }
+  // Kəsik boyunca yer: hər iki detalda panelin eni.
+  assert.deepEqual(g.cutSpanLengths(g.splitBySegments(g.getSplittablePolygon(panel), segs), segs).map((v) => Math.round(v * 1000) / 1000), [H, H]);
 });

@@ -453,6 +453,9 @@ function useFitBelow(ref, open, boundRef) {
 // Пользовательская группа: одна кнопка с названием, её инструменты — в списке
 // справа. Список закрывается щелчком мимо (по холсту — нет: можно работать
 // выбранным инструментом, не теряя его настроек).
+// Инструменты, которые есть вкладками в окне «Разделить на части».
+const SPLIT_WINDOW_TOOLS = ["split", "holes", "joint"];
+
 function ToolGroupButton({ group, active, open, onToggle, onClose, boundRef, children }) {
   const ref = useRef(null);
   const flyRef = useRef(null);
@@ -470,7 +473,7 @@ function ToolGroupButton({ group, active, open, onToggle, onClose, boundRef, chi
   }, [open, onClose]);
   return (
     <div ref={ref} className="relative flex w-full flex-col items-center">
-      <ToolButton icon={WinFolderIcon} name={group.name || tr("Группа")} label={tr("Группа «{0}»: {1}", group.name || tr("Группа"), group.titles)} active={active || open} noTip={open} onClick={onToggle} />
+      <ToolButton icon={WinFolderIcon} name={group.name || tr("Группа")} label={tr("Группа «{0}»: {1}", group.name || tr("Группа"), group.titles)} active={active || open} noTip={open || active} onClick={onToggle} />
       {open && (
         <div ref={flyRef} style={{ top: shift }} className="absolute left-full z-50 ml-2 flex w-[160px] flex-col items-center gap-1.5 rounded-lg border border-zinc-300 bg-white p-2 shadow-lg">
           <div className="w-full truncate pb-1 text-[11px] font-semibold text-zinc-700">{group.name}</div>
@@ -1148,17 +1151,24 @@ export default function ContourDrawToolbar({
     const folders = [];
     const singles = [];
     const done = new Set();
+    const splitGroup = shown.some((t) => t.id === "split") ? groupOf.split : null;
     for (const t of shown) {
       const gid = groupOf[t.id];
       if (!gid) { singles.push(t.el); continue; }
+      if (splitGroup === gid && !SPLIT_WINDOW_TOOLS.includes(t.id)) { singles.push(t.el); continue; }
       if (done.has(gid)) continue;
       done.add(gid);
       const g = toolGroups.find((x) => x.id === gid);
-      const members = shown.filter((x) => groupOf[x.id] === gid);
+      const inFolder = shown.filter((x) => groupOf[x.id] === gid);
+      // Папка с «Разделить» открывает сразу его окно: «Отверстия» и «Шип-паз» —
+      // вкладки этого окна, промежуточное меню не нужно. Остальные инструменты
+      // такой папки («Фаска», «Резка») — обычными кнопками на панели.
+      const direct = inFolder.some((m) => m.id === "split");
+      const members = direct ? inFolder.filter((m) => SPLIT_WINDOW_TOOLS.includes(m.id)) : inFolder;
       folders.push({ name: g.name || "", el: (
         <ToolGroupButton key={`g-${gid}`} group={{ ...g, titles: members.map((m) => m.name).join(", ") }} boundRef={boxRef}
-          active={members.some((m) => activeOf[m.id])} open={openGroup === gid}
-          onToggle={() => setOpenGroup((v) => (v === gid ? null : gid))} onClose={closeGroup}>
+          active={members.some((m) => activeOf[m.id])} open={!direct && openGroup === gid}
+          onToggle={() => { if (direct) { setOpenGroup(null); onToolChange?.("split"); } else setOpenGroup((v) => (v === gid ? null : gid)); }} onClose={closeGroup}>
           {members.map((m) => m.el)}
         </ToolGroupButton>
       ) });

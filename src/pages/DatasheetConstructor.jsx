@@ -1082,7 +1082,8 @@ export default function DatasheetConstructor() {
   // «Деление» и шип-паз действуют сразу на все выделенные фигуры: линии реза задаются от
   // габарита каждой фигуры (центр/край + сдвиг), поэтому подходят и фигурам разного размера.
   // История линий реза и положение кусков остаются у каждой фигуры свои.
-  const SHARED_SPLIT_KEYS = ["split", "cutLines", "gap", "jointEnabled", "jointShape", "jointSize", "jointCount", "jointRatio", "symMode", "addHoles", "edgeOffset", "step", "diameter", "holeSide", "holeMode", "holeCount", "holeRows", "holeShift", "holeShiftUnit", "holeCorners", "holeFrom"];
+  const SHARED_SPLIT_KEYS = ["split", "cutLines", "gap", "jointEnabled", "jointShape", "jointSize", "jointCount", "jointRatio", "symMode", "addHoles", "edgeOffset", "step", "diameter", "holeSide", "holeMode", "holeCount", "holeRows", "holeShift", "holeShiftUnit", "holeCorners", "holeFrom", "holeShape", "holeSize2",
+    "optimizeHoles", "optAddInset", "optDiameter", "optHoleShape", "optSize2", "optEnd", "optMode", "optStep", "optCount", "optStart", "optEnds", "optShift", "optAcross", "optRows"];
   const figureSize = (figure) => {
     try {
       const { bbox } = getPreviewData(figure.data, null);
@@ -2459,6 +2460,8 @@ export default function DatasheetConstructor() {
   // Окна фигур на панели инструментов (компьютер): деление, шип-паз,
   // отверстия, инструменты резки; «all» — всё сразу (кнопка «Инструменты»).
   const [figPanel, setFigPanel] = useState(null);
+  // Вкладка окна «Разделить на части» (на «Отверстиях» подсвечивается ряд).
+  const [splitTab, setSplitTab] = useState("split");
   const [slotSplit, setSlotSplit] = useState(null);
   const [slotJoint, setSlotJoint] = useState(null);
   const [slotHoles, setSlotHoles] = useState(null);
@@ -5486,7 +5489,8 @@ export default function DatasheetConstructor() {
               selectedPieces={vizData.selectedPieces || []}
               selectedLineIndex={vizData.selectedLineIndex}
               selectedHole={vizData.selectedHole}
-              holeRowHighlight={figPanel === "holes" || figPanel === "all" ? (Number(activeFigure?.exportState?.holeTab) || 0) : null}
+              holeRowHighlight={figPanel === "holes" || figPanel === "all" || (figPanel === "split" && splitTab === "holes") ? (Number(activeFigure?.exportState?.holeTab) || 0) : null}
+              cutRowHighlight={figPanel === "holes" || figPanel === "all" || (figPanel === "split" && splitTab === "holes") ? (Number(activeFigure?.exportState?.optTab) || 0) : null}
               selectedLineAngle={vizData.selectedLineAngle}
               selectedLineLength={vizData.selectedLineLength}
               selectedLinePos={vizData.selectedLinePos}
@@ -5970,7 +5974,8 @@ export default function DatasheetConstructor() {
               selectedPieces={vizData.selectedPieces || []}
               selectedLineIndex={vizData.selectedLineIndex}
               selectedHole={vizData.selectedHole}
-              holeRowHighlight={figPanel === "holes" || figPanel === "all" ? (Number(activeFigure?.exportState?.holeTab) || 0) : null}
+              holeRowHighlight={figPanel === "holes" || figPanel === "all" || (figPanel === "split" && splitTab === "holes") ? (Number(activeFigure?.exportState?.holeTab) || 0) : null}
+              cutRowHighlight={figPanel === "holes" || figPanel === "all" || (figPanel === "split" && splitTab === "holes") ? (Number(activeFigure?.exportState?.optTab) || 0) : null}
               selectedLineAngle={vizData.selectedLineAngle}
               selectedLineLength={vizData.selectedLineLength}
               selectedLinePos={vizData.selectedLinePos}
@@ -6143,6 +6148,7 @@ export default function DatasheetConstructor() {
                 onGroup={canGroupAny ? groupSelected : null}
                 onUngroup={canUngroup ? ungroupSelected : null}
                 toolsSlot={toolsSlots}
+                onSplitTab={setSplitTab}
                 onOpenTools={() => { if (isMobile) { setNestOpen(false); setCutPanelOpen(true); } else toggleFigPanel("all"); }}
               interactionMode={interactionMode}
               onInteractionModeChange={setInteractionMode}

@@ -442,7 +442,7 @@ export default function ModelViewer3D({
   selectedLineIndex = null,
   selectedHole = null,
   // Вкладка ряда в окне «Отверстия»: отверстия этого ряда активной фигуры подсвечены.
-  holeRowHighlight = null,
+  holeRowHighlight = null, cutRowHighlight = null,
   selectedLineAngle = null,
   selectedLineLength = null,
   selectedLinePos = null,
@@ -3712,6 +3712,10 @@ export default function ModelViewer3D({
       }
     }
 
+    // Подсветка ряда у линий реза (выбранная вкладка, если рядов больше одного).
+    const cutRowColor = (h, es, isActive, base) => (h.cut == null || cutRowHighlight == null || !isActive || !(es.optRows || []).length
+      ? base : h.cut === cutRowHighlight ? 0x2563eb : 0xfca5a5);
+
     // Отверстия вдоль контура — часть фигуры: у всех фигур и во всех видах
     // (3D модель, DXF, «2D модель» с правкой контуров), кроме «Рисования».
     // У разделённой фигуры отверстия рисуют её части.
@@ -3752,7 +3756,7 @@ export default function ModelViewer3D({
         holes.forEach((h, hi) => {
           const sel = isActive && hi === selectedHole;
           const inRow = rowHi != null && (h.row || 0) === rowHi;
-          const ringColor = sel ? 0x2563eb : rowHi == null ? color : inRow ? 0x2563eb : 0xfca5a5;
+          const ringColor = sel ? 0x2563eb : h.cut != null ? cutRowColor(h, es, isActive, color) : rowHi == null ? color : inRow ? 0x2563eb : 0xfca5a5;
           overlayGroup.add(holeRing(h, toScene, topY + 0.6, ringColor));
           if (sel) {
             // Выделенное — синий контур (без второго кольца), у квадрата/шестигранника — ручка поворота.
@@ -3925,7 +3929,7 @@ export default function ModelViewer3D({
             }
             // holes (drilling)
             if (p.holes && p.holes.length) {
-              for (const h of p.holes) overlayGroup.add(holeRing(h, figMmToScene, topY + 0.5));
+              for (const h of p.holes) overlayGroup.add(holeRing(h, figMmToScene, topY + 0.5, cutRowColor(h, es, fig === figures[activeIndex], undefined)));
             }
           }
           return true;
@@ -4371,7 +4375,7 @@ export default function ModelViewer3D({
     stateRef.current.lastBox = overallBox.clone();
     if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox, !!stateRef.current.userView);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, m: !!f.mirrored, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, holeRowHighlight, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.showCenter, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, showUnderlay, JSON.stringify(hasUnderlay ? underlayObjects : null), holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), JSON.stringify(dimOnlyIds), figureHoles, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds), overlapInfo]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, m: !!f.mirrored, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, holeRowHighlight, cutRowHighlight, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.showCenter, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, showUnderlay, JSON.stringify(hasUnderlay ? underlayObjects : null), holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), JSON.stringify(dimOnlyIds), figureHoles, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds), overlapInfo]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
