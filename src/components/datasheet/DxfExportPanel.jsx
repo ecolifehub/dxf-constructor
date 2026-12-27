@@ -1407,7 +1407,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
             <Checkbox id="joint" checked={!!jointEnabled} onCheckedChange={(v) => set({ jointEnabled: v === true })} />
             <Label htmlFor="joint" className="text-xs cursor-pointer">{tr("Шип-паз (мама/папа)")}</Label>
           </div>
-          <div className={`grid grid-cols-3 gap-2 ${jointEnabled ? "" : "pointer-events-none opacity-40"}`}>
+          <div className={`grid grid-cols-3 items-end gap-2 ${jointEnabled ? "" : "pointer-events-none opacity-40"}`}>
             <div className="space-y-1">
               <Label className="text-[11px] text-muted-foreground">{tr("Размер (диаметр), мм")}</Label>
               <CalcInput className="h-8" value={jointSize} onChange={(e) => set({ jointSize: e.target.value })} />
