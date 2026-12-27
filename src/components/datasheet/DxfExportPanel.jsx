@@ -11,7 +11,8 @@ import { Wrench, Trash2, Scissors, Undo2, Redo2, Group, Ungroup } from "lucide-r
 import HoleSettings, { HoleChamfer } from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
 import { collectFiles } from "@/lib/fileOut";
-import { getPreviewData, generateHoles, holeGuides, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts, projectOnHoleRow, holeShapeOf } from "@/lib/dxfHoles";
+import { figureGuides } from "@/lib/figurePieces";
+import { getPreviewData, generateHoles, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts, projectOnHoleRow, holeShapeOf } from "@/lib/dxfHoles";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
 import { pieceGroups } from "@/lib/pieceGroups";
@@ -359,6 +360,8 @@ export default function DxfExportPanel({ data, onSplitTab, onExport, onVizChange
   const isMobile = useIsMobile();
   const viewGap = creating ? gapEff : 0;
 
+  // Все настройки «У линий реза» одним ключом (ряды — тоже).
+  const cutKey = JSON.stringify(cutHoleOpts(es));
   const piecesPreview = useMemo(() => {
     if (!piecesBase.length) return [];
     const hArr = generateHoles(data, params);
@@ -367,7 +370,7 @@ export default function DxfExportPanel({ data, onSplitTab, onExport, onVizChange
       enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkip,
     }, optimizeOpts);
     return built || [];
-  }, [piecesBase, data, segments, viewGap, params, diameter, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, es.optDiameter, es.optHoleShape, es.holeShape]);
+  }, [piecesBase, data, segments, viewGap, params, diameter, jointEnabled, jointSize, jointSkip, es.jointRatio, cutKey]);
 
   // Тот же набор деталей (поменялись только соединения, отверстия…) —
   // выделение остаётся; новые линии реза — выделяются все детали.
@@ -860,9 +863,9 @@ export default function DxfExportPanel({ data, onSplitTab, onExport, onVizChange
       selectedPieceAngle: interactionMode !== "select" ? selectedPieceAngle : null,
       orthoMode,
       selectedHole: selH,
-      holeGuides: es.holeGuide !== false ? holeGuides(data, params) : [],
+      holeGuides: figureGuides(data, es),
     });
-  }, [panelOpen, pendingNew, es.holeGuide, es.showCuts, selHole, params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, lineSeg, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
+  }, [panelOpen, pendingNew, es.holeGuide, es.optGuide, es.showCuts, selHole, params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, lineSeg, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
 
   // Метка детали: какие части включены и как она будет выглядеть (пример).
   const anyLabel = (!!es.numFig && figNo > 0) || !!es.splitNumbers || !!es.numGroups;
@@ -939,7 +942,7 @@ export default function DxfExportPanel({ data, onSplitTab, onExport, onVizChange
     return (split && splittable && cutLines.length)
       ? { cutLines: segments, gap: splitGap, selectedIndices: allPieceIdx, pieceTransforms, hiddenPieces: es.hiddenPieces || [], useLayout: useLayoutForExport, copies: pieceTransforms.slice(piecesPreview.length).filter((t) => t && t.copyOf != null), jointOpts: { enabled: jointEnabled, size: Number(jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkip }, optimizeOpts: cutHoleOpts(es) }
       : null;
-  }, [split, splittable, cutLines, viewGap, allPieceIdx, segments, pieceTransforms, useLayoutForExport, jointEnabled, jointSize, jointSkip, es.jointRatio, es.optimizeHoles, es.optEdgeMargin, es.optAddInset, es.optDiameter, es.optHoleShape, es.holeShape, diameter]);
+  }, [split, splittable, cutLines, viewGap, allPieceIdx, segments, pieceTransforms, useLayoutForExport, jointEnabled, jointSize, jointSkip, es.jointRatio, cutKey, diameter]);
   const handleExport = (format = "dxf", onlySelected = false) => onExport(exportHoles, exportSplitOpts, format, onlySelected);
 
   useEffect(() => {

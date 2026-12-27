@@ -23,13 +23,13 @@ await build({
       export * as shapes from '@/lib/drawShapes';
       export * as align from '@/lib/drawAlign';
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
-      export { buildSplitPieces, getSplittablePolygon, optimizePieceHoles, cutHoleMinInset } from '@/lib/dxfSplit';
+      export { buildSplitPieces, splitBySegments, cutRowGuides, getSplittablePolygon, optimizePieceHoles, cutHoleMinInset } from '@/lib/dxfSplit';
       export { gridCuts, roundCuts, contourArcs } from '@/lib/roundSplit';
       export { spreadLabelSpots } from '@/lib/ribForm';
       export { jointLabelSpots, pieceJoints, pieceNumberText, labelPlace, endJoint, readableAngle } from '@/lib/jointLabels';
       export { piecesToFigures } from '@/lib/detachPieces';
       export { symmetryRays } from '@/lib/symSplit';
-      export { generateHoles, holeParams, truncCutSegments, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
+      export { generateHoles, holeParams, cutHoleOpts, truncCutSegments, holeEditsKey, holeOutline, holeGuides, bandHalfWidth, isRoundFigure, overlappingHoles, rowFilled, baseHoles, projectOnHoleRow, holeMetrics, keyholeArcs } from '@/lib/dxfHoles';
       export { chamferIssues, chamferSpecs, holeChamfer, chamferAngle } from '@/lib/holeChamfer';
       export { createReverseContour, figureOnPlane, figureOffPlane, figureRegions } from '@/lib/reverseContour';
       export { truncatedCircle } from '@/lib/startShapes';
@@ -3235,4 +3235,50 @@ test('doldurma: eyni forma — dönmə və sürüşmə tapılır, güzgü ayrıc
   assert.ok(m && Math.abs(m.rot - 180) < 1e-6);
   assert.equal(g.nest.sameShape(A, B), null);
   assert.ok(g.nest.sameShape(A, g.nest.flipRegions([{ outer: B }])[0].outer));
+});
+
+test('«У линий реза» — müstəqil funksiya: sıralar, addım, say, tiplər; kontur deşikləri olmadan', () => {
+  const segs = [{ p1: { x: 0, y: -150 }, p2: { x: 0, y: 150 } }];
+  const cut = (es) => {
+    const full = { optimizeHoles: true, optEdgeMargin: 3, optAddInset: 10, optDiameter: 6, ...es };
+    return g.buildSplitPieces(panel, segs, g.generateHoles(panel, g.holeParams(full)), 0, null, g.cutHoleOpts(full));
+  };
+  const H = g.getSplittablePolygon(panel).outer.reduce((m, p) => Math.max(m, p.y), 0) * 2;
+  // Susmaya görə — hər detalda kəsiyin uclarında 2 deşik.
+  for (const p of cut({})) {
+    assert.equal(p.holes.length, 2);
+    for (const h of p.holes) { assert.ok(Math.abs(Math.abs(h.cx) - 10) < 1e-6); assert.ok(Math.abs(Math.abs(h.cy) - (H / 2 - 10)) < 1e-6); }
+  }
+  // Say: 5 deşik, bərabər aralıqla; «От края» ayrıca.
+  for (const p of cut({ optCount: 5, optEnd: 20 })) {
+    const ys = p.holes.map((h) => h.cy).sort((a, b) => a - b);
+    assert.equal(ys.length, 5);
+    assert.ok(Math.abs(ys[0] + H / 2 - 20) < 1e-6 && Math.abs(ys[4] - H / 2 + 20) < 1e-6);
+    ys.slice(1).forEach((y, i) => assert.ok(Math.abs(y - ys[i] - (H - 40) / 4) < 1e-6));
+  }
+  // Addım ortadan: ortada deşik var, iki detalda deşiklər üz-üzədir.
+  const st = cut({ optMode: 'step', optStep: 30, optStart: 'center' });
+  const ys = st.map((p) => p.holes.map((h) => Math.round(h.cy * 1000) / 1000).sort((a, b) => a - b));
+  assert.deepEqual(ys[0], ys[1]);
+  assert.ok(ys[0].includes(0) && ys[0].includes(30) && ys[0].includes(-30));
+  // Sürüşmə bütün sıranı aparır; şaquli kəsikdə müsbət — aşağı.
+  const sh = cut({ optCount: 1, optShift: 25 });
+  for (const p of sh) assert.ok(Math.abs(p.holes[0].cy + 25) < 1e-6);
+  // İkinci sıra: öz tipi, ölçüsü, məsafəsi; düzbucaqlı kəsik boyuncadır.
+  for (const p of cut({ optRows: [{ shape: 'rect', diameter: 20, size2: 6, inset: 40, count: 3 }] })) {
+    const r = p.holes.filter((h) => h.cut === 1);
+    assert.equal(r.length, 3);
+    for (const h of r) {
+      assert.equal(h.shape, 'rect');
+      const b = g.holeOutline(h);
+      assert.ok(Math.abs(Math.max(...b.map((q) => q.y)) - Math.min(...b.map((q) => q.y)) - 20) < 1e-6, 'uzunu kəsik boyunca');
+      assert.ok(Math.abs(Math.abs(h.cx) - 40) < 1e-6);
+    }
+  }
+  // Sıranın xətti (punktir) deşiklərin mərkəzindən keçir.
+  const shape = g.getSplittablePolygon(panel);
+  const es = { optimizeHoles: true, optEdgeMargin: 3, optAddInset: 10, optDiameter: 6, split: true };
+  const gd = g.cutRowGuides(g.splitBySegments(shape, segs), segs, g.cutHoleOpts(es));
+  assert.equal(gd.length, 2);
+  for (const l of gd) assert.ok(l.pts.every((q) => Math.abs(Math.abs(q.x) - 10) < 1e-6));
 });

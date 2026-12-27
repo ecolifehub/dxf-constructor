@@ -390,7 +390,7 @@ export function holeSecond(shape, diameter, size2) {
   return 0;
 }
 // Во сколько раз описанная окружность больше половины основного размера.
-function shapeReach(shape, r, r2) {
+export function shapeReach(shape, r, r2) {
   if (shape === "rect") return r > 0 ? Math.hypot(r, r2) / r : 1;
   if (shape === "keyhole") return r > 0 ? Math.max(1, (r2 + r / 2) / r) : 1;
   return holeReach(shape);
@@ -455,8 +455,12 @@ export function cutHoleOpts(es) {
   return {
     enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset,
     holeDiameter: own ? n(es.optDiameter) : n(es.diameter),
-    // У линий реза — только круг, квадрат, шестигранник.
-    holeShape: ["square", "hex"].includes(holeShapeOf(es.optHoleShape || es.holeShape)) ? holeShapeOf(es.optHoleShape || es.holeShape) : "circle",
+    // Свой тип не выбран — как вдоль контура (прямоугольник и подвес — круг).
+    holeShape: es.optHoleShape ? holeShapeOf(es.optHoleShape) : ["square", "hex"].includes(holeShapeOf(es.holeShape)) ? holeShapeOf(es.holeShape) : "circle",
+    // Не заданное — undefined: ключ ручных правок (holeEditsKey) не меняется.
+    size2: es.optSize2, end: es.optEnd, mode: es.optMode, step: es.optStep, count: es.optCount,
+    center: es.optStart === "center" || undefined, ends: es.optEnds || undefined, shift: es.optShift,
+    rows: Array.isArray(es.optRows) && es.optRows.length ? es.optRows.map((r) => ({ ...r, center: r.start === "center" })) : undefined,
   };
 }
 
@@ -684,7 +688,8 @@ export function orientHoles(data, holes) {
   const { rings, circles } = contourRings(data);
   const norm = (deg) => { let a = deg % 90; if (a < 0) a += 90; return Math.round(a * 1e6) / 1e6; };
   for (const h of holes) {
-    if (!h.shape || h.shape === "keyhole") continue;
+    // Отверстия у резов уже стоят стороной вдоль реза.
+    if (!h.shape || h.shape === "keyhole" || h.cut != null) continue;
     let best = Infinity, ang = 0;
     for (const c of circles) {
       const d = Math.abs(Math.hypot(h.cx - c.cx, h.cy - c.cy) - c.r);
