@@ -50,7 +50,6 @@ export const DEFAULT_EXPORT_STATE = {
   pieceTransforms: [],
   hiddenPieces: [],
   optimizeHoles: false,
-  optEdgeMargin: 3,
   optAddInset: 4,
   pltPens: "flat",
   // Разделитель: режим (симметрия / свободный), отступ при «Применить»,

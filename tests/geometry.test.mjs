@@ -23,7 +23,7 @@ await build({
       export * as shapes from '@/lib/drawShapes';
       export * as align from '@/lib/drawAlign';
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
-      export { buildSplitPieces, splitBySegments, cutSpanLengths, getSplittablePolygon, optimizePieceHoles, cutHoleMinInset } from '@/lib/dxfSplit';
+      export { buildSplitPieces, splitBySegments, cutRowAdvice, cutRowCount, cutSpanLengths, getSplittablePolygon, optimizePieceHoles, cutHoleMinInset } from '@/lib/dxfSplit';
       export { gridCuts, roundCuts, contourArcs } from '@/lib/roundSplit';
       export { spreadLabelSpots } from '@/lib/ribForm';
       export { jointLabelSpots, pieceJoints, pieceNumberText, labelPlace, endJoint, readableAngle } from '@/lib/jointLabels';
@@ -3240,7 +3240,7 @@ test('doldurma: eyni forma — dönmə və sürüşmə tapılır, güzgü ayrıc
 test('«У линий реза» — müstəqil funksiya: sıralar, addım, say, tiplər; kontur deşikləri olmadan', () => {
   const segs = [{ p1: { x: 0, y: -150 }, p2: { x: 0, y: 150 } }];
   const cut = (es) => {
-    const full = { optimizeHoles: true, optEdgeMargin: 3, optAddInset: 10, optDiameter: 6, ...es };
+    const full = { optimizeHoles: true, optAddInset: 10, optDiameter: 6, ...es };
     return g.buildSplitPieces(panel, segs, g.generateHoles(panel, g.holeParams(full)), 0, null, g.cutHoleOpts(full));
   };
   const H = g.getSplittablePolygon(panel).outer.reduce((m, p) => Math.max(m, p.y), 0) * 2;
@@ -3279,11 +3279,36 @@ test('«У линий реза» — müstəqil funksiya: sıralar, addım, say,
   for (const p of cut({ optHoleShape: 'rect', optDiameter: 40, optSize2: 6, optAcross: true, optAddInset: 4, optCount: 1 })) {
     assert.equal(p.holes.length, 1);
     const xs = g.holeOutline(p.holes[0]).map((q) => Math.abs(q.x));
-    assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 40) < 1e-6 && Math.abs(Math.min(...xs) - 3) < 1e-6);
+    assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 40) < 1e-6 && Math.abs(Math.min(...xs) - 1) < 1e-6);
   }
   // Köndələn deşikdə «От края» öz dəyəridir (kəsikdən məsafə ilə böyümür): addımla bir neçə deşik.
   const ac = cut({ optHoleShape: 'rect', optDiameter: 200, optSize2: 10, optAcross: true, optMode: 'step', optStep: 30, optAddInset: 4 });
-  for (const p of ac) assert.equal(p.holes.length, Math.floor((H - 16) / 30) + 1);
+  for (const p of ac) assert.equal(p.holes.length, Math.floor((H - 12) / 30) + 1);
+  // «Зазор» yoxdur: 2-dən çox deşik bərabər aralıqla, sıx da olsa — əsas odur ki, kəsişməsin.
+  const n7 = Math.floor((H - 40) / 5.2) + 1;
+  for (const p of cut({ optHoleShape: 'square', optDiameter: 5, optAddInset: 20, optCount: n7 })) {
+    assert.equal(p.holes.length, n7);
+    assert.deepEqual(g.overlappingHoles(p.holes), []);
+    const cy = p.holes.map((h) => h.cy).sort((a, b) => a - b);
+    cy.slice(1).forEach((y, i) => assert.ok(Math.abs(y - cy[i] - (H - 40) / (n7 - 1)) < 1e-6));
+  }
+  assert.equal(g.cutRowCount(50, { diameter: 5, shape: 'square', inset: 20, end: 20, count: 5 }, 0), 2);
+  assert.equal(g.cutRowCount(50, { diameter: 5, shape: 'square', inset: 20, end: 5, count: 5 }, 0), 5);
+  // Üst-üstə düşəndə tövsiyə: hər təklif olunan dəyər özü problemi həll edir.
+  const row = { diameter: 5, shape: 'square', inset: 20, end: 20, count: 5 };
+  const adv = g.cutRowAdvice(50, row);
+  assert.equal(adv.fits, 2);
+  assert.equal(g.cutRowAdvice(50, { ...row, count: adv.fits }), null);
+  assert.equal(g.cutRowAdvice(50, { ...row, diameter: adv.size }), null);
+  assert.equal(g.cutRowAdvice(50, { ...row, end: adv.end }), null);
+  assert.ok(g.cutRowAdvice(50, { ...row, end: adv.end + 0.2 }));
+  for (const ends of [false, true]) {
+    const st = { diameter: 5, inset: 5, end: 5, mode: 'step', step: 3, ends };
+    const a2 = g.cutRowAdvice(50, st);
+    assert.equal(g.cutRowAdvice(50, { ...st, step: a2.step }), null);
+    assert.equal(g.cutRowAdvice(50, { ...st, diameter: a2.size }), null);
+    assert.equal(g.cutRowAdvice(50, { ...st, step: 10 }), null);
+  }
   // Kəsik boyunca yer: hər iki detalda panelin eni.
   assert.deepEqual(g.cutSpanLengths(g.splitBySegments(g.getSplittablePolygon(panel), segs), segs).map((v) => Math.round(v * 1000) / 1000), [H, H]);
 });

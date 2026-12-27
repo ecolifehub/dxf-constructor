@@ -5,8 +5,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
 import { bandHalfWidth, isRoundFigure, overlappingHoles, generateHoles, holeEditsKey, holeParams, truncCutSegments } from "@/lib/dxfHoles";
-import { cutRowGeom } from "@/lib/dxfSplit";
-import { computeFigurePieces, longestCut } from "@/lib/figurePieces";
+import { cutRowAdvice, cutRowGeom } from "@/lib/dxfSplit";
+import { computeFigurePieces, cutLengths } from "@/lib/figurePieces";
 import { chamferIssues } from "@/lib/holeChamfer";
 import { figureThickness } from "@/lib/thickness";
 
@@ -393,12 +393,22 @@ function CutRows({ es, set, data, split, idPrefix, small }) {
   }, [data, es, divided, works]); // eslint-disable-line react-hooks/exhaustive-deps
   const filled = (r) => Number(r.diameter) > 0 && (r.mode === "step" ? Number(r.step) > 0 : r.count == null || Number(r.count) > 0);
   const lost = (i) => !!counts && counts[i] === 0 && filled(rows[i]);
-  const geom = cutRowGeom(row, es.optEdgeMargin);
+  const geom = cutRowGeom(row, 0);
+  const spans = useMemo(() => { try { return data && works ? cutLengths(data, es) : []; } catch { return []; } }, [data, es, works]);
+  const span = Math.max(0, ...spans);
+  // Отверстия ряда налезают друг на друга — лишние не ставятся; сказать, что
+  // поменять. Считаем по самому короткому резу, где ряд вообще помещается.
+  const room = geom ? spans.filter((v) => v >= 2 * geom.half + 1) : [];
+  const advice = filled(row) && !lost(tab) && room.length ? cutRowAdvice(Math.min(...room), row) : null;
+  const adviceTips = advice ? [
+    advice.mode === "count" ? tr("уменьшите количество до {0}", advice.fits) : tr("увеличьте шаг до {0} мм", advice.step),
+    advice.size ? tr("уменьшите размер «{0}» до {1} мм", advice.sizeKey === "size2" ? secondShort(shape) : sizeShort(shape), advice.size) : null,
+    advice.end ? tr("уменьшите «От края» до {0} мм", advice.end) : null,
+  ].filter(Boolean) : [];
   // Почему ряд не встал: чаще всего отверстие длиннее самого реза (узкая полоса).
   const tight = useMemo(() => {
     if (!lost(tab) || !geom) return null;
     try {
-      const span = longestCut(data, es);
       if (!(span > 0) || 2 * geom.half <= span - 1) return null;
       const r1 = (v) => Math.round(v * 10) / 10;
       return { span: r1(span), need: r1(2 * geom.half), turn: geom.shape === "rect" && 2 * (geom.across ? geom.r0 : geom.r2) <= span - 1 };
@@ -451,16 +461,20 @@ function CutRows({ es, set, data, split, idPrefix, small }) {
         {hasSecond(shape) && <Field small={small} label={secondShort(shape)} title={secondTitle(shape)} value={row.size2 ?? ""} onChange={(v) => setRow({ size2: v })} />}
         <Field small={small} signed label={tr("Сдвиг")} title={tr("Все отверстия ряда сдвигаются вдоль реза, мм: плюс — вправо (у вертикального реза вниз), минус — обратно")} value={row.shift ?? 0} onChange={(v) => setRow({ shift: v })} />
       </div>
-      <div className="flex items-center gap-2" title={tr("Общий для всех рядов: ближе этого к резу и друг к другу отверстия не ставятся, а отверстия контура, попавшие в зазор, убираются")}>
-        <Label className="text-[11px] text-muted-foreground">{tr("Зазор до реза, мм")}</Label>
-        <CalcInput min={0} className={`w-16 ${small ? "h-7 px-2 text-xs" : "h-8 px-2"}`} aria-label={tr("Зазор до реза, мм")} value={es.optEdgeMargin} onChange={(e) => set({ optEdgeMargin: e.target.value })} />
-        {counts && <span className="ml-auto text-[11px] text-muted-foreground">{tr("Отверстий у резов: {0}", counts.reduce((a, n) => a + n, 0))}</span>}
-      </div>
+      {counts && <p className="text-right text-[11px] text-muted-foreground">{tr("Отверстий у резов: {0}", counts.reduce((a, n) => a + n, 0))}</p>}
+      {advice && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800" data-cut-advice>
+          <p>{advice.mode === "count"
+            ? tr("{0} отв. на резе накладываются друг на друга — поставлено {1}. Что можно сделать:", advice.want, advice.fits)
+            : tr("При таком шаге отверстия накладываются друг на друга — лишние не поставлены. Что можно сделать:")}</p>
+          <ul className="list-disc pl-4">{adviceTips.map((x) => <li key={x}>{x}</li>)}</ul>
+        </div>
+      )}
       {geom?.tooClose && !lost(tab) && (
-        <p className="text-[11px] leading-snug text-amber-700">{tr("«От реза» меньше половины отверстия + зазор — ряд стоит на {0} мм от реза.", geom.inset)}</p>
+        <p className="text-[11px] leading-snug text-amber-700">{tr("«От реза» мало для такого размера — ряд стоит на {0} мм от реза.", geom.inset)}</p>
       )}
       {geom?.tooEnd && !lost(tab) && !(mode === "count" && Number(row.count ?? 2) === 1) && (
-        <p className="text-[11px] leading-snug text-amber-700">{tr("«От края» меньше половины отверстия + зазор — крайние отверстия стоят на {0} мм от края.", geom.end)}</p>
+        <p className="text-[11px] leading-snug text-amber-700">{tr("«От края» мало для такого размера — крайние отверстия стоят на {0} мм от края.", geom.end)}</p>
       )}
       {lost(tab) && <p className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800">
         {tight

@@ -453,7 +453,8 @@ export function cutHoleOpts(es) {
   const n = (v) => Number(v) || 0;
   const own = es.optDiameter != null && String(es.optDiameter).trim() !== "";
   return {
-    enabled: true, edgeMargin: es.optEdgeMargin, addInset: es.optAddInset,
+    // Настройки «Зазор» нет: отверстия просто не пересекаются — ни с резом, ни между собой.
+    enabled: true, edgeMargin: 0, addInset: es.optAddInset,
     holeDiameter: own ? n(es.optDiameter) : n(es.diameter),
     // Свой тип не выбран — как вдоль контура (прямоугольник и подвес — круг).
     holeShape: es.optHoleShape ? holeShapeOf(es.optHoleShape) : ["square", "hex"].includes(holeShapeOf(es.holeShape)) ? holeShapeOf(es.holeShape) : "circle",

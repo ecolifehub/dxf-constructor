@@ -53,16 +53,16 @@ function splitSegments(es, bbox) {
   });
 }
 
-// Самый длинный рез фигуры, мм: место вдоль реза для ряда отверстий.
-export function longestCut(data, es) {
+// Длины резов фигуры, мм: место вдоль реза для ряда отверстий.
+export function cutLengths(data, es) {
   const shape = getSplittablePolygon(data);
-  if (!shape) return 0;
+  if (!shape) return [];
   const out = cutSpanLengths([shape], truncCutSegments(data));
   if (es.split && es.cutLines?.length) {
     const segs = splitSegments(es, getPreviewData(data, null).bbox);
     out.push(...cutSpanLengths(splitBySegments(shape, segs), segs));
   }
-  return Math.max(0, ...out);
+  return out;
 }
 
 /**

@@ -1,7 +1,7 @@
 // Разбиение контура на части конечными отрезками реза.
 // Контур может иметь отверстия: { outer, holes }.
 // Отрезки реза — конечные сегменты { p1, p2 }; рез проходит только между концами.
-import { getContours, roundedContourPoints, holeOutline, holeSecond, holeShapeOf, shapeReach } from "./dxfHoles";
+import { getContours, roundedContourPoints, holeOutline, holeSecond, holeShapeOf, overlappingHoles, shapeReach } from "./dxfHoles";
 import { tessellateContour } from "./contourArcs";
 
 const num = (v) => Number(v) || 0;
@@ -605,11 +605,12 @@ export function optimizePieceHoles(piece, holes, segments, opts) {
   const result = (holes || []).filter((h) => {
     const r = h.r || 0;
     if (!inside({ x: h.cx, y: h.cy })) return false;
-    return !segs.some((s) => projectOnSeg({ x: h.cx, y: h.cy }, s.p1, s.p2).dist < edgeMargin + r - 1e-6);
+    return !segs.some((s) => projectOnSeg({ x: h.cx, y: h.cy }, s.p1, s.p2).dist < edgeMargin + r - 1e-6 || crossesCut(h, s));
   });
 
   // 2. Ряды вдоль каждого участка реза.
-  const pad = Math.max(edgeMargin, 1);
+  // Без зазора (edgeMargin 0) — отверстия лишь не пересекаются и не касаются.
+  const pad = cutPad(edgeMargin);
   const rings = [outer, ...(piece.holes || [])];
   cutRows(opts).forEach((row, ri) => {
     const g = cutRowGeom(row, edgeMargin);
@@ -623,13 +624,69 @@ export function optimizePieceHoles(piece, holes, segments, opts) {
           : { cx, cy, r: g.r0, shape: g.shape, reach: g.R, ...(g.r2 ? { r2: g.r2 } : {}), angle: g.shape === "keyhole" ? 90 : sp.angle + (g.across ? 90 : 0), cut: ri };
         if (!inside({ x: cx, y: cy }) || !holeClear(h, rings, 0.5, g.R)) continue;
         // Заданный шаг ряда важнее зазора: свои соседи лишь не накладываются.
-        if (result.some((o) => holesClash(o, h, mine.includes(o) ? 0 : pad))) continue;
+        if (result.some((o) => holesClash(o, h, mine.includes(o) || !(edgeMargin > 0) ? 0 : pad))) continue;
         result.push(h);
         mine.push(h);
       }
     }
   });
   return result;
+}
+
+const cutPad = (margin) => (margin > 0 ? Math.max(margin, 1) : 0.01);
+
+// Фигурное отверстие (квадрат, прямоугольник, подвес…) заходит за линию реза.
+function crossesCut(h, s) {
+  if (!h.shape || h.shape === "circle") return false;
+  const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y, L2 = dx * dx + dy * dy || 1;
+  const side = (p) => dx * (p.y - s.p1.y) - dy * (p.x - s.p1.x);
+  const c = side({ x: h.cx, y: h.cy });
+  return holeOutline(h, 32).some((q) => {
+    const t = ((q.x - s.p1.x) * dx + (q.y - s.p1.y) * dy) / L2;
+    return t >= 0 && t <= 1 && side(q) * c < 0;
+  });
+}
+
+// Сколько отверстий ряда помещается на резе длиной span.
+export const cutRowCount = (span, row, margin) => {
+  const g = cutRowGeom(row, margin);
+  return g && span > 0 ? rowStops(0, span, g, row, cutPad(optNum(margin, 3))).length : 0;
+};
+
+// Отверстия ряда накладываются друг на друга на резе длиной span? null — нет.
+// Иначе — сколько встанет (fits) и что поменять: size — размер вдоль реза,
+// end — «От края», step — «Шаг»; null — этим параметром не исправить.
+export function cutRowAdvice(span, row, margin = 0) {
+  const g = cutRowGeom(row, margin);
+  if (!g || !(span > 0) || span < 2 * g.half) return null;
+  const sizeKey = g.shape === "rect" && g.across ? "size2" : "diameter";
+  const size0 = sizeKey === "size2" ? 2 * g.r2 : 2 * g.r0;
+  // Наибольшее значение до top (по 0,1 мм), при котором ok ещё верно.
+  const largest = (top, ok) => {
+    let lo = 0, hi = Math.ceil(top * 10 - 1e-9) - 1;
+    while (lo < hi) { const m = Math.ceil((lo + hi) / 2); if (ok(m / 10)) lo = m; else hi = m - 1; }
+    return lo > 0 && ok(lo / 10) ? lo / 10 : null;
+  };
+  const resized = (v) => ({ ...row, end: optNum(row.end, optNum(row.inset, 4)), [sizeKey]: v });
+  if (row.mode === "step") {
+    const gapOk = (r) => {
+      const q = cutRowGeom(r, margin), ts = q ? rowStops(0, span, q, r, 0) : [];
+      return ts.every((t, i) => !i || t - ts[i - 1] >= 2 * q.half - 1e-6);
+    };
+    if (!(optNum(row.step, 0) > 0) || gapOk(row)) return null;
+    const L = span - 2 * g.end, up = (v) => Math.ceil(v * 10 - 1e-6) / 10;
+    const step = up(row.ends && L >= 2 * g.half ? L / Math.floor(L / (2 * g.half) + 1e-9) : 2 * g.half);
+    return { mode: "step", step, sizeKey, size: largest(size0, (v) => gapOk(resized(v))) };
+  }
+  const want = Math.round(optNum(row.count, 2)), fits = cutRowCount(span, row, margin);
+  if (!(want > 1) || want > 500 || fits >= want) return null;
+  const minEnd = cutHoleMinInset(g.half, margin);
+  const end = largest(g.end, (v) => v < minEnd || cutRowCount(span, { ...row, end: v }, margin) >= want);
+  return {
+    mode: "count", want, fits, sizeKey,
+    size: largest(size0, (v) => cutRowCount(span, resized(v), margin) >= want),
+    end: end >= minEnd ? end : null,
+  };
 }
 
 // Ряды «У линий реза»: основной (поля самих настроек) и дополнительные.
@@ -650,8 +707,9 @@ export function cutRowGeom(row, edgeMargin) {
   const R = r0 * shapeReach(shape, r0, r2);
   // Прямоугольник — длиной вдоль реза или поперёк (row.across).
   const across = shape === "rect" && !!row.across;
-  const half = shape === "rect" ? (across ? r2 : r0) : R;
-  const min = cutHoleMinInset(shape === "rect" ? (across ? r0 : r2) : R, margin);
+  // Квадрат стоит стороной вдоль реза: место — по стороне, а не по диагонали.
+  const half = shape === "rect" ? (across ? r2 : r0) : shape === "square" ? r0 : R;
+  const min = cutHoleMinInset(shape === "rect" ? (across ? r0 : r2) : shape === "square" ? r0 : R, margin);
   const want = optNum(row.inset, 4);
   const inset = Math.max(want, min);
   const minEnd = cutHoleMinInset(half, margin);
@@ -718,15 +776,15 @@ function rowStops(tMin, tMax, g, row, pad) {
   return shift ? ts.map((t) => t + shift) : ts;
 }
 
-const isLong = (h) => h.shape === "rect";
+const isLong = (h) => h.shape === "rect" || h.shape === "square";
 const segClear = (P, Q) => {
   let m = Infinity;
   for (const p of P) m = Math.min(m, distToPolyEdge(p, Q));
   for (const q of Q) m = Math.min(m, distToPolyEdge(q, P));
   return m;
 };
-// Отверстие не ближе gap к краям rings. Прямоугольник — по своему контуру (он
-// вытянут вдоль реза), остальные — по окружности радиуса R.
+// Отверстие не ближе gap к краям rings. Прямоугольник и квадрат — по своему
+// контуру, остальные — по окружности радиуса R.
 function holeClear(h, rings, gap, R = h.r || 0) {
   if (!isLong(h)) return rings.every((ring) => distToPolyEdge({ x: h.cx, y: h.cy }, ring) >= R + gap);
   const P = holeOutline(h);
@@ -736,6 +794,7 @@ function holeClear(h, rings, gap, R = h.r || 0) {
 function holesClash(a, b, gap) {
   const Ra = a.reach || a.r || 0, Rb = b.reach || b.r || 0;
   if (Math.hypot(a.cx - b.cx, a.cy - b.cy) >= Ra + Rb + gap - 1e-6) return false;
+  if (!(gap > 0)) return overlappingHoles([a, b]).length > 0;
   if (!isLong(a) && !isLong(b)) return true;
   const P = holeOutline(a, 32), Q = holeOutline(b, 32);
   return pointInPolygon({ x: a.cx, y: a.cy }, Q) || pointInPolygon({ x: b.cx, y: b.cy }, P) || segClear(P, Q) < gap - 1e-6;
