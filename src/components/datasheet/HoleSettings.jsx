@@ -344,7 +344,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
           <CutRows es={es} set={set} data={data} split={split} idPrefix={idPrefix} small={small} />
           {/* Неразделённый усечённый круг без отверстий контура: их тоже можно
               разгруппировать и двигать. */}
-          {!showContour && !split && truncCutSegments(data).length > 0 && groupBlock}
+          {!showContour && !(split && es.cutLines?.length) && truncCutSegments(data).length > 0 && groupBlock}
         </div>
       )}
       </>)}
@@ -379,15 +379,17 @@ function CutRows({ es, set, data, split, idPrefix, small }) {
     set({ optRows: next, optTab: Math.max(0, Math.min(next.length, tab > i + 1 ? tab - 1 : tab === i + 1 ? i : tab)) });
   };
   const trunc = useMemo(() => { try { return truncCutSegments(data).length > 0; } catch { return false; } }, [data]);
-  const works = split || trunc;
+  // Есть ли линии реза: применённые разделители или прямые края усечённого круга.
+  const divided = split && es.cutLines?.length > 0;
+  const works = divided || trunc;
   // Сколько отверстий реально встало у резов в каждом ряду.
   const counts = useMemo(() => {
     if (!data || !works) return null;
     try {
-      const list = split ? computeFigurePieces(data, es).flatMap((p) => p.holes || []) : generateHoles(data, holeParams(es));
+      const list = divided ? computeFigurePieces(data, es).flatMap((p) => p.holes || []) : generateHoles(data, holeParams(es));
       return rows.map((_, i) => list.filter((h) => h.cut === i && !h.fixed).length);
     } catch { return null; }
-  }, [data, es, split, works]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, es, divided, works]); // eslint-disable-line react-hooks/exhaustive-deps
   const filled = (r) => Number(r.diameter) > 0 && (r.mode === "step" ? Number(r.step) > 0 : r.count == null || Number(r.count) > 0);
   const lost = (i) => !!counts && counts[i] === 0 && filled(rows[i]);
   const geom = cutRowGeom(row, es.optEdgeMargin);
@@ -452,7 +454,7 @@ function CutRows({ es, set, data, split, idPrefix, small }) {
         <p className="text-[11px] leading-snug text-amber-700">{tr("«От края» меньше половины отверстия + зазор — крайние отверстия стоят на {0} мм от края.", geom.end)}</p>
       )}
       {lost(tab) && <p className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800">{lostText}</p>}
-      {!works && <p className="text-[11px] leading-snug text-muted-foreground">{tr("Отверстия появятся, когда есть линия реза: добавьте разделитель на вкладке «Разделить». У усечённого круга резы — его прямые края.")}</p>}
+      {!works && <p className="text-[11px] leading-snug text-muted-foreground">{tr("Отверстия появятся, когда есть линия реза: добавьте разделитель на вкладке «Разделить» кнопкой «+ Применить». У усечённого круга резы — его прямые края.")}</p>}
     </>
   );
 }

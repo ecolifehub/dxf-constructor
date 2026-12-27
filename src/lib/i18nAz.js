@@ -988,7 +988,7 @@ export const AZ = {
   "Зазор до реза, мм": "Kəsiyə qədər boşluq, mm",
   "Отверстий у резов: {0}": "Kəsiklərdə deşik: {0}",
   "«От реза» меньше половины отверстия + зазор — ряд стоит на {0} мм от реза.": "«Kəsikdən» deşiyin yarısı + boşluqdan azdır — sıra kəsikdən {0} mm məsafədə durur.",
-  "Отверстия появятся, когда есть линия реза: добавьте разделитель на вкладке «Разделить». У усечённого круга резы — его прямые края.": "Deşiklər kəsik xətti olanda görünəcək: «Böl» vərəqəsində bölücü əlavə edin. Kəsik dairədə kəsiklər — onun düz kənarlarıdır.",
+  "Отверстия появятся, когда есть линия реза: добавьте разделитель на вкладке «Разделить» кнопкой «+ Применить». У усечённого круга резы — его прямые края.": "Deşiklər kəsik xətti olanda görünəcək: «Böl» vərəqəsində «+ Tətbiq et» ilə bölücü əlavə edin. Kəsik dairədə kəsiklər — onun düz kənarlarıdır.",
   "Убрать папу или маму у готовой детали — выделите её и откройте эту вкладку.": "Hazır detalda ata və ya ananı silmək — detalı seçin və bu vərəqəni açın.",
   "Считается от кончика шипа до соседней детали: шип полностью выходит из паза.": "Gicin ucundan qonşu detala qədər sayılır: gic yuvadan tam çıxır.",
   "Из DXF / DWG": "DXF / DWG-dən",
