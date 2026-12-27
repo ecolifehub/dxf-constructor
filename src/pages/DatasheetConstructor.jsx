@@ -115,9 +115,9 @@ import { encodeMesh } from "@/lib/meshSlice";
 import { getMesh } from "@/lib/meshStore";
 import { ChevronLeft, ChevronsUpDown, ChevronRight, Pencil, Copy, Scissors, ClipboardPaste, Group, Ungroup, SendToBack, BringToFront, FilePlus2, BookPlus, Eraser, Loader2, AlertCircle, CheckCircle2, Trash2 } from 'lucide-react';
 import { evalNumber } from "@/lib/calc";
-import { getPreviewData, holeOutline, holeShapeOf, holeParams as holeParamsOf, edgeNotchHoles } from "@/lib/dxfHoles";
+import { getPreviewData, holeOutline, holeShapeOf, holeParams as holeParamsOf, edgeNotchHoles, generateHoles } from "@/lib/dxfHoles";
 import { notchOf, plainData } from "@/lib/edgeNotches";
-import { circleContour as holeCircleContour } from "@/lib/contourArcs";
+import { circleContour as holeCircleContour, tessellateContour } from "@/lib/contourArcs";
 import { defaultThickness, figureThickness, rememberThickness } from "@/lib/thickness";
 
 const DEFAULT_DATA = {
@@ -878,13 +878,15 @@ export default function DatasheetConstructor() {
       const numText = (i) => labelText({ fig: src.figNo, serial: numbers[i], group: numOpts.groups?.[i] }, flagsOf);
       const spots = spreadLabelSpots(pieces.map((p) => ({ outer: sheetOf(p.points), holes: (p.innerHoles || []).map(sheetOf) })), numOpts.edge ?? 10, numOpts.scale ?? 1);
       // Номер у стыка (на отступе «от края» от линии реза), а не где попало.
-      const contourOf = (i) => ({ outer: sheetOf(pieces[i].points), holes: (pieces[i].innerHoles || []).map(sheetOf) });
+      // Отверстия детали: номер на них не ложится.
+      const drillsOf = (hs) => (hs || []).map((h) => ({ ...toSheet({ x: h.cx, y: h.cy }), r: Number(h.reach) || Number(h.r) || 0 }));
+      const contourOf = (i) => ({ outer: sheetOf(pieces[i].points), holes: (pieces[i].innerHoles || []).map(sheetOf), drills: drillsOf(pieces[i].holes), flat: pieces[i].jointVariants?.all ? sheetOf(pieces[i].jointVariants.all) : null });
       const zero = numOpts.zero || [];
       if (zero.some(Boolean) && numOpts.cuts?.length) {
         const zs = zero.map((z) => (z ? sheetOf(z.points) : []));
         const all = zs.flat();
         const center = all.length ? { x: (Math.min(...all.map((p) => p.x)) + Math.max(...all.map((p) => p.x))) / 2, y: (Math.min(...all.map((p) => p.y)) + Math.max(...all.map((p) => p.y))) / 2 } : null;
-        const at = jointLabelSpots(zero.map((z, i) => (z ? { outer: zs[i], holes: (z.innerHoles || []).map(sheetOf), text: numText(i), size: spots[i].size } : { outer: [] })),
+        const at = jointLabelSpots(zero.map((z, i) => (z ? { outer: zs[i], holes: (z.innerHoles || []).map(sheetOf), drills: drillsOf(z.holes), flat: z.flat ? sheetOf(z.flat) : null, text: numText(i), size: spots[i].size } : { outer: [] })),
           numOpts.cuts.map((c) => ({ p1: toSheet(c.p1), p2: toSheet(c.p2) })), { edge: numOpts.edge ?? 10, center, tol: numOpts.jointTol ?? 0.6 });
         at.forEach((q, i) => {
           if (!q || !zero[i]) return;
@@ -2156,7 +2158,9 @@ export default function DatasheetConstructor() {
         try {
           const rg = srcFig ? figureRegions({ ...srcFig, transform: { offsetX: 0, offsetY: 0, angle: 0 } }).sort((a, b) => Math.abs(polygonArea(b.outer)) - Math.abs(polygonArea(a.outer)))[0] : null;
           if (rg) {
-            const ct = { outer: rg.outer, holes: rg.holes || [] };
+            const hp = holeParamsOf(srcFig.exportState || {});
+            const drills = (hp ? generateHoles(srcFig.data, hp) : []).map((h) => ({ x: h.cx, y: h.cy, r: Number(h.reach) || Number(h.r) || 0 }));
+            const ct = { outer: rg.outer, holes: rg.holes || [], drills, flat: srcFig.exportState?.pieceJoints?.outers?.all ? tessellateContour(srcFig.exportState.pieceJoints.outers.all, 3) : null };
             const base = spreadLabelSpots([ct], edge, scale / 100)[0];
             const p = labelPlace(ct, { joint: lab?.at || null, spot: base, text, size: base.size, edge });
             if (p) res = { lx: p.x, ly: p.y, la: p.angle, size: clampTextSize(p.size), mirror: !!(t?.mirror || srcFig.mirrored) };

@@ -2771,6 +2771,29 @@ test('Отступ: деталь между двумя параллельным�
   assert.ok(Math.abs(ends[0].x0 - bot[1].x1 - 20) < 0.5, `зазор у скругления: ${(ends[0].x0 - bot[1].x1).toFixed(2)}`);
 });
 
+test('Отступ с шип-пазом: шип целиком выходит из паза, до соседа — ровно g, шип напротив паза', () => {
+  const spec = g.START_SHAPES.find((s) => s.id === 'rect');
+  const d = g.buildShape(spec, { length: 3000, height: 1600 }, { round: true, radius: 300, fill: false, w: 100 }).data;
+  const sh = g.getSplittablePolygon(d);
+  const cuts = g.roundCuts(sh.outer, sh.holes, 100).map((c) => ({ p1: c.a, p2: c.b }));
+  const box = (p) => { const xs = p.map((q) => q.x), ys = p.map((q) => q.y); return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }; };
+  const build = (joint) => g.buildSplitPieces(d, cuts, [], 10, joint, null);
+  const flat = build(null), pcs = build({ enabled: true, size: 40, ratio: 0.5, count: 1 });
+  assert.equal(pcs.length, 8);
+  const reg = (p) => [{ outer: p.points, holes: [] }];
+  for (let i = 0; i < 8; i++) for (let j = i + 1; j < 8; j++) assert.equal(g.intersectRegions(reg(pcs[i]), reg(pcs[j])).length, 0, `${i} и ${j} накладываются`);
+  // Просвет в каждом стыке — 10 мм: и без шипов, и от кончика шипа.
+  const dist = (A, B) => { let m = Infinity; for (const [P, Q] of [[A, B], [B, A]]) for (const p of P) for (let i = 0; i < Q.length; i++) { const a = Q[i], b = Q[(i + 1) % Q.length], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1))); m = Math.min(m, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy)); } return m; };
+  for (const list of [flat, pcs]) {
+    const near = list.map((p, i) => list.map((q, j) => (i === j ? Infinity : dist(p.points, q.points))).sort((a, b) => a - b).slice(0, 2));
+    // Кончик шипа — напротив устья паза: до кромок паза чуть больше 10 мм.
+    for (const [a, b] of near) assert.ok(a > 9.95 && b < 17, `просветы ${a.toFixed(2)} ${b.toFixed(2)}`);
+  }
+  // Соседи по прямой стороне уходят вместе: верхний край у них на одной линии.
+  const top = pcs.map((p) => box(p.points)).sort((a, b) => b.y1 - a.y1).slice(0, 3);
+  assert.ok(top[0].y1 - top[2].y1 < 0.05, `верх ${top.map((b) => b.y1.toFixed(2))}`);
+});
+
 test('Отверстия до деления: после «Создать детали» их столько же, они остаются отверстиями детали', () => {
   const spec = g.START_SHAPES.find((s) => s.id === 'rect');
   const d = g.buildShape(spec, { length: 1000, height: 300 }, {}).data;
@@ -2950,6 +2973,30 @@ test('Номер детали — у стыка, отступ от линии р
   assert.equal(g.pieceNumberText(9), '9.');
   assert.equal(g.pieceNumberText(19), '19.');
   assert.equal(g.pieceNumberText(6), '6');
+});
+
+test('Метка детали не ложится на отверстия и паз: сдвигается вглубь, вдоль линий', () => {
+  // Полоса 80×600, стык y = 0, у стыка два отверстия Ø20 и одно дальше, в стыке — паз.
+  const slot = Array.from({ length: 13 }, (_, i) => { const a = Math.PI - (i * Math.PI) / 12; return { x: 12 * Math.cos(a), y: 6 + 12 * Math.sin(a) }; });
+  const outer = [{ x: -40, y: 0 }, ...slot, { x: 40, y: 0 }, { x: 40, y: 600 }, { x: -40, y: 600 }];
+  const cut = [{ p1: { x: -50, y: 0 }, p2: { x: 50, y: 0 } }];
+  const drills = [{ x: -29, y: 11, r: 10 }, { x: 29, y: 11, r: 10 }, { x: -20, y: 53, r: 10 }];
+  const clear = (q, text) => {
+    const hw = 0.3 * q.size * text.length, hh = 0.38 * q.size, a = (q.angle * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+    return Math.min(...drills.map((h) => { const dx = h.x - q.x, dy = h.y - q.y; return Math.hypot(Math.max(0, Math.abs(dx * c + dy * s) - hw), Math.max(0, Math.abs(dy * c - dx * s) - hh)) - h.r; }));
+  };
+  for (const text of ['8-5', '1-1', '25-3-1']) {
+    const q = g.jointLabelSpots([{ outer, drills, text, size: 24 }], cut, { edge: 10, tol: 30 })[0];
+    assert.ok(q, text);
+    assert.equal(q.angle, 90);
+    assert.equal(q.size, 24, 'места хватает — кегль не уменьшается');
+    assert.ok(clear(q, text) >= 1, `${text}: до отверстия ${clear(q, text).toFixed(2)}`);
+    assert.ok(q.y - 0.3 * 24 * text.length > 18, 'не на пазе');
+    assert.ok(q.y < 200, 'рядом со стыком');
+  }
+  // Без стыка и без отверстий — как раньше.
+  const plain = g.labelPlace({ outer: [{ x: -500, y: -50 }, { x: 500, y: -50 }, { x: 500, y: 50 }, { x: -500, y: 50 }], holes: [], drills: [{ x: 480, y: 0, r: 8 }, { x: -480, y: 0, r: 8 }] }, { text: '7', size: 20, edge: 10 });
+  assert.ok(Math.abs(Math.abs(plain.x) - 480) > 14 || Math.abs(plain.y) > 14, JSON.stringify(plain));
 });
 
 test('Метка детали идёт вдоль линий: полоса по вертикали, дуга, конец без стыка', () => {

@@ -910,7 +910,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
         const z = i < piecesPreview.length ? z0[i] : null;
         if (!z?.points?.length || !list[k]?.points?.length) return null;
         const a = cen(list[k].points), b = cen(z.points);
-        return { points: z.points, innerHoles: z.innerHoles || [], dx: a.x - b.x, dy: a.y - b.y };
+        return { points: z.points, innerHoles: z.innerHoles || [], holes: z.holes || [], flat: z.jointVariants?.all || null, dx: a.x - b.x, dy: a.y - b.y };
       });
     }
     onDetachPieces(list, numbers, {
@@ -1652,6 +1652,7 @@ export default function DxfExportPanel({ data, onExport, onVizChange, onExportRe
                     <CalcInput className="h-7 w-16 text-xs" disabled={!es.gapOn} value={gap} onChange={(e) => set({ gap: e.target.value })} />
                     <span className="text-[10px] text-muted-foreground">{tr("мм")}</span>
                   </div>
+                  {es.gapOn && jointEnabled && <p className="text-[10px] leading-snug text-muted-foreground">{tr("Считается от кончика шипа до соседней детали: шип полностью выходит из паза.")}</p>}
                   <div className="text-[11px] font-medium text-zinc-700" title={tr("Метка детали собирается из отмеченных частей через «-»: фигура-порядковый-группа, например 25-3-1")}>{tr("Метка детали")}{labelPreview ? ` · ${labelPreview}` : ""}</div>
                   <label className={`flex items-center gap-1.5 pl-2 text-xs ${figNo > 0 ? "cursor-pointer" : "opacity-60"}`} title={figNo > 0 ? tr("Постоянный номер фигуры (клеймо) — виден в «Свойствах», переходит всем деталям") : tr("У этой фигуры нет номера: она создана раньше. Номер получают только новые фигуры.")}>
                     <Checkbox checked={!!es.numFig && figNo > 0} disabled={!(figNo > 0)} onCheckedChange={(v) => set({ numFig: v === true })} />
