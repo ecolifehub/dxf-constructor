@@ -5612,7 +5612,7 @@ export default function DatasheetConstructor() {
         <div className="flex items-center gap-3">
           {inHub ? (
             <button type="button" onClick={openHubSwitcher} title={tr("Приложения")} aria-label={tr("Приложения")} aria-haspopup="dialog" className="-m-1 flex items-center gap-1.5 rounded-lg p-1 hover:bg-zinc-100">
-              <img src={appUrl("/dxf-favicon.png?v=2")} alt="" className="h-8 w-8 flex-none" />
+              <img src={appUrl("/dxf-favicon.png?v=3")} alt="" className="h-8 w-8 flex-none" />
               <ChevronsUpDown className="h-4 w-4 text-zinc-400" />
             </button>
           ) : (
