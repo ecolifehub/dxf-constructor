@@ -709,7 +709,14 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
   // реза. Сдвиги ищутся сразу для всех частей (наименьшие квадраты):
   // раньше каждый рез сдвигал свои части на g/2 отдельно, и у части между
   // двумя параллельными резами сдвиги гасились — зазор пропадал.
-  const shifts = gapShifts(pieces.map((p) => p.outer), mergeCollinear(segs), g);
+  // Шип выходит за линию реза: отступ считается от его кончика, иначе шип
+  // остаётся в пазу соседней детали.
+  const tips = withHoles.map((w, i) => {
+    if (w.points === pieces[i].outer) return [];
+    const own = new Set(pieces[i].outer);
+    return w.points.filter((p) => !own.has(p));
+  });
+  const shifts = gapShifts(pieces.map((p) => p.outer), mergeCollinear(segs), g, tips);
   return withHoles.map((w, i) => {
     const dx = shifts[i].x, dy = shifts[i].y;
     return {
@@ -723,9 +730,12 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
 }
 
 // Сдвиги частей для отступа g: для каждой пары частей, касающихся одного
-// реза с разных сторон (общий участок > 0,5 мм), требуется (s_i − s_j)·n = g.
-// Решение — Гаусс–Зейдель по 2×2 системам; малый член ε держит центр на месте.
-function gapShifts(rings, segs, g) {
+// реза с разных сторон (общий участок > 0,5 мм), требуется (s_i − s_j)·n = g +
+// высота шипа (tips[i] — точки соединений детали i). Вдоль реза соседи слабо
+// связаны (TIE): уходят вместе, шип остаётся напротив паза. Решение —
+// сопряжённые градиенты; малый член EPS держит всё изделие на месте.
+const TIE = 1e-3, EPS = 1e-7;
+function gapShifts(rings, segs, g, tips = []) {
   const n = rings.length;
   const shifts = rings.map(() => ({ x: 0, y: 0 }));
   const cents = rings.map((r) => polygonCentroid(r));
@@ -751,7 +761,14 @@ function gapShifts(rings, segs, g) {
       if (hi - lo < 0.5) return;
       const side = (cents[i].x - s.p1.x) * nx + (cents[i].y - s.p1.y) * ny;
       if (Math.abs(side) < 1e-6) return;
-      touch.push({ i, lo, hi, side: side > 0 ? 1 : -1 });
+      const sd = side > 0 ? 1 : -1;
+      // Насколько соединения детали выходят на сторону соседа.
+      let tip = 0;
+      for (const p of tips[i] || []) {
+        const t = (p.x - s.p1.x) * ux + (p.y - s.p1.y) * uy;
+        if (t > lo - 0.5 && t < hi + 0.5) tip = Math.max(tip, -sd * ((p.x - s.p1.x) * nx + (p.y - s.p1.y) * ny));
+      }
+      touch.push({ i, lo, hi, side: sd, tip });
     });
     for (const p of touch) {
       if (p.side < 0) continue;
@@ -761,33 +778,35 @@ function gapShifts(rings, segs, g) {
         const key = p.i < q.i ? p.i + ":" + q.i : q.i + ":" + p.i;
         if (seen.has(key)) continue;
         seen.add(key);
-        cons.push({ i: p.i, j: q.i, nx, ny });
+        cons.push({ i: p.i, j: q.i, nx, ny, g: g + Math.max(p.tip, q.tip) });
       }
     }
   }
   if (!cons.length) return shifts;
-  const byPiece = rings.map(() => []);
-  for (const c of cons) { byPiece[c.i].push({ o: c.j, nx: c.nx, ny: c.ny }); byPiece[c.j].push({ o: c.i, nx: -c.nx, ny: -c.ny }); }
-  const eps = 1e-2;
-  for (let it = 0; it < 5000; it++) {
-    let moved = 0;
-    for (let i = 0; i < n; i++) {
-      const list = byPiece[i];
-      if (!list.length) continue;
-      let a11 = eps, a12 = 0, a22 = eps, b1 = 0, b2 = 0;
-      for (const c of list) {
-        const t = g + shifts[c.o].x * c.nx + shifts[c.o].y * c.ny;
-        a11 += c.nx * c.nx; a12 += c.nx * c.ny; a22 += c.ny * c.ny;
-        b1 += c.nx * t; b2 += c.ny * t;
-      }
-      const det = a11 * a22 - a12 * a12;
-      if (Math.abs(det) < 1e-12) continue;
-      const x = (b1 * a22 - b2 * a12) / det, y = (a11 * b2 - a12 * b1) / det;
-      moved = Math.max(moved, Math.abs(x - shifts[i].x), Math.abs(y - shifts[i].y));
-      shifts[i] = { x, y };
+  // A·x = b, где A = Σ (n·nᵀ + TIE·u·uᵀ) по парам + EPS.
+  const mul = (v) => {
+    const out = v.map((q) => q * EPS);
+    for (const c of cons) {
+      const dx = v[2 * c.i] - v[2 * c.j], dy = v[2 * c.i + 1] - v[2 * c.j + 1];
+      const a = dx * c.nx + dy * c.ny, t = TIE * (dx * c.ny - dy * c.nx);
+      const fx = a * c.nx + t * c.ny, fy = a * c.ny - t * c.nx;
+      out[2 * c.i] += fx; out[2 * c.i + 1] += fy; out[2 * c.j] -= fx; out[2 * c.j + 1] -= fy;
     }
-    if (moved < 1e-7) break;
+    return out;
+  };
+  const dot = (p, q) => p.reduce((sum, v, k) => sum + v * q[k], 0);
+  const x = new Array(2 * n).fill(0), r = new Array(2 * n).fill(0);
+  for (const c of cons) { r[2 * c.i] += c.g * c.nx; r[2 * c.i + 1] += c.g * c.ny; r[2 * c.j] -= c.g * c.nx; r[2 * c.j + 1] -= c.g * c.ny; }
+  let d = [...r], rr = dot(r, r);
+  const stop = rr * 1e-20;
+  for (let it = 0; it < 40 * n + 200 && rr > stop; it++) {
+    const Ad = mul(d), k = rr / dot(d, Ad);
+    for (let i = 0; i < 2 * n; i++) { x[i] += k * d[i]; r[i] -= k * Ad[i]; }
+    const next = dot(r, r), beta = next / rr;
+    d = r.map((v, i) => v + beta * d[i]);
+    rr = next;
   }
+  shifts.forEach((p, i) => { p.x = x[2 * i]; p.y = x[2 * i + 1]; });
   return shifts;
 }
 

@@ -973,6 +973,7 @@ export const AZ = {
   "Скруглить все": "Hamısını yumrula",
   "Диаметр описанной окружности": "Xaricə çəkilmiş dairənin diametri",
   "Грань": "Tərəf",
+  "Считается от кончика шипа до соседней детали: шип полностью выходит из паза.": "Gicin ucundan qonşu detala qədər sayılır: gic yuvadan tam çıxır.",
   "Из DXF / DWG": "DXF / DWG-dən",
   "Загрузить один или несколько DXF / DWG в шаблоны": "Bir və ya bir neçə DXF / DWG-ni şablonlara yüklə",
   "Скрытые слои и объекты": "Gizli laylar və obyektlər",

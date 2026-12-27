@@ -107,9 +107,24 @@ function boxFits(ct, x, y, angle, hw, hh) {
   return ok(-hw, 0) && ok(hw, 0) && ok(0, 0);
 }
 
+// Задевает ли надпись отверстия детали (ct.drills: [{ x, y, r }]) — с просветом.
+function hitsDrill(ct, x, y, angle, hw, hh) {
+  const list = ct.drills;
+  if (!list || !list.length) return false;
+  const a = (angle * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const pad = Math.max(1, hh * 0.25);
+  return list.some((h) => {
+    const dx = h.x - x, dy = h.y - y;
+    const u = Math.max(0, Math.abs(dx * c + dy * s) - hw), v = Math.max(0, Math.abs(dy * c - dx * s) - hh);
+    return Math.hypot(u, v) < h.r + pad;
+  });
+}
+
 // Серединная линия полосы от стыка вглубь детали: точка на расстоянии dist и
 // направление линий контура в ней (на дуге — касательная).
-function walkIn(ct, joint, dist) {
+// ct.flat — контур без шипов и пазов: их дуги не сбивают направление.
+function walkIn(full, joint, dist) {
+  const ct = full.flat ? { outer: full.flat, holes: full.holes } : full;
   const rings = [ct.outer, ...(ct.holes || [])];
   let { x, y } = joint.m;
   let dir = Math.atan2(joint.n.y, joint.n.x);
@@ -117,7 +132,7 @@ function walkIn(ct, joint, dist) {
   const st = dist / steps;
   for (let i = 0; i < steps; i++) {
     x += Math.cos(dir) * st; y += Math.sin(dir) * st;
-    if (!inMaterial(ct, x, y)) return null;
+    if (!inMaterial(ct, x, y)) continue; // паз у стыка — проходим прямо
     const px = -Math.sin(dir), py = Math.cos(dir);
     const l = rayHit(rings, x, y, px, py), r = rayHit(rings, x, y, -px, -py);
     if (!l || !r || l.t + r.t > joint.len * 1.6) continue; // полоса кончилась / расширилась — прямо
@@ -132,14 +147,42 @@ function walkIn(ct, joint, dist) {
   return { x, y, angle: (dir * 180) / Math.PI };
 }
 
-// Надпись у стыка: ближний край — в edge мм от линии реза, цифры вдоль полосы;
-// не помещается — мельче. → { x, y, size, angle } или null.
+// Надпись у стыка: ближний край — в edge мм от линии реза, цифры вдоль полосы.
+// Мешает паз или отверстие — сдвигается вглубь детали (или чуть вбок), к стыку
+// как можно ближе; не помещается и так — мельче. → { x, y, size, angle } или null.
 export function placeAtJoint(ct, joint, { text = "", size = 10, edge = 10 } = {}) {
   const full = Number(size) || 10;
   for (let s = full; s >= Math.max(1, Math.min(full, full * 0.2)); s *= 0.92) {
     const { hw, hh } = textHalf(text, s);
-    const at = walkIn(ct, joint, edge + hw);
-    if (at && boxFits(ct, at.x, at.y, at.angle, hw, hh)) return { x: r2(at.x), y: r2(at.y), size: Math.round(s * 10) / 10, angle: r2(readableAngle(at.angle)) };
+    const pad = Math.min(edge, 2), step = Math.max(1, hh / 2);
+    const side = Math.max(0, joint.len / 2 - hh);
+    let best = null;
+    for (let slide = 0; slide <= joint.len * 2.5 && (!best || slide < best.cost); slide += step) {
+      const at = walkIn(ct, joint, edge + hw + slide);
+      const a = (at.angle * Math.PI) / 180;
+      for (let k = 0; k * step <= side; k++) {
+        const cost = slide + 2 * k * step;
+        if (best && cost >= best.cost) break;
+        const hit = (k ? [1, -1] : [0]).map((m) => ({ x: at.x - Math.sin(a) * m * k * step, y: at.y + Math.cos(a) * m * k * step }))
+          .find((p) => boxFits(ct, p.x, p.y, at.angle, hw + pad, hh) && !hitsDrill(ct, p.x, p.y, at.angle, hw, hh));
+        if (hit) { best = { ...hit, cost, angle: at.angle }; break; }
+      }
+    }
+    if (best) return { x: r2(best.x), y: r2(best.y), size: Math.round(s * 10) / 10, angle: r2(readableAngle(best.angle)) };
+  }
+  return null;
+}
+
+// Ближайшее к spot место без отверстий (сдвиг вдоль и поперёк надписи).
+function clearSpot(ct, spot, angle, hw, hh) {
+  if (!hitsDrill(ct, spot.x, spot.y, angle, hw, hh)) return spot;
+  const a = (angle * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), step = Math.max(1, hh / 2);
+  const tries = [];
+  for (let u = -40; u <= 40; u++) for (let v = -10; v <= 10; v++) tries.push([u * step, v * step]);
+  tries.sort((p, q) => Math.hypot(...p) - Math.hypot(...q));
+  for (const [u, v] of tries) {
+    const x = spot.x + u * c - v * s, y = spot.y + u * s + v * c;
+    if (!hitsDrill(ct, x, y, angle, hw, hh) && boxFits(ct, x, y, angle, hw, hh)) return { x, y };
   }
   return null;
 }
@@ -168,8 +211,16 @@ export function placeAtSpot(ct, spot, { text = "", size = 10 } = {}) {
   for (const a of near == null ? [90] : [near, near + 90, 90]) { const v = span(a); if (v > best) { best = v; angle = a; } }
   let s = Number(size) || 10;
   const min = Math.max(1, s * 0.2);
-  while (s > min) { const { hw, hh } = textHalf(text, s); if (boxFits(ct, spot.x, spot.y, angle, hw, hh)) break; s *= 0.92; }
-  return { x: r2(spot.x), y: r2(spot.y), size: Math.round(s * 10) / 10, angle: r2(readableAngle(angle)) };
+  let at = spot;
+  while (s > min) {
+    const { hw, hh } = textHalf(text, s);
+    if (boxFits(ct, spot.x, spot.y, angle, hw, hh)) {
+      const free = clearSpot(ct, spot, angle, hw, hh);
+      if (free) { at = free; break; }
+    }
+    s *= 0.92;
+  }
+  return { x: r2(at.x), y: r2(at.y), size: Math.round(s * 10) / 10, angle: r2(readableAngle(angle)) };
 }
 
 // Конец детали, у которой линия реза не известна: прямая кромка, от которой
@@ -216,7 +267,7 @@ export function labelPlace(ct, { joint = null, spot = null, text = "", size = 10
   return spot ? placeAtSpot(ct, spot, { text, size }) : null;
 }
 
-// Место номера у стыка. pieces: [{ outer, holes, text, size }] (координаты
+// Место номера у стыка. pieces: [{ outer, holes, drills, flat, text, size }] (координаты
 // листа, size — подобранный кегль); cuts — линии реза в тех же координатах;
 // center — центр всей фигуры (выбор стыка у начала детали); edge — отступ
 // от стыка до ближнего края надписи. Цифры идут вдоль полосы (angle), joint —
@@ -226,7 +277,7 @@ export function jointLabelSpots(pieces = [], cuts = [], { edge = 10, center = nu
   return pieces.map((pc) => {
     const outer = pc.outer || [];
     const holes = pc.holes || [];
-    const js = pieceJoints(outer, cuts, tol);
+    const js = pc.flat ? pieceJoints(pc.flat, cuts) : pieceJoints(outer, cuts, tol);
     if (!js.length) return null;
     let j = js[0];
     if (js.length > 1 && center) {
@@ -243,7 +294,7 @@ export function jointLabelSpots(pieces = [], cuts = [], { edge = 10, center = nu
         }
       }
     }
-    const at = placeAtJoint({ outer, holes }, j, { text: pc.text ?? "", size: pc.size, edge: e });
+    const at = placeAtJoint({ outer, holes, drills: pc.drills, flat: pc.flat }, j, { text: pc.text ?? "", size: pc.size, edge: e });
     return at ? { ...at, joint: j } : null;
   });
 }
