@@ -1083,7 +1083,7 @@ export default function DatasheetConstructor() {
   // габарита каждой фигуры (центр/край + сдвиг), поэтому подходят и фигурам разного размера.
   // История линий реза и положение кусков остаются у каждой фигуры свои.
   const SHARED_SPLIT_KEYS = ["split", "cutLines", "gap", "jointEnabled", "jointShape", "jointSize", "jointCount", "jointRatio", "symMode", "addHoles", "edgeOffset", "step", "diameter", "holeSide", "holeMode", "holeCount", "holeRows", "holeShift", "holeShiftUnit", "holeCorners", "holeFrom", "holeShape", "holeSize2",
-    "optimizeHoles", "optEdgeMargin", "optAddInset", "optDiameter", "optHoleShape", "optSize2", "optEnd", "optMode", "optStep", "optCount", "optStart", "optEnds", "optShift", "optRows"];
+    "optimizeHoles", "optEdgeMargin", "optAddInset", "optDiameter", "optHoleShape", "optSize2", "optEnd", "optMode", "optStep", "optCount", "optStart", "optEnds", "optShift", "optAcross", "optRows"];
   const figureSize = (figure) => {
     try {
       const { bbox } = getPreviewData(figure.data, null);

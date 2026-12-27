@@ -459,7 +459,7 @@ export function cutHoleOpts(es) {
     holeShape: es.optHoleShape ? holeShapeOf(es.optHoleShape) : ["square", "hex"].includes(holeShapeOf(es.holeShape)) ? holeShapeOf(es.holeShape) : "circle",
     // Не заданное — undefined: ключ ручных правок (holeEditsKey) не меняется.
     size2: es.optSize2, end: es.optEnd, mode: es.optMode, step: es.optStep, count: es.optCount,
-    center: es.optStart === "center" || undefined, ends: es.optEnds || undefined, shift: es.optShift,
+    center: es.optStart === "center" || undefined, ends: es.optEnds || undefined, shift: es.optShift, across: es.optAcross || undefined,
     rows: Array.isArray(es.optRows) && es.optRows.length ? es.optRows.map((r) => ({ ...r, center: r.start === "center" })) : undefined,
   };
 }

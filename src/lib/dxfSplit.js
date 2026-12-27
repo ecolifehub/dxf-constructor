@@ -620,7 +620,7 @@ export function optimizePieceHoles(piece, holes, segments, opts) {
         const cx = sp.at(t).x + sp.n.x * g.inset, cy = sp.at(t).y + sp.n.y * g.inset;
         // Сторона квадрата, шестигранника, прямоугольника — вдоль реза; подвес — пазом вверх.
         const h = g.shape === "circle" ? { cx, cy, r: g.r0, cut: ri }
-          : { cx, cy, r: g.r0, shape: g.shape, reach: g.R, ...(g.r2 ? { r2: g.r2 } : {}), angle: g.shape === "keyhole" ? 90 : sp.angle, cut: ri };
+          : { cx, cy, r: g.r0, shape: g.shape, reach: g.R, ...(g.r2 ? { r2: g.r2 } : {}), angle: g.shape === "keyhole" ? 90 : sp.angle + (g.across ? 90 : 0), cut: ri };
         if (!inside({ x: cx, y: cy }) || !holeClear(h, rings, 0.5, g.R)) continue;
         // Заданный шаг ряда важнее зазора: свои соседи лишь не накладываются.
         if (result.some((o) => holesClash(o, h, mine.includes(o) ? 0 : pad))) continue;
@@ -635,7 +635,7 @@ export function optimizePieceHoles(piece, holes, segments, opts) {
 // Ряды «У линий реза»: основной (поля самих настроек) и дополнительные.
 function cutRows(opts) {
   if (!opts) return [];
-  return [{ diameter: opts.holeDiameter, shape: opts.holeShape, size2: opts.size2, inset: opts.addInset, end: opts.end, mode: opts.mode, step: opts.step, count: opts.count, center: opts.center, ends: opts.ends, shift: opts.shift }, ...(opts.rows || [])];
+  return [{ diameter: opts.holeDiameter, shape: opts.holeShape, size2: opts.size2, inset: opts.addInset, end: opts.end, mode: opts.mode, step: opts.step, count: opts.count, center: opts.center, ends: opts.ends, shift: opts.shift, across: opts.across }, ...(opts.rows || [])];
 }
 
 // Размеры отверстия ряда и отступы: от реза (inset) и от края детали вдоль
@@ -648,13 +648,16 @@ export function cutRowGeom(row, edgeMargin) {
   const shape = holeShapeOf(row.shape);
   const r0 = D / 2, r2 = holeSecond(shape, D, row.size2);
   const R = r0 * shapeReach(shape, r0, r2);
-  const min = cutHoleMinInset(shape === "rect" ? r2 : R, margin);
+  // Прямоугольник — длиной вдоль реза или поперёк (row.across).
+  const across = shape === "rect" && !!row.across;
+  const half = shape === "rect" ? (across ? r2 : r0) : R;
+  const min = cutHoleMinInset(shape === "rect" ? (across ? r0 : r2) : R, margin);
   const want = optNum(row.inset, 4);
   const inset = Math.max(want, min);
-  const minEnd = cutHoleMinInset(shape === "rect" ? r0 : R, margin);
-  const wantEnd = optNum(row.end, inset);
+  const minEnd = cutHoleMinInset(half, margin);
+  const wantEnd = optNum(row.end, want);
   const end = Math.max(wantEnd, minEnd);
-  return { shape, r0, r2, R, half: shape === "rect" ? r0 : R, inset, end, tooClose: want < min - 1e-9, tooEnd: wantEnd < minEnd - 1e-9 };
+  return { shape, r0, r2, R, half, across, inset, end, tooClose: want < min - 1e-9, tooEnd: wantEnd < minEnd - 1e-9 };
 }
 
 // Участки реза у детали. Направление вдоль реза — слева направо (у
@@ -738,21 +741,13 @@ function holesClash(a, b, gap) {
   return pointInPolygon({ x: a.cx, y: a.cy }, Q) || pointInPolygon({ x: b.cx, y: b.cy }, P) || segClear(P, Q) < gap - 1e-6;
 }
 
-// Линии рядов у резов (пунктир): вдоль участка реза на отступе ряда.
-export function cutRowGuides(pieces, segments, opts) {
+// Длины участков реза у деталей, мм (сколько места вдоль реза).
+export function cutSpanLengths(pieces, segments) {
   const segs = (segments || []).filter((s) => s && s.p1 && s.p2);
-  const rows = cutRows(opts).map((row) => ({ row, g: cutRowGeom(row, opts?.edgeMargin) })).filter((x) => x.g);
-  const out = [];
-  for (const piece of rows.length ? pieces || [] : []) {
+  return (pieces || []).flatMap((piece) => {
     const inside = (pt) => pointInPolygon(pt, piece.outer) && !(piece.holes || []).some((ring) => pointInPolygon(pt, ring));
-    for (const sp of cutPieceSpans(piece, segs, inside)) {
-      for (const { g } of rows) {
-        const pts = [sp.tMin, sp.tMax].map((t) => ({ x: sp.at(t).x + sp.n.x * g.inset, y: sp.at(t).y + sp.n.y * g.inset }));
-        out.push({ pts, closed: false });
-      }
-    }
-  }
-  return out;
+    return cutPieceSpans(piece, segs, inside).map((sp) => sp.tMax - sp.tMin);
+  });
 }
 
 // Ключ линий реза: убранные соединения деталей (jointSkip) действуют, только

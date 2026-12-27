@@ -1,5 +1,5 @@
-import { getPreviewData, generateHoles, holeGuides, holeParams, cutHoleOpts, truncCutSegments } from "@/lib/dxfHoles";
-import { getSplittablePolygon, splitBySegments, buildSplitPieces, cutRowGuides, jointSkipMap } from "@/lib/dxfSplit";
+import { getPreviewData, generateHoles, holeParams, cutHoleOpts, truncCutSegments } from "@/lib/dxfHoles";
+import { getSplittablePolygon, splitBySegments, buildSplitPieces, cutSpanLengths, jointSkipMap } from "@/lib/dxfSplit";
 
 function evalExpr(s) {
   const str = String(s ?? "").trim();
@@ -53,23 +53,16 @@ function splitSegments(es, bbox) {
   });
 }
 
-// Пунктирные линии рядов: вдоль контура (галочка у контура) и у линий реза —
-// у каждого ряда своя (галочка «Линия ряда» в своём блоке).
-export function figureGuides(data, es) {
-  return [...(es?.holeGuide !== false ? holeGuides(data, holeParams(es)) : []), ...cutGuides(data, es)];
-}
-export function cutGuides(data, es) {
-  const opts = es?.optGuide !== false ? cutHoleOpts(es) : null;
-  const shape = opts ? getSplittablePolygon(data) : null;
-  if (!shape) return [];
-  const out = [];
-  const trunc = truncCutSegments(data);
-  if (trunc.length) out.push(...cutRowGuides([shape], trunc, opts));
+// Самый длинный рез фигуры, мм: место вдоль реза для ряда отверстий.
+export function longestCut(data, es) {
+  const shape = getSplittablePolygon(data);
+  if (!shape) return 0;
+  const out = cutSpanLengths([shape], truncCutSegments(data));
   if (es.split && es.cutLines?.length) {
     const segs = splitSegments(es, getPreviewData(data, null).bbox);
-    out.push(...cutRowGuides(splitBySegments(shape, segs), segs, opts));
+    out.push(...cutSpanLengths(splitBySegments(shape, segs), segs));
   }
-  return out;
+  return Math.max(0, ...out);
 }
 
 /**

@@ -23,7 +23,7 @@ await build({
       export * as shapes from '@/lib/drawShapes';
       export * as align from '@/lib/drawAlign';
       export { arcFromBulge, arcPoints } from '@/lib/contourArcs';
-      export { buildSplitPieces, splitBySegments, cutRowGuides, getSplittablePolygon, optimizePieceHoles, cutHoleMinInset } from '@/lib/dxfSplit';
+      export { buildSplitPieces, splitBySegments, cutSpanLengths, getSplittablePolygon, optimizePieceHoles, cutHoleMinInset } from '@/lib/dxfSplit';
       export { gridCuts, roundCuts, contourArcs } from '@/lib/roundSplit';
       export { spreadLabelSpots } from '@/lib/ribForm';
       export { jointLabelSpots, pieceJoints, pieceNumberText, labelPlace, endJoint, readableAngle } from '@/lib/jointLabels';
@@ -3275,10 +3275,15 @@ test('«У линий реза» — müstəqil funksiya: sıralar, addım, say,
       assert.ok(Math.abs(Math.abs(h.cx) - 40) < 1e-6);
     }
   }
-  // Sıranın xətti (punktir) deşiklərin mərkəzindən keçir.
-  const shape = g.getSplittablePolygon(panel);
-  const es = { optimizeHoles: true, optEdgeMargin: 3, optAddInset: 10, optDiameter: 6, split: true };
-  const gd = g.cutRowGuides(g.splitBySegments(shape, segs), segs, g.cutHoleOpts(es));
-  assert.equal(gd.length, 2);
-  for (const l of gd) assert.ok(l.pts.every((q) => Math.abs(Math.abs(q.x) - 10) < 1e-6));
+  // Düzbucaqlı kəsiyə köndələn: uzunu X boyunca, kəsiyə yaxın kənarı ≥ boşluq.
+  for (const p of cut({ optHoleShape: 'rect', optDiameter: 40, optSize2: 6, optAcross: true, optAddInset: 4, optCount: 1 })) {
+    assert.equal(p.holes.length, 1);
+    const xs = g.holeOutline(p.holes[0]).map((q) => Math.abs(q.x));
+    assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 40) < 1e-6 && Math.abs(Math.min(...xs) - 3) < 1e-6);
+  }
+  // Köndələn deşikdə «От края» öz dəyəridir (kəsikdən məsafə ilə böyümür): addımla bir neçə deşik.
+  const ac = cut({ optHoleShape: 'rect', optDiameter: 200, optSize2: 10, optAcross: true, optMode: 'step', optStep: 30, optAddInset: 4 });
+  for (const p of ac) assert.equal(p.holes.length, Math.floor((H - 16) / 30) + 1);
+  // Kəsik boyunca yer: hər iki detalda panelin eni.
+  assert.deepEqual(g.cutSpanLengths(g.splitBySegments(g.getSplittablePolygon(panel), segs), segs).map((v) => Math.round(v * 1000) / 1000), [H, H]);
 });

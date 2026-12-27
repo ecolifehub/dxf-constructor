@@ -6,7 +6,7 @@ import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
 import { bandHalfWidth, isRoundFigure, overlappingHoles, generateHoles, holeEditsKey, holeParams, truncCutSegments } from "@/lib/dxfHoles";
 import { cutRowGeom } from "@/lib/dxfSplit";
-import { computeFigurePieces } from "@/lib/figurePieces";
+import { computeFigurePieces, longestCut } from "@/lib/figurePieces";
 import { chamferIssues } from "@/lib/holeChamfer";
 import { figureThickness } from "@/lib/thickness";
 
@@ -355,8 +355,9 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
 // «У линий реза» — самостоятельная функция: ряды всегда идут вдоль линии реза
 // (выбора контура нет), у каждого свой тип, размер, отступ, шаг или количество.
 // Основной ряд хранится в полях opt…, дополнительные — в optRows.
-const CUT_KEYS = { shape: "optHoleShape", size2: "optSize2", diameter: "optDiameter", inset: "optAddInset", end: "optEnd", mode: "optMode", step: "optStep", count: "optCount", start: "optStart", ends: "optEnds", shift: "optShift" };
+const CUT_KEYS = { shape: "optHoleShape", size2: "optSize2", diameter: "optDiameter", inset: "optAddInset", end: "optEnd", mode: "optMode", step: "optStep", count: "optCount", start: "optStart", ends: "optEnds", shift: "optShift", across: "optAcross" };
 const CUT_MODES = [["count", "Количество"], ["step", "Шаг"]];
+const CUT_DIRS = [["along", "Вдоль"], ["across", "Поперёк"]];
 const CUT_STARTS = [["edge", "От края"], ["center", "От середины"]];
 
 function CutRows({ es, set, data, split, idPrefix, small }) {
@@ -393,6 +394,17 @@ function CutRows({ es, set, data, split, idPrefix, small }) {
   const filled = (r) => Number(r.diameter) > 0 && (r.mode === "step" ? Number(r.step) > 0 : r.count == null || Number(r.count) > 0);
   const lost = (i) => !!counts && counts[i] === 0 && filled(rows[i]);
   const geom = cutRowGeom(row, es.optEdgeMargin);
+  // Почему ряд не встал: чаще всего отверстие длиннее самого реза (узкая полоса).
+  const tight = useMemo(() => {
+    if (!lost(tab) || !geom) return null;
+    try {
+      const span = longestCut(data, es);
+      if (!(span > 0) || 2 * geom.half <= span - 1) return null;
+      const r1 = (v) => Math.round(v * 10) / 10;
+      return { span: r1(span), need: r1(2 * geom.half), turn: geom.shape === "rect" && 2 * (geom.across ? geom.r0 : geom.r2) <= span - 1 };
+    } catch { return null; }
+  }, [data, es, counts]); // eslint-disable-line react-hooks/exhaustive-deps
+  const picks = 2 + (shape === "rect" ? 1 : 0) + (mode === "step" && !row.ends ? 1 : 0);
   const lostText = tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия");
   return (
     <>
@@ -413,25 +425,22 @@ function CutRows({ es, set, data, split, idPrefix, small }) {
         ))}
         <button type="button" onClick={addRow} className="mb-px ml-0.5 rounded p-0.5 text-blue-700 hover:bg-blue-50" title={tr("Добавить ряд")} aria-label={tr("Добавить ряд")}><Plus className="h-3.5 w-3.5" /></button>
       </div>
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+      <div className={`grid grid-cols-2 gap-1.5 ${picks === 4 ? "" : "sm:grid-cols-3"}`}>
         <Pick small={small} label={tr("Тип")} title={tr("Форма отверстия")} value={shape} onChange={(v) => setRow({ shape: v })} options={SHAPE_PICK} />
+        {shape === "rect" && (
+          <Pick small={small} label={tr("Положение")} title={tr("Длинная сторона прямоугольника: вдоль линии реза или поперёк неё")} value={row.across ? "across" : "along"} onChange={(v) => setRow({ across: v === "across" })} options={CUT_DIRS} />
+        )}
         <Pick small={small} label={tr("Расстановка")} title={tr("Количество — поровну от конца до конца реза; шаг — через заданное расстояние")} value={mode} onChange={(v) => setRow({ mode: v })} options={CUT_MODES} />
         {mode === "step" && !row.ends && (
           <Pick small={small} label={tr("Отсчёт")} title={tr("Откуда идёт шаг: от края детали или от середины реза в обе стороны")} value={row.start === "center" ? "center" : "edge"} onChange={(v) => setRow({ start: v })} options={CUT_STARTS} />
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        {mode === "step" && (
-          <div className="flex items-center gap-1.5" title={tr("Отверстия обязательно у обоих концов реза, шаг между ними немного подгоняется, чтобы было поровну")}>
-            <Checkbox id={`${idPrefix}-cut-ends`} checked={!!row.ends} onCheckedChange={(v) => setRow({ ends: v === true })} />
-            <Label htmlFor={`${idPrefix}-cut-ends`} className="cursor-pointer whitespace-nowrap text-xs">{tr("У концов")}</Label>
-          </div>
-        )}
-        <div className="flex items-center gap-1.5" title={tr("Пунктиром показать линию, на которой сидят отверстия (у каждого ряда)")}>
-          <Checkbox id={`${idPrefix}-cut-guide`} checked={es.optGuide !== false} onCheckedChange={(v) => set({ optGuide: v === true })} />
-          <Label htmlFor={`${idPrefix}-cut-guide`} className="cursor-pointer whitespace-nowrap text-xs">{tr("Линия ряда")}</Label>
+      {mode === "step" && (
+        <div className="flex items-center gap-1.5" title={tr("Отверстия обязательно у обоих концов реза, шаг между ними немного подгоняется, чтобы было поровну")}>
+          <Checkbox id={`${idPrefix}-cut-ends`} checked={!!row.ends} onCheckedChange={(v) => setRow({ ends: v === true })} />
+          <Label htmlFor={`${idPrefix}-cut-ends`} className="cursor-pointer whitespace-nowrap text-xs">{tr("У концов")}</Label>
         </div>
-      </div>
+      )}
       <div className={`grid items-end gap-1.5 ${hasSecond(shape) ? "grid-cols-3" : "grid-cols-3 sm:grid-cols-5"}`} data-cut-fields>
         <Field small={small} label={tr("От реза")} title={tr("От линии реза до центра отверстия, мм")} value={row.inset ?? 4} onChange={(v) => setRow({ inset: v })} />
         <Field small={small} label={tr("От края")} title={tr("От края детали вдоль реза до центра крайнего отверстия, мм. Пока не задано — как «От реза»")} value={row.end ?? row.inset ?? 4} onChange={(v) => setRow({ end: v })} />
@@ -447,13 +456,17 @@ function CutRows({ es, set, data, split, idPrefix, small }) {
         <CalcInput min={0} className={`w-16 ${small ? "h-7 px-2 text-xs" : "h-8 px-2"}`} aria-label={tr("Зазор до реза, мм")} value={es.optEdgeMargin} onChange={(e) => set({ optEdgeMargin: e.target.value })} />
         {counts && <span className="ml-auto text-[11px] text-muted-foreground">{tr("Отверстий у резов: {0}", counts.reduce((a, n) => a + n, 0))}</span>}
       </div>
-      {geom?.tooClose && (
+      {geom?.tooClose && !lost(tab) && (
         <p className="text-[11px] leading-snug text-amber-700">{tr("«От реза» меньше половины отверстия + зазор — ряд стоит на {0} мм от реза.", geom.inset)}</p>
       )}
-      {geom?.tooEnd && (
+      {geom?.tooEnd && !lost(tab) && !(mode === "count" && Number(row.count ?? 2) === 1) && (
         <p className="text-[11px] leading-snug text-amber-700">{tr("«От края» меньше половины отверстия + зазор — крайние отверстия стоят на {0} мм от края.", geom.end)}</p>
       )}
-      {lost(tab) && <p className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800">{lostText}</p>}
+      {lost(tab) && <p className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800">
+        {tight
+          ? <>{tr("Не помещается: рез длиной {0} мм, а отверстие вдоль него занимает {1} мм.", tight.span, tight.need)}{" "}{tight.turn ? tr("Уменьшите размер или поверните отверстие в списке «Положение».") : tr("Уменьшите размер отверстия.")}</>
+          : lostText}
+      </p>}
       {!works && <p className="text-[11px] leading-snug text-muted-foreground">{tr("Отверстия появятся, когда есть линия реза: добавьте разделитель на вкладке «Разделить» кнопкой «+ Применить». У усечённого круга резы — его прямые края.")}</p>}
     </>
   );

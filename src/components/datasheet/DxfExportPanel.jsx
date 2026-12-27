@@ -11,8 +11,7 @@ import { Wrench, Trash2, Scissors, Undo2, Redo2, Group, Ungroup } from "lucide-r
 import HoleSettings, { HoleChamfer } from "./HoleSettings";
 import ExportMenu from "./ExportMenu";
 import { collectFiles } from "@/lib/fileOut";
-import { figureGuides } from "@/lib/figurePieces";
-import { getPreviewData, generateHoles, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts, projectOnHoleRow, holeShapeOf } from "@/lib/dxfHoles";
+import { getPreviewData, generateHoles, holeGuides, holeParams, baseHoles, holeEditsKey, holeHandlePos, cutHoleOpts, projectOnHoleRow, holeShapeOf } from "@/lib/dxfHoles";
 import { getSplittablePolygon, splitBySegments, buildSplitPieces, pointInPolygon, jointSkipMap } from "@/lib/dxfSplit";
 import { pieceCentroid, transformPiece } from "@/lib/pieceTransform";
 import { pieceGroups } from "@/lib/pieceGroups";
@@ -863,9 +862,9 @@ export default function DxfExportPanel({ data, onSplitTab, onExport, onVizChange
       selectedPieceAngle: interactionMode !== "select" ? selectedPieceAngle : null,
       orthoMode,
       selectedHole: selH,
-      holeGuides: figureGuides(data, es),
+      holeGuides: es.holeGuide !== false ? holeGuides(data, params) : [],
     });
-  }, [panelOpen, pendingNew, es.holeGuide, es.optGuide, es.showCuts, selHole, params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, lineSeg, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
+  }, [panelOpen, pendingNew, es.holeGuide, es.showCuts, selHole, params, split, splittable, cutLines, data, onVizChange, cutLineForSplit, lineSeg, piecesPreview, selectedPieces, selectedLineId, transformedPieces, selectedPieceIndex, interactionMode, pieceTransforms, selectedPieceAngle, figureId, es.hiddenPieces, orthoMode]);
 
   // Метка детали: какие части включены и как она будет выглядеть (пример).
   const anyLabel = (!!es.numFig && figNo > 0) || !!es.splitNumbers || !!es.numGroups;
