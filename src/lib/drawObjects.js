@@ -2,7 +2,7 @@
 // контур или открытый отрезок (цепочка отрезков). Координаты объектов — сразу в
 // общих миллиметрах плана, поэтому переносы и повороты макетов уже учтены.
 import { getContours } from "./dxfHoles";
-import { circleContour, copyContourPoint, detectCircle, edgePathPoints, getFullCircle, tessellateContour } from "./contourArcs";
+import { arcFromBulge, circleContour, copyContourPoint, detectCircle, edgePathPoints, getFullCircle, tessellateContour } from "./contourArcs";
 import { fitArcsInPolyline } from "./fitArcs";
 import { detectEllipse, ellipseAxes, ellipseAxisPoints, ellipsePolyline } from "./drawEllipse";
 import { filletAll } from "./drawShapes";
@@ -262,47 +262,122 @@ function segTangent(p, q, atEnd) {
   return { x: ux, y: uy };
 }
 
-// Параллельная копия ломаной с дугами: прямые участки сдвигаются по нормали,
-// дуги становятся концентрическими (bulge сохраняется — угол дуги тот же).
-// На гладких стыках (скругления) точка сдвигается по общей нормали, на углах —
-// пересечение смещённых касательных. Положительное значение — вправо по ходу.
+// Параллельная копия ломаной с дугами, как смещение в CAD: прямые участки
+// сдвигаются по нормали, дуги становятся концентрическими (радиус R ± d), стык
+// соседних участков — их точное пересечение (прямая/окружность). Если смещённые
+// участки разошлись (выпуклый угол у дуги) — стык скругляется дугой вокруг
+// вершины. Положительное значение — вправо по ходу.
 function offsetPath(pts, closed, delta) {
   const n = pts.length;
   const segCount = closed ? n : n - 1;
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    const p = pts[i];
-    const inSeg = closed ? (i - 1 + n) % n : i - 1;
-    const tIn = inSeg >= 0 ? segTangent(pts[inSeg], pts[(inSeg + 1) % n], true) : null;
-    const tOut = i < segCount ? segTangent(p, pts[(i + 1) % n], false) : null;
-    const nIn = tIn && { x: tIn.y, y: -tIn.x };
-    const nOut = tOut && { x: tOut.y, y: -tOut.x };
-    let q;
-    if (!tIn || !tOut) {
-      const nn = nIn || nOut;
-      q = { x: p.x + nn.x * delta, y: p.y + nn.y * delta };
-    } else {
-      const cross = tIn.x * tOut.y - tIn.y * tOut.x;
-      const dot = tIn.x * tOut.x + tIn.y * tOut.y;
-      if (Math.abs(cross) < 1e-6) {
-        // Гладкий стык (или разворот назад) — сдвиг по нормали.
-        const nn = dot > 0 ? nIn : nOut;
-        q = { x: p.x + nn.x * delta, y: p.y + nn.y * delta };
-      } else {
-        const a = { x: p.x + nIn.x * delta, y: p.y + nIn.y * delta };
-        const b = { x: p.x + nOut.x * delta, y: p.y + nOut.y * delta };
-        const s = ((b.x - a.x) * tOut.y - (b.y - a.y) * tOut.x) / cross;
-        q = { x: a.x + tIn.x * s, y: a.y + tIn.y * s };
-      }
-    }
-    out.push({ ...copyContourPoint(p), x: q.x, y: q.y });
-  }
-  if (!closed && out.length) delete out[out.length - 1].bulge;
-  // Дуга не должна выворачиваться (смещение внутрь больше радиуса).
+  if (segCount < 1) return null;
+  // Смещённые участки: прямая { line, a, b, d } или дуга { C, r, sweep, a, b }.
+  const segs = [];
   for (let i = 0; i < segCount; i++) {
-    if (!Number(pts[i].bulge)) continue;
-    const a = pts[i], b = pts[(i + 1) % n], c = out[i], d = out[(i + 1) % n];
-    if ((b.x - a.x) * (d.x - c.x) + (b.y - a.y) * (d.y - c.y) <= 0) return null;
+    const p = pts[i], q = pts[(i + 1) % n];
+    const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy);
+    const arc = Number(p.bulge) ? arcFromBulge(p, q, p.bulge) : null;
+    if (arc) {
+      // Дуга против часовой: центр слева, «вправо» — дальше от центра.
+      const r = arc.r + (arc.sweep > 0 ? delta : -delta);
+      if (!(r > 1e-6)) return null;
+      const C = { x: arc.cx, y: arc.cy }, k = r / arc.r;
+      segs.push({ C, r, sweep: arc.sweep, a: { x: C.x + (p.x - C.x) * k, y: C.y + (p.y - C.y) * k }, b: { x: C.x + (q.x - C.x) * k, y: C.y + (q.y - C.y) * k } });
+    } else {
+      if (len < 1e-9) { segs.push({ line: true, a: { ...p }, b: { ...q }, d: { x: 1, y: 0 }, zero: true }); continue; }
+      const d = { x: dx / len, y: dy / len }, nr = { x: d.y, y: -d.x };
+      segs.push({ line: true, d, a: { x: p.x + nr.x * delta, y: p.y + nr.y * delta }, b: { x: q.x + nr.x * delta, y: q.y + nr.y * delta } });
+    }
+  }
+  // Пересечения двух смещённых участков (как бесконечных прямых / окружностей).
+  const cross = (e1, e2) => {
+    if (e1.line && e2.line) {
+      const den = e1.d.x * e2.d.y - e1.d.y * e2.d.x;
+      if (Math.abs(den) < 1e-12) return [];
+      const t = ((e2.a.x - e1.a.x) * e2.d.y - (e2.a.y - e1.a.y) * e2.d.x) / den;
+      return [{ x: e1.a.x + e1.d.x * t, y: e1.a.y + e1.d.y * t }];
+    }
+    if (!e1.line && e2.line) return cross(e2, e1);
+    if (e1.line) {
+      const fx = e1.a.x - e2.C.x, fy = e1.a.y - e2.C.y;
+      const bb = fx * e1.d.x + fy * e1.d.y, c = fx * fx + fy * fy - e2.r * e2.r, D = bb * bb - c;
+      if (D < -1e-9) return [];
+      const qq = Math.sqrt(Math.max(0, D));
+      return [-bb - qq, -bb + qq].map((t) => ({ x: e1.a.x + e1.d.x * t, y: e1.a.y + e1.d.y * t }));
+    }
+    const dx = e2.C.x - e1.C.x, dy = e2.C.y - e1.C.y, d = Math.hypot(dx, dy);
+    if (d < 1e-9 || d > e1.r + e2.r + 1e-9 || d < Math.abs(e1.r - e2.r) - 1e-9) return [];
+    const a = (e1.r * e1.r - e2.r * e2.r + d * d) / (2 * d), h = Math.sqrt(Math.max(0, e1.r * e1.r - a * a));
+    const mx = e1.C.x + (dx * a) / d, my = e1.C.y + (dy * a) / d;
+    return [{ x: mx - (dy * h) / d, y: my + (dx * h) / d }, { x: mx + (dy * h) / d, y: my - (dx * h) / d }];
+  };
+  const dist = (u, v) => Math.hypot(u.x - v.x, u.y - v.y);
+  // Стык участков k1 → k2 (V — исходная вершина между ними): { p } — общая
+  // точка, или { p, q, bulge } — скругление p→q вокруг вершины.
+  const joint = (k1, k2) => {
+    const e1 = segs[k1], e2 = segs[k2];
+    const P = e1.b, S = e2.a, V = pts[k2 % n];
+    if (dist(P, S) < 1e-6) return { p: { x: (P.x + S.x) / 2, y: (P.y + S.y) / 2 } };
+    const lim = Math.abs(delta) * 50 + dist(P, S) + 1;
+    const hit = cross(e1, e2).filter((X) => dist(X, V) < lim).sort((u, v) => dist(u, P) + dist(u, S) - dist(v, P) - dist(v, S))[0];
+    if (hit && (e1.line && e2.line || dist(hit, V) < Math.abs(delta) * 4 + dist(P, S) + 1e-6)) return { p: hit };
+    // Участки разошлись — скругление вокруг вершины.
+    const u = { x: P.x - V.x, y: P.y - V.y }, w = { x: S.x - V.x, y: S.y - V.y };
+    const sw = Math.atan2(u.x * w.y - u.y * w.x, u.x * w.x + u.y * w.y);
+    return { p: P, q: S, bulge: Math.tan(sw / 4) };
+  };
+  // Дуга от A до B по окружности смещённого участка — в ту же сторону; null —
+  // дуга «съелась».
+  const arcSweep = (e, A, B) => {
+    let sw = Math.atan2(B.y - e.C.y, B.x - e.C.x) - Math.atan2(A.y - e.C.y, A.x - e.C.x);
+    const cands = [sw, sw + 2 * Math.PI, sw - 2 * Math.PI, sw + 4 * Math.PI, sw - 4 * Math.PI];
+    sw = cands.sort((x, y) => Math.abs(x - e.sweep) - Math.abs(y - e.sweep))[0];
+    return sw * e.sweep > 1e-9 ? sw : null;
+  };
+  // Участки, развернувшиеся при смещении (короче смещения во вогнутом углу),
+  // убираются, стык соседей считается заново — как обрезка в CAD.
+  let alive = segs.map((_, i) => i).filter((i) => !segs[i].zero);
+  if (!alive.length) return null;
+  let joints = null;
+  for (let guard = 0; guard < segCount + 2; guard++) {
+    const m = alive.length;
+    joints = alive.map((k, idx) => {
+      if (!closed && idx === 0) return { p: segs[k].a };
+      return joint(alive[(idx - 1 + m) % m], k);
+    });
+    let bad = -1;
+    for (let idx = 0; idx < m && bad < 0; idx++) {
+      const e = segs[alive[idx]];
+      const A = joints[idx].q || joints[idx].p;
+      const B = !closed && idx === m - 1 ? e.b : joints[(idx + 1) % m].p;
+      const ok = e.line ? (B.x - A.x) * e.d.x + (B.y - A.y) * e.d.y > -1e-6 : arcSweep(e, A, B) != null;
+      if (!ok) bad = idx;
+    }
+    if (bad < 0) break;
+    if (m <= (closed ? 3 : 1)) return null;
+    alive = alive.filter((_, idx) => idx !== bad);
+  }
+  const out = [];
+  const m = alive.length;
+  for (let idx = 0; idx < m; idx++) {
+    const k = alive[idx], e = segs[k], j = joints[idx];
+    const src = pts[k];
+    const start = j.q || j.p;
+    if (j.q) out.push({ ...copyContourPoint(src), x: j.p.x, y: j.p.y, bulge: j.bulge });
+    const pt = { ...copyContourPoint(src), x: start.x, y: start.y };
+    delete pt.bulge;
+    const B = !closed && idx === m - 1 ? e.b : joints[(idx + 1) % m].p;
+    if (!e.line) {
+      const sw = arcSweep(e, start, B);
+      if (sw == null) return null;
+      pt.bulge = Math.tan(sw / 4);
+    }
+    out.push(pt);
+  }
+  if (!closed) {
+    const last = { ...copyContourPoint(pts[n - 1]), x: segs[alive[m - 1]].b.x, y: segs[alive[m - 1]].b.y };
+    delete last.bulge;
+    out.push(last);
   }
   return out;
 }
@@ -465,12 +540,53 @@ export function copyObjectsWithStep(objects, ids, dx, dy, count = 1) {
     for (const o of src) {
       seq += 1;
       const copy = { ...o, id: `o${seq}_${Math.random().toString(36).slice(2, 7)}`, points: shiftObjectPoints(o.points, k * dx, k * dy), hidden: false };
+      // Копия контуров фигуры («2D модель») — новая фигура, не часть исходной.
+      delete copy.figId;
       if (o.group) {
         if (!regroup.has(o.group)) regroup.set(o.group, `g${seq}_${tag}`);
         copy.group = regroup.get(o.group);
       }
       out.push(copy);
     }
+  }
+  return out;
+}
+
+// «Смещение → новая фигура»: все замкнутые контуры фигуры/группы смещаются
+// относительно материала. grow (наружу) — материал растёт: внешний контур
+// больше на d, вырез меньше на d; иначе (внутрь) — наоборот. Контур, который
+// при этом исчезает (вырез схлопнулся, деталь тоньше 2d), не попадает в
+// результат. Возвращает новые объекты (точки — с дугами).
+export function offsetRegionObjects(objects = [], d = 0, grow = true) {
+  const list = objects.filter((o) => o && (o.closed || o.ellipse) && !o.hidden && (o.points || []).length >= 2);
+  const polys = list.map((o) => objectPolyline({ ...o, closed: true }));
+  const areaOf = (p) => Math.abs(signedArea(p)) / 2;
+  const inside = (pt, poly) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < ((b.x - a.x) * (pt.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+    }
+    return c;
+  };
+  // Глубина вложенности: чётная — внешний контур, нечётная — вырез.
+  const depth = polys.map((p, i) => polys.filter((q, j) => j !== i && q.length >= 3 && areaOf(q) > areaOf(p) && inside(p[0], q)).length);
+  const out = [];
+  const dropped = new Set();
+  // Сначала большие: если исчез внешний контур — его вырезы тоже не нужны.
+  const order = list.map((_, i) => i).sort((a, b) => areaOf(polys[b]) - areaOf(polys[a]));
+  for (const i of order) {
+    const o = list[i];
+    const parentGone = [...dropped].some((k) => areaOf(polys[k]) > areaOf(polys[i]) && inside(polys[i][0], polys[k]));
+    if (parentGone) { dropped.add(i); continue; }
+    const hole = depth[i] % 2 === 1;
+    const delta = grow !== hole ? Math.abs(d) : -Math.abs(d);
+    const full = !o.ellipse ? getFullCircle(o.points) : null;
+    let pts = null;
+    if (full) pts = full.r + delta > 1e-3 ? circleContour(full.cx, full.cy, full.r + delta) : null;
+    else pts = offsetObjectPoints({ ...o, closed: true }, delta, "contour");
+    if (!pts || pts.length < 2) { dropped.add(i); continue; }
+    out.push({ ...o, points: pts });
   }
   return out;
 }

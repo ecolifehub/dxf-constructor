@@ -78,8 +78,8 @@ export default function BuiltinTemplateList({ onLoad, presets = {}, onRename, on
           {onImportFiles && (
             <>
               <input ref={fileRef} type="file" accept=".dxf,.dwg" multiple className="hidden" onChange={(e) => { const files = [...(e.target.files || [])]; e.target.value = ""; if (files.length) onImportFiles(files); }} />
-              <button type="button" onClick={() => fileRef.current?.click()} className="flex flex-1 items-center justify-center gap-1 rounded-md border border-dashed border-zinc-300 px-2 py-1 text-[11px] text-zinc-600 hover:border-zinc-400 hover:bg-zinc-50" title={tr("Загрузить один или несколько DXF в шаблоны")}>
-                <FilePlus2 className="h-3.5 w-3.5" /> {tr("Загрузить DXF")}
+              <button type="button" onClick={() => fileRef.current?.click()} className="flex flex-1 items-center justify-center gap-1 rounded-md border border-dashed border-zinc-300 px-2 py-1 text-[11px] text-zinc-600 hover:border-zinc-400 hover:bg-zinc-50" title={tr("Загрузить один или несколько DXF / DWG в шаблоны")}>
+                <FilePlus2 className="h-3.5 w-3.5" /> {tr("Из DXF / DWG")}
               </button>
             </>
           )}

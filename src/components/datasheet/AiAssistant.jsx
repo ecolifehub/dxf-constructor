@@ -158,7 +158,7 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
     setDragOver(false);
     const file = [...(e.dataTransfer?.files || [])].find((f) => attachmentKind(f));
     if (file) addFile(file);
-    else if (e.dataTransfer?.files?.length) setAttachError(tr("Поддерживаются рисунки (PNG, JPG), PDF и CAD (DXF, PLT)."));
+    else if (e.dataTransfer?.files?.length) setAttachError(tr("Поддерживаются рисунки (PNG, JPG), PDF и CAD (DXF, DWG, PLT)."));
   };
 
   useEffect(() => {
@@ -375,7 +375,7 @@ export default function AiAssistant({ getContext, onApply, onUndo, docked = fals
                 {[
                   ["image", ImageIcon, tr("Рисунок или фото"), tr("PNG, JPG; эскиз, скан, скриншот")],
                   ["pdf", FileText, "PDF", tr("Первые 2 страницы")],
-                  ["cad", Shapes, tr("CAD-файл"), "DXF, PLT"],
+                  ["cad", Shapes, tr("CAD-файл"), "DXF, DWG, PLT"],
                 ].map(([kind, Icon, label, hint]) => (
                   <button
                     key={kind}

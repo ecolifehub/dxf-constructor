@@ -1,5 +1,5 @@
-import { getPreviewData, generateHoles, holeParams, cutHoleOpts } from "@/lib/dxfHoles";
-import { getSplittablePolygon, splitBySegments, buildSplitPieces, jointSkipMap } from "@/lib/dxfSplit";
+import { getPreviewData, generateHoles, holeParams, cutHoleOpts, truncCutSegments } from "@/lib/dxfHoles";
+import { getSplittablePolygon, splitBySegments, buildSplitPieces, cutSpanLengths, jointSkipMap } from "@/lib/dxfSplit";
 
 function evalExpr(s) {
   const str = String(s ?? "").trim();
@@ -14,6 +14,55 @@ function evalExpr(s) {
   } catch {
     return 0;
   }
+}
+
+// Линии реза фигуры: отрезки { p1, p2 } в мм.
+function splitSegments(es, bbox) {
+  const midX = (bbox.minX + bbox.maxX) / 2;
+  const midY = (bbox.minY + bbox.maxY) / 2;
+
+  const lineValue = (l) => {
+    const s = evalExpr(l.shiftInput);
+    if (l.side === "left") return bbox.minX + s;
+    if (l.side === "right") return bbox.maxX - s;
+    if (l.side === "top") return bbox.maxY - s;
+    if (l.side === "bottom") return bbox.minY + s;
+    return (l.axis === "y" ? midY : midX) + s;
+  };
+
+  const lineGeom = (l) => {
+    const val = lineValue(l);
+    const ang = (Number(l.angle) || 0) * Math.PI / 180;
+    const cos = Math.cos(ang), sin = Math.sin(ang);
+    let mx, my, d0x, d0y;
+    if (l.axis === "y") { mx = midX; my = val; d0x = 1; d0y = 0; }
+    else { mx = val; my = midY; d0x = 0; d0y = 1; }
+    const dx = d0x * cos - d0y * sin;
+    const dy = d0x * sin + d0y * cos;
+    const e1 = evalExpr(l.end1), e2 = evalExpr(l.end2);
+    const p1 = { x: mx + e1 * dx, y: my + e1 * dy };
+    const p2 = { x: mx + e2 * dx, y: my + e2 * dy };
+    return { p1, p2 };
+  };
+
+  return es.cutLines.map((l) => {
+    if (l.symVertex && l.symCentroid) {
+      return { p1: l.symVertex, p2: l.symCentroid };
+    }
+    return lineGeom(l);
+  });
+}
+
+// Длины резов фигуры, мм: место вдоль реза для ряда отверстий.
+export function cutLengths(data, es) {
+  const shape = getSplittablePolygon(data);
+  if (!shape) return [];
+  const out = cutSpanLengths([shape], truncCutSegments(data));
+  if (es.split && es.cutLines?.length) {
+    const segs = splitSegments(es, getPreviewData(data, null).bbox);
+    out.push(...cutSpanLengths(splitBySegments(shape, segs), segs));
+  }
+  return out;
 }
 
 /**
@@ -43,48 +92,16 @@ export function computeFigurePieces(data, exportState) {
   const params = holeParams(es);
   const preview = getPreviewData(data, params);
   const { bbox } = preview;
-  const midX = (bbox.minX + bbox.maxX) / 2;
-  const midY = (bbox.minY + bbox.maxY) / 2;
-
   const splittable = getSplittablePolygon(data);
   if (!splittable) return [];
 
-  const lineValue = (l) => {
-    const s = evalExpr(l.shiftInput);
-    if (l.side === "left") return bbox.minX + s;
-    if (l.side === "right") return bbox.maxX - s;
-    if (l.side === "top") return bbox.maxY - s;
-    if (l.side === "bottom") return bbox.minY + s;
-    return (l.axis === "y" ? midY : midX) + s;
-  };
-
-  const lineGeom = (l) => {
-    const val = lineValue(l);
-    const ang = (Number(l.angle) || 0) * Math.PI / 180;
-    const cos = Math.cos(ang), sin = Math.sin(ang);
-    let mx, my, d0x, d0y;
-    if (l.axis === "y") { mx = midX; my = val; d0x = 1; d0y = 0; }
-    else { mx = val; my = midY; d0x = 0; d0y = 1; }
-    const dx = d0x * cos - d0y * sin;
-    const dy = d0x * sin + d0y * cos;
-    const e1 = evalExpr(l.end1), e2 = evalExpr(l.end2);
-    const p1 = { x: mx + e1 * dx, y: my + e1 * dy };
-    const p2 = { x: mx + e2 * dx, y: my + e2 * dy };
-    return { p1, p2 };
-  };
-
-  const segments = es.cutLines.map((l) => {
-    if (l.symVertex && l.symCentroid) {
-      return { p1: l.symVertex, p2: l.symCentroid };
-    }
-    return lineGeom(l);
-  });
+  const segments = splitSegments(es, bbox);
 
   const hArr = generateHoles(data, holeParams(es));
 
   const optimizeOpts = cutHoleOpts(es);
 
-  const built = buildSplitPieces(data, segments, hArr, Number(es.gap) || 0, {
+  const built = buildSplitPieces(data, segments, hArr, 0, {
     enabled: es.jointEnabled, size: Number(es.jointSize) || 0, ratio: Number(es.jointRatio), count: Number(es.jointCount) || 1, skip: jointSkipMap(es),
   }, optimizeOpts);
 

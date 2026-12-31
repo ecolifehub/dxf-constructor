@@ -35,7 +35,7 @@ function readLanguage() {
   return "az";
 }
 
-const language = readLanguage();
+let language = readLanguage();
 
 export const getLanguage = () => language;
 
@@ -48,6 +48,11 @@ export function setLanguage(value) {
   }
   document.cookie = `${COOKIE}=${value}; path=/dxf; max-age=31536000; samesite=lax`;
   window.location.reload();
+}
+
+// Язык без перезагрузки — для фонового потока (Web Worker), где нет cookie.
+export function setWorkerLanguage(value) {
+  if (known(value)) language = value;
 }
 
 // tr("Отправлено на {0} из {1}", sent, total)

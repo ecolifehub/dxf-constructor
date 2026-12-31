@@ -52,7 +52,7 @@ function Check2({ on, label, onClick }) {
 // Последние введённые значения каждой фигуры (размеры, W, радиус, заливка…) —
 // чтобы при следующем открытии они не «слетали» к значениям по умолчанию.
 const MEMO_KEY = "dxf.shapeForm";
-const MEMO_OPTS = ["fill", "w", "di", "round", "radius", "chamfer", "chamferSize", "trunc", "part", "inscribe", "cd", "cutA", "cutB", "slot"];
+const MEMO_OPTS = ["fill", "w", "round", "radius", "chamfer", "chamferSize", "trunc", "part", "inscribe", "cd", "cutA", "cutB", "slot"];
 function readMemo(id) {
   try { return JSON.parse(globalThis.localStorage?.getItem(MEMO_KEY) || "{}")[id] || null; } catch { return null; }
 }
@@ -64,11 +64,17 @@ function writeMemo(id, memo) {
   } catch { /* нет хранилища */ }
 }
 
+// Прежняя память формы хранила у кольца внутренний диаметр — переводится в ширину W.
+function ringMemoW(shape, memo) {
+  const d = evalNumber(memo?.values?.d), di = evalNumber(memo?.opts?.di);
+  return shape.circle && di > 0 && di < d ? { w: String(Math.round(((d - di) / 2) * 1000) / 1000) } : {};
+}
+
 function SizeForm({ shape, onCreate, onBack }) {
   const memo = readMemo(shape.id);
   // Значения всех вариантов фигуры (у треугольника у каждого варианта свои поля).
   const [values, setValues] = useState(() => ({ ...Object.fromEntries([...(shape.kinds || []).flatMap((k) => k.fields), ...shape.fields].map(([k, , v]) => [k, String(v)])), ...(memo?.values || {}) }));
-  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius), chamferSize: String(DEFAULT_SHAPE_OPTIONS.chamferSize), cd: String(DEFAULT_SHAPE_OPTIONS.cd), cutA: String(DEFAULT_SHAPE_OPTIONS.cutA), cutB: String(DEFAULT_SHAPE_OPTIONS.cutB), slot: String(DEFAULT_SHAPE_OPTIONS.slot), rel0: "0", rel1: "0", rel2: "0", rel3: "0", thick: String(defaultThickness()), triKind: "iso", triLocks: (shape.kinds || []).find((k) => k.free)?.locks || [], ...(memo?.opts || {}) });
+  const [opts, setOpts] = useState({ ...DEFAULT_SHAPE_OPTIONS, w: String(DEFAULT_SHAPE_OPTIONS.w), radius: String(DEFAULT_SHAPE_OPTIONS.radius), chamferSize: String(DEFAULT_SHAPE_OPTIONS.chamferSize), cd: String(DEFAULT_SHAPE_OPTIONS.cd), cutA: String(DEFAULT_SHAPE_OPTIONS.cutA), cutB: String(DEFAULT_SHAPE_OPTIONS.cutB), slot: String(DEFAULT_SHAPE_OPTIONS.slot), rel0: "0", rel1: "0", rel2: "0", rel3: "0", thick: String(defaultThickness()), triKind: "iso", triLocks: (shape.kinds || []).find((k) => k.free)?.locks || [], ...(memo?.opts || {}), ...ringMemoW(shape, memo) });
   const [error, setError] = useState("");
   const refs = useRef({});
   // Видимые поля по порядку: размеры, затем W (без заливки) и радиус (скругление).
@@ -112,8 +118,13 @@ function SizeForm({ shape, onCreate, onBack }) {
       { k: "rel3", label: "Прорезь глубже: лево", o: { min: 0 }, opt: true },
       { k: "slot", label: "Ширина прорези (0 — одна линия)", o: { min: 0 }, opt: true },
     ] : []),
-    // Кольцо задаётся двумя диаметрами (внешний и внутренний), рамка — шириной W.
-    ...(shape.canFrame && !opts.fill && !cutOn ? [shape.circle ? { k: "di", label: "Внутренний диаметр", o: {}, opt: true } : { k: "w", label: "Ширина рамки (W)", o: {}, opt: true }] : []),
+    // Кольцо и рамка задаются шириной полосы W; внутренний диаметр кольца
+    // считается сам: Ø внутр. = Ø − 2·W.
+    ...(shape.canFrame && !opts.fill && !cutOn
+      ? (shape.circle
+        ? [{ k: "w", label: "Ширина кольца (W)", o: {}, opt: true }, { k: "diCalc", label: "Внутренний диаметр (расчёт)", calc: true, o: {}, opt: true }]
+        : [{ k: "w", label: "Ширина рамки (W)", o: {}, opt: true }])
+      : []),
     ...(shape.canTrunc && opts.trunc ? [{ k: "part", label: "Часть (1/2 или 180°)", o: {}, opt: true, text: true }] : []),
     // Минус — скругление внутрь (у многоугольников; у усечённого круга — только наружу).
     ...(canRound && opts.round ? [{ k: "radius", label: canChamfer ? "Радиус углов (− внутрь)" : "Радиус углов", o: canChamfer ? { min: -100000, nonZero: true } : {}, opt: true }] : []),
@@ -131,12 +142,17 @@ function SizeForm({ shape, onCreate, onBack }) {
   const num = evalNumber;
   // Поле со значением: внутренний скос, пока его не трогали, повторяет наружный.
   const shown = (r) => {
+    if (r.calc) {
+      const d = num(values.d), w = num(opts.w);
+      return Number.isFinite(d) && Number.isFinite(w) ? String(Math.round((d - 2 * w) * 1000) / 1000) : "";
+    }
     if (r.lockable && !locks.includes(r.k)) return solved && !solved.error ? String(Math.round(solved[r.k] * 100) / 100) : "";
     return r.opt ? (r.k === "innerChamfer" && opts.innerChamfer == null ? opts.chamferSize : opts[r.k]) : values[r.k];
   };
   const submit = () => {
     const nums = {};
     for (const r of rows) {
+      if (r.calc) continue; // внутренний диаметр считается сам
       if (r.lockable && !locks.includes(r.k)) continue; // считается сам
       if (r.text) {
         if (parseCirclePart(opts[r.k]) == null) {
@@ -161,15 +177,14 @@ function SizeForm({ shape, onCreate, onBack }) {
       // Произвольный: сохраняются и посчитанные величины (видно в «Свойствах»).
       if (free) Object.assign(nums, ...["a", "b", "c", "alpha", "beta", "gamma"].filter((k) => !locks.includes(k)).map((k) => ({ [k]: t[k] })));
     }
-    // Кольцо: W = (внешний − внутренний) / 2; внутренний должен быть меньше внешнего.
+    // Кольцо: ширина W должна оставлять внутренний диаметр больше нуля (W < Ø/2).
     if (shape.circle && shape.canFrame && !opts.fill && !cutOn) {
-      if (!(nums.di < nums.d)) {
-        setError(tr("Внутренний диаметр должен быть меньше внешнего (Ø{0}).", nums.d));
-        refs.current.di?.focus();
-        refs.current.di?.select();
+      if (!(nums.w < nums.d / 2)) {
+        setError(tr("Ширина кольца W должна быть меньше радиуса: не более {0} мм.", Math.round((nums.d / 2 - 0.01) * 100) / 100));
+        refs.current.w?.focus();
+        refs.current.w?.select();
         return;
       }
-      nums.w = Math.round(((nums.d - nums.di) / 2) * 1000) / 1000;
     }
     // Ширина рамки не должна съедать всю фигуру: раньше лишнее молча
     // обрезалось, и W «слетал». Теперь — понятное сообщение.
@@ -191,7 +206,7 @@ function SizeForm({ shape, onCreate, onBack }) {
     onCreate({ ...data, thickness_mm: nums.thick }, name);
   };
   const focusNext = (i) => {
-    const next = rows[i + 1];
+    const next = rows.slice(i + 1).find((x) => !x.calc);
     if (!next) { submit(); return; }
     refs.current[next.k]?.focus();
     refs.current[next.k]?.select();
@@ -208,8 +223,8 @@ function SizeForm({ shape, onCreate, onBack }) {
       if ((key === "round" || key === "chamfer" || key === "fill") && next[key] !== o[key] && (next.round || next.chamfer || !next.fill)) next.cornerCut = false;
       // Сняли «Залить»: если W не помещается в фигуру — предложить подходящий.
       if (key === "fill" && !next.fill && shape.circle) {
-        const d = evalNumber(values.d), di = evalNumber(o.di);
-        if (Number.isFinite(d) && d > 0 && !(di > 0 && di < d)) next.di = String(Math.round(d / 2 * 10) / 10);
+        const d = evalNumber(values.d), w = evalNumber(o.w);
+        if (Number.isFinite(d) && d > 0 && !(w > 0 && w < d / 2)) next.w = String(Math.round(d / 4 * 10) / 10);
       } else if (key === "fill" && !next.fill && shape.limit) {
         const nums = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, evalNumber(v)]));
         const lim = shape.limit(nums, next);
@@ -218,7 +233,7 @@ function SizeForm({ shape, onCreate, onBack }) {
       }
       // Дуга-кольцо: при включении скругления радиус = W/2 (круглые концы).
       if (key === "round" && next.round && ringArc) {
-        const w = shape.circle ? (evalNumber(values.d) - evalNumber(o.di)) / 2 : evalNumber(o.w);
+        const w = evalNumber(o.w);
         if (Number.isFinite(w) && w > 0) next.radius = String(Math.round((w / 2) * 100) / 100);
       }
       return next;
@@ -226,7 +241,7 @@ function SizeForm({ shape, onCreate, onBack }) {
     setError("");
     // Появившееся поле (W или радиус) — сразу под курсор.
     setTimeout(() => {
-      const k = key === "fill" ? (shape.circle ? "di" : "w") : key === "trunc" ? "part" : key === "inscribe" ? (opts.inscribe ? "side" : "cd") : key === "chamfer" ? "chamferSize" : key === "cornerCut" ? "cutA" : "radius";
+      const k = key === "fill" ? "w" : key === "trunc" ? "part" : key === "inscribe" ? (opts.inscribe ? "side" : "cd") : key === "chamfer" ? "chamferSize" : key === "cornerCut" ? "cutA" : "radius";
       refs.current[k]?.focus();
       refs.current[k]?.select();
     }, 0);
@@ -257,6 +272,7 @@ function SizeForm({ shape, onCreate, onBack }) {
             <input
               ref={(el) => { refs.current[r.k] = el; }}
               value={shown(r)}
+              readOnly={!!r.calc} tabIndex={r.calc ? -1 : undefined} title={r.calc ? tr("Считается: внешний диаметр − 2 × W") : undefined}
               inputMode={r.text ? "text" : "decimal"}
               onChange={(e) => {
                 if (r.opt) setOpts({ ...opts, [r.k]: e.target.value });
@@ -270,7 +286,7 @@ function SizeForm({ shape, onCreate, onBack }) {
                 e.preventDefault();
                 focusNext(i);
               }}
-              className={`w-24 rounded-md border border-zinc-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600 ${r.lockable && !locks.includes(r.k) ? "bg-zinc-50 text-zinc-400" : ""}`}
+              className={`w-24 rounded-md border border-zinc-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600 ${r.calc ? "bg-zinc-50 text-zinc-500" : r.lockable && !locks.includes(r.k) ? "bg-zinc-50 text-zinc-400" : ""}`}
             />
             <span className="w-6 text-zinc-400">{unit(r.k)}</span>
             {r.lockable && (
@@ -315,7 +331,7 @@ function SizeForm({ shape, onCreate, onBack }) {
         <p className="text-[11px] text-zinc-400">{tr("Из каждого угла вырезается прямоугольник (развёртка коробки). «Прорезь глубже» продолжает разрез по линии сгиба этой стороны одной линией реза (лазер проходит один раз); ширина больше 0 — щель.")}</p>
       )}
       {shape.canFrame && !opts.fill && !cutOn && (
-        <p className="text-[11px] text-zinc-400">{shape.circle ? tr("Без заливки — кольцо: внешний и внутренний диаметр.") : tr("Без заливки — рамка: W — ширина канта внутрь от контура.")}</p>
+        <p className="text-[11px] text-zinc-400">{shape.circle ? tr("Без заливки — кольцо: внутренний диаметр = диаметр − 2 × W.") : tr("Без заливки — рамка: W — ширина канта внутрь от контура.")}</p>
       )}
       {error && <p className="text-xs text-destructive">{error}</p>}
       <div className="flex gap-2 pt-1">

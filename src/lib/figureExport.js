@@ -77,7 +77,7 @@ export function computeFigureExport(data, exportState) {
         return { p1: g.p1, p2: g.p2 };
       });
       const optimizeOpts = cutHoleOpts(es);
-      pieces = buildSplitPieces(data, segments, holes, num(es.gap) || 20, {
+      pieces = buildSplitPieces(data, segments, holes, 0, {
         enabled: es.jointEnabled, size: num(es.jointSize), ratio: num(es.jointRatio), count: num(es.jointCount) || 1, skip: jointSkipMap(es),
       }, optimizeOpts);
     }

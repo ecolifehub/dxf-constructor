@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { clampTextSize, defaultTextSize, figureToPlan, pinText, planToFigure, textPlanPoint, unpinText, validTexts } from "../src/lib/sheetTexts.js";
+import { clampTextSize, defaultTextSize, figureToPlan, pinText, planToFigure, textPlanAngle, textPlanPoint, unpinText, validTexts } from "../src/lib/sheetTexts.js";
+import { stencilTextPaths } from "../src/lib/stencilDigits.js";
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≈ ${b}`);
 
@@ -51,4 +52,37 @@ test("mətn: saxlananda bağlantı fiqurun nömrəsi ilə yazılır, oxunanda ye
   // köhnə yazı (figId ilə, figIdx-siz) — sərbəst olur, başqa fiqura bağlanmır
   const old = textsFromSaved(validTexts([{ id: "c", text: "O", x: 1, y: 1, size: 5, figId: 2, lx: 0, ly: 0 }]), fresh);
   assert.equal(old[0].figId, undefined);
+});
+
+test("mətn: silinmiş fiqura bağlı yazı saxlanmır (yenidən yükləyəndə sərbəst rəqəm kimi çıxmır)", async () => {
+  const { textsToSaved, textsFromSaved } = await import("../src/lib/sheetTexts.js");
+  const figs = [{ id: 7, transform: { offsetX: 0, offsetY: 0, angle: 0 } }];
+  const list = [
+    { id: "a", text: "1", x: 0, y: 0, size: 5, figId: 7, lx: 1, ly: 2 },
+    { id: "b", text: "2", x: 50, y: 0, size: 5, figId: 99, lx: 1, ly: 2 },
+    { id: "c", text: "N", x: 3, y: 4, size: 5 },
+  ];
+  const saved = textsToSaved(list, figs);
+  assert.deepEqual(saved.map((t) => t.id), ["a", "c"]);
+  const back = textsFromSaved(saved, [{ id: 1 }]);
+  assert.equal(back.length, 2);
+});
+
+test("метка вдоль линий: угол идёт за фигурой, не вверх ногами, сохраняется при закреплении", () => {
+  const t = { id: "t", text: "25-3-1", x: 0, y: 0, size: 10, la: 90 };
+  assert.equal(textPlanAngle(t), 90);
+  const fig = { id: "f", transform: { offsetX: 0, offsetY: 0, angle: 90 } };
+  const p = pinText(t, fig);
+  assert.equal(textPlanAngle(p, [fig]), 90);
+  assert.equal(textPlanAngle(p, [{ ...fig, transform: { angle: 180 } }]), 0);
+  assert.equal(textPlanAngle(unpinText(p, [fig])), 90);
+  assert.equal(validTexts([t])[0].la, 90);
+  assert.equal(textPlanAngle({ ...t, la: undefined }), 0);
+});
+
+test("трафаретные цифры поворачиваются вокруг центра надписи", () => {
+  const box = (paths) => { const q = paths.flat(); const xs = q.map((p) => p.x), ys = q.map((p) => p.y); return [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)]; };
+  const [w, h] = box(stencilTextPaths("25-3-1", 100, 50, 10));
+  const [w2, h2] = box(stencilTextPaths("25-3-1", 100, 50, 10, false, 90));
+  assert.ok(Math.abs(w - h2) < 1e-6 && Math.abs(h - w2) < 1e-6 && w > h);
 });

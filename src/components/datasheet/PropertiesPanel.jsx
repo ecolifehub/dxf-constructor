@@ -4,6 +4,7 @@ import { useStoredState } from "@/hooks/use-stored-state";
 import { evalNumber } from "@/lib/calc";
 import { summarizeAngles } from "@/lib/objectInfo";
 import HoleSettings from "./HoleSettings";
+import { lineMoveOf, lineLenOf, shiftForMove } from "./DxfExportPanel";
 import { tr } from "@/lib/i18n";
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? (Math.round(v * 10 ** d) / 10 ** d).toLocaleString("ru-RU") : "—");
@@ -45,7 +46,7 @@ function NumField({ label, value, unit = "мм", onCommit, signed = false, disab
 function Group({ id, title, open, onToggle, children, first = false }) {
   return (
     <div className={first ? "" : "border-t border-zinc-100 pt-2"}>
-      <button type="button" onClick={() => onToggle(id)} className="flex w-full items-center gap-1 text-left text-[10px] font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-600">
+      <button type="button" onClick={() => onToggle(id)} className="flex w-full items-center gap-1 py-0.5 text-left text-[10px] max-md:py-2 max-md:text-xs font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-600">
         <ChevronDown className={`h-3 w-3 transition-transform ${open ? "" : "-rotate-90"}`} />
         <span className="truncate">{title}</span>
       </button>
@@ -66,7 +67,10 @@ const Row = ({ label, children }) => (
 // «Свойства»: всё о выделенном (фигура или объекты рисунка) и правка
 // положения, размера, поворота; у фигуры — название и отверстия вдоль контура.
 // rotation === null — у объектов рисунка нет своего угла: поле «Повернуть на».
-export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, arc = null, onFillet, fill, onFill, shape, onShape, holes, onHoles, thickness, onThickness, group = null, onClose, compact = false }) {
+// Поля углов — после ширины рамки и радиуса.
+const CORNER_KEYS = ["innerRadius", "chamferSize", "innerChamfer"];
+
+export default function PropertiesPanel({ title, info, name, onName, rotation, onRotate, onMove, onScale, round = null, onRound, arc = null, onFillet, fill, onFill, shape, onShape, holes, onHoles, splits = null, onSplits, thickness, onThickness, group = null, onClose, compact = false, figNo = null, pieceLabel = "" }) {
   const [nameText, setNameText] = useState(name || "");
   useEffect(() => { setNameText(name || ""); }, [name]);
   // Панель перетаскивается за заголовок; место запоминается (null — справа сверху).
@@ -78,6 +82,14 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
   // Пропорции ширины и высоты (по умолчанию сохраняются); снят — каждая отдельно.
   const [keepRatio, setKeepRatio] = useStoredState("dxf.propsKeepRatio", true, (v) => typeof v === "boolean");
   const shapeR = !!(shape && onShape && shape.round != null);
+  const signedR = shapeR && shape.roundMax == null; // усечённый круг: только наружу
+  const isFrame = !!(fill && onFill && !fill.filled && !fill.circle);
+  const shapeFields = (which) => (shape && onShape ? shape.fields.filter(which).map((f) => (
+    <NumField
+      stack key={f.key} label={tr(f.label)} value={f.value} unit={f.unit} allowZero={f.allowZero} signed={!!f.signed}
+      onCommit={(v) => onShape({ [f.key]: f.integer ? Math.max(1, Math.round(v)) : v })}
+    />
+  )) : null);
   const startDrag = (e) => {
     if (e.button !== 0 || e.target.closest("button")) return;
     const box = boxRef.current, parent = box?.offsetParent;
@@ -92,57 +104,21 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
-  // Телефон: только размеры и радиусы — ширина, высота, R (круг / кольцо), радиус углов, поворот.
-  if (compact) {
-    const showFillet = !group && onFillet && info && (info.corners > 0 || shapeR);
-    return (
-      <div ref={boxRef} className="absolute inset-x-2 bottom-2 z-30 flex max-h-[70%] flex-col rounded-lg border border-zinc-200 bg-white text-sm shadow-xl [&_input]:py-1.5 [&_input]:text-base" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2">
-          <Info className="h-4 w-4" />
-          <span className="min-w-0 flex-1 truncate font-semibold">{title || tr("Свойства")}</span>
-          <button type="button" onClick={onClose} className="rounded p-1 text-zinc-400 active:bg-zinc-100" aria-label={tr("Закрыть")}><X className="h-5 w-5" /></button>
-        </div>
-        {!info ? (
-          <p className="px-3 py-4 text-zinc-500">{tr("Выделите фигуру — здесь появятся её размеры и радиусы.")}</p>
-        ) : (
-          <div className="space-y-2 overflow-auto px-3 py-3">
-            <Grid>
-              {round && onRound ? (
-                <>
-                  <NumField stack label={tr("R внешний")} value={round.R} onCommit={(v) => onRound(v, round.r)} />
-                  <NumField stack label={tr("R внутренний")} value={round.r} allowZero onCommit={(v) => onRound(round.R, v)} />
-                </>
-              ) : (
-                <>
-                  <NumField stack label={tr("Ширина")} value={info.width} disabled={!(info.width > 0)} onCommit={(v) => onScale(v / info.width)} />
-                  <NumField stack label={tr("Высота")} value={info.height} disabled={!(info.height > 0)} onCommit={(v) => onScale(v / info.height)} />
-                </>
-              )}
-              {showFillet && (
-                <NumField stack label={shapeR ? tr("Радиус углов (− внутрь)") : tr("Радиус углов")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={shapeR} onCommit={(v) => onFillet(v)} />
-              )}
-              {onRotate && rotation != null && <NumField stack label={tr("Поворот")} value={Math.round(rotation * 100) / 100} unit="°" signed onCommit={(v) => onRotate(v)} />}
-            </Grid>
-            {!group && arc && <div className="text-[11px] text-zinc-500">{tr("Радиус дуги")}: R{fmt(arc.outer.r, 2)}{arc.inner ? ` / R${fmt(arc.inner.r, 2)}` : ""} {tr("мм")}</div>}
-          </div>
-        )}
-      </div>
-    );
-  }
   return (
     <div
       ref={boxRef}
       style={!compact && pos ? { left: pos.x, top: pos.y, maxHeight: `calc(100% - ${pos.y + 12}px)` } : undefined}
       className={compact
-        ? "absolute inset-x-2 bottom-2 z-30 flex max-h-[70%] flex-col rounded-lg border border-zinc-200 bg-white text-sm shadow-xl"
+        // Телефон: те же группы, что на компьютере; поля и заголовки крупнее под палец.
+        ? "relative z-30 flex max-h-[52dvh] shrink-0 flex-col border-t border-zinc-200 bg-white text-sm shadow-[0_-4px_12px_rgba(0,0,0,0.06)] [&_input:not([type=checkbox])]:py-1.5 [&_input:not([type=checkbox])]:text-base"
         : `absolute z-30 flex w-72 flex-col rounded-lg border border-zinc-200 bg-white text-xs shadow-xl ${pos ? "" : "right-3 top-3 max-h-[calc(100%-24px)]"}`}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <div onPointerDown={startDrag} onDoubleClick={() => setPos(null)} title={tr("Перетащите панель. Двойной щелчок — на место")} className="flex cursor-grab touch-none select-none items-center gap-2 border-b border-zinc-100 px-3 py-2 active:cursor-grabbing">
+      <div onPointerDown={compact ? undefined : startDrag} onDoubleClick={compact ? undefined : () => setPos(null)} title={compact ? undefined : tr("Перетащите панель. Двойной щелчок — на место")} className={`flex select-none items-center gap-2 border-b border-zinc-100 px-3 py-2 ${compact ? "" : "cursor-grab touch-none active:cursor-grabbing"}`}>
         <Info className="h-4 w-4" />
-        <GripHorizontal className="h-3.5 w-3.5 text-zinc-300" />
+        {!compact && <GripHorizontal className="h-3.5 w-3.5 text-zinc-300" />}
         <span className="min-w-0 flex-1 truncate font-semibold">{title || tr("Свойства")}</span>
-        <button type="button" onClick={onClose} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label={tr("Закрыть")}><X className="h-4 w-4" /></button>
+        <button type="button" onClick={onClose} className={`rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 ${compact ? "p-1" : "p-0.5"}`} aria-label={tr("Закрыть")}><X className={compact ? "h-5 w-5" : "h-4 w-4"} /></button>
       </div>
       {!info ? (
         <p className="px-3 py-4 text-zinc-500">{tr("Выделите фигуру или объект — здесь появятся его размеры, площадь, углы и параметры.")}</p>
@@ -159,6 +135,19 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                 className="w-full rounded border border-zinc-300 px-2 py-1 text-xs focus:border-blue-600 focus:outline-none"
               />
             </label>
+          )}
+          {figNo !== null && (
+            // Постоянный номер фигуры — клеймо: переходит всем деталям при делении.
+            <div className="flex items-center justify-between gap-2 rounded border border-zinc-200 bg-zinc-50 px-2 py-1" title={tr("Номер присваивается при создании фигуры, сквозной по книге, не меняется и наследуется деталями")}>
+              <span className="text-zinc-500">{tr("Номер фигуры")}</span>
+              <span className="font-semibold text-zinc-800">{figNo > 0 ? `№ ${figNo}` : tr("нет (создана раньше)")}</span>
+            </div>
+          )}
+          {pieceLabel && (
+            <div className="flex items-center justify-between gap-2 rounded border border-zinc-200 bg-zinc-50 px-2 py-1" title={tr("Фигура-порядковый-группа")}>
+              <span className="text-zinc-500">{tr("Метка детали")}</span>
+              <span className="font-semibold text-zinc-800">{pieceLabel}</span>
+            </div>
           )}
           {group && (
             // Несколько фигур: сколько, каких и какую площадь занимают.
@@ -229,19 +218,22 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                 </label>
               )}
               <Grid>
-                {shape && onShape && shape.fields.map((f) => (
-                  <NumField
-                    stack key={f.key} label={tr(f.label)} value={f.value} unit={f.unit} allowZero={f.allowZero} signed={!!f.signed}
-                    onCommit={(v) => onShape({ [f.key]: f.integer ? Math.max(1, Math.round(v)) : v })}
-                  />
-                ))}
-                {fill && onFill && !fill.filled && <NumField stack label={tr("Ширина рамки, W")} value={fill.w} onCommit={(v) => onFill(false, v)} />}
+                {/* По порядку: размеры → ширина рамки → радиус (снаружи, внутри) → скос. */}
+                {shapeFields((f) => !CORNER_KEYS.includes(f.key))}
+                {fill && onFill && !fill.filled && <NumField stack label={fill.circle ? tr("Ширина кольца (W)") : tr("Ширина рамки, W")} value={fill.w} onCommit={(v) => onFill(false, v)} />}
+                {fill && fill.circle && !fill.filled && <NumField stack disabled label={tr("Внутренний диаметр (расчёт)")} value={Math.round((fill.d - 2 * fill.w) * 1000) / 1000} />}
                 {onFillet && (info.corners > 0 || shapeR) && (
-                  <NumField stack label={shapeR ? tr("Радиус углов (− внутрь)") : tr("Скругление углов, R")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={shapeR} onCommit={(v) => onFillet(v)} />
+                  <NumField stack label={signedR ? (isFrame ? tr("Радиус снаружи (− внутрь)") : tr("Радиус углов (− внутрь)")) : tr("Скругление углов, R")} value={shapeR ? shape.round : info.filletR || 0} allowZero signed={signedR} onCommit={(v) => onFillet(v)} />
                 )}
+                {shapeFields((f) => CORNER_KEYS.includes(f.key))}
               </Grid>
               <p className="text-[10px] leading-snug text-zinc-400">{shape && onShape
-                ? tr("Внутренние углы рамки предлагаются сами — можно изменить. Скос и радиус — одно из двух (0 — выключить). Контур изменён другим инструментом — параметры фигуры скрываются.")
+                ? [
+                  shape.fields.some((f) => f.key === "innerRadius") && tr("Радиус внутри считается сам, можно ввести свой."),
+                  shape.fields.some((f) => f.key === "innerChamfer") && tr("Скос внутри считается сам, можно ввести свой."),
+                  shape.fields.some((f) => f.key === "chamferSize") && tr("Углы: радиус или скос, 0 — острые."),
+                  tr("Если изменить контур другим инструментом, эти поля исчезнут."),
+                ].filter(Boolean).join(" ")
                 : tr("Скругление: 0 — острые углы. Ширина и высота меняются пропорционально. Можно считать: 600*2, 1000/3.")}</p>
             </Group>
           )}
@@ -286,6 +278,39 @@ export default function PropertiesPanel({ title, info, name, onName, rotation, o
                     <span className="text-zinc-500">{tr("Включить")}</span>
                     <input type="checkbox" checked={!!holes.enabled} onChange={(e) => onHoles({ addHoles: e.target.checked })} />
                   </label>}
+            </Group>
+          )}
+          {splits && splits.lines.length > 0 && !group && (
+            <Group id="splits" title={`${tr("Разделители")} · ${splits.lines.length}`} open={!closed.splits} onToggle={toggle}>
+              <label className="flex items-center gap-2 text-zinc-600">
+                <input type="checkbox" checked={splits.show} onChange={(e) => onSplits({ showCuts: e.target.checked })} />
+                <span>{tr("Показать разделители")}</span>
+              </label>
+              {splits.lines.map((l, i) => {
+                const edit = (patch) => onSplits({ cutLines: splits.lines.map((x) => (x.id === l.id ? { ...x, ...patch } : x)) });
+                const sym = !!l.symVertex;
+                const len = lineLenOf(l);
+                return (
+                  <div key={l.id} className="rounded border border-zinc-200 p-1.5">
+                    <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-500">
+                      <span>{i + 1}. {sym ? tr("Симметрия") : tr({ center: "Центр", top: "Верх", bottom: "Низ", right: "Правый", left: "Левый" }[l.side] || "Центр")}</span>
+                      <button type="button" className="text-red-500 hover:text-red-700" title={tr("Удалить разделитель")} onClick={() => onSplits({ cutLines: splits.lines.filter((x) => x.id !== l.id) })}>✕</button>
+                    </div>
+                    {sym ? (
+                      <div className="text-[10px] text-zinc-400">{tr("Луч от центра · ∠{0}°", Math.round((Number(l.angle) || 0) * 10) / 10)}</div>
+                    ) : (
+                      <Grid>
+                        <NumField stack signed label={tr("Перемещение")} value={lineMoveOf(l)} onCommit={(v) => edit({ shiftInput: shiftForMove(l.side, v) })} />
+                        <NumField stack signed label={tr("Угол")} unit="°" value={Math.round((Number(l.angle) || 0) * 100) / 100} onCommit={(v) => edit({ angle: v })} />
+                        <NumField stack label={tr("Длина")} value={len} onCommit={(v) => {
+                          const c = ((Number(evalNumber(l.end1)) || 0) + (Number(evalNumber(l.end2)) || 0)) / 2;
+                          edit({ end1: String(Math.round((c - v / 2) * 100) / 100), end2: String(Math.round((c + v / 2) * 100) / 100) });
+                        }} />
+                      </Grid>
+                    )}
+                  </div>
+                );
+              })}
             </Group>
           )}
         </div>

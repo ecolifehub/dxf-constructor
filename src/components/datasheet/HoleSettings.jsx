@@ -5,11 +5,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { tr } from "@/lib/i18n";
 import { CalcInput } from "@/components/ui/calc-input";
 import { bandHalfWidth, isRoundFigure, overlappingHoles, generateHoles, holeEditsKey, holeParams, truncCutSegments } from "@/lib/dxfHoles";
+import { cutRowAdvice, cutRowGeom } from "@/lib/dxfSplit";
+import { computeFigurePieces, cutLengths } from "@/lib/figurePieces";
 import { chamferIssues } from "@/lib/holeChamfer";
 import { figureThickness } from "@/lib/thickness";
 
 // Один блок «Отверстия»: вдоль контура и у линий реза (бывшая «оптимизация»).
-// Диаметр общий для обоих видов.
+// Это две независимые функции: у каждой свои ряды и размеры.
 function Field({ label, title, value, onChange, small, signed = false, extra = null }) {
   return (
     <div className="min-w-0 space-y-0.5" title={title}>
@@ -18,20 +20,6 @@ function Field({ label, title, value, onChange, small, signed = false, extra = n
         {extra}
       </div>
       <CalcInput min={signed ? undefined : 0} className={small ? "h-7 px-2 text-xs" : "h-8 px-2"} value={value} onChange={(e) => onChange(e.target.value)} />
-    </div>
-  );
-}
-
-// Переключатель из нескольких кнопок.
-function Seg({ value, options, onChange, small }) {
-  return (
-    <div className="inline-flex overflow-hidden rounded-md border border-zinc-300">
-      {options.map(([v, label]) => (
-        <button
-          key={v} type="button" onClick={() => onChange(v)}
-          className={`${small ? "px-1.5 py-0.5 text-[11px]" : "px-2 py-1 text-xs"} border-l border-zinc-300 first:border-l-0 ${value === v ? "bg-zinc-900 text-white" : "bg-white text-zinc-700 hover:bg-zinc-50"}`}
-        >{tr(label)}</button>
-      ))}
     </div>
   );
 }
@@ -55,9 +43,6 @@ function Pick({ label, title, value, options, onChange, small }) {
 const MODES = [["step", "Шаг"], ["count", "Количество"]];
 const SHAPE_PICK = [["circle", "Круг"], ["square", "Квадрат"], ["hex", "Шестигранник"], ["rect", "Прямоугольник"], ["keyhole", "Подвес"]];
 const SIDES = [["both", "Оба"], ["outer", "Внешний"], ["inner", "Внутренний"]];
-// Тип отверстия: круг (по умолчанию), квадрат, шестигранник.
-const SHAPES = [["circle", "○ Круг"], ["square", "□ Квадрат"], ["hex", "⬡ Шестигранник"]];
-const sizeLabel = (shape) => (shape === "square" ? tr("Сторона, мм") : shape === "hex" ? tr("Под ключ, мм") : tr("Ø, мм"));
 const sizeShort = (shape) => (shape === "square" ? tr("Сторона") : shape === "hex" ? tr("Под ключ") : shape === "rect" ? tr("Длина") : shape === "keyhole" ? tr("Ø головки") : "Ø");
 // Второй размер: ширина прямоугольника, длина паза подвеса.
 const hasSecond = (shape) => shape === "rect" || shape === "keyhole";
@@ -144,13 +129,21 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       const p = holeParams(es);
       if (!p) return null;
       const counts = [];
-      let prev = generateHoles(data, { ...p, rows: [], edits: null }).length;
+      let prev = generateHoles(data, { ...p, rows: [], edits: null, keepEdge: true }).length;
       for (let i = 0; i < p.rows.length; i++) {
-        const n = generateHoles(data, { ...p, rows: p.rows.slice(0, i + 1), edits: null }).length;
+        const n = generateHoles(data, { ...p, rows: p.rows.slice(0, i + 1), edits: null, keepEdge: true }).length;
         counts.push(n - prev);
         prev = n;
       }
       return counts;
+    } catch { return null; }
+  }, [data, es]);
+  // Сколько встало в основном ряду (0 при заданном ряде — объяснить почему).
+  const mainCount = useMemo(() => {
+    if (!data || !es.addHoles) return null;
+    try {
+      const p = holeParams(es);
+      return p ? generateHoles(data, { ...p, rows: [], edits: null, fixed: undefined, keepEdge: true }).length : null;
     } catch { return null; }
   }, [data, es]);
   const setRows = (next) => setC({ holeRows: next });
@@ -169,8 +162,8 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
       const p = holeParams(es);
       if (!p) return null;
       const clean = generateHoles(data, p);
-      const raw = generateHoles(data, { ...p, keepOverlaps: true, edits: null });
-      return { skipped: Math.max(0, raw.length - generateHoles(data, { ...p, edits: null }).length), clash: overlappingHoles(clean).length };
+      const raw = generateHoles(data, { ...p, keepOverlaps: true, edits: null, keepEdge: true });
+      return { skipped: Math.max(0, raw.length - generateHoles(data, { ...p, edits: null, keepEdge: true }).length), clash: overlappingHoles(clean).length };
     } catch { return null; }
   }, [data, es]);
   // Активная вкладка ряда: 0 — основной ряд, i — дополнительный ряд i-1.
@@ -205,9 +198,46 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
         : <Field small={small} label={tr("От центра")} title={tr("От центра фигуры до ряда отверстий, мм (только внешний контур)")} value={value} onChange={onChange} />)
       : <Field small={small} label={tr("От края")} title={tr("От края контура до центра отверстия, мм")} value={value} onChange={onChange} />;
   };
+  const setG = (p) => (showContour ? setC(p) : set(p));
+  const groupBlock = (
+    <>
+      {movedCount > 0 && (
+        <button type="button" onClick={() => setG({ holeEdits: null })} className="text-left text-[11px] text-blue-700 hover:underline">
+          {tr("Вернуть на места ({0})", movedCount)}
+        </button>
+      )}
+      {/* Отверстия сгруппированы с фигурой (по умолчанию): двигаются только вместе с ней. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-medium">{es.holesFree ? tr("Отверстия разгруппированы") : tr("Отверстия сгруппированы с фигурой")}</span>
+        <button
+          type="button"
+          onClick={() => setG({ holesFree: !es.holesFree })}
+          className="rounded border border-zinc-300 px-1.5 py-0.5 text-[11px] hover:bg-zinc-100"
+          title={es.holesFree
+            ? tr("Отверстие выделяется щелчком на чертеже (вид сверху, «2D модель») и перетаскивается мышью; квадрат и шестигранник поворачиваются за синюю точку (Shift — шаг 15°). При смене параметров отверстия встают на места заново.")
+            : tr("Отверстия двигаются только вместе с фигурой. Чтобы сдвинуть или повернуть отдельное отверстие — «Разгруппировать» (Ctrl+Shift+G) или правьте в «Рисование».")}
+        >
+          {es.holesFree ? tr("Группировать") : tr("Разгруппировать")}
+        </button>
+        {es.holesFree && (
+          <label className="flex items-center gap-1.5 text-[11px]" htmlFor={`${idPrefix}-along`}
+            title={tr("Отверстие при перетаскивании скользит только по линии своего ряда; квадрат и шестигранник поворачиваются вдоль контура. Повернуть вручную — за синюю точку (Shift — шаг 15°)")}>
+            <Checkbox id={`${idPrefix}-along`} checked={es.holeAlong !== false} onCheckedChange={(v) => set({ holeAlong: v === true })} />
+            {tr("Двигать по контуру")}
+          </label>
+        )}
+      </div>
+    </>
+  );
   return (
     <div className="space-y-2">
       {!noTitle && <div className={`${text} font-medium`}>{tr("Отверстия")}</div>}
+      {Array.isArray(es.fixedHoles) && es.fixedHoles.length > 0 && (
+        <div className="flex items-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] text-zinc-700" title={tr("Отверстия, которые деталь получила от целой фигуры при делении: стоят на своих местах, новые добавляются к ним")}>
+          <span>{tr("От целой фигуры: {0} отв.", es.fixedHoles.length)}</span>
+          <button type="button" className="ml-auto text-red-600 hover:underline" onClick={() => set({ fixedHoles: [], holeEdits: null })}>{tr("Убрать")}</button>
+        </div>
+      )}
 
       <div className="flex items-center gap-2">
         <Checkbox id={`${idPrefix}-contour`} checked={contour} onCheckedChange={(v) => set({ addHoles: v === true, holesOff: v !== true })} />
@@ -236,7 +266,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
           </div>
           {tab === 0 ? (
             <>
-              <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-4"} gap-1.5`}>
+              <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-4"} gap-1.5`}>
                 <Pick small={small} label={tr("Тип")} title={tr("Форма отверстия")} value={es.holeShape || "circle"} onChange={(v) => setC({ holeShape: v })} options={SHAPE_PICK} />
                 <Pick small={small} label={tr("Контур")} title={tr("Вдоль какого контура: внешнего, внутренних (вырезов) или обоих")} value={es.holeSide || "both"} onChange={(v) => setC({ holeSide: v })} options={SIDES} />
                 <Pick small={small} label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={es.holeMode || "step"} onChange={(v) => setC({ holeMode: v })} options={MODES} />
@@ -256,7 +286,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                   <Label htmlFor={`${idPrefix}-center`} className="cursor-pointer whitespace-nowrap text-xs">{tr("Центр")}</Label>
                 </div>
               </div>
-              <div className={`grid ${contourOnly ? "grid-cols-2" : hasSecond(es.holeShape) ? "grid-cols-5" : "grid-cols-4"} gap-1.5`}>
+              <div className={`grid ${contourOnly ? "grid-cols-2" : hasSecond(es.holeShape) ? "grid-cols-3 sm:grid-cols-5" : "grid-cols-2 sm:grid-cols-4"} gap-1.5`}>
                 {offsetField(es.holeFrom, es.edgeOffset, (v) => setC({ edgeOffset: v }))}
                 {es.holeMode === "count"
                   ? <Field small={small} label={tr("Кол-во")} title={tr("Отверстий на каждый контур, поровну, шт")} value={es.holeCount ?? 0} onChange={(v) => setC({ holeCount: v })} />
@@ -265,13 +295,16 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 {hasSecond(es.holeShape) && <Field small={small} label={secondShort(es.holeShape)} title={secondTitle(es.holeShape)} value={es.holeSize2 ?? ""} onChange={(v) => setC({ holeSize2: v })} />}
                 <Field small={small} signed label={tr("Сдвиг")} extra={<UnitToggle value={es.holeShiftUnit === "deg" ? "deg" : "mm"} onChange={(v) => setC({ holeShiftUnit: v })} />} title={es.holeShiftUnit === "deg" ? tr("Поворот ряда вдоль контура в градусах: 360° — полный обход; у круга — точный угол (можно с минусом)") : tr("Все отверстия ряда сдвигаются вдоль контура, мм (можно с минусом)")} value={es.holeShift ?? 0} onChange={(v) => setC({ holeShift: v })} />
               </div>
+              {mainCount === 0 && filled({ diameter: es.diameter, mode: es.holeMode, count: es.holeCount, step: es.step }) && (
+                <p className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
+              )}
             </>
           ) : (() => {
             const i = tab - 1;
             const r = rows[i];
             return (
               <>
-                <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-4"} gap-1.5`}>
+                <div className={`grid ${contourOnly ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-4"} gap-1.5`}>
                   <Pick small label={tr("Тип")} title={tr("Форма отверстия")} value={r.shape || es.holeShape || "circle"} onChange={(v) => setRow(i, { shape: v })} options={SHAPE_PICK} />
                   <Pick small label={tr("Расстановка")} title={tr("По шагу между центрами или заданным количеством")} value={r.mode || "step"} onChange={(v) => setRow(i, { mode: v })} options={MODES} />
                   <Pick small label={tr("Отсчёт")} title={tr(FROM_TITLE)} value={fromOf(r.from)} onChange={(v) => setRow(i, { from: v })} options={fromOpts} />
@@ -279,7 +312,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
                 {rowCounts && rowCounts[i] === 0 && filled(r) && (
                   <p className="text-[11px] leading-snug text-amber-700">{tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия")}</p>
                 )}
-                <div className={`grid ${contourOnly ? "grid-cols-2" : hasSecond(r.shape || es.holeShape) ? "grid-cols-5" : "grid-cols-4"} gap-1.5`}>
+                <div className={`grid ${contourOnly ? "grid-cols-2" : hasSecond(r.shape || es.holeShape) ? "grid-cols-3 sm:grid-cols-5" : "grid-cols-2 sm:grid-cols-4"} gap-1.5`}>
                   {offsetField(r.from, r.edgeOffset, (v) => setRow(i, { edgeOffset: v }))}
                   {r.mode === "count"
                     ? <Field small label={tr("Кол-во")} title={tr("Отверстий в ряду, поровну, шт")} value={r.count ?? 0} onChange={(v) => setRow(i, { count: v })} />
@@ -297,32 +330,7 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
           {overlap && overlap.clash > 0 && (
             <p className="text-[11px] leading-snug text-amber-700">{tr("Отверстия накладываются друг на друга: {0} шт. (после ручного сдвига)", overlap.clash)}</p>
           )}
-          {movedCount > 0 && (
-            <button type="button" onClick={() => setC({ holeEdits: null })} className="text-left text-[11px] text-blue-700 hover:underline">
-              {tr("Вернуть на места ({0})", movedCount)}
-            </button>
-          )}
-          {/* Отверстия сгруппированы с фигурой (по умолчанию): двигаются только вместе с ней. */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-medium">{es.holesFree ? tr("Отверстия разгруппированы") : tr("Отверстия сгруппированы с фигурой")}</span>
-            <button
-              type="button"
-              onClick={() => setC({ holesFree: !es.holesFree })}
-              className="rounded border border-zinc-300 px-1.5 py-0.5 text-[11px] hover:bg-zinc-100"
-              title={es.holesFree
-                ? tr("Отверстие выделяется щелчком на чертеже (вид сверху, «2D модель») и перетаскивается мышью; квадрат и шестигранник поворачиваются за синюю точку (Shift — шаг 15°). При смене параметров отверстия встают на места заново.")
-                : tr("Отверстия двигаются только вместе с фигурой. Чтобы сдвинуть или повернуть отдельное отверстие — «Разгруппировать» (Ctrl+Shift+G) или правьте в «Рисование».")}
-            >
-              {es.holesFree ? tr("Группировать") : tr("Разгруппировать")}
-            </button>
-            {es.holesFree && (
-              <label className="flex items-center gap-1.5 text-[11px]" htmlFor={`${idPrefix}-along`}
-                title={tr("Отверстие при перетаскивании скользит только по линии своего ряда; квадрат и шестигранник поворачиваются вдоль контура. Повернуть вручную — за синюю точку (Shift — шаг 15°)")}>
-                <Checkbox id={`${idPrefix}-along`} checked={es.holeAlong !== false} onCheckedChange={(v) => set({ holeAlong: v === true })} />
-                {tr("Двигать по контуру")}
-              </label>
-            )}
-          </div>
+          {groupBlock}
         </div>
       )}
 
@@ -332,36 +340,148 @@ export default function HoleSettings({ es, set, data, split, idPrefix = "holes",
         <Label htmlFor={`${idPrefix}-cuts`} className={`${text} cursor-pointer`}>{tr("У линий реза")}</Label>
       </div>
       {atCuts && (
-        <div className="space-y-1.5 pl-6">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-muted-foreground">{tr("Тип")}</span>
-            <Seg small={small} value={es.optHoleShape || es.holeShape || "circle"} onChange={(v) => set({ optHoleShape: v })} options={SHAPES} />
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            <Field
-              small={small} label={tr("Отступ, мм")}
-              title={tr("Новые отверстия: от линии реза и от конца реза до центра отверстия")}
-              value={es.optAddInset} onChange={(v) => set({ optAddInset: v })}
-            />
-            <Field
-              small={small} label={tr("Зазор, мм")}
-              title={tr("Отверстия, край которых ближе этого к линии реза, убираются")}
-              value={es.optEdgeMargin} onChange={(v) => set({ optEdgeMargin: v })}
-            />
-            <Field
-              small={small} label={sizeLabel(es.optHoleShape || es.holeShape)}
-              title={tr("{0}. Пусто — как у отверстий вдоль контура.", sizeTitle(es.optHoleShape || es.holeShape))}
-              value={es.optDiameter ?? es.diameter} onChange={(v) => set({ optDiameter: v })}
-            />
-          </div>
-          <p className="text-[11px] leading-snug text-muted-foreground">
-            {split || truncCutSegments(data).length
-              ? tr("По 2 отверстия у концов каждого реза (квадрат и шестигранник — стороной вдоль реза); отверстия ближе зазора к резу убираются.")
-              : tr("Работает при «Разделить на части» и у усечённого круга (прямые края — резы).")}
-          </p>
+        <div className="space-y-2 pl-6">
+          <CutRows es={es} set={set} data={data} split={split} idPrefix={idPrefix} small={small} />
+          {/* Неразделённый усечённый круг без отверстий контура: их тоже можно
+              разгруппировать и двигать. */}
+          {!showContour && !(split && es.cutLines?.length) && truncCutSegments(data).length > 0 && groupBlock}
         </div>
       )}
       </>)}
     </div>
+  );
+}
+
+// «У линий реза» — самостоятельная функция: ряды всегда идут вдоль линии реза
+// (выбора контура нет), у каждого свой тип, размер, отступ, шаг или количество.
+// Основной ряд хранится в полях opt…, дополнительные — в optRows.
+const CUT_KEYS = { shape: "optHoleShape", size2: "optSize2", diameter: "optDiameter", inset: "optAddInset", end: "optEnd", mode: "optMode", step: "optStep", count: "optCount", start: "optStart", ends: "optEnds", shift: "optShift", across: "optAcross" };
+const CUT_MODES = [["count", "Количество"], ["step", "Шаг"]];
+const CUT_DIRS = [["along", "Вдоль"], ["across", "Поперёк"]];
+const CUT_STARTS = [["edge", "От края"], ["center", "От середины"]];
+
+function CutRows({ es, set, data, split, idPrefix, small }) {
+  const extra = Array.isArray(es.optRows) ? es.optRows : [];
+  const ownShape = es.optHoleShape || (["square", "hex"].includes(es.holeShape) ? es.holeShape : "circle");
+  // Незаданное у основного ряда — как раньше: 2 отверстия у концов реза.
+  const first = Object.fromEntries(Object.entries(CUT_KEYS).map(([k, key]) => [k, es[key]]));
+  const rows = [{ ...first, shape: ownShape, diameter: es.optDiameter == null || String(es.optDiameter).trim() === "" ? es.diameter : es.optDiameter }, ...extra];
+  const tab = Math.max(0, Math.min(extra.length, Number(es.optTab) || 0));
+  const row = rows[tab];
+  const mode = row.mode === "step" ? "step" : "count";
+  const shape = row.shape || "circle";
+  const setRow = (patch) => set(tab === 0
+    ? Object.fromEntries(Object.entries(patch).map(([k, v]) => [CUT_KEYS[k], v]))
+    : { optRows: extra.map((r, i) => (i === tab - 1 ? { ...r, ...patch } : r)) });
+  // Новый ряд открывается пустым: все значения 0.
+  const addRow = () => set({ optTab: extra.length + 1, optRows: [...extra, { shape: "circle", diameter: 0, inset: 0, end: 0, mode: "count", count: 0, step: 0, shift: 0 }] });
+  const removeRow = (i) => {
+    const next = extra.filter((_, j) => j !== i);
+    set({ optRows: next, optTab: Math.max(0, Math.min(next.length, tab > i + 1 ? tab - 1 : tab === i + 1 ? i : tab)) });
+  };
+  const trunc = useMemo(() => { try { return truncCutSegments(data).length > 0; } catch { return false; } }, [data]);
+  // Есть ли линии реза: применённые разделители или прямые края усечённого круга.
+  const divided = split && es.cutLines?.length > 0;
+  const works = divided || trunc;
+  // Сколько отверстий реально встало у резов в каждом ряду.
+  const counts = useMemo(() => {
+    if (!data || !works) return null;
+    try {
+      const list = divided ? computeFigurePieces(data, es).flatMap((p) => p.holes || []) : generateHoles(data, holeParams(es));
+      return rows.map((_, i) => list.filter((h) => h.cut === i && !h.fixed).length);
+    } catch { return null; }
+  }, [data, es, divided, works]); // eslint-disable-line react-hooks/exhaustive-deps
+  const filled = (r) => Number(r.diameter) > 0 && (r.mode === "step" ? Number(r.step) > 0 : r.count == null || Number(r.count) > 0);
+  const lost = (i) => !!counts && counts[i] === 0 && filled(rows[i]);
+  const geom = cutRowGeom(row, 0);
+  const spans = useMemo(() => { try { return data && works ? cutLengths(data, es) : []; } catch { return []; } }, [data, es, works]);
+  const span = Math.max(0, ...spans);
+  // Отверстия ряда налезают друг на друга — лишние не ставятся; сказать, что
+  // поменять. Считаем по самому короткому резу, где ряд вообще помещается.
+  const room = geom ? spans.filter((v) => v >= 2 * geom.half + 1) : [];
+  const advice = filled(row) && !lost(tab) && room.length ? cutRowAdvice(Math.min(...room), row) : null;
+  const adviceTips = advice ? [
+    advice.mode === "count" ? tr("уменьшите количество до {0}", advice.fits) : tr("увеличьте шаг до {0} мм", advice.step),
+    advice.size ? tr("уменьшите размер «{0}» до {1} мм", advice.sizeKey === "size2" ? secondShort(shape) : sizeShort(shape), advice.size) : null,
+    advice.end ? tr("уменьшите «От края» до {0} мм", advice.end) : null,
+  ].filter(Boolean) : [];
+  // Почему ряд не встал: чаще всего отверстие длиннее самого реза (узкая полоса).
+  const tight = useMemo(() => {
+    if (!lost(tab) || !geom) return null;
+    try {
+      if (!(span > 0) || 2 * geom.half <= span - 1) return null;
+      const r1 = (v) => Math.round(v * 10) / 10;
+      return { span: r1(span), need: r1(2 * geom.half), turn: geom.shape === "rect" && 2 * (geom.across ? geom.r0 : geom.r2) <= span - 1 };
+    } catch { return null; }
+  }, [data, es, counts]); // eslint-disable-line react-hooks/exhaustive-deps
+  const picks = 2 + (shape === "rect" ? 1 : 0) + (mode === "step" && !row.ends ? 1 : 0);
+  const lostText = tr("Ряд не помещается: отверстия выходят за край, попадают в вырез или задевают другие отверстия");
+  return (
+    <>
+      <div className="flex flex-wrap items-end gap-0.5 border-b border-zinc-200" data-cut-rows>
+        {rows.map((_, i) => (
+          <div
+            key={i}
+            className={`flex items-center gap-0.5 rounded-t-md border border-b-0 px-2 py-0.5 text-[11px] ${tab === i ? "-mb-px border-zinc-300 bg-white font-medium text-blue-700" : "cursor-pointer border-transparent bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`}
+            onClick={() => { if (i !== tab) set({ optTab: i }); }}
+            title={tr("Показать отверстия этого ряда на макете")}
+          >
+            <span>{tr("Ряд {0}", i + 1)}</span>
+            {lost(i) && <span className="text-amber-600" title={lostText}>!</span>}
+            {i > 0 && (
+              <button type="button" onClick={(e) => { e.stopPropagation(); removeRow(i - 1); }} className="rounded p-px text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700" aria-label={tr("Удалить ряд")} title={tr("Удалить ряд")}><X className="h-3 w-3" /></button>
+            )}
+          </div>
+        ))}
+        <button type="button" onClick={addRow} className="mb-px ml-0.5 rounded p-0.5 text-blue-700 hover:bg-blue-50" title={tr("Добавить ряд")} aria-label={tr("Добавить ряд")}><Plus className="h-3.5 w-3.5" /></button>
+      </div>
+      <div className={`grid grid-cols-2 gap-1.5 ${picks === 4 ? "" : "sm:grid-cols-3"}`}>
+        <Pick small={small} label={tr("Тип")} title={tr("Форма отверстия")} value={shape} onChange={(v) => setRow({ shape: v })} options={SHAPE_PICK} />
+        {shape === "rect" && (
+          <Pick small={small} label={tr("Положение")} title={tr("Длинная сторона прямоугольника: вдоль линии реза или поперёк неё")} value={row.across ? "across" : "along"} onChange={(v) => setRow({ across: v === "across" })} options={CUT_DIRS} />
+        )}
+        <Pick small={small} label={tr("Расстановка")} title={tr("Количество — поровну от конца до конца реза; шаг — через заданное расстояние")} value={mode} onChange={(v) => setRow({ mode: v })} options={CUT_MODES} />
+        {mode === "step" && !row.ends && (
+          <Pick small={small} label={tr("Отсчёт")} title={tr("Откуда идёт шаг: от края детали или от середины реза в обе стороны")} value={row.start === "center" ? "center" : "edge"} onChange={(v) => setRow({ start: v })} options={CUT_STARTS} />
+        )}
+      </div>
+      {mode === "step" && (
+        <div className="flex items-center gap-1.5" title={tr("Отверстия обязательно у обоих концов реза, шаг между ними немного подгоняется, чтобы было поровну")}>
+          <Checkbox id={`${idPrefix}-cut-ends`} checked={!!row.ends} onCheckedChange={(v) => setRow({ ends: v === true })} />
+          <Label htmlFor={`${idPrefix}-cut-ends`} className="cursor-pointer whitespace-nowrap text-xs">{tr("У концов")}</Label>
+        </div>
+      )}
+      <div className={`grid items-end gap-1.5 ${hasSecond(shape) ? "grid-cols-3" : "grid-cols-3 sm:grid-cols-5"}`} data-cut-fields>
+        <Field small={small} label={tr("От реза")} title={tr("От линии реза до центра отверстия, мм")} value={row.inset ?? 4} onChange={(v) => setRow({ inset: v })} />
+        <Field small={small} label={tr("От края")} title={tr("От края детали вдоль реза до центра крайнего отверстия, мм. Пока не задано — как «От реза»")} value={row.end ?? row.inset ?? 4} onChange={(v) => setRow({ end: v })} />
+        {mode === "count"
+          ? <Field small={small} label={tr("Кол-во")} title={tr("Отверстий на каждый рез у каждой детали, поровну, шт. Не помещаются — ставится меньше")} value={row.count ?? 2} onChange={(v) => setRow({ count: v })} />
+          : <Field small={small} label={tr("Шаг")} title={tr("Расстояние между центрами отверстий, мм")} value={row.step ?? 0} onChange={(v) => setRow({ step: v })} />}
+        <Field small={small} label={sizeShort(shape)} title={sizeTitle(shape) + ", " + tr("мм")} value={row.diameter ?? 0} onChange={(v) => setRow({ diameter: v })} />
+        {hasSecond(shape) && <Field small={small} label={secondShort(shape)} title={secondTitle(shape)} value={row.size2 ?? ""} onChange={(v) => setRow({ size2: v })} />}
+        <Field small={small} signed label={tr("Сдвиг")} title={tr("Все отверстия ряда сдвигаются вдоль реза, мм: плюс — вправо (у вертикального реза вниз), минус — обратно")} value={row.shift ?? 0} onChange={(v) => setRow({ shift: v })} />
+      </div>
+      {counts && <p className="text-right text-[11px] text-muted-foreground">{tr("Отверстий у резов: {0}", counts.reduce((a, n) => a + n, 0))}</p>}
+      {advice && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800" data-cut-advice>
+          <p>{advice.mode === "count"
+            ? tr("{0} отв. на резе накладываются друг на друга — поставлено {1}. Что можно сделать:", advice.want, advice.fits)
+            : tr("При таком шаге отверстия накладываются друг на друга — лишние не поставлены. Что можно сделать:")}</p>
+          <ul className="list-disc pl-4">{adviceTips.map((x) => <li key={x}>{x}</li>)}</ul>
+        </div>
+      )}
+      {geom?.tooClose && !lost(tab) && (
+        <p className="text-[11px] leading-snug text-amber-700">{tr("«От реза» мало для такого размера — ряд стоит на {0} мм от реза.", geom.inset)}</p>
+      )}
+      {geom?.tooEnd && !lost(tab) && !(mode === "count" && Number(row.count ?? 2) === 1) && (
+        <p className="text-[11px] leading-snug text-amber-700">{tr("«От края» мало для такого размера — крайние отверстия стоят на {0} мм от края.", geom.end)}</p>
+      )}
+      {lost(tab) && <p className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800">
+        {tight
+          ? <>{tr("Не помещается: рез длиной {0} мм, а отверстие вдоль него занимает {1} мм.", tight.span, tight.need)}{" "}{tight.turn ? tr("Уменьшите размер или поверните отверстие в списке «Положение».") : tr("Уменьшите размер отверстия.")}</>
+          : lostText}
+      </p>}
+      {!works && <p className="text-[11px] leading-snug text-muted-foreground">{tr("Отверстия появятся, когда есть линия реза: добавьте разделитель на вкладке «Разделить» кнопкой «+ Применить». У усечённого круга резы — его прямые края.")}</p>}
+    </>
   );
 }

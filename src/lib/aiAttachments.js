@@ -1,7 +1,7 @@
-// Вложения AI-помощника: рисунок (фото, скан, скриншот), PDF и CAD (DXF, PLT).
+// Вложения AI-помощника: рисунок (фото, скан, скриншот), PDF и CAD (DXF, DWG, PLT).
 // Рисунок и страницы PDF уменьшаются в браузере и уходят модели как JPEG.
 // CAD читается здесь же, без модели: контуры становятся действиями draw_add.
-import { importDxf } from "@/lib/importDxf";
+import { importCadFile } from "@/lib/importDwg";
 import { importPlt } from "@/lib/importPlt";
 import { tr } from "@/lib/i18n";
 
@@ -13,13 +13,13 @@ const MAX_CAD_BYTES = 10 * 1024 * 1024;
 
 const IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp)$/i;
 const PDF_EXT = /\.pdf$/i;
-const DXF_EXT = /\.dxf$/i;
+const DXF_EXT = /\.(dxf|dwg)$/i;
 const PLT_EXT = /\.(plt|hpgl|hpg)$/i;
 
 export const ACCEPT = {
   image: "image/*",
   pdf: "application/pdf,.pdf",
-  cad: ".dxf,.plt,.hpgl,.hpg",
+  cad: ".dxf,.dwg,.plt,.hpgl,.hpg",
 };
 
 export function attachmentKind(file) {
@@ -103,7 +103,7 @@ export function cadToActions(result) {
 // { kind: "cad", name, actions, width, height }.
 export async function readAttachment(file) {
   const kind = attachmentKind(file);
-  if (!kind) throw new Error(tr("Поддерживаются рисунки (PNG, JPG), PDF и CAD (DXF, PLT)."));
+  if (!kind) throw new Error(tr("Поддерживаются рисунки (PNG, JPG), PDF и CAD (DXF, DWG, PLT)."));
   const name = file.name || (kind === "image" ? tr("Изображение") : "file");
   if (file.size > (kind === "cad" ? MAX_CAD_BYTES : MAX_FILE_BYTES)) throw new Error(tr("Файл слишком большой."));
   if (kind === "image") return { kind, name, images: [await imageToJpeg(file)] };
@@ -112,8 +112,7 @@ export async function readAttachment(file) {
     if (!pages.length) throw new Error(tr("В PDF нет страниц."));
     return { kind, name, images: pages, note: total > pages.length ? tr("Отправлены первые {0} стр. из {1}.", pages.length, total) : "" };
   }
-  const text = await file.text();
-  const result = PLT_EXT.test(name) ? importPlt(text, "all") : importDxf(text, "auto");
+  const result = PLT_EXT.test(name) ? importPlt(await file.text(), "all") : await importCadFile(file);
   const actions = cadToActions(result);
   if (!actions.length) throw new Error(tr("В файле не найдено замкнутых контуров."));
   return { kind, name, actions, width: round(result.width), height: round(result.height) };

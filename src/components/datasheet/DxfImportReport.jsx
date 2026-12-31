@@ -18,7 +18,8 @@ export default function DxfImportReport({ result, workPlane, expand, onExpand })
       <div>{tr("Областей:")} {polygons.length} {tr("· Вырезов:")} {polygons.reduce((sum, p) => sum + p.holes.length, 0)} {tr("· Точек:")} {result.points}</div>
     )}
     {result.assumedUnits && <p className="text-muted-foreground">{tr("Единицы в файле не указаны: принято 1 единица = 1 мм.")}</p>}
-    {result.skipped && <p className="text-muted-foreground">{tr("Не импортируются подписи, размеры, штриховки и объекты листа:")} {result.skipped}.</p>}
+    {!result.assumedUnits && Math.abs(result.scale - 1) > 1e-9 && !result.pens && <p className="text-muted-foreground">{tr("1 единица чертежа = {0} мм. Если размер неверный, выберите единицы вручную.", Number(result.scale.toFixed(4)))}</p>}
+    {result.skipped && <p className="text-muted-foreground">{tr("Пропущено (надписи, размеры, штриховки, 3D, скрытое и объекты листа):")} {result.skipped}.</p>}
     {result.pens?.length > 1 && <p className="text-muted-foreground">{tr("Перья в файле:")} {result.pens.join(', ')}{tr(". Можно оставить только одно перо.")}</p>}
     {oversized && <div className="space-y-2"><p>{tr("Чертёж больше текущей площадки.")}</p><div className="flex items-center gap-2"><Checkbox id="expand-dxf-plane" checked={expand} onCheckedChange={(v) => onExpand(v === true)} /><Label htmlFor="expand-dxf-plane" className="text-xs">{tr("Увеличить площадку под чертёж")}</Label></div></div>}
   </div>;

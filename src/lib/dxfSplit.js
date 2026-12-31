@@ -1,7 +1,7 @@
 // Разбиение контура на части конечными отрезками реза.
 // Контур может иметь отверстия: { outer, holes }.
 // Отрезки реза — конечные сегменты { p1, p2 }; рез проходит только между концами.
-import { getContours, roundedContourPoints, holeReach, holeShapeOf } from "./dxfHoles";
+import { getContours, roundedContourPoints, holeOutline, holeSecond, holeShapeOf, overlappingHoles, shapeReach } from "./dxfHoles";
 import { tessellateContour } from "./contourArcs";
 
 const num = (v) => Number(v) || 0;
@@ -167,8 +167,11 @@ function extendToEnd(p, dir, polyEdges, cutSegs, selfIdx) {
 
 // Привязка концов отрезков реза к границе контура и другим резам (в пределах допуска),
 // а для непривязанных концов — продление вдоль линии реза до пересечения с контуром/резом.
-function snapSegments(segments, polyEdges, tol) {
+function snapSegments(segments, polyEdges, tol, shape = null) {
   const others = segments.slice();
+  // Конец вне материала (снаружи фигуры или в вырезе) привязывается только
+  // к контуру, не к соседним разделителям: иначе соседняя линия перекашивалась.
+  const inMaterial = (p) => !shape || (pointInPolygon(p, shape.outer) && !(shape.holes || []).some((h) => pointInPolygon(p, h)));
   const snapped = segments.map((s, si) => {
     const snap = (p) => {
       let best = null, bestD = tol;
@@ -176,6 +179,7 @@ function snapSegments(segments, polyEdges, tol) {
         const pr = projectOnSeg(p, e.a, e.b);
         if (pr.dist < bestD) { bestD = pr.dist; best = pr.point; }
       }
+      if (!inMaterial(p)) return best || p;
       for (let k = 0; k < others.length; k++) {
         if (k === si) continue;
         const pr = projectOnSeg(p, others[k].p1, others[k].p2);
@@ -208,10 +212,41 @@ function snapSegments(segments, polyEdges, tol) {
 // Разрезает контур (с отверстиями) конечными отрезками.
 // segments: [{ p1, p2 }] — концы линии реза.
 // Возвращает [{ outer, holes }].
+// Разделители на одной прямой, которые перекрываются (например, свободный
+// поверх реза «Скруглений»), — один отрезок: иначе граф реза ломается.
+export function mergeCollinear(segs) {
+  const out = [];
+  for (const s0 of segs) {
+    const seg = { ...s0, p1: { ...s0.p1 }, p2: { ...s0.p2 } };
+    let merged = true;
+    while (merged) {
+      merged = false;
+      for (let k = 0; k < out.length; k++) {
+        const o = out[k];
+        const ux = o.p2.x - o.p1.x, uy = o.p2.y - o.p1.y, L = Math.hypot(ux, uy) || 1;
+        const vx = seg.p2.x - seg.p1.x, vy = seg.p2.y - seg.p1.y, M = Math.hypot(vx, vy) || 1;
+        if (Math.abs(ux * vy - uy * vx) / (L * M) > 1e-4) continue;
+        const off = (q) => Math.abs(((q.x - o.p1.x) * uy - (q.y - o.p1.y) * ux) / L);
+        if (off(seg.p1) > 0.05 || off(seg.p2) > 0.05) continue;
+        const t = (q) => ((q.x - o.p1.x) * ux + (q.y - o.p1.y) * uy) / L;
+        const lo = Math.min(t(seg.p1), t(seg.p2)), hi = Math.max(t(seg.p1), t(seg.p2));
+        if (lo > L + 0.05 || hi < -0.05) continue;
+        const at = (v) => ({ x: o.p1.x + (ux / L) * v, y: o.p1.y + (uy / L) * v });
+        seg.p1 = at(Math.min(0, lo)); seg.p2 = at(Math.max(L, hi));
+        out.splice(k, 1);
+        merged = true;
+        break;
+      }
+    }
+    out.push(seg);
+  }
+  return out;
+}
+
 export function splitBySegments(shape, segments) {
   if (shape?.regions) return shape.regions.flatMap((region) => splitBySegments(region, segments));
   if (!shape || !shape.outer || shape.outer.length < 3) return [];
-  let segs = (segments || []).filter((s) => s && s.p1 && s.p2 && !ptEq(s.p1, s.p2));
+  let segs = mergeCollinear((segments || []).filter((s) => s && s.p1 && s.p2 && !ptEq(s.p1, s.p2)));
   if (!segs.length) return [{ outer: shape.outer, holes: shape.holes || [] }];
 
   // Допуск привязки — небольшой процент от габарита контура.
@@ -228,7 +263,7 @@ export function splitBySegments(shape, segments) {
   addPoly(shape.outer);
   (shape.holes || []).forEach(addPoly);
 
-  segs = snapSegments(segs, polyEdges, tol);
+  segs = snapSegments(segs, polyEdges, tol, shape);
 
   // 1. Все рёбра: граница контура + отрезки реза.
   const rawEdges = [];
@@ -548,19 +583,21 @@ function cutSpans(outer, s, tol = 0.5) {
 // Оптимизация отверстий детали после разделения:
 //  - удаляет отверстия ближе edgeMargin (от края отверстия) к линии реза;
 //    отверстия вдоль внешнего контура остаются;
-//  - добавляет по 2 отверстия на каждый участок реза — у его концов: центр на
-//    addInset от конца участка и на addInset внутрь детали от линии реза
-//    (так же, как «От края» у отверстий вдоль контура). Короткий участок — одно
-//    отверстие посередине;
+//  - ставит ряды вдоль каждого участка реза (cutRows): тип, размер, отступ от
+//    реза и от края, шаг или количество; по умолчанию 2 — у концов участка;
 //  - новое отверстие не ставится, если рядом уже есть другое (угол двух резов,
 //    отверстие контура рядом с резом) — двойных и слипшихся отверстий нет.
-// optimizeOpts: { enabled, edgeMargin (мм, по умолч. 3), addInset (мм, по умолч. 4), holeDiameter (мм) }
+// optimizeOpts: { enabled, edgeMargin (мм, по умолч. 3), addInset (мм, по умолч. 4), holeDiameter (мм), …поля ряда, rows }
+// Наименьший отступ отверстия у линии реза: край отверстия — не ближе
+// зазора (минимум 1 мм) к резу и к краю детали.
+export function cutHoleMinInset(r, edgeMargin) {
+  return Math.round((r + Math.max(Number(edgeMargin) || 0, 1)) * 100) / 100;
+}
+
 export function optimizePieceHoles(piece, holes, segments, opts) {
   const outer = piece.outer;
   if (!outer || outer.length < 3) return holes;
   const edgeMargin = optNum(opts && opts.edgeMargin, 3);
-  const addInset = optNum(opts && opts.addInset, 4);
-  const holeDiameter = optNum(opts && opts.holeDiameter, 0);
   const segs = (segments || []).filter((s) => s && s.p1 && s.p2);
   const inside = (pt) => pointInPolygon(pt, outer) && !(piece.holes || []).some((ring) => pointInPolygon(pt, ring));
 
@@ -568,47 +605,208 @@ export function optimizePieceHoles(piece, holes, segments, opts) {
   const result = (holes || []).filter((h) => {
     const r = h.r || 0;
     if (!inside({ x: h.cx, y: h.cy })) return false;
-    return !segs.some((s) => projectOnSeg({ x: h.cx, y: h.cy }, s.p1, s.p2).dist < edgeMargin + r - 1e-6);
+    return !segs.some((s) => projectOnSeg({ x: h.cx, y: h.cy }, s.p1, s.p2).dist < edgeMargin + r - 1e-6 || crossesCut(h, s));
   });
 
-  // 2. По 2 отверстия у концов каждого участка реза.
-  if (holeDiameter > 0 && segs.length) {
-    // Квадрат/шестигранник: r — половина размера, место — по описанной окружности.
-    const shape = holeShapeOf(opts && opts.holeShape);
-    const r0 = holeDiameter / 2, r = r0 * holeReach(shape);
-    // Между краями соседних отверстий — не меньше edgeMargin (минимум 1 мм).
-    const minGap = 2 * r + Math.max(edgeMargin, 1);
-    const centroid = polygonCentroid(outer);
-    for (const s of segs) {
-      const sdx = s.p2.x - s.p1.x, sdy = s.p2.y - s.p1.y;
-      const slen = Math.hypot(sdx, sdy) || 1;
-      const ux = sdx / slen, uy = sdy / slen;
-      const nx = sdy / slen, ny = -sdx / slen;
-      for (const [tMin, tMax] of cutSpans(outer, s)) {
-        // Сторона детали — по точке чуть внутрь от середины участка.
-        const tm = (tMin + tMax) / 2;
-        const mx = s.p1.x + ux * tm, my = s.p1.y + uy * tm;
-        let sgn = inside({ x: mx + nx * 0.5, y: my + ny * 0.5 }) ? 1 : inside({ x: mx - nx * 0.5, y: my - ny * 0.5 }) ? -1 : 0;
-        if (!sgn) {
-          const side = (centroid.x - s.p1.x) * nx + (centroid.y - s.p1.y) * ny;
-          if (Math.abs(side) < 1e-6) continue;
-          sgn = Math.sign(side);
-        }
-        const span = tMax - tMin;
-        const ts = span >= 2 * addInset + minGap ? [tMin + addInset, tMax - addInset] : [tm];
-        for (const t of ts) {
-          const hx = s.p1.x + ux * t + sgn * nx * addInset;
-          const hy = s.p1.y + uy * t + sgn * ny * addInset;
-          if (!inside({ x: hx, y: hy })) continue;
-          if (distToPolyEdge({ x: hx, y: hy }, outer) < r + 0.5) continue;
-          if (result.some((h) => Math.hypot(h.cx - hx, h.cy - hy) < (h.reach || h.r) + r + Math.max(edgeMargin, 1) - 1e-6)) continue;
-          // Сторона квадрата/шестигранника — параллельно линии реза.
-          result.push(shape === "circle" ? { cx: hx, cy: hy, r } : { cx: hx, cy: hy, r: r0, shape, reach: r, angle: (Math.atan2(uy, ux) * 180) / Math.PI });
-        }
+  // 2. Ряды вдоль каждого участка реза.
+  // Без зазора (edgeMargin 0) — отверстия лишь не пересекаются и не касаются.
+  const pad = cutPad(edgeMargin);
+  const rings = [outer, ...(piece.holes || [])];
+  cutRows(opts).forEach((row, ri) => {
+    const g = cutRowGeom(row, edgeMargin);
+    if (!g) return;
+    for (const sp of cutPieceSpans(piece, segs, inside)) {
+      const mine = [];
+      for (const t of rowStops(sp.tMin, sp.tMax, g, row, pad)) {
+        const cx = sp.at(t).x + sp.n.x * g.inset, cy = sp.at(t).y + sp.n.y * g.inset;
+        // Сторона квадрата, шестигранника, прямоугольника — вдоль реза; подвес — пазом вверх.
+        const h = g.shape === "circle" ? { cx, cy, r: g.r0, cut: ri }
+          : { cx, cy, r: g.r0, shape: g.shape, reach: g.R, ...(g.r2 ? { r2: g.r2 } : {}), angle: g.shape === "keyhole" ? 90 : sp.angle + (g.across ? 90 : 0), cut: ri };
+        if (!inside({ x: cx, y: cy }) || !holeClear(h, rings, 0.5, g.R)) continue;
+        // Заданный шаг ряда важнее зазора: свои соседи лишь не накладываются.
+        if (result.some((o) => holesClash(o, h, mine.includes(o) || !(edgeMargin > 0) ? 0 : pad))) continue;
+        result.push(h);
+        mine.push(h);
       }
     }
-  }
+  });
   return result;
+}
+
+const cutPad = (margin) => (margin > 0 ? Math.max(margin, 1) : 0.01);
+
+// Фигурное отверстие (квадрат, прямоугольник, подвес…) заходит за линию реза.
+function crossesCut(h, s) {
+  if (!h.shape || h.shape === "circle") return false;
+  const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y, L2 = dx * dx + dy * dy || 1;
+  const side = (p) => dx * (p.y - s.p1.y) - dy * (p.x - s.p1.x);
+  const c = side({ x: h.cx, y: h.cy });
+  return holeOutline(h, 32).some((q) => {
+    const t = ((q.x - s.p1.x) * dx + (q.y - s.p1.y) * dy) / L2;
+    return t >= 0 && t <= 1 && side(q) * c < 0;
+  });
+}
+
+// Сколько отверстий ряда помещается на резе длиной span.
+export const cutRowCount = (span, row, margin) => {
+  const g = cutRowGeom(row, margin);
+  return g && span > 0 ? rowStops(0, span, g, row, cutPad(optNum(margin, 3))).length : 0;
+};
+
+// Отверстия ряда накладываются друг на друга на резе длиной span? null — нет.
+// Иначе — сколько встанет (fits) и что поменять: size — размер вдоль реза,
+// end — «От края», step — «Шаг»; null — этим параметром не исправить.
+export function cutRowAdvice(span, row, margin = 0) {
+  const g = cutRowGeom(row, margin);
+  if (!g || !(span > 0) || span < 2 * g.half) return null;
+  const sizeKey = g.shape === "rect" && g.across ? "size2" : "diameter";
+  const size0 = sizeKey === "size2" ? 2 * g.r2 : 2 * g.r0;
+  // Наибольшее значение до top (по 0,1 мм), при котором ok ещё верно.
+  const largest = (top, ok) => {
+    let lo = 0, hi = Math.ceil(top * 10 - 1e-9) - 1;
+    while (lo < hi) { const m = Math.ceil((lo + hi) / 2); if (ok(m / 10)) lo = m; else hi = m - 1; }
+    return lo > 0 && ok(lo / 10) ? lo / 10 : null;
+  };
+  const resized = (v) => ({ ...row, end: optNum(row.end, optNum(row.inset, 4)), [sizeKey]: v });
+  if (row.mode === "step") {
+    const gapOk = (r) => {
+      const q = cutRowGeom(r, margin), ts = q ? rowStops(0, span, q, r, 0) : [];
+      return ts.every((t, i) => !i || t - ts[i - 1] >= 2 * q.half - 1e-6);
+    };
+    if (!(optNum(row.step, 0) > 0) || gapOk(row)) return null;
+    const L = span - 2 * g.end, up = (v) => Math.ceil(v * 10 - 1e-6) / 10;
+    const step = up(row.ends && L >= 2 * g.half ? L / Math.floor(L / (2 * g.half) + 1e-9) : 2 * g.half);
+    return { mode: "step", step, sizeKey, size: largest(size0, (v) => gapOk(resized(v))) };
+  }
+  const want = Math.round(optNum(row.count, 2)), fits = cutRowCount(span, row, margin);
+  if (!(want > 1) || want > 500 || fits >= want) return null;
+  const minEnd = cutHoleMinInset(g.half, margin);
+  const end = largest(g.end, (v) => v < minEnd || cutRowCount(span, { ...row, end: v }, margin) >= want);
+  return {
+    mode: "count", want, fits, sizeKey,
+    size: largest(size0, (v) => cutRowCount(span, resized(v), margin) >= want),
+    end: end >= minEnd ? end : null,
+  };
+}
+
+// Ряды «У линий реза»: основной (поля самих настроек) и дополнительные.
+function cutRows(opts) {
+  if (!opts) return [];
+  return [{ diameter: opts.holeDiameter, shape: opts.holeShape, size2: opts.size2, inset: opts.addInset, end: opts.end, mode: opts.mode, step: opts.step, count: opts.count, center: opts.center, ends: opts.ends, shift: opts.shift, across: opts.across }, ...(opts.rows || [])];
+}
+
+// Размеры отверстия ряда и отступы: от реза (inset) и от края детали вдоль
+// реза (end; пусто — как от реза). Меньше размера + зазора — ставится на
+// наименьший допустимый (min), иначе отверстие задело бы рез и выпало.
+export function cutRowGeom(row, edgeMargin) {
+  const D = optNum(row.diameter, 0);
+  if (!(D > 0)) return null;
+  const margin = optNum(edgeMargin, 3);
+  const shape = holeShapeOf(row.shape);
+  const r0 = D / 2, r2 = holeSecond(shape, D, row.size2);
+  const R = r0 * shapeReach(shape, r0, r2);
+  // Прямоугольник — длиной вдоль реза или поперёк (row.across).
+  const across = shape === "rect" && !!row.across;
+  // Квадрат стоит стороной вдоль реза: место — по стороне, а не по диагонали.
+  const half = shape === "rect" ? (across ? r2 : r0) : shape === "square" ? r0 : R;
+  const min = cutHoleMinInset(shape === "rect" ? (across ? r0 : r2) : shape === "square" ? r0 : R, margin);
+  const want = optNum(row.inset, 4);
+  const inset = Math.max(want, min);
+  const minEnd = cutHoleMinInset(half, margin);
+  const wantEnd = optNum(row.end, want);
+  const end = Math.max(wantEnd, minEnd);
+  return { shape, r0, r2, R, half, across, inset, end, tooClose: want < min - 1e-9, tooEnd: wantEnd < minEnd - 1e-9 };
+}
+
+// Участки реза у детали. Направление вдоль реза — слева направо (у
+// вертикального — сверху вниз), одно для обеих деталей: отверстия напротив
+// друг друга.
+function cutPieceSpans(piece, segs, inside) {
+  const outer = piece.outer;
+  const centroid = polygonCentroid(outer);
+  const out = [];
+  for (const s0 of segs) {
+    const dx0 = s0.p2.x - s0.p1.x, dy0 = s0.p2.y - s0.p1.y;
+    const flip = Math.abs(dx0) > 1e-6 * Math.hypot(dx0, dy0) ? dx0 < 0 : dy0 > 0;
+    const s = flip ? { p1: s0.p2, p2: s0.p1 } : s0;
+    const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const u = { x: dx / len, y: dy / len };
+    const at = (t) => ({ x: s.p1.x + u.x * t, y: s.p1.y + u.y * t });
+    for (const [tMin, tMax] of cutSpans(outer, s)) {
+      // Сторона детали — по точке чуть внутрь от середины участка.
+      const m = at((tMin + tMax) / 2);
+      let n = { x: u.y, y: -u.x };
+      const probe = (k) => inside({ x: m.x + n.x * k, y: m.y + n.y * k });
+      if (!probe(0.5)) {
+        const side = (centroid.x - s.p1.x) * n.x + (centroid.y - s.p1.y) * n.y;
+        if (probe(-0.5) || side < -1e-6) n = { x: -n.x, y: -n.y };
+        else if (Math.abs(side) < 1e-6) continue;
+      }
+      out.push({ tMin, tMax, at, n, angle: (Math.atan2(dy, dx) * 180) / Math.PI });
+    }
+  }
+  return out;
+}
+
+// Места центров вдоль участка [tMin, tMax]. count — N поровну от конца до
+// конца (по умолчанию 2 — у концов; не помещаются — меньше, одно — в середине);
+// step — по шагу от края или от середины; ends — у концов обязательно, шаг
+// подгоняется, чтобы между ними было поровну.
+function rowStops(tMin, tMax, g, row, pad) {
+  const lo = tMin + g.end, hi = tMax - g.end, L = hi - lo, mid = (tMin + tMax) / 2;
+  const shift = Number(row.shift) || 0;
+  let ts;
+  if (row.mode === "step") {
+    const step = optNum(row.step, 0);
+    if (!(step > 0)) return [];
+    if (L < 0) ts = [mid];
+    else if (row.ends) {
+      const k = Math.min(500, Math.max(1, Math.round(L / step)));
+      ts = L < 2 * g.half ? [mid] : Array.from({ length: k + 1 }, (_, i) => lo + (L * i) / k);
+    } else if (row.center) {
+      const k = Math.min(250, Math.floor(L / 2 / step + 1e-9));
+      ts = Array.from({ length: 2 * k + 1 }, (_, i) => mid + (i - k) * step);
+    } else ts = Array.from({ length: Math.min(500, Math.floor(L / step + 1e-9)) + 1 }, (_, i) => lo + i * step);
+  } else {
+    let k = Math.min(500, Math.max(0, Math.round(optNum(row.count, 2))));
+    while (k > 1 && L / (k - 1) < 2 * g.half + pad - 1e-9) k -= 1;
+    ts = k === 0 ? [] : k === 1 ? [mid] : Array.from({ length: k }, (_, i) => lo + (L * i) / (k - 1));
+  }
+  return shift ? ts.map((t) => t + shift) : ts;
+}
+
+const isLong = (h) => h.shape === "rect" || h.shape === "square";
+const segClear = (P, Q) => {
+  let m = Infinity;
+  for (const p of P) m = Math.min(m, distToPolyEdge(p, Q));
+  for (const q of Q) m = Math.min(m, distToPolyEdge(q, P));
+  return m;
+};
+// Отверстие не ближе gap к краям rings. Прямоугольник и квадрат — по своему
+// контуру, остальные — по окружности радиуса R.
+function holeClear(h, rings, gap, R = h.r || 0) {
+  if (!isLong(h)) return rings.every((ring) => distToPolyEdge({ x: h.cx, y: h.cy }, ring) >= R + gap);
+  const P = holeOutline(h);
+  return rings.every((ring, i) => segClear(P, ring) >= gap && !ring.some((q) => pointInPolygon(q, P)) && P.every((p) => pointInPolygon(p, ring) === (i === 0)));
+}
+// Ближе gap друг к другу (или накладываются).
+function holesClash(a, b, gap) {
+  const Ra = a.reach || a.r || 0, Rb = b.reach || b.r || 0;
+  if (Math.hypot(a.cx - b.cx, a.cy - b.cy) >= Ra + Rb + gap - 1e-6) return false;
+  if (!(gap > 0)) return overlappingHoles([a, b]).length > 0;
+  if (!isLong(a) && !isLong(b)) return true;
+  const P = holeOutline(a, 32), Q = holeOutline(b, 32);
+  return pointInPolygon({ x: a.cx, y: a.cy }, Q) || pointInPolygon({ x: b.cx, y: b.cy }, P) || segClear(P, Q) < gap - 1e-6;
+}
+
+// Длины участков реза у деталей, мм (сколько места вдоль реза).
+export function cutSpanLengths(pieces, segments) {
+  const segs = (segments || []).filter((s) => s && s.p1 && s.p2);
+  return (pieces || []).flatMap((piece) => {
+    const inside = (pt) => pointInPolygon(pt, piece.outer) && !(piece.holes || []).some((ring) => pointInPolygon(pt, ring));
+    return cutPieceSpans(piece, segs, inside).map((sp) => sp.tMax - sp.tMin);
+  });
 }
 
 // Ключ линий реза: убранные соединения деталей (jointSkip) действуют, только
@@ -640,41 +838,135 @@ export function buildSplitPieces(data, segments, holes, gap, jointOpts, optimize
       ? optimizePieceHoles(p, baseHoles, segs, optimizeOpts)
       : baseHoles;
     const points = jointR > 0 ? applyJointsToPieceOuter(p.outer, segs, jointR, { ratio: jointRatio, count: jointOpts && jointOpts.count, skip: jointOpts && jointOpts.skip && jointOpts.skip[pieceIndex] }) : p.outer;
+    // Все варианты соединений детали — чтобы у отдельной детали потом убрать
+    // папу или маму («Шип-паз» для отдельной фигуры).
+    const jointVariants = jointR > 0
+      ? Object.fromEntries(["none", "papa", "mama", "all"].map((k) => [k, k === "all" ? p.outer : applyJointsToPieceOuter(p.outer, segs, jointR, { ratio: jointRatio, count: jointOpts && jointOpts.count, skip: k === "none" ? null : k })]))
+      : null;
+    const jointMode = jointR > 0 ? (jointOpts && jointOpts.skip && jointOpts.skip[pieceIndex]) || "none" : null;
     // Соединения меняют край у реза: отверстие не должно оказаться снаружи
     // или задевать край (стенка не тоньше 0,5 мм).
     const safeHoles = points === p.outer ? finalHoles : finalHoles.filter((h) =>
-      pointInPolygon({ x: h.cx, y: h.cy }, points) && distToPolyEdge({ x: h.cx, y: h.cy }, points) >= (h.r || 0) + 0.5);
+      pointInPolygon({ x: h.cx, y: h.cy }, points) && holeClear(h, [points], 0.5));
     return {
       points,
       innerHoles: p.holes,
       holes: safeHoles,
+      ...(jointVariants ? { jointVariants, jointMode } : {}),
     };
   });
   const g = num(gap);
   if (withHoles.length <= 1 || g <= 0) {
     return withHoles.map((w) => ({ ...w, dx: 0, dy: 0 }));
   }
-  let totalA = 0;
-  const cents = withHoles.map((w) => polygonCentroid(w.points));
-  const areas = withHoles.map((w) => Math.abs(signedArea(w.points)));
-  let ox = 0, oy = 0;
-  for (let i = 0; i < withHoles.length; i++) {
-    ox += cents[i].x * areas[i];
-    oy += cents[i].y * areas[i];
-    totalA += areas[i];
-  }
-  if (totalA < 1e-6) totalA = 1;
-  ox /= totalA; oy /= totalA;
+  // Отступ — ровно g между каждой парой соседних частей поперёк их общего
+  // реза. Сдвиги ищутся сразу для всех частей (наименьшие квадраты):
+  // раньше каждый рез сдвигал свои части на g/2 отдельно, и у части между
+  // двумя параллельными резами сдвиги гасились — зазор пропадал.
+  // Шип выходит за линию реза: отступ считается от его кончика, иначе шип
+  // остаётся в пазу соседней детали.
+  const tips = withHoles.map((w, i) => {
+    if (w.points === pieces[i].outer) return [];
+    const own = new Set(pieces[i].outer);
+    return w.points.filter((p) => !own.has(p));
+  });
+  const shifts = gapShifts(pieces.map((p) => p.outer), mergeCollinear(segs), g, tips);
   return withHoles.map((w, i) => {
-    let dx = cents[i].x - ox, dy = cents[i].y - oy;
-    const len = Math.hypot(dx, dy);
-    if (len < 1e-6) { dx = 0; dy = 0; }
-    else { dx = (dx / len) * g; dy = (dy / len) * g; }
+    const dx = shifts[i].x, dy = shifts[i].y;
     return {
       points: w.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+      ...(w.jointVariants ? { jointVariants: Object.fromEntries(Object.entries(w.jointVariants).map(([k, pts]) => [k, pts.map((p) => ({ x: p.x + dx, y: p.y + dy }))])), jointMode: w.jointMode } : {}),
       innerHoles: (w.innerHoles || []).map((h) => h.map((p) => ({ x: p.x + dx, y: p.y + dy }))),
       holes: w.holes.map((h) => ({ ...h, cx: h.cx + dx, cy: h.cy + dy })),
       dx, dy,
     };
   });
+}
+
+// Сдвиги частей для отступа g: для каждой пары частей, касающихся одного
+// реза с разных сторон (общий участок > 0,5 мм), требуется (s_i − s_j)·n = g +
+// высота шипа (tips[i] — точки соединений детали i). Вдоль реза соседи слабо
+// связаны (TIE): уходят вместе, шип остаётся напротив паза. Решение —
+// сопряжённые градиенты; малый член EPS держит всё изделие на месте.
+const TIE = 1e-3, EPS = 1e-7;
+function gapShifts(rings, segs, g, tips = []) {
+  const n = rings.length;
+  const shifts = rings.map(() => ({ x: 0, y: 0 }));
+  const cents = rings.map((r) => polygonCentroid(r));
+  const cons = [];
+  const seen = new Set();
+  for (const s of segs) {
+    const ex = s.p2.x - s.p1.x, ey = s.p2.y - s.p1.y;
+    const len = Math.hypot(ex, ey);
+    if (len < 1e-6) continue;
+    const ux = ex / len, uy = ey / len, nx = -uy, ny = ux;
+    const touch = [];
+    rings.forEach((ring, i) => {
+      let lo = Infinity, hi = -Infinity;
+      for (let k = 0; k < ring.length; k++) {
+        const a = ring[k], b = ring[(k + 1) % ring.length];
+        const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        if (distToSegPt(a, s) < 0.5 && distToSegPt(b, s) < 0.5 && distToSegPt(m, s) < 0.5) {
+          const ta = (a.x - s.p1.x) * ux + (a.y - s.p1.y) * uy;
+          const tb = (b.x - s.p1.x) * ux + (b.y - s.p1.y) * uy;
+          lo = Math.min(lo, ta, tb); hi = Math.max(hi, ta, tb);
+        }
+      }
+      if (hi - lo < 0.5) return;
+      const side = (cents[i].x - s.p1.x) * nx + (cents[i].y - s.p1.y) * ny;
+      if (Math.abs(side) < 1e-6) return;
+      const sd = side > 0 ? 1 : -1;
+      // Насколько соединения детали выходят на сторону соседа.
+      let tip = 0;
+      for (const p of tips[i] || []) {
+        const t = (p.x - s.p1.x) * ux + (p.y - s.p1.y) * uy;
+        if (t > lo - 0.5 && t < hi + 0.5) tip = Math.max(tip, -sd * ((p.x - s.p1.x) * nx + (p.y - s.p1.y) * ny));
+      }
+      touch.push({ i, lo, hi, side: sd, tip });
+    });
+    for (const p of touch) {
+      if (p.side < 0) continue;
+      for (const q of touch) {
+        if (q.side > 0) continue;
+        if (Math.min(p.hi, q.hi) - Math.max(p.lo, q.lo) < 0.5) continue;
+        const key = p.i < q.i ? p.i + ":" + q.i : q.i + ":" + p.i;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        cons.push({ i: p.i, j: q.i, nx, ny, g: g + Math.max(p.tip, q.tip) });
+      }
+    }
+  }
+  if (!cons.length) return shifts;
+  // A·x = b, где A = Σ (n·nᵀ + TIE·u·uᵀ) по парам + EPS.
+  const mul = (v) => {
+    const out = v.map((q) => q * EPS);
+    for (const c of cons) {
+      const dx = v[2 * c.i] - v[2 * c.j], dy = v[2 * c.i + 1] - v[2 * c.j + 1];
+      const a = dx * c.nx + dy * c.ny, t = TIE * (dx * c.ny - dy * c.nx);
+      const fx = a * c.nx + t * c.ny, fy = a * c.ny - t * c.nx;
+      out[2 * c.i] += fx; out[2 * c.i + 1] += fy; out[2 * c.j] -= fx; out[2 * c.j + 1] -= fy;
+    }
+    return out;
+  };
+  const dot = (p, q) => p.reduce((sum, v, k) => sum + v * q[k], 0);
+  const x = new Array(2 * n).fill(0), r = new Array(2 * n).fill(0);
+  for (const c of cons) { r[2 * c.i] += c.g * c.nx; r[2 * c.i + 1] += c.g * c.ny; r[2 * c.j] -= c.g * c.nx; r[2 * c.j + 1] -= c.g * c.ny; }
+  let d = [...r], rr = dot(r, r);
+  const stop = rr * 1e-20;
+  for (let it = 0; it < 40 * n + 200 && rr > stop; it++) {
+    const Ad = mul(d), k = rr / dot(d, Ad);
+    for (let i = 0; i < 2 * n; i++) { x[i] += k * d[i]; r[i] -= k * Ad[i]; }
+    const next = dot(r, r), beta = next / rr;
+    d = r.map((v, i) => v + beta * d[i]);
+    rr = next;
+  }
+  shifts.forEach((p, i) => { p.x = x[2 * i]; p.y = x[2 * i + 1]; });
+  return shifts;
+}
+
+function distToSegPt(p, s) {
+  const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y;
+  const l2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((p.x - s.p1.x) * dx + (p.y - s.p1.y) * dy) / l2));
+  return Math.hypot(p.x - (s.p1.x + t * dx), p.y - (s.p1.y + t * dy));
 }

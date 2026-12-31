@@ -2,6 +2,7 @@
 // задание для nestRegions → новые копии.
 import { nestRegions } from "@/lib/autoNest";
 import { figureRegions } from "@/lib/reverseContour";
+import { mirrorFigure } from "@/lib/mirrorFigure";
 import { contains } from "@/lib/polygonRegion";
 
 const centerOf = (ring) => {
@@ -52,7 +53,7 @@ function nestBases(figures, targets, plane) {
 // Модель: фигуры. roles { id: "source" | "target" }, counts { id: n }.
 // plane — рабочая плоскость (если «Куда» не выбрано).
 // → { results: [{ sourceId, targetId, transform }], counts }
-export function modelNestJob(allFigures, roles, counts, gap, plane = null) {
+export function modelNestJob(allFigures, roles, counts, gap, plane = null, opts = {}) {
   const figures = allFigures.filter((f) => !f.nestFrame);
   const sources = figures.filter((f) => roles[f.id] === "source");
   const targets = figures.filter((f) => roles[f.id] === "target");
@@ -66,20 +67,39 @@ export function modelNestJob(allFigures, roles, counts, gap, plane = null) {
   }));
   const bases = nestBases(figures, targets, plane);
   if (!bases.length) return { counts: {}, results: [] };
-  const res = nestRegions(items, bases, gap);
+  const res = nestRegions(items, bases, gap, opts);
   return {
     counts: res.counts,
-    results: res.placements.map((p) => ({ sourceId: p.itemKey, targetId: p.targetKey, transform: { offsetX: p.x, offsetY: p.y, angle: (((baseAngle.get(p.itemKey) || 0) + p.angle) % 360 + 360) % 360 } })),
+    results: res.placements.map((p) => (p.mirrored
+      // Зеркальная копия: её место задаётся относительно зеркала исходной детали
+      // (mirroredCopy ниже переводит его в положение фигуры).
+      ? { sourceId: p.itemKey, targetId: p.targetKey, mirrored: true, base: baseAngle.get(p.itemKey) || 0, transform: { offsetX: p.x, offsetY: p.y, angle: p.angle } }
+      : { sourceId: p.itemKey, targetId: p.targetKey, transform: { offsetX: p.x, offsetY: p.y, angle: (((baseAngle.get(p.itemKey) || 0) + p.angle) % 360 + 360) % 360 } })),
   };
 }
 
+// Зеркальная копия детали по результату раскладки. Раскладка отражает контур
+// относительно x = 0, mirrorFigure — относительно середины габарита: разница
+// учитывается в сдвиге. texts — надписи, закреплённые на исходной детали.
+// → { figure, texts } или null.
+export function mirroredCopy(source, res, texts = []) {
+  const at = { ...source, transform: { offsetX: 0, offsetY: 0, angle: res.base || 0 } };
+  const xs = figureRegions(at).flatMap((r) => r.outer).map((p) => p.x);
+  const cx = xs.reduce((m, x) => Math.min(m, x), Infinity) / 2 + xs.reduce((m, x) => Math.max(m, x), -Infinity) / 2;
+  const m = mirrorFigure(at, texts);
+  if (!m) return null;
+  const t = m.figure.transform, q = turn({ x: (Number(t.offsetX) || 0) - 2 * cx, y: Number(t.offsetY) || 0 }, res.transform.angle);
+  m.figure.transform = { ...t, offsetX: q.x + res.transform.offsetX, offsetY: q.y + res.transform.offsetY, angle: (((Number(t.angle) || 0) + res.transform.angle) % 360 + 360) % 360 };
+  return m;
+}
 const turn = (p, deg) => { const a = (deg * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a); return { x: p.x * c - p.y * sn, y: p.x * sn + p.y * c }; };
 
 // Аналитика «Заполнить»: сколько ещё каждой детали поместится в свободное
 // место основ, если сначала разложить остальные «Что» с заданным количеством.
 // ids — для каких фигур считать; counts — числа (пусто — без ограничения).
 // → { id: n } (null — не удалось посчитать).
-export function nestCapacities(allFigures, roles, counts, gap, ids, plane = null) {
+export function nestCapacities(allFigures, roles, counts, gap, ids, plane = null, opts = {}) {
+  const quick = { thinkMs: 700, starts: 4, ...opts };
   const figures = allFigures.filter((f) => !f.nestFrame);
   const targets = figures.filter((f) => roles[f.id] === "target");
   const regionsOf = (f) => figureRegions({ ...f, transform: { offsetX: 0, offsetY: 0, angle: Number(f.transform?.angle) || 0 } });
@@ -96,11 +116,11 @@ export function nestCapacities(allFigures, roles, counts, gap, ids, plane = null
       if (fixed.length) {
         const items = fixed.map((f) => ({ key: f.id, regions: regionsOf(f), count: countOf(counts[f.id]) }));
         const byKey = new Map(items.map((it) => [it.key, it.regions]));
-        const res = nestRegions(items, bases0, gap);
+        const res = nestRegions(items, bases0, gap, quick);
         const rings = res.placements.flatMap((p) => byKey.get(p.itemKey).map((r) => r.outer.map((q) => { const t = turn(q, p.angle); return { x: t.x + p.x, y: t.y + p.y }; })));
         bases = bases0.map((b) => ({ key: b.key, regions: withObstacles(b.regions, rings) }));
       }
-      const res = nestRegions([{ key: id, regions: regionsOf(self), count: null }], bases, gap);
+      const res = nestRegions([{ key: id, regions: regionsOf(self), count: null }], bases, gap, quick);
       out[id] = res.counts[id] || 0;
     } catch {
       out[id] = null;
@@ -216,4 +236,70 @@ export function applyBridgeFlags(figures, { count, width, gap, mode = "nest", it
   frame = flag(frame, true, true);
   // Рамка — первой: под деталями.
   return [frame, ...rest];
+}
+
+// Сколько листа занято раскладкой: полоса во всю ширину или высоту листа.
+// Меньше листов, потом меньше сумма полос — плотнее.
+export function sheetsUse(list) {
+  let sheets = 0, used = 0, total = 0;
+  for (const { figures, plane } of list) {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const f of figures) {
+      let rg = [];
+      try { rg = figureRegions(f); } catch { rg = []; }
+      for (const r of rg) for (const p of r.outer) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+    }
+    if (!(x1 > x0)) continue;
+    const W = Number(plane.width), H = Number(plane.height);
+    sheets += 1;
+    total += W * H;
+    used += Math.min(W * H, Math.min((x1 - x0) * H, (y1 - y0) * W));
+  }
+  return { sheets, used, share: total ? used / total : 0 };
+}
+// Статистика заполнения. Копии, созданные панелью (по группам), по образцам:
+// количество, площадь, погонные метры реза (периметры наружных контуров и
+// вырезов), а также размер контура «Куда» и процент заполнения.
+// area — обведённая область (многоугольник), targets — выбранные «Куда»,
+// sheets — на скольких листах лежат копии; planes — размеры этих листов.
+const ringLen = (ring) => ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length]; return s + Math.hypot(q.x - p.x, q.y - p.y); }, 0);
+const ringArea = (ring) => Math.abs(ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length]; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
+export function nestStatistics(figures, groups, plane, targets = [], area = null, sheets = 1, planes = null) {
+  const grp = new Set(groups || []);
+  const copies = figures.filter((f) => f.nestingGroup && grp.has(f.nestingGroup));
+  const bySource = new Map();
+  for (const c of copies) bySource.set(c.nestSourceId, (bySource.get(c.nestSourceId) || 0) + 1);
+  const rows = [];
+  let count = 0, partsArea = 0, perim = 0;
+  for (const [id, n] of bySource) {
+    const src = figures.find((f) => f.id === id);
+    let regions = [];
+    try { regions = src ? figureRegions({ ...src, transform: { offsetX: 0, offsetY: 0, angle: 0 } }) : []; } catch { regions = []; }
+    if (!regions.length) {
+      // Образец удалён — берём любую копию.
+      const any = copies.find((c) => c.nestSourceId === id);
+      try { regions = any ? figureRegions({ ...any, transform: { offsetX: 0, offsetY: 0, angle: 0 } }) : []; } catch { regions = []; }
+    }
+    if (!regions.length) continue;
+    const a = regions.reduce((s, r) => s + ringArea(r.outer) - (r.holes || []).reduce((h, x) => h + ringArea(x), 0), 0);
+    const p = regions.reduce((s, r) => s + ringLen(r.outer) + (r.holes || []).reduce((h, x) => h + ringLen(x), 0), 0);
+    const pts = regions.flatMap((r) => r.outer);
+    const w = Math.max(...pts.map((q) => q.x)) - Math.min(...pts.map((q) => q.x));
+    const h = Math.max(...pts.map((q) => q.y)) - Math.min(...pts.map((q) => q.y));
+    rows.push({ id, count: n, area: a, perimeter: p, width: w, height: h });
+    count += n; partsArea += a * n; perim += p * n;
+  }
+  // Контур «Куда»: обведённая область, выбранные основы или весь лист.
+  let base = null;
+  if (Array.isArray(area) && area.length >= 3) base = { label: "area", area: ringArea(area) };
+  else if (targets.length) {
+    const t = targets.map((f) => { try { return figureRegions(f); } catch { return []; } });
+    const pts = t.flat().flatMap((r) => r.outer);
+    base = pts.length ? { label: "targets", area: t.flat().reduce((s, r) => s + ringArea(r.outer) - (r.holes || []).reduce((h, x) => h + ringArea(x), 0), 0), width: Math.max(...pts.map((q) => q.x)) - Math.min(...pts.map((q) => q.x)), height: Math.max(...pts.map((q) => q.y)) - Math.min(...pts.map((q) => q.y)) } : null;
+  } else if (Number(plane?.width) > 0 && Number(plane?.height) > 0) base = { label: "plane", area: plane.width * plane.height * Math.max(1, sheets), width: plane.width, height: plane.height, sheets: Math.max(1, sheets) };
+  if (planes?.length && base?.label === "plane") {
+    const same = planes.every((p) => p.width === planes[0].width && p.height === planes[0].height);
+    base = { label: "plane", area: planes.reduce((s, p) => s + p.width * p.height, 0), sheets: planes.length, ...(same ? { width: planes[0].width, height: planes[0].height } : {}) };
+  }
+  return { rows, count, partsArea, perimeter: perim, base, fill: base && base.area > 0 ? partsArea / base.area : null };
 }

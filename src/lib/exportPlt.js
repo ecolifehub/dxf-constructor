@@ -1,7 +1,7 @@
 // Экспорт PLT (HPGL): тот же чертёж, что и DXF, записанный шагами плоттера.
 // Стандарт HPGL — 1 единица = 0,025 мм (40 единиц на 1 мм).
 import { COLOR_LAYER_PREFIX } from "./colorLayers";
-import { buildDrawDxf, buildDxf, buildDxfMulti } from "./exportDxf";
+import { buildDrawDxf, buildDxf, buildDxfMulti, withNumbers } from "./exportDxf";
 import { CUT_TOOLS } from "./cutTools";
 import { deliverFile } from "./fileOut";
 
@@ -229,7 +229,7 @@ function dxfToHpgl(dxfText, { pens = "flat", cutSegments = [], penOf = null } = 
 }
 
 export function buildPlt(data, holes = [], splitOpts = null, opts = {}) {
-  const dxf = buildDxf(data, holes, splitOpts);
+  const dxf = withNumbers(buildDxf(data, holes, splitOpts), opts.numbers);
   return dxfToHpgl(dxf, {
     pens: opts.pens,
     cutSegments: splitOpts && Array.isArray(splitOpts.cutLines) ? splitOpts.cutLines : [],
@@ -237,7 +237,7 @@ export function buildPlt(data, holes = [], splitOpts = null, opts = {}) {
 }
 
 export function buildPltMulti(figures, activeHoles = [], activeIndex = 0, opts = {}) {
-  const dxf = buildDxfMulti(figures, activeHoles, activeIndex);
+  const dxf = withNumbers(buildDxfMulti(figures, activeHoles, activeIndex), opts.numbers);
   return dxfToHpgl(dxf, { pens: opts.pens });
 }
 

@@ -13,21 +13,33 @@ const unitFactors = { 1: 25.4, 2: 304.8, 3: 1609344, 4: 1, 5: 10, 6: 1000, 7: 1e
 export const MODEL_POINTS = 10000;
 export const MAX_IMPORT_POINTS = 300000;
 const skippedTypes = new Set(['TEXT', 'MTEXT', 'DIMENSION', 'POINT', 'ATTRIB', 'ATTDEF', 'SEQEND', 'HATCH', 'VIEWPORT']);
-export function importDxf(text, units = 'auto') {
-  const document = readDxfDocument(text);
+// Плоский объект с нормалью вниз (отзеркаленный в CAD) хранит координаты в своей
+// системе: X наоборот. LINE, ELLIPSE, SPLINE — всегда в общей.
+const OWN_AXES = new Set(['ARC', 'CIRCLE', 'LWPOLYLINE', 'POLYLINE', 'INSERT']);
+export const importDxf = (text, units = 'auto') => importCadDocument(readDxfDocument(text), units);
+// document — { entities, blocks, units, skipped? } из DXF (readDxfDocument) или DWG (importDwg.js).
+// Объекты, которые нельзя сделать плоским контуром, пропускаются и перечисляются в skipped.
+export function importCadDocument(document, units = 'auto', label = 'DXF') {
   const scale = units === 'auto' ? (document.units === 0 ? 1 : unitFactors[document.units]) : Number(units);
   if (!(scale > 0)) throw new Error(tr("Единицы DXF не распознаны. Выберите их вручную."));
-  const paths = [], drawPaths = [], skipped = new Map();
+  const paths = [], drawPaths = [], skipped = new Map(document.skipped || []);
+  const skip = (name) => skipped.set(name, (skipped.get(name) || 0) + 1);
   let totalPoints = 0, entityCount = 0;
-  const walk = (entities, matrix, stack = []) => {
+  const walk = (entities, outer, stack = []) => {
+    let matrix = outer;
     for (const e of entities) {
+      matrix = outer;
       if (++entityCount > 20000) throw new Error(tr("Слишком много объектов. Импортируйте чертёж отдельными частями."));
-      if (n(e, 67) === 1) { skipped.set(tr("Лист"), (skipped.get(tr("Лист")) || 0) + 1); continue; }
-      if (skippedTypes.has(e.type)) { skipped.set(e.type, (skipped.get(e.type) || 0) + 1); continue; }
-      if (Math.abs(n(e, 210)) > 1e-8 || Math.abs(n(e, 220)) > 1e-8 || Math.abs(n(e, 230, 1) - 1) > 1e-8) throw new Error(tr("Поддерживаются плоские контуры XY с обычной нормалью. Преобразуйте объект в плоскость XY в CAD."));
+      if (n(e, 67) === 1) { skip(tr("Лист")); continue; }
+      if (skippedTypes.has(e.type)) { skip(e.type); continue; }
+      if (Math.abs(n(e, 210)) > 1e-8 || Math.abs(n(e, 220)) > 1e-8 || Math.abs(n(e, 230, 1) - 1) > 1e-8) {
+        // Наклонённые к плоскости чертежа — 3D.
+        if (Math.abs(n(e, 210)) > 1e-6 || Math.abs(n(e, 220)) > 1e-6) { skip(`3D ${e.type}`); continue; }
+        if (n(e, 230, 1) < 0 && OWN_AXES.has(e.type) && !(e.type === 'POLYLINE' && (n(e, 70) & 8))) matrix = multiply(outer, [-1, 0, 0, 1, 0, 0]);
+      }
       if (e.type === 'INSERT') {
         const name = field(e, 2), block = document.blocks.get(name);
-        if (!block || stack.includes(name) || stack.length >= 16) throw new Error(tr("Не удалось прочитать блок «{0}». Разбейте блок на примитивы в CAD.", name));
+        if (!block || stack.includes(name) || stack.length >= 16) { skip('INSERT'); continue; }
         const angle = n(e, 50) * Math.PI / 180, cos = Math.cos(angle), sin = Math.sin(angle), sx = n(e, 41, 1), sy = n(e, 42, 1);
         const cols = Math.max(1, n(e, 70, 1)), rows = Math.max(1, n(e, 71, 1));
         if (!sx || !sy || cols * rows > 1000) throw new Error(tr("Некорректный или слишком большой массив блоков."));
@@ -39,22 +51,25 @@ export function importDxf(text, units = 'auto') {
         }
         continue;
       }
-      const path = entityPath(e, scale * Math.max(Math.hypot(matrix[0], matrix[1]), Math.hypot(matrix[2], matrix[3])));
-      if (!path) throw new Error(tr("Объект {0} пока не поддерживается. Преобразуйте его в LINE, ARC или замкнутую полилинию в CAD.", e.type));
+      const size = scale * Math.max(Math.hypot(matrix[0], matrix[1]), Math.hypot(matrix[2], matrix[3]));
+      let path = null;
+      try { path = entityPath(e, size); } catch { path = null; }
+      if (!path || !path.points.length) { skip(e.type); continue; }
       const points = path.points.map((p) => { const q = apply(matrix, p); return { x: q.x * scale, y: q.y * scale }; });
       totalPoints += points.length;
       if (totalPoints > MAX_IMPORT_POINTS) throw new Error(tr("Чертёж содержит более {0} точек. Импортируйте его частями.", MAX_IMPORT_POINTS));
       if (points.some((p) => !Number.isFinite(p.x + p.y))) throw new Error(tr("Некорректные координаты в DXF."));
       paths.push({ ...path, points });
-      drawPaths.push(drawPathOf(e, matrix, scale, points, path.closed));
+      drawPaths.push(drawPathOf(e, matrix, scale, points, path.closed, size));
     }
   };
   walk(document.entities, identity);
+  if (!paths.length) throw new Error(tr("В файле нет плоских линий и контуров для импорта.") + (skipped.size ? ` (${[...skipped].map(([type, count]) => `${type}: ${count}`).join(', ')})` : ''));
   const assumed = units === 'auto' && document.units === 0;
   if (totalPoints > MODEL_POINTS) return openDrawResult(drawPaths, { points: totalPoints, scale, assumedUnits: assumed, skipped, reason: tr("В чертеже больше {0} точек — он откроется в «Рисовании», где «Замкнуть и сгладить» уберёт лишние точки.", MODEL_POINTS) });
   let polygons;
   try {
-    polygons = importPathsToRegions(paths);
+    polygons = importPathsToRegions(paths, label);
   } catch (err) {
     // Незамкнутые / разветвлённые линии: чертёж открывается в «Рисовании»
     // как есть (дуги остаются дугами), там его замыкает «Замкнуть и сгладить».
@@ -71,8 +86,8 @@ export function importDxf(text, units = 'auto') {
 }
 // Объект для «Рисования»: с дугами (bulge), если преобразование блока их
 // сохраняет (поворот, перенос, равный масштаб, зеркало), иначе — точками.
-function drawPathOf(e, m, scale, sampled, closed) {
-  const raw = entityDrawPath(e);
+function drawPathOf(e, m, scale, sampled, closed, size) {
+  const raw = entityDrawPath(e, size);
   const sx = Math.hypot(m[0], m[1]), sy = Math.hypot(m[2], m[3]);
   const uniform = Math.abs(sx - sy) < 1e-9 * Math.max(1, sx) && Math.abs(m[0] * m[2] + m[1] * m[3]) < 1e-9 * Math.max(1, sx * sy);
   if (!raw || (!uniform && raw.points.some((p) => p.bulge))) return { points: sampled, closed };

@@ -1,9 +1,11 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
 import SheetTexts from "./SheetTexts";
 import PlaneHeads from "./PlaneHeads";
+import { draggedSheets, isSheetDrag } from "@/lib/sheetDrag";
 import { Ruler, StickyNote, Crosshair, CircleDot, Focus, Spline } from "lucide-react";
 import * as THREE from "three";
 import { buildConstructionGroup } from "@/lib/construction3d";
+import { notchedData } from "@/lib/edgeNotches";
 import { generateHoles, getContours, holeGuides, holeParams, holeOutline, holeShapeOf, holeHandlePos, roundedContourPoints } from "@/lib/dxfHoles";
 import { chamferSpecs, holeChamfer } from "@/lib/holeChamfer";
 import { figureRegions } from "@/lib/reverseContour";
@@ -52,6 +54,52 @@ function rotateFigureSet(figs, cx, cy, a, update) {
 
 // Наибольшая высота подписи размера на экране, px.
 const LABEL_MAX_PX = 26;
+
+// Раскладка подписей размеров: надписи не налезают друг на друга. Подпись,
+// которой мешают, отходит от своей точки привязки в свободное место (по
+// направлению «точка привязки → надпись», затем вбок), выноска-пунктир
+// показывает, к чему она относится. Сдвинутые мышью и измерения стоят на месте.
+// Считается в экранном масштабе: пересчёт только при смене увеличения/набора.
+function layoutDimLabels(st, pxPerUnit, rect) {
+  const sprites = (st.labelSprites || []).filter((sp) => sp.userData && sp.userData.home && sp.parent);
+  if (!sprites.length) return;
+  const key = `${Math.round(pxPerUnit * 1000)}|${sprites.length}|${Math.round(rect.width)}x${Math.round(rect.height)}`;
+  if (st.labelLayoutKey === key) return;
+  st.labelLayoutKey = key;
+  const pad = 3 / pxPerUnit;
+  const k = st.commonScale || 1;
+  const placed = [];
+  const box = (sp, x, z) => ({ x0: x - sp.scale.x / 2 - pad, x1: x + sp.scale.x / 2 + pad, z0: z - sp.scale.y / 2 - pad, z1: z + sp.scale.y / 2 + pad });
+  const hit = (b) => placed.some((q) => b.x0 < q.x1 && b.x1 > q.x0 && b.z0 < q.z1 && b.z1 > q.z0);
+  const fixed = sprites.filter((sp) => sp.userData.userMoved || !sp.userData.leader);
+  const free = sprites.filter((sp) => !(sp.userData.userMoved || !sp.userData.leader));
+  for (const sp of fixed) placed.push(box(sp, sp.position.x, sp.position.z));
+  for (const sp of free) {
+    const h = sp.userData.home, ld = sp.userData.leader;
+    let dx = h.x - ld.anchor.x, dz = h.z - ld.anchor.z;
+    let dl = Math.hypot(dx, dz);
+    if (dl < 1e-9) { dx = 0; dz = -1; dl = 1; }
+    dx /= dl; dz /= dl;
+    const step = sp.scale.y * 1.15;
+    const cands = [[0, 0]];
+    for (let n = 1; n <= 14; n++) {
+      cands.push([dx * step * n, dz * step * n]);
+      for (const s of [1, -1]) cands.push([dx * step * n - dz * s * step * n * 0.8, dz * step * n + dx * s * step * n * 0.8]);
+    }
+    let pick = cands[0];
+    for (const c of cands) { if (!hit(box(sp, h.x + c[0], h.z + c[1]))) { pick = c; break; } }
+    const x = h.x + pick[0], z = h.z + pick[1];
+    sp.position.set(x, sp.position.y, z);
+    const toMm = st.sceneToMm;
+    if (toMm) { const p1 = toMm(x, z), p0 = toMm(h.x, h.z); sp.userData.auto = { dx: p1.x - p0.x, dy: p1.y - p0.y }; }
+    else sp.userData.auto = { dx: pick[0] / k, dy: pick[1] / k };
+    placed.push(box(sp, x, z));
+    const shown = Math.hypot(pick[0], pick[1]) > 1e-9;
+    ld.line.geometry.setFromPoints([new THREE.Vector3(ld.anchor.x, ld.y, ld.anchor.z), new THREE.Vector3(x, ld.y, z)]);
+    ld.line.computeLineDistances();
+    ld.line.visible = shown; ld.dot.visible = shown;
+  }
+}
 
 const screenSized = (mesh, px, r0) => {
   mesh.userData.px = px;
@@ -388,14 +436,16 @@ export default function ModelViewer3D({
   onAreaPicked = null,
   nestArea = null,
   figures = [],
+  overlapInfo = null,
   activeIndex = 0,
   holes: vizHoles = [], holeGuides: vizGuides = null, cutLines: vizCutLines = [], pieces: vizPieces = [], selectedPieces: vizSelectedPieces = [],
   selectedLineIndex = null,
   selectedHole = null,
   // Вкладка ряда в окне «Отверстия»: отверстия этого ряда активной фигуры подсвечены.
-  holeRowHighlight = null,
+  holeRowHighlight = null, cutRowHighlight = null,
   selectedLineAngle = null,
   selectedLineLength = null,
+  selectedLinePos = null,
   selectedPieceIndex = null,
   selectedPieceAngle = null,
   interactionMode = "select",
@@ -445,6 +495,7 @@ export default function ModelViewer3D({
   onHideDim = null,
   figureHoles = false,
   hiddenDims = [],
+  dimOnlyIds = null,
   drawShapeOptions = { from: "corner", sides: 6 },
   // «2D модель»: фигура протяжкой сразу становится новой фигурой листа.
   dxfShapeTool = null,
@@ -456,6 +507,7 @@ export default function ModelViewer3D({
   // Другие рабочие области рядом с этой: [{ id, name, x, w, h, rings }] (x — центр по оси X, мм).
   sidePlanes = null,
   onSidePlaneClick = null,
+  onDropSheets = null,
   workPlaneName = "",
   bgImages = [],
   bgSelectedId = null,
@@ -1112,6 +1164,7 @@ export default function ModelViewer3D({
             const hh = Math.min(cfg.height, LABEL_MAX_PX / pxPerUnit);
             if (Math.abs(m.scale.y - hh) > hh * 1e-3) m.scale.set((m.scale.x / m.scale.y) * hh, hh, 1);
           }
+          if (og && !stateRef.current.draggingLabel) layoutDimLabels(stateRef.current, pxPerUnit, rect);
           for (const m of [...(og ? og.children : []), ...(ng ? ng.children : [])]) {
             if (!m.userData || !m.userData.px) continue;
             m.scale.setScalar(m.userData.px / pxPerUnit / m.userData.r0);
@@ -1452,7 +1505,7 @@ export default function ModelViewer3D({
     const splitActive = () => {
       const cl = stateRef.current.vizCutLines;
       const pc = stateRef.current.vizPieces;
-      return (cl && cl.length > 0) || (pc && pc.length > 0);
+      return (cl && cl.some((c) => !c.pending)) || (pc && pc.length > 0);
     };
 
     // Точность попадания в пикселях экрана, а не от габарита чертежа: на любом
@@ -1719,7 +1772,11 @@ export default function ModelViewer3D({
             key,
             base: hitLabel.userData.labelBase,
             startMm: mm,
-            startOffset: { ...((stateRef.current.labelOffsets || {})[key] || { dx: 0, dy: 0 }) },
+            startOffset: (() => {
+              const o = (stateRef.current.labelOffsets || {})[key] || { dx: 0, dy: 0 };
+              const a = hitLabel.userData.auto || { dx: 0, dy: 0 };
+              return { dx: o.dx + a.dx, dy: o.dy + a.dy };
+            })(),
           };
           return;
         }
@@ -1814,6 +1871,18 @@ export default function ModelViewer3D({
         // Смещение с копированием: 1 клик — отрезок, 2 клика — весь контур.
         // Оригинал остаётся на месте, рядом строится копия (превью + стрелки).
         if (tool === "edge") {
+          // «Новая фигура»: щелчок только выделяет контур (с его группой) —
+          // фигура строится кнопкой «Создать фигуру».
+          if (stateRef.current.drawOffsetScope === "figure") {
+            const hit = pickObjectAtMm(mm, pickTolMm(e, mm));
+            const allObjs = stateRef.current.drawObjects || [];
+            const hitObj = hit && allObjs.find((o) => o.id === hit.id);
+            if (!hitObj) { stateRef.current.onSelectObject?.(null); return; }
+            const gids = hitObj.group ? allObjs.filter((o) => o.group === hitObj.group).map((o) => o.id) : [hitObj.id];
+            stateRef.current.onSelectObject?.(gids.length > 1 ? gids : hitObj.id, !!(e.ctrlKey || e.metaKey));
+            stateRef.current.onSelectVertex?.(null);
+            return;
+          }
           // Незавершённое смещение (протянуто, но не подтверждено) создаётся
           // перед новым щелчком — набранное значение не теряется.
           if (stateRef.current.offsetCand && Math.abs(stateRef.current.offsetValue || 0) >= 0.5 && !stateRef.current.offsetDrag) {
@@ -2042,7 +2111,8 @@ export default function ModelViewer3D({
           const tol8 = mm && b8 ? Math.hypot(b8.x - mm.x, b8.y - mm.y) : 0;
           if (mm && interactionRef.current.onHoleDown(mm.x, mm.y, tol8) === "drag-hole") { stateRef.current.dragMode = "hole"; return; }
         }
-        if (splitActive()) {
+        // Новые (ещё не добавленные) разделители тоже активны: их можно взять мышью.
+        if (splitActive() || (stateRef.current.vizCutLines || []).length) {
           const mm = screenToMm(e);
           if (mm && interactionRef?.current?.onModelDown) {
             const result = interactionRef.current.onModelDown(mm.x, mm.y, e.ctrlKey || e.metaKey);
@@ -2948,6 +3018,10 @@ export default function ModelViewer3D({
         camera.right = halfH * aspect;
         camera.updateProjectionMatrix();
       }
+      // Вид не трогали руками — после изменения размера (окно инструмента на
+      // телефоне сжало лист) всё снова целиком на экране.
+      const st = stateRef.current;
+      if (!st.userView && !st.customView && st.lastBox) st.fitCamera?.(st.lastBox);
     };
     window.addEventListener("resize", onResize);
     // Ширину сцены меняет не только окно, но и перетаскивание боковой панели.
@@ -3145,10 +3219,11 @@ export default function ModelViewer3D({
             wpGroup.add(mesh);
           } catch { /* контур без площади */ }
         }
-        const lm = new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false, depthWrite: false });
+        const lm = new THREE.LineBasicMaterial({ color: sp.plain ? 0x334155 : 0x2563eb, depthTest: false, depthWrite: false });
+        const redLine = (sp.rings || []).some((r) => r.red) ? new THREE.LineBasicMaterial({ color: 0xdc2626, depthTest: false, depthWrite: false }) : null;
         for (const ring of sp.rings || []) {
           if (ring.length < 2) continue;
-          const ln = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ring.map((q) => new THREE.Vector3(cx + q.x * commonScale, wpY + 0.4, q.y * commonScale))), lm);
+          const ln = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ring.map((q) => new THREE.Vector3(cx + q.x * commonScale, wpY + 0.4, q.y * commonScale))), ring.red ? redLine : lm);
           ln.renderOrder = 2;
           wpGroup.add(ln);
         }
@@ -3271,8 +3346,9 @@ export default function ModelViewer3D({
     for (let fi = 0; !hasObjects && fi < figures.length; fi++) {
       const f = figures[fi];
       const figColor = f.color ? parseInt(f.color.slice(1), 16) : null;
-      const child = buildConstructionGroup({ ...dataToBuildParams(f.data), bodyColor: figColor });
-      if (FLIP_TYPES.has(f.data.construction_type)) child.scale.set(1, 1, -1);
+      // Выемки от отверстий на краю — фигура строится по вырезанному контуру.
+      const child = buildConstructionGroup({ ...dataToBuildParams(notchedData(f.data)), bodyColor: figColor });
+      if (FLIP_TYPES.has(notchedData(f.data).construction_type)) child.scale.set(1, 1, -1);
 
       const rawBox = new THREE.Box3().setFromObject(child);
       const sceneMax = Math.max(rawBox.max.x - rawBox.min.x, rawBox.max.z - rawBox.min.z, 0.001);
@@ -3483,6 +3559,7 @@ export default function ModelViewer3D({
     const viewAngle = hideModel ? "top" : (aData?.view_angle || "iso");
     const showHoles = viewAngle === "iso" || viewAngle === "iso2d" || viewAngle === "top";
     const showSplit = viewAngle === "top";
+    stateRef.current.cutHandle = false;
     const hasHoles = vizHoles && vizHoles.length > 0;
     const hasCuts = vizCutLines && vizCutLines.length > 0;
     const hasPieces = vizPieces && vizPieces.length > 0;
@@ -3582,7 +3659,9 @@ export default function ModelViewer3D({
           const s2 = screenSized(new THREE.Mesh(endGeom, endMat), 3.5, 2.5); s2.position.set(p2.x, topY + 0.5, p2.z); overlayGroup.add(s2);
         }
         stateRef.current.handlePos = null;
+        stateRef.current.cutHandle = false;
         if (selectedLineIndex != null && vizCutLines[selectedLineIndex]) {
+          stateRef.current.cutHandle = true;
           const cl = vizCutLines[selectedLineIndex];
           const midXmm = (cl.p1.x + cl.p2.x) / 2;
           const midYmm = (cl.p1.y + cl.p2.y) / 2;
@@ -3633,6 +3712,10 @@ export default function ModelViewer3D({
       }
     }
 
+    // Подсветка ряда у линий реза (выбранная вкладка, если рядов больше одного).
+    const cutRowColor = (h, es, isActive, base) => (h.cut == null || cutRowHighlight == null || !isActive || !(es.optRows || []).length
+      ? base : h.cut === cutRowHighlight ? 0x2563eb : 0xfca5a5);
+
     // Отверстия вдоль контура — часть фигуры: у всех фигур и во всех видах
     // (3D модель, DXF, «2D модель» с правкой контуров), кроме «Рисования».
     // У разделённой фигуры отверстия рисуют её части.
@@ -3644,7 +3727,9 @@ export default function ModelViewer3D({
         const isActive = fi === activeIndex;
         if (hideModel && dxfScope === "active" && !isActive) continue;
         const es = fig.exportState || {};
-        const split = isActive ? hasPieces : !!(es.split && es.cutLines && es.cutLines.length);
+        // В «2D модель» размеченную фигуру рисуют её детали (с отверстиями у
+        // линий реза) — отверстия целой фигуры поверх не повторяем.
+        const split = isActive && dxfScope !== "all" ? hasPieces : !!(es.split && es.cutLines && es.cutLines.length);
         if (split && (hideModel || showSplit)) continue;
         const holes = isActive ? vizHoles : generateHoles(fig.data, holeParams(es));
         if (!holes || !holes.length) continue;
@@ -3671,7 +3756,7 @@ export default function ModelViewer3D({
         holes.forEach((h, hi) => {
           const sel = isActive && hi === selectedHole;
           const inRow = rowHi != null && (h.row || 0) === rowHi;
-          const ringColor = sel ? 0x2563eb : rowHi == null ? color : inRow ? 0x2563eb : 0xfca5a5;
+          const ringColor = sel ? 0x2563eb : h.cut != null ? cutRowColor(h, es, isActive, color) : rowHi == null ? color : inRow ? 0x2563eb : 0xfca5a5;
           overlayGroup.add(holeRing(h, toScene, topY + 0.6, ringColor));
           if (sel) {
             // Выделенное — синий контур (без второго кольца), у квадрата/шестигранника — ручка поворота.
@@ -3750,8 +3835,10 @@ export default function ModelViewer3D({
         const contours = getContours(fig.data);
         // Контур с инструментом станка — цветом инструмента.
         const toolHex = (role) => { const t = figureTool(fig.data, role); return t ? parseInt(cutTool(t).hex.slice(1), 16) : null; };
-        const outerMat = new THREE.LineBasicMaterial({ color: toolHex("outer") ?? outerColor });
-        const figInnerMat = new THREE.LineBasicMaterial({ color: toolHex("inner") ?? (innerColor != null ? innerColor : 0x94a3b8) });
+        // Зеркальная фигура (красный контур) цветом инструмента не перекрашивается.
+        const isMir = outerColor === 0xdc2626;
+        const outerMat = new THREE.LineBasicMaterial({ color: (isMir ? null : toolHex("outer")) ?? outerColor });
+        const figInnerMat = new THREE.LineBasicMaterial({ color: (isMir ? null : toolHex("inner")) ?? (innerColor != null ? innerColor : 0x94a3b8) });
         // Рёбра со своими инструментами (раскраска) — каждое ребро своим цветом.
         if (hasEdgeTools(fig.data)) {
           const edgeMats = new Map();
@@ -3806,7 +3893,7 @@ export default function ModelViewer3D({
       };
       stateRef.current.figRotateHandle = null;
       if (dxfScope === "all") {
-        const drawPiecesFor = (fig, figMmToScene, figColor, selIndices) => {
+        const drawPiecesFor = (fig, figMmToScene, figColor) => {
           const es = fig.exportState || {};
           if (!es.split || !es.cutLines || !es.cutLines.length) return false;
           const rawPieces = computeFigurePieces(fig.data, es);
@@ -3821,50 +3908,28 @@ export default function ModelViewer3D({
               pieces.push(transformPiece(rawPieces[ct.copyOf], ct));
             }
           }
-          const fillMat = new THREE.MeshBasicMaterial({ color: figColor, transparent: true, opacity: 0.15, side: THREE.DoubleSide });
-          const selFillMat = new THREE.MeshBasicMaterial({ color: 0x16a34a, transparent: true, opacity: 0.25, side: THREE.DoubleSide });
           const lineMat = new THREE.LineBasicMaterial({ color: figColor });
-          const selLineMat = new THREE.LineBasicMaterial({ color: 0x16a34a });
           for (let i = 0; i < pieces.length; i++) {
             const p = pieces[i];
             const pts = p.points || p.outer;
             if (!pts || pts.length < 3) continue;
             if (i < rawPieces.length && figHidden.has(i)) continue;
-            const isSel = selIndices && selIndices.includes(i);
-            const shape = new THREE.Shape();
-            for (let j = 0; j < pts.length; j++) {
-              const pos = figMmToScene(pts[j].x, pts[j].y);
-              if (j === 0) shape.moveTo(pos.x, -pos.z);
-              else shape.lineTo(pos.x, -pos.z);
-            }
-            shape.closePath();
-            if (p.innerHoles) {
-              for (const hole of p.innerHoles) {
-                if (!hole || hole.length < 3) continue;
-                const path = new THREE.Path();
-                for (let j = 0; j < hole.length; j++) {
-                  const pos = figMmToScene(hole[j].x, hole[j].y);
-                  if (j === 0) path.moveTo(pos.x, -pos.z);
-                  else path.lineTo(pos.x, -pos.z);
-                }
-                path.closePath();
-                shape.holes.push(path);
-              }
-            }
-            const geom = new THREE.ShapeGeometry(shape);
-            const mesh = new THREE.Mesh(geom, isSel ? selFillMat : fillMat);
-            mesh.rotation.x = -Math.PI / 2;
-            mesh.position.y = topY;
-            overlayGroup.add(mesh);
+            // Пока фигура размечена (детали ещё не созданы) — только контуры
+            // деталей с шипами и отверстиями, без заливки и отступов.
             const linePts = [];
             for (let j = 0; j < pts.length; j++) {
               const pos = figMmToScene(pts[j].x, pts[j].y);
-              linePts.push(new THREE.Vector3(pos.x, topY + (isSel ? 0.6 : 0), pos.z));
+              linePts.push(new THREE.Vector3(pos.x, topY, pos.z));
             }
-            overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(linePts), isSel ? selLineMat : lineMat));
+            overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(linePts), lineMat));
+            for (const hole of p.innerHoles || []) {
+              if (!hole || hole.length < 3) continue;
+              const hp = hole.map((q) => { const pos = figMmToScene(q.x, q.y); return new THREE.Vector3(pos.x, topY, pos.z); });
+              overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(hp), lineMat));
+            }
             // holes (drilling)
             if (p.holes && p.holes.length) {
-              for (const h of p.holes) overlayGroup.add(holeRing(h, figMmToScene, topY + 0.5));
+              for (const h of p.holes) overlayGroup.add(holeRing(h, figMmToScene, topY + 0.5, cutRowColor(h, es, fig === figures[activeIndex], undefined)));
             }
           }
           return true;
@@ -3876,12 +3941,13 @@ export default function ModelViewer3D({
           // В режиме рисования контуры всех фигур рисуем одинаково ярко: смена
           // активной фигуры (например, после смещения) не гасит оригинал.
           const sameTone = drawMode && fc == null;
-          const outer = fc != null ? fc : (sameTone || isActive ? 0x2563eb : 0x334155);
-          const inner = fc != null ? fc : (sameTone || isActive ? 0x2563eb : 0x94a3b8);
+          // Зеркальная фигура — красный контур (видно, что деталь перевёрнута).
+          const mirrored = !!fig.mirrored;
+          const outer = mirrored ? 0xdc2626 : fc != null ? fc : (sameTone || isActive ? 0x2563eb : 0x334155);
+          const inner = mirrored ? 0xdc2626 : fc != null ? fc : (sameTone || isActive ? 0x2563eb : 0x94a3b8);
           const figMmToScene = makeMmToScene(fig, layoutOffsets[fi]);
-          const selIndices = isActive ? vizSelectedPieces : null;
           const outerTool = figureTool(fig.data, "outer");
-          const hasSplitPieces = drawPiecesFor(fig, figMmToScene, outerTool ? parseInt(cutTool(outerTool).hex.slice(1), 16) : outer, selIndices);
+          const hasSplitPieces = drawPiecesFor(fig, figMmToScene, outerTool ? parseInt(cutTool(outerTool).hex.slice(1), 16) : outer);
           if (!hasSplitPieces) {
             drawContoursFor(fig, figMmToScene, outer, inner);
           }
@@ -4081,13 +4147,88 @@ export default function ModelViewer3D({
       }
 
       // Отрезок рисунка так же активен, как линия реза: показатели угла и длины
-      // показываются рядом с его серединой.
-      stateRef.current.handlePos = null;
+      // показываются рядом с его серединой. Выбранная линия реза (её значок
+      // поставлен выше) не сбрасывается — иначе в «2D модель» нет её ∠/L/X.
+      if (!stateRef.current.cutHandle) stateRef.current.handlePos = null;
       if (selObj && !selObj.ellipse && !selObj.closed && (selObj.points || []).length === 2 && !Number(selObj.points[0].bulge)) {
         const midX = (selObj.points[0].x + selObj.points[1].x) / 2;
         const midY = (selObj.points[0].y + selObj.points[1].y) / 2;
         const pos = mmToScene(midX, midY);
         stateRef.current.handlePos = new THREE.Vector3(pos.x, topY + 1, pos.z);
+      }
+    }
+
+    // «2D модель»: разделители — тонкие линии с двумя активными концами,
+    // выбранный — оранжевый. Детали не закрашиваются.
+    if (hideModel && activeParent && !drawMode && vizCutLines && vizCutLines.length) {
+      const y = (stateRef.current.topY || 0) + 0.8;
+      const endGeom = new THREE.SphereGeometry(2.5, 12, 12);
+      vizCutLines.forEach((cl, i) => {
+        if (!cl?.p1 || !cl?.p2) return;
+        const sel = i === selectedLineIndex;
+        const color = sel && !cl.pending ? 0xf59e0b : 0x2563eb;
+        const p1 = mmToScene(cl.p1.x, cl.p1.y), p2 = mmToScene(cl.p2.x, cl.p2.y);
+        const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(p1.x, y, p1.z), new THREE.Vector3(p2.x, y, p2.z)]), new THREE.LineBasicMaterial({ color }));
+        ln.renderOrder = 20;
+        overlayGroup.add(ln);
+        for (const p of [p1, p2]) {
+          const m = screenSized(new THREE.Mesh(endGeom, new THREE.MeshBasicMaterial({ color })), sel ? 5 : 4, 2.5);
+          m.position.set(p.x, y, p.z);
+          m.renderOrder = 21;
+          overlayGroup.add(m);
+        }
+      });
+    }
+
+    // «2D модель»: выбранная линия реза (её значок рисуется только в 3D) —
+    // показатели ∠ / перемещение / L у её середины.
+    // Положение пересчитывается при каждой перестройке — блок идёт за линией,
+    // пока её тянут; нет выбранной линии — блока нет.
+    if (hideModel && !drawMode && !stateRef.current.cutHandle) {
+      stateRef.current.handlePos = null;
+      const cl = selectedLineIndex != null && selectedLineIndex >= 0 ? vizCutLines?.[selectedLineIndex] : null;
+      if (cl?.p1 && cl?.p2) {
+        const pos = mmToScene((cl.p1.x + cl.p2.x) / 2, (cl.p1.y + cl.p2.y) / 2);
+        stateRef.current.handlePos = new THREE.Vector3(pos.x, (stateRef.current.topY || 0) + 1, pos.z);
+      }
+    }
+
+    // Зеркальные фигуры: область пересечения закрашена красным, пары ближе зазора
+    // отмечены красным пунктиром между ближайшими точками.
+    if (hideModel && !drawMode && overlapInfo && (overlapInfo.zones.length || overlapInfo.near.length)) {
+      const cs = stateRef.current.commonScale || 1;
+      const zoneMat = new THREE.MeshBasicMaterial({ color: 0xdc2626, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthTest: false });
+      for (const rg of overlapInfo.zones) {
+        const shape = new THREE.Shape();
+        rg.outer.forEach((p, j) => (j ? shape.lineTo(p.x * cs, -p.y * cs) : shape.moveTo(p.x * cs, -p.y * cs)));
+        shape.closePath();
+        for (const h of rg.holes || []) {
+          if (!h || h.length < 3) continue;
+          const path = new THREE.Path();
+          h.forEach((p, j) => (j ? path.lineTo(p.x * cs, -p.y * cs) : path.moveTo(p.x * cs, -p.y * cs)));
+          path.closePath();
+          shape.holes.push(path);
+        }
+        const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), zoneMat);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.y = topY + 0.9;
+        mesh.renderOrder = 25;
+        overlayGroup.add(mesh);
+      }
+      const dash = 1.5 * cs;
+      for (const n of overlapInfo.near) {
+        const ln = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(n.a.x * cs, topY + 0.9, n.a.y * cs), new THREE.Vector3(n.b.x * cs, topY + 0.9, n.b.y * cs)]),
+          new THREE.LineDashedMaterial({ color: 0xdc2626, dashSize: dash, gapSize: dash * 0.6, depthTest: false })
+        );
+        ln.computeLineDistances();
+        ln.renderOrder = 25;
+        overlayGroup.add(ln);
+        for (const p of [n.a, n.b]) {
+          const m = screenSized(new THREE.Mesh(new THREE.SphereGeometry(1, 10, 10), new THREE.MeshBasicMaterial({ color: 0xdc2626, depthTest: false })), 3.5, 1);
+          m.position.set(p.x * cs, topY + 0.95, p.y * cs);
+          overlayGroup.add(m);
+        }
       }
     }
 
@@ -4127,7 +4268,11 @@ export default function ModelViewer3D({
           sprite.userData.leader = { line, dot, anchor, y: y - 0.05 };
           const moved = Math.hypot(off.dx, off.dy) > 0.01;
           line.visible = moved; dot.visible = moved;
+          sprite.userData.userMoved = moved;
         }
+        // Исходное место — от него раскладка отодвигает надписи, чтобы не налезали.
+        sprite.userData.home = { x: pos.x, z: pos.z };
+        sprite.userData.auto = { dx: 0, dy: 0 };
         return sprite;
       };
       const dotGeom = measurements.length ? new THREE.SphereGeometry(Math.max(h * 0.16, 1), 10, 10) : null;
@@ -4157,14 +4302,16 @@ export default function ModelViewer3D({
       }
       if (showDims) {
         const dimOffsetMm = Math.max((h / (commonScale || 1)) * 0.7, 2);
-        for (const l of dimensionLabels(drawObjects, dimOffsetMm)) {
+        const dimObjs = dimOnlyIds ? drawObjects.filter((o) => dimOnlyIds.includes(o.id)) : drawObjects;
+        for (const l of dimensionLabels(dimObjs, dimOffsetMm)) {
           if (hiddenDims.includes(l.key)) continue;
           // Углы — мельче и другим цветом, чтобы отличались от длин.
-          const style = l.angle ? { height: h * 0.7, color: "#7c3aed", border: "#ddd6fe" } : { height: h * 0.85, color: "#334155", border: "#cbd5e1" };
+          const style = l.angle ? { height: h * 0.7, color: "#7c3aed", border: "#ddd6fe" } : l.overall ? { height: h * 0.85, color: "#0369a1", border: "#bae6fd" } : { height: h * 0.85, color: "#334155", border: "#cbd5e1" };
           addLabel(l.key, l, l.text, style, topY + 0.8);
         }
       }
       stateRef.current.labelSprites = labels;
+      stateRef.current.labelLayoutKey = null;
     }
 
     // Превью копии живёт в оверлее — при пересборке создаём его заново,
@@ -4192,7 +4339,6 @@ export default function ModelViewer3D({
         let regions = [];
         try { regions = figureRegions(f); } catch { regions = []; }
         if (!regions.length) continue;
-        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
         for (const r of regions) {
           const shape = new THREE.Shape(r.outer.map((p) => new THREE.Vector2(p.x, p.y)));
           shape.holes = (r.holes || []).map((h) => new THREE.Path(h.map((p) => new THREE.Vector2(p.x, p.y))));
@@ -4207,15 +4353,7 @@ export default function ModelViewer3D({
             ln.renderOrder = 31;
             overlayGroup.add(ln);
           }
-          for (const p of r.outer) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
         }
-        // Рамка с запасом — заметна и у маленькой детали.
-        const pad = Math.max(Math.max(x1 - x0, y1 - y0) * 0.15, 20);
-        const frame = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([
-          { x: x0 - pad, y: y0 - pad }, { x: x1 + pad, y: y0 - pad }, { x: x1 + pad, y: y1 + pad }, { x: x0 - pad, y: y1 + pad },
-        ].map(toV)), lineMat);
-        frame.renderOrder = 31;
-        overlayGroup.add(frame);
       }
     }
 
@@ -4237,7 +4375,7 @@ export default function ModelViewer3D({
     stateRef.current.lastBox = overallBox.clone();
     if (fitCamera && !stateRef.current.draggingFigure && !stateRef.current.moveAll) fitCamera(overallBox, !!stateRef.current.userView);
      
-  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, holeRowHighlight, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.showCenter, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, showUnderlay, JSON.stringify(hasUnderlay ? underlayObjects : null), holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), figureHoles, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds)]);
+  }, [JSON.stringify(figures.map((f) => ({ d: f.data, t: f.transform, c: f.color, m: !!f.mirrored, r: f.isReverse, h: (f.exportState && f.exportState.hiddenPieces) || [] }))), activeIndex, JSON.stringify(vizHoles), JSON.stringify(vizGuides), selectedHole, holeRowHighlight, cutRowHighlight, JSON.stringify(figures.map((f) => [holeParams(f.exportState || {}), f.exportState?.holeGuide, !!f.exportState?.showCenter, !!f.exportState?.split, (f.exportState?.cutLines || []).length])), JSON.stringify(vizCutLines), JSON.stringify(vizPieces), JSON.stringify(vizSelectedPieces), selectedLineIndex, JSON.stringify(pieceTransforms), JSON.stringify(hiddenPieces), selectedPieceIndex, interactionMode, workPlane.width, workPlane.height, sidePlanes, workPlaneName, gridUnit, showAxes, showUnderlay, JSON.stringify(hasUnderlay ? underlayObjects : null), holes3d, hideModel, dxfScope, drawMode, drawSelectedVertex, drawSelectedId, JSON.stringify(drawSelectedIds), JSON.stringify(drawObjects), JSON.stringify(measurements), selectedMeasureId, JSON.stringify(hiddenDims), JSON.stringify(dimOnlyIds), figureHoles, showDims, drawTool, JSON.stringify(selectedFigureIds), JSON.stringify(highlightFigureIds), overlapInfo]);
 
   useEffect(() => {
     stateRef.current.onUpdateWorkPlane = onUpdateWorkPlane;
@@ -4267,6 +4405,35 @@ export default function ModelViewer3D({
     };
   })();
 
+  // Вкладка листа, брошенная на рабочую область, встаёт рядом с открытым листом;
+  // после этого вид отдаляется так, чтобы был виден весь ряд.
+  const [sheetOver, setSheetOver] = useState(false);
+  const fitRowRef = useRef(false);
+  useEffect(() => {
+    if (!fitRowRef.current) return;
+    fitRowRef.current = false;
+    const st = stateRef.current, k = st.commonScale || 1;
+    const all = [{ x: 0, w: workPlane.width, h: workPlane.height }, ...(sidePlanes || [])];
+    st.userView = false;
+    st.fitCamera?.({
+      min: { x: Math.min(...all.map((p) => p.x - p.w / 2)) * k, z: -Math.max(...all.map((p) => p.h)) * k / 2 },
+      max: { x: Math.max(...all.map((p) => p.x + p.w / 2)) * k, z: Math.max(...all.map((p) => p.h)) * k / 2 },
+    });
+    st.userView = true;
+  }, [sidePlanes]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sheetDrop = onDropSheets ? {
+    onDragOver: (e) => { if (!isSheetDrag(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; setSheetOver(true); },
+    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setSheetOver(false); },
+    onDrop: (e) => {
+      if (!isSheetDrag(e)) return;
+      e.preventDefault();
+      setSheetOver(false);
+      const st = stateRef.current;
+      const s = st.screenToScene?.(e);
+      fitRowRef.current = onDropSheets(draggedSheets(e), s ? s.x / (st.commonScale || 1) : Infinity) === true;
+    },
+  } : {};
+
   const setDrawSeg = (patch) => {
     if (!drawSeg) return;
     const deg = patch.ang != null ? patch.ang : drawSeg.ang;
@@ -4280,13 +4447,26 @@ export default function ModelViewer3D({
   };
 
   return (
-    <div className="relative w-full h-full overflow-hidden">
+    <div className="relative w-full h-full overflow-hidden" {...sheetDrop}>
+      {sheetOver && (
+        <div className="pointer-events-none absolute inset-1 z-40 flex items-start justify-center rounded-lg border-2 border-dashed border-blue-500 bg-blue-50/30 pt-16">
+          <span className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white shadow">{tr("Отпустите — лист встанет рядом с открытым")}</span>
+        </div>
+      )}
       <div ref={mountRef} className="w-full h-full overflow-hidden" />
       {planeHeads && !minimal && (
         <PlaneHeads heads={planeHeads} collapsed={collapsedPlanes} stateRef={stateRef} onMinimize={onPlaneMinimize} onOpen={onPlaneOpen} onClose={onPlaneClose} onRestore={onPlaneRestore} onReturnToModel={onReturnToModel} />
       )}
       {onTextsChange && (
-        <SheetTexts texts={texts || []} onChange={onTextsChange} figures={figures} stateRef={stateRef} placing={textPlacing} onPlaced={onTextPlaced} />
+        (() => {
+          // Надпись закреплена на фигуре, которой нет (отменена раскладка,
+          // удалена фигура), — не показывается; вернётся с фигурой (Ctrl+Y).
+          const ids = new Set((figures || []).map((f) => f.id));
+          const orphan = (t) => t.figId != null && !ids.has(t.figId);
+          const all = texts || [];
+          const shown = all.filter((t) => !orphan(t));
+          return <SheetTexts texts={shown} onChange={(next) => onTextsChange([...next, ...all.filter(orphan)])} figures={figures} stateRef={stateRef} placing={textPlacing} onPlaced={onTextPlaced} />;
+        })()
       )}
       {orthoMode && (
         <div className={`absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-700 text-[11px] font-medium pointer-events-none`}>
@@ -4431,6 +4611,7 @@ export default function ModelViewer3D({
         selectedPieceAngle={selectedPieceAngle}
         selectedLineAngle={selectedLineAngle}
         selectedLineLength={selectedLineLength}
+        selectedLinePos={selectedLinePos}
         interactionRef={interactionRef}
         drawSeg={drawSeg}
         setDrawSeg={setDrawSeg}

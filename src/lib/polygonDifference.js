@@ -73,6 +73,11 @@ export function subtractRegions(sheet, cutters) {
   return booleanRegions([...sheet, ...cutters], (p) => inRegion(p, sheet) && !inRegion(p, cutters));
 }
 
+// Пересечение: область, лежащая сразу в обоих наборах областей.
+export function intersectRegions(a, b) {
+  return booleanRegions([...a, ...b], (p) => inRegion(p, a) && inRegion(p, b));
+}
+
 // Union: inner lines of overlapping regions disappear, only the common outline and real holes stay.
 export function unionRegions(regions) {
   return booleanRegions(regions, (p) => inRegion(p, regions));

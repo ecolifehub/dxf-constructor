@@ -3,6 +3,7 @@
 // переносится в фигуры: меняется только контур и положение, остальные настройки
 // фигуры (отверстия, деление, инструменты, цвет) остаются. Дуги (bulge) и
 // инструменты рёбер (point.tool) сохраняются — контур не дробится на отрезки.
+import { plainData } from "./edgeNotches";
 import { figuresToObjects, objectPolyline } from "./drawObjects";
 import { pointInPolygon } from "./dxfSplit";
 import { tr } from "@/lib/i18n";
@@ -31,7 +32,14 @@ function closeBand(objs) {
 }
 
 export function figureLinkObjects(figures = []) {
-  return figures.flatMap((f) => closeBand(figuresToObjects([f])).map((o) => ({ ...o, figId: f.id })));
+  // Правка контуров — по исходному контуру (выемки отверстий на краю не запекаются).
+  // Контуры одной фигуры — одна группа: фигура выделяется и двигается целиком
+  // (вырез не утаскивается отдельно); узлы правятся своими инструментами.
+  return figures.flatMap((f) => {
+    const objs = closeBand(figuresToObjects([f.data && f.data.edge_notches ? { ...f, data: plainData(f.data) } : f]));
+    const group = objs.length > 1 ? `lf${f.id}` : undefined;
+    return objs.map((o) => ({ ...o, figId: f.id, ...(group ? { group } : {}) }));
+  });
 }
 
 // Точки объекта для контура фигуры: эллипс — ломаной, остальное — как есть

@@ -279,8 +279,8 @@ const auth = {
       return new Promise(() => {}); // the page is navigating away
     }
     if (!res.ok) throw new Error(`/api/me: ${res.status}`);
-    const { username, role } = await res.json();
-    return { id: `user_${username}`, email: username, full_name: username, role, access_confirmed: true };
+    const { username, role, name } = await res.json();
+    return { id: `user_${username}`, email: username, full_name: name || username, role, access_confirmed: true };
   },
 
   async logout() {

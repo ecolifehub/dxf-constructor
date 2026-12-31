@@ -45,7 +45,7 @@ export default function PlaneHeads({ heads = [], collapsed = [], stateRef, onMin
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const btn = "flex h-5 w-6 items-center justify-center rounded text-zinc-500 hover:bg-zinc-200 hover:text-zinc-900 disabled:opacity-30 disabled:hover:bg-transparent";
-  const many = heads.length + collapsed.length > 1;
+  const many = heads.filter((p) => !p.sheetId).length + collapsed.length > 1;
   return (
     <>
       {heads.map((p) => (
@@ -73,13 +73,13 @@ export default function PlaneHeads({ heads = [], collapsed = [], stateRef, onMin
             </button>
           )}
           <div className="pointer-events-auto flex shrink-0 items-center rounded border border-zinc-200 bg-white/90 shadow-sm">
-            <button type="button" className={btn} disabled={!many} onClick={() => onMinimize?.(p.id)} title={tr("Свернуть макет")}>
+            <button type="button" className={btn} disabled={!many || !!p.sheetId} onClick={() => onMinimize?.(p.id)} title={tr("Свернуть макет")}>
               <Minus className="h-3.5 w-3.5" />
             </button>
-            <button type="button" className={btn} onClick={() => onOpen?.(p.id)} title={p.active ? tr("По центру") : tr("Открыть макет")}>
+            <button type="button" className={btn} onClick={() => onOpen?.(p.id)} title={p.active ? tr("По центру") : (p.sheetId ? tr("Открыть лист") : tr("Открыть макет"))}>
               <Square className="h-3 w-3" />
             </button>
-            <button type="button" className={`${btn} hover:!bg-red-500 hover:!text-white`} disabled={!many} onClick={() => onClose?.(p.id)} title={tr("Закрыть (удалить) макет")}>
+            <button type="button" className={`${btn} hover:!bg-red-500 hover:!text-white`} disabled={!many && !p.inRow} onClick={() => onClose?.(p.id)} title={p.inRow ? tr("Убрать с рабочей области (лист остаётся в книге)") : tr("Закрыть (удалить) макет")}>
               <X className="h-3.5 w-3.5" />
             </button>
           </div>

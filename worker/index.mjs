@@ -5,6 +5,7 @@ import { createCloudflareSecrets } from '../server/cfSecrets.mjs';
 import { createAuth, usersFromEnv } from '../server/auth.mjs';
 import { createEmail } from '../server/email.mjs';
 import { createGuard } from '../server/guard.mjs';
+import { createMindmapSso } from '../server/mindmapSso.mjs';
 import { createStorage } from '../server/storage.mjs';
 import { handleRequest } from './app.mjs';
 
@@ -55,7 +56,7 @@ export default {
     const guard = env.GUARD.get(env.GUARD.idFromName('main'));
     const users = usersFromEnv(env);
     return handleRequest(request, {
-      auth: createAuth({ source: { getUsers: () => users, secret: env.SESSION_SECRET }, guard }),
+      auth: createAuth({ source: { getUsers: () => users, secret: env.SESSION_SECRET }, guard, sso: createMindmapSso(env) }),
       // Administrator AI ayarlarını dəyişəndə onlar bu Worker-in secret-lərinə yazılır.
       ai: createAi({ env, guard, store: createCloudflareSecrets(env) }),
       assets: env.ASSETS,

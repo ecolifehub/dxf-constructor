@@ -1,8 +1,9 @@
 import React from "react";
-import { Undo2, Redo2, Trash2, Download, ChevronDown, Plus, Check, Loader2, AlertCircle } from "lucide-react";
+import { Undo2, Redo2, Trash2, Download, ChevronDown, Plus, Check, Loader2, AlertCircle, LayoutGrid } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { SITE, SITE_COLOR } from "@/lib/siteStage";
 import { tr } from "@/lib/i18n";
+import { inHub, openHubSwitcher } from "@/lib/hub";
 
 // Верхняя панель телефона: лист книги (переключение и новый лист), состояние
 // автосохранения, отмена / повтор и «Экспорт». Всё в одну строку высотой 44 px.
@@ -11,6 +12,11 @@ export default function MobileTopBar({ sheets = [], activeId, onActivate, onAddS
   const iconBtn = "flex h-10 w-7 shrink-0 items-center justify-center rounded-md text-zinc-700 active:bg-zinc-100 disabled:opacity-30";
   return (
     <header className="flex h-11 shrink-0 items-center gap-0.5 border-b border-zinc-200 bg-white px-1">
+      {inHub && (
+        <button type="button" onClick={openHubSwitcher} aria-label={tr("Приложения")} className="flex h-10 w-9 shrink-0 items-center justify-center rounded-md text-zinc-700 active:bg-zinc-100">
+          <LayoutGrid className="h-5 w-5" />
+        </button>
+      )}
       {SITE.stage !== "live" && (
         <span className="shrink-0 rounded px-1.5 py-px text-[10px] font-bold uppercase text-white" style={{ background: SITE_COLOR }}>
           {SITE.stage === "test" ? (SITE.pr ? `#${SITE.pr}` : tr("Тест")) : "DEV"}
