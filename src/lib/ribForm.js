@@ -5,6 +5,7 @@
 import { tr } from "@/lib/i18n";
 import { tessellateContour } from "@/lib/contourArcs";
 import { meshBounds, sliceLoops, loopsToRegions } from "@/lib/meshSlice";
+import { subtractRegions } from "@/lib/polygonDifference";
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const smooth = (v) => { const t = Math.min(1, Math.max(0, v)); return t * t * (3 - 2 * t); };
@@ -46,7 +47,7 @@ function RING_SHAPE_FIELDS() { return [["e", "Овальность (1 — кру
 export const RING_COMMON_FIELDS = [["t", "Толщина кольца", 6], ["gap", "Зазор между кольцами", 14], ["band", "Ширина кольца", 40], ["holes", "Отверстий под стяжки (шт)", 3, { min: 0, max: 12, integer: true }], ["holeD", "Диаметр отверстия", 6]];
 export const CRATE_COMMON_FIELDS = [["cx", "Размер ячейки вдоль", 100], ["cz", "Размер ячейки поперёк", 100], ["t", "Толщина перегородок", 9], ["tw", "Толщина внешних стенок", 9, { min: 0 }], ["outer", "Внешние стенки (1 — да, 0 — нет)", 1, { min: 0, max: 1, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
 export const TENON_COMMON_FIELDS = [["t", "Толщина рёбер (папа)", 9], ["tb", "Толщина плиты (мама)", 9], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
-export const MESH_COMMON_FIELDS = [["t", "Толщина среза (материал)", 6], ["up", "Вертикаль модели (1 — X, 2 — Y, 3 — Z)", 3, { min: 1, max: 3, integer: true }], ["dir", "Срезы: 1, 2 — стоячие панели вдоль 1-й / 2-й оси, 0 — горизонтальные слои", 1, { min: 0, max: 2, integer: true }]];
+export const MESH_COMMON_FIELDS = [["t", "Толщина среза (материал)", 6], ["up", "Вертикаль модели (1 — X, 2 — Y, 3 — Z)", 3, { min: 1, max: 3, integer: true }], ["dir", "Срезы: 1, 2 — стоячие панели вдоль 1-й / 2-й оси, 0 — горизонтальные слои, 3 — вафельная сетка", 1, { min: 0, max: 3, integer: true }], ["nb", "Срезов поперёк (сетка)", 10, { min: 2, max: 200, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
 export const ribFields = (spec) => [...spec.fields, ...(spec.family === "mesh" ? MESH_COMMON_FIELDS : spec.family === "rings" ? RING_COMMON_FIELDS : spec.family === "crate" ? CRATE_COMMON_FIELDS : spec.family === "tenon" ? TENON_COMMON_FIELDS : RIB_COMMON_FIELDS)];
 export const RIB_COMMON_FIELDS = [["t", "Толщина панели", 18], ["gap", "Зазор между панелями", 12], ["band", "Ширина полосы (0 — сплошное)", 0, { min: 0 }], ["nCross", "Поперечных панелей (0 — нет)", 0, { min: 0, max: 30, integer: true }], ["fit", "Допуск паза (на посадку)", 0.3, { min: 0, max: 5 }]];
 
@@ -95,8 +96,14 @@ export function validateRibs(form, v, ctx = {}) {
     if (!ctx.mesh) return tr("Загрузите 3D-файл (STL, OBJ или 3MF)");
     if (![v.S, v.t].every((x) => x > 0)) return tr("Введите положительное число");
     if (!Number.isInteger(v.n) || v.n < 2 || v.n > 200) return tr("Целое число от {0} до {1}", 2, 200);
-    if (!Number.isInteger(v.up) || v.up < 1 || v.up > 3 || !Number.isInteger(v.dir) || v.dir < 0 || v.dir > 2) return tr("Целое число от {0} до {1}", 0, 3);
+    if (!Number.isInteger(v.up) || v.up < 1 || v.up > 3 || !Number.isInteger(v.dir) || v.dir < 0 || v.dir > 3) return tr("Целое число от {0} до {1}", 0, 3);
     const m = meshDims(ctx.mesh, v);
+    if (v.dir === 3) {
+      if (!Number.isInteger(v.nb) || v.nb < 2 || v.nb > 200) return tr("Целое число от {0} до {1}", 2, 200);
+      if (!(v.fit >= 0 && v.fit <= 5)) return tr("Введите положительное число");
+      if (m.D / v.n < v.t + 1 || m.L / v.nb < v.t + 1) return tr("Срезы перекрываются: уменьшите число срезов или толщину");
+      return "";
+    }
     const span = v.dir === 0 ? m.H : m.D;
     if (span < v.t * 1.5) return tr("Модель слишком тонкая для такой толщины среза");
     if ((span - v.t) / (v.n - 1) < v.t) return tr("Срезы перекрываются: уменьшите число срезов или толщину");
@@ -403,12 +410,103 @@ export function meshDims(mesh, v) {
   const k = v.S / (Math.max(...b.size) || 1);
   const up = v.up - 1;
   const hz = [0, 1, 2].filter((a) => a !== up);
-  const slice = v.dir === 0 ? up : hz[v.dir - 1];
-  const other = v.dir === 0 ? hz : [hz[v.dir === 1 ? 1 : 0]];
-  return { k, b, up, hz, slice, other, H: b.size[up] * k, D: b.size[slice] * k, L: v.dir === 0 ? Math.max(b.size[hz[0]], b.size[hz[1]]) * k : b.size[other[0]] * k };
+  const dir = v.dir === 3 ? 1 : v.dir;                              // сетка: 1-е направление — как «панели вдоль 1-й оси»
+  const slice = dir === 0 ? up : hz[dir - 1];
+  const other = dir === 0 ? hz : [hz[dir === 1 ? 1 : 0]];
+  return { k, b, up, hz, slice, other, H: b.size[up] * k, D: b.size[slice] * k, L: dir === 0 ? Math.max(b.size[hz[0]], b.size[hz[1]]) * k : b.size[other[0]] * k };
+}
+
+// Отрезки материала на вертикали x = X: [[y0, y1], …] (чётно-нечётное правило по всем контурам).
+function verticalRuns(regions, X) {
+  const ys = [];
+  for (const r of regions) for (const ring of [r.outer, ...(r.holes || [])]) {
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      if ((a.x > X) !== (b.x > X)) ys.push(a.y + ((X - a.x) * (b.y - a.y)) / (b.x - a.x));
+    }
+  }
+  ys.sort((p, q) => p - q);
+  const runs = [];
+  for (let i = 0; i + 1 < ys.length; i += 2) runs.push([ys[i], ys[i + 1]]);
+  return runs;
+}
+
+// Паз от y внутри материала до кромки: вверх (up) или вниз. Кромка ищется на оси паза и на его сторонах
+// (кромка бывает наклонной), но не дальше соседнего куска материала — иначе паз прорезал бы его.
+function slotRect(regions, X, w, y, up) {
+  let edge = y, limit = up ? Infinity : -Infinity;
+  for (const x of [X - w / 2, X, X + w / 2]) {
+    const runs = verticalRuns(regions, x);
+    const k = runs.findIndex(([a, b]) => a <= y && y <= b);
+    if (k < 0) continue;
+    if (up) { edge = Math.max(edge, runs[k][1]); if (runs[k + 1]) limit = Math.min(limit, runs[k + 1][0]); }
+    else { edge = Math.min(edge, runs[k][0]); if (runs[k - 1]) limit = Math.max(limit, runs[k - 1][1]); }
+  }
+  const far = up ? Math.min(edge + 1, limit - 0.05) : Math.max(edge - 1, limit + 0.05);
+  const [y0, y1] = up ? [y, far] : [far, y];
+  const x0 = r2(X - w / 2), x1 = r2(X + w / 2);
+  return { outer: [{ x: x0, y: r2(y0) }, { x: x1, y: r2(y0) }, { x: x1, y: r2(y1) }, { x: x0, y: r2(y1) }], holes: [] };
+}
+
+// Вафельная сетка из своей модели (как Waffle в Grasshopper): стоячие срезы в двух направлениях.
+// На каждом пересечении общий отрезок материала делится пополам: у продольных паз сверху до середины,
+// у поперечных — снизу до середины; ширина паза = толщина + допуск. Детали сцепляются без клея.
+function buildMeshWaffle(v, opts) {
+  const mesh = opts.mesh;
+  const m = meshDims(mesh, v);
+  const sA = m.slice, sB = m.other[0];
+  const fit = Math.max(0, v.fit || 0), w = v.t + fit;
+  const minRun = Math.max(3, 2 * fit + 2);
+  const nudge = (ax) => m.b.size[ax] * 7.3e-6;
+  // Срезы по середине своих шагов: края модели не дают обрезков.
+  const cA = Array.from({ length: v.n }, (_, i) => (m.D * (i + 0.5)) / v.n);
+  const cB = Array.from({ length: v.nb }, (_, j) => (m.L * (j + 0.5)) / v.nb);
+  const cut = (sliceAx, alongAx, c) => {
+    const loops = sliceLoops(mesh, sliceAx, m.b.min[sliceAx] + c / m.k + nudge(sliceAx));
+    const P = (sliceAx + 1) % 3, Q = (sliceAx + 2) % 3;
+    const map = (pt) => {
+      const ax = { [P]: pt.x, [Q]: pt.y };
+      return { x: r2((ax[alongAx] - m.b.min[alongAx]) * m.k), y: r2((ax[m.up] - m.b.min[m.up]) * m.k) };
+    };
+    return loopsToRegions(loops, 1 / (m.k * m.k)).map((r) => ({ outer: r.outer.map(map), holes: r.holes.map((h) => h.map(map)) })).filter((r) => r.outer.length >= 3);
+  };
+  const A = cA.map((c) => cut(sA, sB, c));                         // x вдоль 2-й оси (L), y — вверх
+  const B = cB.map((c) => cut(sB, sA, c));                         // x вдоль 1-й оси (D), y — вверх
+  const cutA = A.map(() => []), cutB = B.map(() => []);
+  let slots = 0;
+  A.forEach((ra, i) => B.forEach((rb, j) => {
+    if (!ra.length || !rb.length) return;
+    const runsA = verticalRuns(ra, cB[j]), runsB = verticalRuns(rb, cA[i]);
+    for (const [a0, a1] of runsA) for (const [b0, b1] of runsB) {
+      const y0 = Math.max(a0, b0), y1 = Math.min(a1, b1);
+      if (y1 - y0 < minRun) continue;
+      const mid = (y0 + y1) / 2;
+      cutA[i].push(slotRect(ra, cB[j], w, mid, true));
+      cutB[j].push(slotRect(rb, cA[i], w, mid, false));
+      slots += 1;
+    }
+  }));
+  let failed = 0;
+  const notch = (regions, cutters) => {
+    if (!cutters.length) return regions;
+    try { return subtractRegions(regions, cutters).map((r) => ({ outer: r.outer.map((p) => ({ x: r2(p.x), y: r2(p.y) })), holes: (r.holes || []).map((h) => h.map((p) => ({ x: r2(p.x), y: r2(p.y) }))) })); } catch { failed += 1; return regions; }
+  };
+  const ribs = [];
+  const push = (kind, regs, i, n, pos, label) => regs.forEach((reg, k) => {
+    ribs.push({
+      kind, index: ribs.filter((r) => r.kind === kind).length + 1, ...(kind === "A" ? { z: r2(pos) } : { x: r2(pos) }),
+      outline: reg.outer, holes: reg.holes, name: `${tr(label)} ${i + 1}/${n}${regs.length > 1 ? `.${k + 1}` : ""}`,
+      height: Math.max(...reg.outer.map((p) => p.y)),
+    });
+  });
+  A.forEach((ra, i) => push("A", notch(ra, cutA[i]), i, v.n, cA[i] - v.t / 2, "Срез"));
+  B.forEach((rb, j) => push("B", notch(rb, cutB[j]), j, v.nb, cB[j] - v.t / 2, "Поперечный срез"));
+  const nA = ribs.filter((r) => r.kind === "A").length;
+  return { ribs, total: nA, totalCross: ribs.length - nA, dims: { L: m.L, W: m.D }, slots, slotFailed: failed };
 }
 
 function buildMesh(v, opts) {
+  if (v.dir === 3) return buildMeshWaffle(v, opts);
   const mesh = opts.mesh;
   const m = meshDims(mesh, v);
   const n = v.n;

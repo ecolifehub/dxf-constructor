@@ -1,5 +1,11 @@
 // Azərbaycan tərcümələri: açar interfeysin rus mətnidir.
 export const AZ = {
+  "Вафельная сетка (в обе стороны)": "Vafli şəbəkəsi (iki istiqamətdə)",
+  "Срезов поперёк (сетка)": "Köndələn kəsiklər (şəbəkə)",
+  "Поперечный срез": "Köndələn kəsik",
+  "Срезы идут в двух направлениях и вставляются друг в друга пазами до середины: у продольных паз сверху, у поперечных снизу. «Число срезов» — продольные, «Срезов поперёк» — поперечные. Допуск паза — в «Дополнительно».": "Kəsiklər iki istiqamətdə gedir və ortayadək yuvalarla bir-birinə keçir: uzununa kəsiklərdə yuva yuxarıdan, köndələnlərdə aşağıdan. «Kəsik sayı» — uzununa, «Köndələn kəsiklər» — köndələn kəsiklər. Yuvanın tolerantlığı — «Əlavə» bölməsində.",
+  "У {0} деталей пазы не удалось вырезать: модель с самопересечениями. Упростите модель или измените число срезов.": "{0} detalda yuvaları kəsmək alınmadı: modeldə öz-özünü kəsən səthlər var. Modeli sadələşdirin və ya kəsiklərin sayını dəyişin.",
+  "Срезы: 1, 2 — стоячие панели вдоль 1-й / 2-й оси, 0 — горизонтальные слои, 3 — вафельная сетка": "Kəsiklər: 1, 2 — 1-ci / 2-ci ox boyu dayanan panellər, 0 — üfüqi laylar, 3 — vafli şəbəkəsi",
   "Приложения": "Tətbiqlər",
   "Выбрано деталей": "Seçilmiş detallar",
   "Ctrl+клик — добавить или убрать деталь. Delete — удалить выбранные.": "Ctrl+klik — detalı əlavə et və ya çıxar. Delete — seçilmişləri sil.",
