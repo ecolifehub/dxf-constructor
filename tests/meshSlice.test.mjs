@@ -142,3 +142,44 @@ test('3MF режется как STL: куб даёт панели', async () => 
   const loops = M.sliceLoops(mesh, 2, 5);
   assert.equal(loops.length, 1);
 });
+
+// Сфера (UV) как OBJ, центр в начале координат.
+function sphereObj(R = 50, nu = 48, nv = 24) {
+  const v = [[0, 0, R]]; const f = [];
+  for (let j = 1; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const t = (Math.PI * j) / nv, a = (2 * Math.PI * i) / nu;
+    v.push([R * Math.sin(t) * Math.cos(a), R * Math.sin(t) * Math.sin(a), R * Math.cos(t)]);
+  }
+  v.push([0, 0, -R]);
+  const id = (j, i) => 2 + (j - 1) * nu + (i % nu);
+  const S = v.length;
+  for (let i = 0; i < nu; i++) f.push([1, id(1, i), id(1, i + 1)]);
+  for (let j = 1; j < nv - 1; j++) for (let i = 0; i < nu; i++) { f.push([id(j, i), id(j + 1, i), id(j + 1, i + 1)]); f.push([id(j, i), id(j + 1, i + 1), id(j, i + 1)]); }
+  for (let i = 0; i < nu; i++) f.push([S, id(nv - 1, i + 1), id(nv - 1, i)]);
+  return v.map((p) => `v ${p.join(' ')}`).join('\n') + '\n' + f.map((t) => `f ${t.join(' ')}`).join('\n') + '\n';
+}
+
+test('вафельная сетка из своей модели: срезы в двух направлениях с пазами навстречу', () => {
+  const mesh = M.parseObj(sphereObj(), 's.obj');
+  const v = { S: 300, t: 6, up: 3, dir: 3, n: 5, nb: 4, fit: 0.3 };
+  assert.equal(M.validateRibs('mesh', v, { mesh }), '');
+  const out = M.buildRibs('mesh', v, { mesh });
+  const A = out.ribs.filter((r) => r.kind === 'A'), B = out.ribs.filter((r) => r.kind === 'B');
+  assert.equal(A.length, 5); assert.equal(B.length, 4);
+  assert.equal(out.slots, 16);                                  // угловые пары за пределами шара пересечения не имеют
+  assert.equal(out.slotFailed, 0);
+  // На оси паза у продольного среза материал есть только снизу, у поперечного — только сверху.
+  const runs = (rib, X) => { const ys = []; const ring = rib.outline; for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; if ((a.x > X) !== (b.x > X)) ys.push(a.y + ((X - a.x) * (b.y - a.y)) / (b.x - a.x)); } return ys.sort((p, q) => p - q); };
+  const mid = A[2], cross = B[1];
+  const xOnA = cross.x + v.t / 2, xOnB = mid.z + v.t / 2;
+  const ra = runs(mid, xOnA), rb = runs(cross, xOnB);
+  assert.equal(ra.length, 2); assert.equal(rb.length, 2);
+  // Продольный срез внизу [низ, середина], поперечный вверху [середина, верх]: вместе — вся высота без наложения.
+  assert.ok(Math.abs(ra[1] - rb[0]) < 0.6, `середины пазов совпадают: ${ra[1]} / ${rb[0]}`);
+  assert.ok(ra[0] < ra[1] && rb[0] < rb[1]);
+  // Ширина паза = толщина + допуск: рядом с осью (на полширины + 0,5 мм) материал снова на всю высоту.
+  assert.equal(runs(mid, xOnA + v.t / 2 + 0.5).length, 2);
+  assert.ok(runs(mid, xOnA + v.t / 2 + 0.5)[1] > ra[1] + 10);
+  // Срезы перекрываются — ошибка.
+  assert.notEqual(M.validateRibs('mesh', { ...v, nb: 60 }, { mesh }), '');
+});

@@ -506,7 +506,7 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
   const all = ribFields(spec);
   const main = spec.fields;
   // У клетки толщина решётки и внешнего контура выбираются отдельно (могут быть разные материалы) — они на виду.
-  const extra = all.filter(([k]) => !main.some(([m]) => m === k) && !(spec.family === "crate" && (k === "tw" || k === "outer")) && !(spec.family === "tenon" && k === "tb") && !(spec.family === "mesh" && (k === "up" || k === "dir")));
+  const extra = all.filter(([k]) => !main.some(([m]) => m === k) && !(spec.family === "crate" && (k === "tw" || k === "outer")) && !(spec.family === "tenon" && k === "tb") && !(spec.family === "mesh" && (k === "up" || k === "dir" || k === "nb")));
   const get = (k, def) => vals[`${form}.${k}`] ?? String(spec.defaults?.[k] ?? def);
   const set = (k, value) => setVals((v) => ({ ...v, [`${form}.${k}`]: value }));
   const isCrate = spec.family === "crate";
@@ -694,8 +694,16 @@ export default function RibFormDialog({ open, onOpenChange, onCreate, initial = 
                     <option value="1">{tr("Панели вдоль 1-й оси")}</option>
                     <option value="2">{tr("Панели вдоль 2-й оси")}</option>
                     <option value="0">{tr("Горизонтальные слои")}</option>
+                    <option value="3">{tr("Вафельная сетка (в обе стороны)")}</option>
                   </select>
                 </label>
+                {String(get("dir", 1)) === "3" && (
+                  <>
+                    {field(ribFields(spec).find(([k]) => k === "nb"))}
+                    <div className="rounded bg-blue-50 px-2 py-1 text-blue-800">{tr("Срезы идут в двух направлениях и вставляются друг в друга пазами до середины: у продольных паз сверху, у поперечных снизу. «Число срезов» — продольные, «Срезов поперёк» — поперечные. Допуск паза — в «Дополнительно».")}</div>
+                    {built?.slotFailed > 0 && <div className="text-amber-700">{tr("У {0} деталей пазы не удалось вырезать: модель с самопересечениями. Упростите модель или измените число срезов.", built.slotFailed)}</div>}
+                  </>
+                )}
                 {meshNote && <div className="rounded bg-blue-50 px-2 py-1 text-blue-800">{meshNote}</div>}
                 {meshData && String(get("dir", 1)) === "0" && (
                   <Button type="button" size="sm" variant="outline" className="w-full" onClick={() => {
