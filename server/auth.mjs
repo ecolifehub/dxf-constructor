@@ -121,7 +121,7 @@ function loginPage({ error = '', notice = '', lang = 'az', mindmap = false }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${t.title}</title>
-<link rel="icon" type="image/png" href="${BASE_PATH}/dxf-favicon.png?v=2">
+<link rel="icon" type="image/png" href="${BASE_PATH}/dxf-favicon.png?v=3">
 <link rel="manifest" href="${BASE_PATH}/manifest.webmanifest">
 <style>
   * { box-sizing: border-box; }
